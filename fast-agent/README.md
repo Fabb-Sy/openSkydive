@@ -110,8 +110,6 @@ source pid (the driver process). Try it without the driver:
 uv run openskydive executor dry-run --count 5
 ```
 
-Real-click measurements: `tests/executor/measure_driver.py` (results in `benchmarks/executor/results/`).
-
 ## Model-decided run (the loop)
 
 ```bash
