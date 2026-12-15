@@ -9,7 +9,7 @@
 # release would sign with a Developer ID instead.)
 set -eu
 cd "$(dirname "$0")"
-ID=dev.openskydive.capture
+ID=dev.thinkflowlab.openskydive.capture
 APP=dist/SkydiveCapture.app
 swift build -c release
 mkdir -p "$APP/Contents/MacOS"
@@ -32,7 +32,7 @@ codesign --force --sign - --identifier "$ID" -r="designated => identifier \"$ID\
 echo "$(pwd)/$APP/Contents/MacOS/skydive-capture"
 
 # Event-tap helper for the executor; Input Monitoring is granted to this bundle, same scheme.
-IID=dev.openskydive.input
+IID=dev.thinkflowlab.openskydive.input
 IAPP=dist/SkydiveInput.app
 mkdir -p "$IAPP/Contents/MacOS"
 cp .build/release/skydive-input "$IAPP/Contents/MacOS/skydive-input"

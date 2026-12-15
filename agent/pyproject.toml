@@ -41,3 +41,7 @@ packages = ["openskydive"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.uv]
+# The overlay's bundled runtime ships openjiuwen, which needs filelock below 4.
+constraint-dependencies = ["filelock<4"]
