@@ -1,0 +1,44 @@
+Window 1: "计算器", App: "计算器"; computer.app('instance:587F0C4C-A6D7-427E-A275-D640000A0400:93').read(window=1).
+Tree: full
+AX: collected; Image: not requested.
+82 standard window 计算器, Secondary Actions: 提高
+	Toolbar: 109 工具栏
+		110 按钮 显示边栏, Secondary Actions: 删除, 取消
+		111 按钮 模式, Secondary Actions: 删除, 取消, 移到上一项, 从工具栏移除
+	Region: 83 分离组
+		84 container (reports focus)
+			Secondary Actions [elements 85, 87]: 按页向左滚动, 按页向右滚动, 按页向上滚动, 按页向下滚动, 拷贝
+			Region: 85 滚动区 上个表达式
+				86 text "12+30"
+			Region: 87 滚动区 编辑字段
+				88 text "42"
+			Elements [button]:
+				89 删除 | 90 全部清除 | 91 百分比 | 92 除
+					89:
+						Help: 删除输入的上个数字或操作（长按全部删除）
+				93 7 | 94 8 | 95 9 | 96 乘
+				97 4 | 98 5 | 99 6 | 100 减
+				101 1 | 102 2 | 103 3 | 104 加
+				105 更改正负号 | 106 0 | 107 点 | 108 等于
+					105:
+						Help: 更改数值符号
+	112 close button
+	113 zoom button (disabled) Secondary Actions: 按下
+	114 minimize button
+Native notes (original element references):
+	110 按钮: Secondary Actions: 增 [name: "AXIncrement"], 减 [name: "AXDecrement"]
+	111 按钮: Secondary Actions: 增 [name: "AXIncrement"], 减 [name: "AXDecrement"]
+
+115 未知 (focusable, reports focus)
+
+Read notes:
+	110, 111: supplements.AXSubrole; url; numeric_value.{minimum, maximum}; control_value.description (error)
+	115: children; labelled_by; labels; window (partial, unknown)
+	110, 111: labelled_by; labels (error, unknown)
+	115 has no expanded containment path from the requested roots
+Application menu:
+116 menu bar
+	Elements [menu bar item]:
+		117 Apple | 118 计算器 | 119 编辑 | 120 显示 | 121 窗口 | 122 帮助
+Menus unexpanded: 117–122 (0/1 children).
+Observation coverage: partial. Native tree collection incomplete: partial native relation: AXChildren

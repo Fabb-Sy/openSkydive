@@ -1,0 +1,43 @@
+[project]
+name = "openskydive"
+version = "0.0.1"
+description = "Real-time pixels-to-mouse loop for macOS: screen frames in, model-decided clicks out."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.26"]
+
+[project.optional-dependencies]
+# Desktop driver. Needs Rust 1.85.1 at install time (see README).
+cua = [
+    "openjiuwen-computeruse @ git+https://gitcode.com/openJiuwen/computer-use.git@8f79c0b750aa7549c15d9632d83467f9c7c5ea9a",
+]
+# Cloud planner (openskydive/planner): the Anthropic SDK.
+planner = ["anthropic>=1.0"]
+# Model bake-off (benchmarks/models) and local engines. Heavy; not needed for the stream or executor.
+models = [
+    "pillow>=10",
+    "huggingface-hub>=0.34",
+    "mlx-vlm>=0.3; sys_platform == 'darwin'",
+    "torch>=2.6",
+    "torchvision>=0.21",
+    "transformers>=4.57",
+]
+
+[project.scripts]
+openskydive = "openskydive.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["openskydive"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

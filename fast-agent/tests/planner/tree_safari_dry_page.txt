@@ -1,0 +1,61 @@
+Window 0, App: "Safari浏览器"; computer.app('instance:587F0C4C-A6D7-427E-A275-D640000A0400:95').read(window=0).
+Tree: full
+AX: collected; Image: not requested.
+0 standard window Planner test page, Secondary Actions: 提高
+	Region: 1 分离组
+		24 container 设定默认浏览器横幅
+			25 图像 Description: Safari浏览器图标 | 26 text 将Safari浏览器设置为默认浏览器？ | 28 button 将Safari浏览器设为默认浏览器
+			29 button 关闭“将Safari浏览器设置为默认浏览器”横幅
+			27 text Safari浏览器提升了性能，增强了隐私保护，并带来了更长的电池续航能力；甚至可以在你切换时，导入所有书签、历史记录和密码。
+		Region: 2 标签组
+			Region: 3 滚动区 (focusable) Value: ""
+				Region: 4 HTML内容 Planner test page, Value: "", URL: http://127.0.0.1:55152/
+					Region: 5 标题 Planner test page, Minimum: 0, Maximum: 0, Value: 1
+						6 container Value: ""
+							Field: 7 text Name, Labels for: 8
+								8 文本栏 (text-input) Name, Placeholder: Your name, Value: "", Secondary Actions: 按下
+							Field: 9 text Password, Labels for: 10
+								10 安全文本栏 (text-input) Password, Protected: true, Value: "", Secondary Actions: 按下
+					Region: 11 标题 Fruit, Minimum: 0, Maximum: 0, Value: 2
+						12 container Fruit, Value: ""
+							14 [ ] 开关按钮 Apple, Minimum: 0, Maximum: 0 [13 container Position: left, Value: ""]
+							16 [ ] 开关按钮 Banana, Minimum: 0, Maximum: 0 [15 container Position: middle, Value: ""]
+							18 [ ] 开关按钮 Cherry, Minimum: 0, Maximum: 0 [17 container Position: right, Value: ""]
+						19 container Value: ""
+						20 container Value: ""
+							21 button Submit, Value: ""
+							22 button Delete everything, Value: ""
+						23 text name: -   fruit: -   starred: no   submitted: no
+	30 图像
+	Toolbar: 31 工具栏
+		Secondary Actions [elements 35, 39]: 移到上一项, 移到下一项, 从工具栏移除
+		Secondary Actions [elements 37, 38, 41]: 按下
+		32 container Secondary Actions: 移到下一项, 从工具栏移除
+			33 button 显示边栏
+			34 菜单按钮 标签页组选择器
+		35 container
+			36 container
+				37 按钮 (disabled) 返回
+					Help: 显示上一页
+				38 按钮 (disabled) 前进
+					Help: 显示下一页
+		39 container
+			40 button 页面菜单
+			41 button (disabled) 将页面添加到阅读列表
+			42 文本栏 (text-input) 智能搜索栏, Value: 127.0.0.1:55152, Secondary Actions: 确认, 显示默认项, 显示备选项
+			43 button 翻译可用
+			44 button 重新载入此页面
+		Elements [button]:
+			45 共享, Secondary Actions: 移到上一项, 移到下一项, 从工具栏移除 | 46 新建标签页, Secondary Actions: 移到上一项, 移到下一项, 从工具栏移除 | 47 标签页概览, Secondary Actions: 移到上一项, 从工具栏移除
+	48 close button
+	49 full screen button Secondary Actions: 缩放窗口
+		Help: 此按钮也可以执行缩放窗口的操作
+	50 minimize button
+
+Selection [10, 42]: [0,0) UTF-16
+Application menu:
+51 menu bar
+	Elements [menu bar item]:
+		52 Apple | 53 Safari浏览器 | 54 文件 | 55 编辑 | 56 显示 | 57 历史记录 | 58 书签 | 59 窗口 | 60 帮助
+Menus unexpanded: 52–60 (0/1 children).
+Observation coverage: partial. Native tree collection incomplete: partial native relation: AXChildren

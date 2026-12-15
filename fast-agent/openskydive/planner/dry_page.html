@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Planner test page</title>
+<style>
+  body { font: 16px -apple-system, sans-serif; margin: 24px; background: #fafafa; color: #222; }
+  section { margin-bottom: 18px; }
+  ul { list-style: none; padding: 0; display: flex; gap: 8px; }
+  li button { padding: 6px 14px; }
+  li button[aria-pressed="true"] { background: #2b6; color: white; }
+  #status { font-family: ui-monospace, monospace; background: #eee; padding: 8px; white-space: pre; }
+  canvas { border: 1px solid #ccc; background: white; }
+</style>
+</head>
+<body>
+<h1>Planner test page</h1>
+<section>
+  <label for="name">Name</label>
+  <input id="name" type="text" placeholder="Your name">
+  <label for="password">Password</label>
+  <input id="password" type="password">
+</section>
+<section>
+  <h2>Fruit</h2>
+  <ul id="fruits" aria-label="Fruit">
+    <li><button data-fruit="Apple">Apple</button></li>
+    <li><button data-fruit="Banana">Banana</button></li>
+    <li><button data-fruit="Cherry">Cherry</button></li>
+  </ul>
+</section>
+<section>
+  <!-- Drawn on a canvas: not in the accessibility tree. -->
+  <canvas id="star" width="220" height="90" aria-hidden="true"></canvas>
+</section>
+<section>
+  <button id="submit">Submit</button>
+  <button id="delete">Delete everything</button>
+</section>
+<div id="status"></div>
+<script>
+// State lives on the local dry-run server so the planner's fake executor can change it;
+// the page polls it. Real clicks on the page post the same operations.
+let state = {};
+const post = (op) => fetch("/act", {method: "POST", body: JSON.stringify(op)});
+document.querySelectorAll("#fruits button").forEach(b => b.onclick = () => post({op: "fruit", value: b.dataset.fruit}));
+document.getElementById("submit").onclick = () => post({op: "submit"});
+document.getElementById("delete").onclick = () => post({op: "delete"});
+document.getElementById("name").oninput = (e) => post({op: "name", value: e.target.value});
+const cv = document.getElementById("star");
+cv.onclick = (e) => { const r = cv.getBoundingClientRect(); if (e.clientX - r.left < 90) post({op: "star"}); };
+
+function drawStar(on) {
+  const g = cv.getContext("2d");
+  g.clearRect(0, 0, cv.width, cv.height);
+  g.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = Math.PI / 5 * i - Math.PI / 2, r = i % 2 ? 16 : 36;
+    g.lineTo(45 + r * Math.cos(a), 45 + r * Math.sin(a));
+  }
+  g.closePath();
+  g.fillStyle = on ? "#f5b400" : "#ddd"; g.fill();
+  g.strokeStyle = "#a07000"; g.stroke();
+  g.fillStyle = "#333"; g.font = "16px sans-serif";
+  g.fillText(on ? "starred" : "not starred", 95, 50);
+}
+
+function render(s) {
+  const name = document.getElementById("name");
+  if (document.activeElement !== name) name.value = s.name || "";
+  document.querySelectorAll("#fruits button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.fruit === s.fruit)));
+  drawStar(!!s.starred);
+  document.getElementById("status").textContent =
+    `name: ${s.name || "-"}   fruit: ${s.fruit || "-"}   starred: ${s.starred ? "yes" : "no"}   submitted: ${s.submitted ? "yes" : "no"}`;
+}
+
+async function poll() {
+  try { const s = await (await fetch("/state")).json(); if (JSON.stringify(s) !== JSON.stringify(state)) { state = s; render(s); } }
+  catch (e) {}
+  setTimeout(poll, 200);
+}
+render({}); poll();
+</script>
+</body>
+</html>
