@@ -7,9 +7,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 
-CU_REPO="https://github.com/openJiuwen-ai/computer-use"
-# The computer-use commit openSkydive is tested with.
-CU_REF="8f79c0b750aa7549c15d9632d83467f9c7c5ea9a"
+# The computer-use commit openSkydive is tested with, and its repository: scripts/computer-use.ref.
+cu_value() { sed -n "s/^$1=//p" "$ROOT/scripts/computer-use.ref"; }
+CU_REPO="$(cu_value repo)"
+CU_REF="$(cu_value ref)"
 BUILD="$ROOT/build"
 CU_DIR="$BUILD/computer-use"
 RUNTIME="$BUILD/runtime"

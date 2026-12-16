@@ -1,0 +1,124 @@
+"""The computer-use commit is defined once (scripts/computer-use.ref), and the development setup follows it."""
+
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+REF_FILE = SCRIPTS / "computer-use.ref"
+USERS = ("setup-agent.sh", "setup-agent.ps1", "bundle-runtime.sh", "bundle-runtime.ps1")
+
+
+def ref_values(path: Path = REF_FILE) -> dict[str, str]:
+    return dict(line.split("=", 1) for line in path.read_text().splitlines() if line and not line.startswith("#"))
+
+
+def git(*args: str, cwd: Path) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+class OneDefinition(unittest.TestCase):
+    def test_the_file_names_a_repository_and_a_full_commit(self):
+        values = ref_values()
+        self.assertEqual(values["repo"], "https://github.com/openJiuwen-ai/computer-use")
+        self.assertRegex(values["ref"], r"^[0-9a-f]{40}$")
+
+    def test_no_script_carries_its_own_commit_or_repository(self):
+        for name in USERS:
+            text = (SCRIPTS / name).read_text()
+            with self.subTest(name):
+                self.assertIn("computer-use.ref", text)
+                self.assertIsNone(re.search(r"\b[0-9a-f]{40}\b", text))
+                self.assertNotIn("github.com/openJiuwen-ai/computer-use", text)
+
+
+@unittest.skipIf(os.name == "nt", "setup-agent.sh is the macOS and Linux setup")
+class SetupFollowsTheRef(unittest.TestCase):
+    """setup-agent.sh against a local stand-in of the computer-use repository; uv and the build are stubs."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="cu-ref-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        up = self.tmp / "upstream"
+        up.mkdir()
+        git("init", "-q", cwd=up)
+        git("config", "uploadpack.allowAnySHA1InWant", "true", cwd=up)
+        unit = up / "os_adapter/macos/Sources/Control/NativeElementPointerUnit.swift"
+        unit.parent.mkdir(parents=True)
+        for n in (1, 2):
+            (up / "version.txt").write_text(f"{n}\n")
+            unit.write_text(f"// v{n}\n    private var hitRequirement: HitRequirement = .ordinary\n")
+            git("add", ".", cwd=up)
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", f"v{n}", cwd=up)
+            setattr(self, f"v{n}", git("rev-parse", "HEAD", cwd=up))
+        self.upstream = up
+        self.root = self.tmp / "repo"
+        (self.root / "scripts").mkdir(parents=True)
+        for name in ("setup-agent.sh", "patch-computer-use.sh"):
+            shutil.copy(SCRIPTS / name, self.root / "scripts" / name)
+        (self.root / "scripts" / "computer-use.ref").write_text(f"repo={up}\nref={self.v1}\n")
+        build = self.root / "bridge" / ".venv" / "bin"
+        build.mkdir(parents=True)
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        for stub in (build / "computer-use-build", self.bin / "uv"):
+            stub.write_text("#!/bin/sh\nexit 0\n")
+            stub.chmod(0o755)
+        self.home = self.tmp / "home"
+        self.home.mkdir()
+
+    def setup(self, *args: str) -> subprocess.CompletedProcess:
+        env = {**os.environ, "HOME": str(self.home), "PATH": f"{self.bin}:{os.environ['PATH']}",
+               "COMPUTER_USE_PYTHON": "true"}  # the Linux AT-SPI check passes
+        return subprocess.run(["bash", str(self.root / "scripts" / "setup-agent.sh"), *args], env=env,
+                              capture_output=True, text=True)
+
+    @property
+    def default_dir(self) -> Path:
+        return self.home / ".openskydive" / "computer-use"
+
+    def test_a_new_checkout_is_the_ref(self):
+        r = self.setup()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=self.default_dir), self.v1)
+
+    def test_the_default_checkout_at_another_commit_is_moved_to_the_ref(self):
+        subprocess.run(["git", "clone", "-q", str(self.upstream), str(self.default_dir)], check=True)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=self.default_dir), self.v2)
+        r = self.setup()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=self.default_dir), self.v1)
+        self.assertIn("Moving", r.stdout)
+
+    def test_the_swift_patch_of_an_earlier_setup_does_not_keep_it_from_moving(self):
+        subprocess.run(["git", "clone", "-q", str(self.upstream), str(self.default_dir)], check=True)
+        unit = self.default_dir / "os_adapter/macos/Sources/Control/NativeElementPointerUnit.swift"
+        unit.write_text(unit.read_text().replace("private var", "var"))  # what patch-computer-use.sh does
+        r = self.setup()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=self.default_dir), self.v1)
+
+    def test_the_default_checkout_with_changes_of_its_own_is_not_moved(self):
+        subprocess.run(["git", "clone", "-q", str(self.upstream), str(self.default_dir)], check=True)
+        (self.default_dir / "version.txt").write_text("mine\n")
+        r = self.setup()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("changes of its own", r.stderr)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=self.default_dir), self.v2)
+        self.assertEqual((self.default_dir / "version.txt").read_text(), "mine\n")
+
+    def test_a_checkout_named_by_hand_is_used_as_it_is(self):
+        mine = self.tmp / "mine"
+        subprocess.run(["git", "clone", "-q", str(self.upstream), str(mine)], check=True)
+        r = self.setup(str(mine))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=mine), self.v2)
+        self.assertIn("using it as it is", r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

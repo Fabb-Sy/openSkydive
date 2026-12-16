@@ -1,0 +1,6 @@
+# The openJiuwen computer-use commit openSkydive is tested with, and where it comes from: the one
+# definition for the development setup (setup-agent.sh, setup-agent.ps1) and the installers'
+# runtime (bundle-runtime.sh, bundle-runtime.ps1). When ref changes, also raise SETUP_VERSION in
+# start.sh, so that development setups move to it.
+repo=https://github.com/openJiuwen-ai/computer-use
+ref=8f79c0b750aa7549c15d9632d83467f9c7c5ea9a

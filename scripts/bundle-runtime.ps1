@@ -4,9 +4,12 @@
 # Usage: scripts\bundle-runtime.ps1
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
-$CuRepo = "https://github.com/openJiuwen-ai/computer-use"
-# The computer-use commit openSkydive is tested with.
-$CuRef = "8f79c0b750aa7549c15d9632d83467f9c7c5ea9a"
+# The computer-use commit openSkydive is tested with, and its repository: scripts\computer-use.ref.
+function CuValue([string]$key) {
+  ((Get-Content (Join-Path $PSScriptRoot "computer-use.ref")) | Where-Object { $_ -match "^$key=" }) -replace "^$key=", ""
+}
+$CuRepo = CuValue "repo"
+$CuRef = CuValue "ref"
 $Build = Join-Path $Root "build"
 $CuDir = Join-Path $Build "computer-use"
 $Runtime = Join-Path $Build "runtime"
