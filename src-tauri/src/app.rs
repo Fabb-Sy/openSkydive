@@ -844,10 +844,12 @@ pub fn run() {
 mod tests {
     use super::*;
 
-    /// The alpha of the top-left pixel, and whether any pixel is fully drawn.
+    /// The highest alpha among the four corner pixels, and whether any pixel is fully drawn.
     fn corner_and_mark(image: &tauri::image::Image<'_>) -> (u8, bool) {
-        let rgba = image.rgba();
-        (rgba[3], rgba.chunks(4).any(|pixel| pixel[3] == 255))
+        let (w, h, rgba) = (image.width() as usize, image.height() as usize, image.rgba());
+        let alpha = |x: usize, y: usize| rgba[(y * w + x) * 4 + 3];
+        let corners = [alpha(0, 0), alpha(w - 1, 0), alpha(0, h - 1), alpha(w - 1, h - 1)];
+        (corners.into_iter().max().unwrap(), rgba.chunks(4).any(|pixel| pixel[3] == 255))
     }
 
     #[test]

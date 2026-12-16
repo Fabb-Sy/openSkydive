@@ -5,7 +5,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-uv run -q --with resvg-py python - <<'PY'
+uv run -q --with resvg-py==0.5.0 python - <<'PY'
 from pathlib import Path
 
 import resvg_py
@@ -18,6 +18,6 @@ for source, target, size in [
     Path(target).write_bytes(bytes(png))
     print(f"{source} -> {target} ({size} px)")
 PY
-npx tauri icon brand/app-icon.png -o src-tauri/icons
+npm run -s tauri -- icon brand/app-icon.png -o src-tauri/icons
 # The app ships for desktop only; tauri icon also writes mobile sets.
 rm -rf src-tauri/icons/android src-tauri/icons/ios
