@@ -7,6 +7,8 @@ export interface SpeechSource {
   stop(): void;
 }
 
+export const VOICE_UNAVAILABLE = "Voice is not available here";
+
 export interface VoiceSink {
   heard(text: string): void;
   submit(text: string): void;

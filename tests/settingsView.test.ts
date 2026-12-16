@@ -412,12 +412,32 @@ describe("shortcuts", () => {
     expect([...root.querySelectorAll("button")].some((b) => b.textContent === "Reset")).toBe(false);
   });
 
-  it("greys out the Microphone shortcut and says why when voice is not available", async () => {
+  it("keeps the Microphone shortcut usable and says why voice is missing when voice is not available", async () => {
     await openWithVoice("shortcuts", false);
-    expect(recorder("mic").disabled).toBe(true);
+    expect(recorder("mic").disabled).toBe(false);
     expect(recorder("mic").closest(".shortcut-row")?.textContent).toContain("Voice is not available here.");
-    expect(recorder("pause").disabled).toBe(false);
     expect(recorder("pause").closest(".shortcut-row")?.textContent).not.toContain("Voice is not available here.");
+  });
+
+  it("puts a changed Microphone shortcut back to its default when voice is not available", async () => {
+    api.settings.shortcuts = { mic: "Cmd+K" };
+    await openWithVoice("shortcuts", false);
+    expect(recorder("mic").textContent).toBe("⌘K");
+    button("Reset").click();
+    await flush();
+    expect(api.saved.at(-1)?.shortcuts).toEqual({});
+    expect(recorder("mic").textContent).toBe("⌘D");
+  });
+
+  it("frees the Microphone key for another shortcut once the mic is moved when voice is not available", async () => {
+    await openWithVoice("shortcuts", false);
+    await record("pause", "KeyD", { meta: true });
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("⌘D is used by Pause or resume and Microphone");
+    expect(api.saved).toEqual([]);
+    await record("mic", "KeyJ", { meta: true });
+    await record("pause", "KeyD", { meta: true });
+    expect(root.querySelector("[role=alert]")).toBeNull();
+    expect(api.saved.at(-1)?.shortcuts).toEqual({ mic: "Cmd+J", pause: "Cmd+D" });
   });
 
   it("still rebinds another shortcut when voice is not available", async () => {
@@ -425,7 +445,6 @@ describe("shortcuts", () => {
     await record("pause", "KeyK", { meta: true });
     expect(root.querySelector("[role=alert]")).toBeNull();
     expect(api.saved.at(-1)?.shortcuts).toEqual({ pause: "Cmd+K" });
-    expect(recorder("mic").disabled).toBe(true);
   });
 
   it("shows shortcuts on the overlay's buttons until switched off", async () => {

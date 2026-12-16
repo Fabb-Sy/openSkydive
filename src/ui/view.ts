@@ -5,12 +5,11 @@ import { guideComplete, isRunning, type OverlayState, type Phase } from "../core
 import type { Intent } from "../core/intent";
 import type { Mode } from "../core/protocol";
 import { NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts";
+import { VOICE_UNAVAILABLE } from "./voice";
 
 export type { Intent };
 
 export type Emit = (intent: Intent) => void;
-
-export const VOICE_UNAVAILABLE = "Voice is not available here";
 export type Show = (state: OverlayState) => void;
 
 type Tone = "blue" | "amber" | "green" | "red";

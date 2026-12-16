@@ -1,7 +1,7 @@
 import { formatModelRef, parseModelRef } from "../core/modelRef";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, type Action, type Bindings, type Platform } from "../core/shortcuts";
 import { el } from "../ui/dom";
-import { VOICE_UNAVAILABLE } from "../ui/view";
+import { VOICE_UNAVAILABLE } from "../ui/voice";
 import type { View } from "../core/overlayState";
 import type { Appearance, HistoryItem, KeyStatus, Settings, SettingsApi, UpdateStatus } from "./api";
 import { notesPane } from "./notesPane";
@@ -105,25 +105,22 @@ function keyRecorder(action: Action, shown: string, pressed: (keys: string) => v
   return button;
 }
 
-/** One action's row: its name, its keys to record, and Reset when it was changed; `unavailable` greys it out and says why. */
+/** One action's row: its name, its keys to record, Reset when it was changed, and `note` under the keys when given. */
 function shortcutRow(
   action: Action,
   shown: string,
   changed: boolean,
-  unavailable: string | null,
+  note: string | null,
   record: (action: Action, keys: string) => void,
   reset: (action: Action) => void,
 ): HTMLElement {
-  const recorder = keyRecorder(action, shown, (keys) => record(action, keys));
-  const parts: HTMLElement[] = [el("span", { class: "label" }, [ACTION_LABELS[action]]), recorder];
-  if (unavailable !== null) {
-    recorder.disabled = true;
-    parts.push(el("span", { class: "hint" }, [unavailable]));
-  } else if (changed) {
+  const parts: HTMLElement[] = [el("span", { class: "label" }, [ACTION_LABELS[action]]), keyRecorder(action, shown, (keys) => record(action, keys))];
+  if (changed) {
     const button = el("button", { type: "button", class: "btn link" }, ["Reset"]);
     button.addEventListener("click", () => reset(action));
     parts.push(button);
   }
+  if (note !== null) parts.push(el("span", { class: "hint" }, [note]));
   return el("div", { class: "field-row shortcut-row" }, parts);
 }
 
@@ -172,7 +169,7 @@ function sharedAppField(
 
 /**
  * The Settings window. It reads and writes through the api and holds no rules of its own beyond checking input.
- * `voice` says whether speech recognition exists here, and without it the mic options are greyed out.
+ * `voice` says whether speech recognition exists here; without it the mic switch is greyed out and the mic shortcut says why.
  */
 export async function createSettingsView(root: HTMLElement, api: SettingsApi, initial: string, voice: boolean): Promise<SettingsView> {
   let settings = await api.load();
