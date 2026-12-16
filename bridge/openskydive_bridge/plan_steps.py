@@ -92,6 +92,10 @@ screen will change in a way you cannot predict (a page loads, a menu or dialog o
   `4 text 84`, write `text 84`, not `84` (marks such as U+200E around values are ignored); it holds
   only if the text shows more often than before the step), `screen_change`
   (the app's tree changes) or `none`. A click on a checkbox, switch or radio button needs `tree_text`.
+- Check only text that will show exactly so once the step is done. While a number or sum is typed a
+  display often shows the whole entry (`text 12×7`), not the key just pressed: give those steps `none`
+  and check the result on the last one (`text 84` after =). A failed check says what the app shows
+  there instead.
 - A step whose check fails ends the plan; you get the tree and what ran. So does a dialog of the app
   coming to block its window, or its current window changing, after a step whose `expect` is not
   `screen_change`. Nothing runs while the app's window is minimized, on another desktop space or
@@ -102,10 +106,11 @@ screen will change in a way you cannot predict (a page loads, a menu or dialog o
   `screen_change` that opened a dialog, it is asked about.
 - Mark a step `risky` when it sends, submits, deletes, pays or is otherwise hard to undo: the user is
   asked before it runs, and a "no" ends the plan. Typing where a password field is shown, and every
-  shortcut other than copy, cut, paste, undo, redo, select all, find and moving the cursor, are asked
-  about without the mark.
-- Set `done` (and `summary`) when the last step's `tree_text` check proves the task is complete:
-  the task then ends without another turn.
+  shortcut other than cmd's copy, cut, paste, undo, redo, select all and find, and moving the cursor,
+  are asked about without the mark.
+- When the last step's `tree_text` check proves the task is complete, always set `done: true` and a
+  `summary`: once the check holds the task ends there, with no further call. Leave `done` out only
+  when something is left to do after the plan.
 - If reading an app says `target process exited or changed` or that its instance selector expired,
   the app restarted: call `computer.list_apps()` once, then read it again (run_plan does this for its
   own reads). A step that failed that way did not run: read the app before you do it again.

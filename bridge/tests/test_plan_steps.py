@@ -434,3 +434,13 @@ def test_a_window_title_with_a_semicolon_is_read():
     """(review 3, item 3) A title may hold a semicolon; a window with no title is still read."""
     assert window_state('App: "X".\nWindow 0: "a; b" (main, current); window=0\nTree: full\n').target == "0"
     assert window_state(CHROME_FORM).target == "0"
+
+
+def test_the_prompt_says_how_to_check_a_typed_sum_and_to_end_with_done():
+    from openskydive_bridge.plan_steps import PROMPT_SECTION
+
+    text = " ".join(PROMPT_SECTION.split())
+    assert "display often shows the whole entry (`text 12×7`)" in text
+    assert "check the result on the last one (`text 84` after =)" in text
+    assert "always set `done: true` and a `summary`" in text
+    assert "cmd's copy, cut, paste, undo, redo, select all and find" in text
