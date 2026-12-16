@@ -6,6 +6,7 @@ from types import MappingProxyType
 from typing import Any, Callable, Literal, Mapping
 
 from .app_notes import is_app_notes
+from .redact import scrub_tree
 
 MODES = ("act", "dry", "guide")
 Outcome = Literal["ran", "not_run", "stopped", "failed", "no_task"]
@@ -66,13 +67,16 @@ class StepAnswer:
 
 
 def encode_event(event: Event, scrub: Callable[[str], str]) -> str:
-    fields = {name: scrub(value) if isinstance(value, str) else value for name, value in event.fields.items()}
-    return json.dumps({"dir": "event", "type": event.type, **fields}, ensure_ascii=False, separators=(",", ":"))
+    return _line({"dir": "event", "type": event.type, **event.fields}, scrub)
 
 
-def encode_reply(answer: StepAnswer) -> str:
+def encode_reply(answer: StepAnswer, scrub: Callable[[str], str]) -> str:
     """A line for the one agent that sent a step; the app routes it by id and never shows it."""
-    return json.dumps({"dir": "reply", "type": "step_result", **asdict(answer)}, ensure_ascii=False, separators=(",", ":"))
+    return _line({"dir": "reply", "type": "step_result", **asdict(answer)}, scrub)
+
+
+def _line(message: Mapping[str, Any], scrub: Callable[[str], str]) -> str:
+    return json.dumps(scrub_tree(message, scrub), ensure_ascii=False, separators=(",", ":"))
 
 
 def _well_formed(data: Mapping[str, Any], required: Mapping[str, tuple]) -> bool:

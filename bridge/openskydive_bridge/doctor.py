@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 
 from openskydive_bridge.failure import reason_for
 from openskydive_bridge.model_config import CUSTOM_BASE_VARIABLE, ConfigError, MissingKey, ModelSettings, from_env
+from openskydive_bridge.redact import Redactor, scrub_tree
 
 Importer = Callable[[str], ModuleType]
 Sender = Callable[[Request, float], bytes]
@@ -100,14 +101,14 @@ def send_request(request: Request, timeout: float) -> bytes:
         raise PingError(f"HTTP {error.code}: {error.read().decode(errors='replace')[:500]}") from error
 
 
-def report(result: Probe) -> None:
-    print(json.dumps(asdict(result)))
+def report(result: Probe, redactor: Redactor) -> None:
+    print(json.dumps(scrub_tree(asdict(result), redactor.scrub)))
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Reports on the agent runtime and the model, as one JSON line.")
     parser.add_argument("--ping", action="store_true", help="send the model one short request")
-    report(probe(parser.parse_args().ping, os.environ, importlib.import_module, send_request))
+    report(probe(parser.parse_args().ping, os.environ, importlib.import_module, send_request), Redactor.from_env(os.environ))
 
 
 if __name__ == "__main__":

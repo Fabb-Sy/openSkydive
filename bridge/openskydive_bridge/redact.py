@@ -4,8 +4,9 @@ import io
 import logging
 import re
 import sys
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Mapping, TextIO
+from typing import TextIO
 
 from .model_config import KEY_VARIABLES
 
@@ -44,6 +45,24 @@ class Redactor:
         for shape in _SHAPES:
             text = shape.sub(rf"\g<1>{REDACTED}", text)
         return text
+
+
+def scrub_tree(value: object, scrub: Callable[[str], str]) -> object:
+    """A JSON value with every string scrubbed, apart from the pixels of an image block."""
+    match value:
+        case str():
+            return scrub(value)
+        case Mapping():
+            return {name: item if _is_pixels(value, name) else scrub_tree(item, scrub) for name, item in value.items()}
+        case list() | tuple():
+            return [scrub_tree(item, scrub) for item in value]
+        case _:
+            return value
+
+
+def _is_pixels(block: Mapping[object, object], name: object) -> bool:
+    # Pixels are not text: a scrub could only corrupt them, and scanning a 2 MB screenshot takes 50 ms.
+    return name == "data" and block.get("type") == "image"
 
 
 class ScrubbedStream(io.TextIOBase):
