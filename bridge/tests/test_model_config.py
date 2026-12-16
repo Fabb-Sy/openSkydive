@@ -157,6 +157,8 @@ def test_the_real_model_uses_the_client_the_settings_name(provider, model, clien
 @pytest.mark.parametrize(("model", "checks"), [
     ("claude-sonnet-5-5", True), ("claude-opus-5-5", True), ("claude-haiku-5-5", True), ("claude-fable-5-1", True),
     ("claude-fable-5-2", True), ("claude-sonnet-6", True), ("Claude-Opus-5-5", True),
+    ("claude-sonnet-5-5-20261001", True), ("claude-opus-5-5@20261001", True), ("claude-opus-5-5[1m]", True),
+    ("claude-opus-5-20260501", False), ("claude-sonnet-latest", False), ("anthropic/claude-sonnet-5.5", False),
     ("claude-opus-5", False), ("claude-sonnet-5", False), ("claude-opus-4-8", False), ("claude-haiku-4-5", False),
     ("claude-sonnet-4-20250514", False), ("claude-opus-4-1-20250805", False), ("claude-3-5-sonnet-20241022", False),
     ("gpt-5.6", False), ("", False),

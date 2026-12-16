@@ -32,7 +32,10 @@ THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01"
 DROP_OUTDATED_THINKING = {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}}
 # Claude models from 5.1 on (Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.1 and later) check it.
 _CHECKS_THINKING_FROM = (5, 1)
-_CLAUDE_VERSION = re.compile(r"^claude-[a-z]+-(\d+)(?:-(\d{1,2}))?(?:$|[-@])")
+# claude-<family>-<major>[-<minor>], then the end or a date, a snapshot or a context suffix. Names it does not
+# parse (aliases such as claude-sonnet-latest, other naming schemes) get no setting; failure.py then names the
+# cause if the API refuses a call.
+_CLAUDE_VERSION = re.compile(r"^claude-[a-z]+-(\d+)(?:-(\d{1,2}))?(?:$|[-@\[])")
 
 # provider -> (address, variable that holds its key or None when it needs none)
 _PROVIDERS: Mapping[str, tuple[str, str | None]] = {

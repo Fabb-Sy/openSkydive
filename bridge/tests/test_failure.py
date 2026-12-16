@@ -57,3 +57,23 @@ def test_anything_else_keeps_the_first_line_of_the_innermost_message():
 
 def test_an_empty_error_has_a_plain_reason():
     assert reason_for(RuntimeError("")) == "The agent stopped unexpectedly"
+
+
+@pytest.mark.parametrize("message", [
+    "Error code: 400 - {'type': 'error', 'error': {'type': 'invalid_request_error', 'message': "
+    "'thinking.block_binding: Extra inputs are not permitted'}}",
+    "Error code: 400 - {'type': 'error', 'error': {'type': 'invalid_request_error', 'message': "
+    "'Unexpected value(s) `thinking-binding-controls-2026-08-01` for the `anthropic-beta` header.'}}",
+])
+def test_a_withdrawn_thinking_beta_names_the_setting_instead_of_a_raw_400(message):
+    reason = reason_for(wrapped(message))
+    assert "thinking-binding-controls-2026-08-01" in reason and "update" in reason
+
+
+def test_thinking_refused_for_an_unrecognised_model_name_says_to_use_the_full_name():
+    message = ("400 messages.13.content.0: Invalid `signature` in `thinking` block. The block is bound to a different "
+               "conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to "
+               "\"drop_block\".")
+    reason = reason_for(wrapped(message))
+    assert "full name" in reason and "claude-sonnet-5-5" in reason
+

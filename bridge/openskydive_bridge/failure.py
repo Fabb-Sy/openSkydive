@@ -24,6 +24,19 @@ _KNOWN = (
         re.compile(r"\b404\b.{0,40}(model|endpoint)|no endpoints found|model.{0,20}not (found|exist)", re.I),
         "That model isn't available. Pick another in Settings → Models.",
     ),
+    # A model that checks thinking blocks, without that setting: its name was not recognised.
+    (
+        re.compile(r"signature.{0,40}thinking.{0,80}bound to a different conversation", re.I | re.S),
+        "The model refused its earlier reasoning because openSkydive trims old screenshots. Choose the model "
+        "by its full name, such as claude-sonnet-5-5, in Settings → Models.",
+    ),
+    # The setting that lets Anthropic drop outdated thinking (model_config.DROP_OUTDATED_THINKING) was refused:
+    # its beta was withdrawn or renamed.
+    (
+        re.compile(r"thinking-binding-controls|block_binding|prefix_mismatch_behavior.{0,40}(not permitted|invalid|unknown)", re.I),
+        "Anthropic refused openSkydive's thinking setting (beta thinking-binding-controls-2026-08-01), so "
+        "openSkydive needs an update. Until then, choose another provider in Settings → Models.",
+    ),
 )
 
 
