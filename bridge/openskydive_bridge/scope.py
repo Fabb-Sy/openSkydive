@@ -1,6 +1,7 @@
 """Which apps the agent may see and use: every app, or in Private mode only the one the user shares."""
 
 import ast
+import builtins
 import json
 from dataclasses import dataclass
 from typing import Sequence
@@ -9,18 +10,34 @@ from . import app_notes
 from .app_notes import AppNotes
 
 COMPUTER = "computer"
-# Builtins that reach code, globals or attributes the check cannot read in the text.
-_OPAQUE = frozenset(
-    {"eval", "exec", "compile", "getattr", "setattr", "delattr", "globals", "locals", "vars", "breakpoint", "open"}
+# The builtins a step may name; others such as type, getattr and eval reach what the text does not show.
+_PLAIN_BUILTINS = frozenset(
+    {
+        "abs", "all", "any", "bin", "bool", "bytes", "callable", "chr", "dict", "divmod", "enumerate", "filter",
+        "float", "frozenset", "hash", "hex", "int", "isinstance", "iter", "len", "list", "map", "max", "min",
+        "next", "oct", "ord", "pow", "print", "range", "repr", "reversed", "round", "set", "slice", "sorted",
+        "str", "sum", "tuple", "zip",
+    }
 )
+_ERRORS = frozenset(
+    name for name, value in vars(builtins).items() if isinstance(value, type) and issubclass(value, BaseException)
+)
+# ponytail: the bridge's Python lists the builtins; list the worker's instead if its Python is newer.
+_OPAQUE = frozenset(dir(builtins)) - _PLAIN_BUILTINS - _ERRORS
+# str.format and format_map read attributes and items named inside a string.
+_FORMATTERS = frozenset({"format", "format_map"})
 # Generator, coroutine, frame and traceback attributes lead to frames, whose globals include computer.
 _FRAME_PREFIXES = ("gi_", "cr_", "ag_", "f_", "tb_")
 _RULE = (
     "Private mode is on: only the app {app} is shared with you. Get it with computer.app({app}), written exactly "
     "so, and do everything through that handle. Any other use of computer is refused, including desktop "
-    "screenshots, other apps and the app list. Imports and names that start with an underscore are refused too."
+    "screenshots, other apps and the app list. Imports, classes, class patterns in match, str.format, names that "
+    "start with an underscore and builtins such as type and getattr are refused too."
 )
-_REFUSAL = "Not run: Private mode shares only {app}. Use computer.app({app}) and nothing else on the screen."
+_REFUSAL = (
+    "Not run: Private mode shares only {app}, and this code could reach past it. Use computer.app({app}) and "
+    "nothing else on the screen, with no imports, classes, class patterns, str.format or hidden names."
+)
 
 
 @dataclass(frozen=True)
@@ -41,7 +58,7 @@ class EveryApp:
 class OneApp:
     """Private mode: only code that provably stays in this app may run.
 
-    A check of the code text before it runs. It refuses what it cannot read, but it is not a sandbox.
+    A check of the code text before it runs, not a sandbox: Python may have routes it does not know.
     """
 
     name: str
@@ -80,19 +97,16 @@ class OneApp:
 def _reaches_out(node: ast.AST, bound: set[int]) -> bool:
     """Whether this one node could reach something other than the shared app."""
     match node:
-        case ast.Import() | ast.ImportFrom():
+        # A class pattern reads attributes its class chooses, so the text does not show which.
+        case ast.Import() | ast.ImportFrom() | ast.ClassDef() | ast.MatchClass():
             return True
         case ast.Name(id=name):
             return name.startswith("_") or name in _OPAQUE or (name == COMPUTER and id(node) not in bound)
         case ast.Attribute(attr=attr):
-            return _unreadable(attr)
-        case ast.MatchClass(kwd_attrs=attrs):
-            return any(_unreadable(attr) for attr in attrs)
+            return attr.startswith(("_", *_FRAME_PREFIXES)) or attr in _FORMATTERS
+        case ast.FunctionDef(name=name) | ast.AsyncFunctionDef(name=name) | ast.arg(arg=name) | ast.keyword(arg=str(name)):
+            return name.startswith("_")
     return False
-
-
-def _unreadable(attr: str) -> bool:
-    return attr.startswith(("_", *_FRAME_PREFIXES))
 
 
 Scope = EveryApp | OneApp
