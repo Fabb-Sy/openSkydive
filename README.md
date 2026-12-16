@@ -239,18 +239,19 @@ What was measured, on one Apple silicon Mac, with few runs:
 | --- | --- | --- |
 | Click a blue square that moves on a 16×16 grid, 60 seconds | 147 correct clicks a minute, 396 ms mean reaction, 98.7% correct | 23 a minute, 2552 ms, no miss |
 | "Compute 12 times 7 in Calculator", through the bridge | 8 of 8, 7.5 s median | 3 of 3, 12.5 s median |
-| Fill and submit a test web form, through the bridge | 1 of 5, 16.2 s; see below | 3 of 3, 13.6 s median |
+| Fill and submit a test web form, through the bridge | 5 of 5, 21.8 s median | 3 of 3, 13.6 s median |
 
 The two agents used different models: Claude Sonnet 5.5 as this agent's planner, Claude Haiku 5.5 for the
 default agent. In the click test, this agent's local model decided every click. On a second run the default
 agent wrote its own loop that finds the square by its colour, and reached 80 clicks a minute with no model call
-per click. That is a different method, so it is not in the table. In the form test, five browser windows were
-open for this agent and one for the default agent. In four of the five runs this agent stopped and asked which
-window has the form.
+per click. That is a different method, so it is not in the table. The form test had one browser window. With five
+browser windows open, this agent finished 1 run of 5. In the other four it stopped and asked which window has
+the form.
 
 Keep in mind:
 
-- It has been checked on Calculator and one test web form only, and the form test mostly ended in a question.
+- It has been checked on Calculator and one test web form only. On the form it was slower than the default
+  agent, and with several browser windows open it mostly stopped to ask which one to use.
 - Whether the click model finds a target depends on the words the planner uses for it. A target it does not
   find sends the task back to the planner.
 - A click at a spot under the overlay's pill lands on the pill. Use the menu bar popover or the mascot if the
