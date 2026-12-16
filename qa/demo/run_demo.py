@@ -303,6 +303,9 @@ def agent_env(agent: str, model: str, port: int, src: Path | None = None) -> dic
         env["OPENSKYDIVE_LOCATE"] = "off" if agent == "jiuwen" else ""
         if agent == "jiuwen+local":
             env.pop("OPENSKYDIVE_LOCATE")
+            # Load the model when the agent is built (about 2 s), not at the first locate (about 4.5 s more), and
+            # name the backend so the run says what it used (line 2b's advice for this Mac).
+            env.update(OPENSKYDIVE_LOCATE_PRELOAD="1", OPENSKYDIVE_LOCATE_BACKEND="mlx")
     if src is not None:  # the bridge of another checkout: it is imported first (the worker also runs from it)
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(src / "bridge"), env.get("PYTHONPATH")]))
     return env

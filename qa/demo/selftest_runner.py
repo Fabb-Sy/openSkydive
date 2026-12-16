@@ -86,6 +86,8 @@ def switches():
           "env: jiuwen = fast path with the local model off")
     check(envs["jiuwen+local"].get("OPENSKYDIVE_AGENT") == "jiuwen" and "OPENSKYDIVE_LOCATE" not in envs["jiuwen+local"],
           "env: jiuwen+local leaves the local model on")
+    check(envs["jiuwen+local"].get("OPENSKYDIVE_LOCATE_PRELOAD") == "1" and "OPENSKYDIVE_LOCATE_PRELOAD" not in envs["jiuwen"],
+          "env: jiuwen+local preloads the model, jiuwen does not")
     same = {k for k in ("OPENSKYDIVE_PROVIDER", "OPENSKYDIVE_API_BASE", "OPENSKYDIVE_MODEL")
             if len({e.get(k) for e in envs.values()}) == 1}
     check(len(same) == 3, "env: all three use the same provider, endpoint (the recording proxy) and model")

@@ -146,6 +146,11 @@ def markdown(s, items) -> str:
              "模型调用只算云端大模型，本地模型不算。超时的轮照实记为失败，完成比例说明做到了哪一步。", ""]
     if meta.get("informal"):
         lines[0:0] = [f"> **{meta['informal']}**", ""]
+    for log in sorted(Path(s["dir"]).glob("*.bridge.stderr.log")):
+        text = log.read_text(errors="replace")
+        if "locate is not offered" in text:  # the bridge's own words when the local model could not be offered
+            line = next(l for l in text.splitlines() if "locate is not offered" in l)
+            lines += [f"**注意：{log.name} 里桥接报告本地定位没有上线**：`{line.strip()[:200]}`。这一档的结果不代表本地模型。", ""]
     src = {a: v for a, v in (meta.get("bridge_src") or {}).items() if v}
     if src:
         lines += ["各配置的桥接代码：" + "；".join(f"{a} = {v.get('ref')} @ `{(v.get('commit') or '')[:9]}`" for a, v in src.items()), ""]
