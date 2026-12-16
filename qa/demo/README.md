@@ -73,6 +73,7 @@ expects (`done`; `export-fail` also accepts `failed`). A run paused by user inpu
 node qa/demo/selftest.mjs              # every page: verdicts under scripted right and wrong agents, result format, the server's copy, targets absent from the accessibility tree
 python3 qa/demo/selftest_runner.py     # the runner and the summary: units, the configuration switches, and a full fake run of every item
 python3 qa/demo/run_demo.py --agents fake,fake:sloppy --runs 1    # the same report as a real run, from scripted agents
+python3 qa/demo/selftest_platform.py   # the Windows/Linux layer and the key relay chain (see "On Windows and Linux")
 ```
 
 Node 22 or later and Google Chrome (headless, a throwaway profile; `DEMO_CHROME` overrides the path).
@@ -157,6 +158,49 @@ not touched. Before each run it reads that window's tree through the driver and 
 target word is in it (`ax_check`).
 
 Estimated desk time for `full` (not measured): 2–3 hours, mostly the default agent on the inbox.
+
+## On Windows and Linux
+
+`run_demo.py` is the same file; off macOS it hands its macOS-only pieces to `demo_platform.py` at import (macOS
+does not import it). The items, pages, seeds, time limits, judging and report are unchanged. What differs:
+
+| | Windows | Linux (X11) |
+| --- | --- | --- |
+| Browser | Microsoft Edge (`DEMO_BROWSER` to override); the task text says "Microsoft Edge" | `DEMO_BROWSER` (e.g. Chrome for Testing), else `google-chrome`/`chromium`; `--force-renderer-accessibility` and `ACCESSIBILITY_ENABLED=1` so the driver gets the window's tree, `--password-store=basic` (without a keyring Chromium otherwise never loads the page) and `--disable-infobars`; `DEMO_BROWSER_NO_SANDBOX=1` adds `--no-sandbox --test-type` where the distribution blocks Chromium's sandbox for an unprivileged user (Ubuntu 24.04) |
+| Desk checks | browser windows open, processes from CIM, idle time from `GetLastInputInfo` | this user's processes from `ps`, idle time from XScreenSaver |
+| Front app | recorded, not brought back | recorded (`xprop`), not brought back |
+| Load | CPU % and the busiest processes, and whether a CI job (`runner.worker`) is running | load average and the busiest processes |
+| `calc` control | Calculator; display "Display is N" in its tree | gnome-calculator, moved to the screen origin (the driver reads a GTK4 window's tree only there); display = the entry's value, "" when cleared |
+| `jiuwen+local` | torch on the CPU | torch |
+
+Pass `--bridge-python` (on Windows the venv's python is `Scripts\python.exe`) and set `PYTHONUTF8=1` on Windows.
+On Windows everything runs in a signed-in desktop session (not over SSH, whose session has no desktop), at a size that
+holds the 1280×900 window.
+
+### The model key stays on the Mac
+
+The machine that runs the suite gets no key. On the Mac, `key_relay.py` holds it; the other machine reaches the relay
+only through an SSH reverse tunnel to the Mac's loopback, and its `model_proxy.py` uses the tunnel as its upstream,
+so the recording and the model and upstream check run there exactly as on the Mac:
+
+```sh
+# Mac: the relay (key from the environment, a fresh token per session) and the tunnel
+OPENROUTER_API_KEY=... DEMO_RELAY_TOKEN=$TOKEN python3 qa/demo/key_relay.py 18431 anthropic/claude-haiku-5.5 relay.jsonl &
+ssh -N -o ExitOnForwardFailure=yes -R 127.0.0.1:18432:127.0.0.1:18431 THE-OTHER-MACHINE &
+# the other machine: the token as the bridge's key, the tunnel as the proxy's upstream
+OPENROUTER_API_KEY=$TOKEN DEMO_PROXY_TEST_UPSTREAM=127.0.0.1:18432 python qa/demo/run_demo.py ...
+```
+
+The relay listens on 127.0.0.1 only and forwards `POST /api/v1/...` only, when the bearer token matches (constant
+time) and the request asks for the relay's model; it then swaps the token for the key. Its log holds no bodies, no
+headers, no key. While the tunnel is open, any process on the other machine that can reach its loopback reaches the
+tunnel's port, but without the token it is refused, and with it it can call only that model. So: a fresh token per session, kept
+in a file only the user can read; the tunnel only while the suite runs; a separate OpenRouter key with a spending
+limit. The proxy's upstream connection has a 30 s socket timeout in this mode (`DEMO_PROXY_TEST_UPSTREAM`), so an answer
+that takes longer to start ends that call with an error, recorded as such.
+
+`selftest_platform.py` checks this layer and the relay chain offline (a stand-in upstream: the key, not the token,
+arrives; a wrong token and another model are refused; the proxy's model check passes; the relay log holds neither).
 
 ## Verified on the desktop, and not
 
