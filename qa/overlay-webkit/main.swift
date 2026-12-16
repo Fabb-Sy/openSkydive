@@ -117,17 +117,10 @@ var failures = 0
     print("    snapshot=\(shot)")
 }
 
-/// A step where the whole question fits, so nothing scrolls after the picture is drawn: the view's look is the one it
-/// asks for with requestAnimationFrame. A hidden WebKit page runs no animation frames (counts.raf stays 0); a
-/// ResizeObserver delivery may still land after the draw, or may not. So offscreen the step is only recorded, and
-/// then one scroll event on the panel body stands in for the frame's look (it runs the same check) and is judged.
+/// A step where the whole question fits, so nothing scrolls after the picture is drawn: the view's own look comes on
+/// the next animation frame or, when no frame comes (a hidden WebKit page runs none), on its timer.
 @MainActor func fitsCheck(_ step: String) async {
-    let rafRuns = ((await js("return window.qaCounts.raf") as? Int) ?? 0) > 0
-    if rafRuns { return await check(step, expectAllow: true) }
-    await check(step, expectAllow: nil, note: "(offscreen: no animation frames; Allow here only if a resize delivery came after the draw)")
-    _ = await js("qa.scroller().dispatchEvent(new Event('scroll')); return 0;")
-    await settle()
-    await check("\(step)-after-one-look", expectAllow: true, note: "(one scroll event dispatched, standing in for the frame)")
+    await check(step, expectAllow: true)
 }
 
 /// Waits real time; the page's own timers, frames and observers run meanwhile (or do not: counts tell).
@@ -187,6 +180,19 @@ return c.toDataURL('image/png');
     print("visibilityState: \(await json("return [document.visibilityState, document.hidden]"))")
     await settle(1000)
     print("after 1 s idle: counts=\(await json("return window.qaCounts"))")
+
+    // 0. The page as WebKit has it offscreen, hidden: nothing counts as seen, however long it waits, until the page
+    // can be seen. Then the page says it is visible for the rest of the run.
+    _ = await js("document.documentElement.style.setProperty('--body-max', '820px'); return 0;")
+    await ask(id: "c0", question: "'Allow clicks inside the outlined area of Ledger? At most 1 click, for 60 s.'", lines: 2)
+    await settle(1500)
+    let hiddenNow = await json("return [document.visibilityState, document.hidden]")
+    await check("0a-hidden-page-waits", expectAllow: hiddenNow.contains("true") ? false : nil, note: "(visibility \(hiddenNow); judged only while hidden)")
+    print("    made visible: \(await json("return qa.pretendVisible(true)"))")
+    await settle(800)
+    await check("0b-visible-again-looks", expectAllow: true)
+    _ = await js("qa.handle({ type: 'answer', allow: false }); return 0;")
+    await settle(200)
 
     // 1. Content fits: the panel body may be as tall as the page.
     _ = await js("document.documentElement.style.setProperty('--body-max', '820px'); return 0;")

@@ -25,11 +25,45 @@ export type Show = (state: OverlayState) => void;
 
 /**
  * How the view tells what is within the panel's visible scroll area: where an element's top and bottom edges are,
- * in one set of coordinates for every element, and a way to look again once the page is laid out.
+ * in one set of coordinates for every element, and a way to look again once the page is laid out. A page that
+ * cannot be seen at all (`hidden`: its window minimised, covered or on another Space) sees nothing, wherever its
+ * parts are laid out; `onShown` says when it can be seen again.
  */
 export interface Seeing {
   edges(node: Element): { top: number; bottom: number };
   later(run: () => void): void;
+  hidden?(): boolean;
+  onShown?(run: () => void): void;
+}
+
+const pageHidden = (): boolean => typeof document !== "undefined" && document.hidden;
+
+/** Calls `run` once, the next time the page can be seen. */
+function onceShown(run: () => void): void {
+  const shown = (): void => {
+    if (pageHidden()) return;
+    document.removeEventListener("visibilitychange", shown);
+    run();
+  };
+  document.addEventListener("visibilitychange", shown);
+}
+
+/** Runs `run` on the next frame, or on a timer if no frame comes first; once. */
+function nextFrame(run: () => void): void {
+  if (typeof requestAnimationFrame !== "function") {
+    queueMicrotask(run);
+    return;
+  }
+  // WebKit runs no animation frames in a page that is not on screen (seen in WKWebView offscreen,
+  // qa/overlay-webkit), so a timer looks again too: whichever comes first, once.
+  let done = false;
+  const once = (): void => {
+    if (done) return;
+    done = true;
+    run();
+  };
+  requestAnimationFrame(once);
+  setTimeout(once, LOOK_AGAIN_MS);
 }
 
 export const PAGE_SEEING: Seeing = {
@@ -37,21 +71,14 @@ export const PAGE_SEEING: Seeing = {
     const { top, bottom } = node.getBoundingClientRect();
     return { top, bottom };
   },
-  later: (run) => {
-    if (typeof requestAnimationFrame !== "function") {
-      queueMicrotask(run);
-      return;
-    }
-    // WebKit runs no animation frames while the page is not visible (an offscreen or occluded window), so a timer
-    // looks again too: whichever comes first, once. Seen in WKWebView offscreen (qa/overlay-webkit).
-    let done = false;
-    const once = () => {
-      if (done) return;
-      done = true;
-      run();
-    };
-    requestAnimationFrame(once);
-    setTimeout(once, LOOK_AGAIN_MS);
+  // A hidden page waits until it can be seen: the timer must not count a covered window's parts as looked at.
+  later: (run) => (pageHidden() ? onceShown(() => nextFrame(run)) : nextFrame(run)),
+  hidden: pageHidden,
+  onShown: (run) => {
+    if (typeof document === "undefined") return;
+    document.addEventListener("visibilitychange", () => {
+      if (!pageHidden()) run();
+    });
   },
 };
 
@@ -274,6 +301,7 @@ class SeenParts {
   ) {
     scroller.addEventListener("scroll", () => this.check(), { passive: true });
     if (typeof ResizeObserver === "function") new ResizeObserver(() => this.check()).observe(scroller);
+    seeing.onShown?.(() => this.check());
   }
 
   /** Watches these parts of the question `id`, those not seen yet; for another question, from the start. */
@@ -296,6 +324,8 @@ class SeenParts {
 
   private check(): void {
     if (this.id === "" || this.wanted.length === 0) return;
+    // Nothing on a page that cannot be seen has been looked at, however it is laid out.
+    if (this.seeing.hidden?.() === true) return;
     const area = this.seeing.edges(this.scroller);
     const cover = this.seeing.edges(this.cover);
     const bottom = cover.bottom > cover.top && cover.top > area.top ? Math.min(area.bottom, cover.top) : area.bottom;
@@ -380,8 +410,11 @@ function withSharing(line: PillLine, state: OverlayState): PillLine {
 
 function pillLine(state: OverlayState): PillLine {
   const line = phaseLine(state);
-  // A failed restore is shown over everything: the bar may not take clicks.
-  if (state.handsNotice !== "") return { ...line, title: state.handsNotice, meta: "" };
+  // A failed restore is shown over everything, the bar may not take clicks; but a question keeps its title, the
+  // notice going under it.
+  if (state.handsNotice !== "") {
+    return state.phase === "confirm" ? { ...line, meta: state.handsNotice } : { ...line, title: state.handsNotice, meta: "" };
+  }
   // The pill cannot be clicked while the bar lets clicks through: it offers no buttons, only the stop key.
   if (state.hands !== null) return { title: HANDS_BUSY, meta: "", tag: "", buttons: [] };
   return line;

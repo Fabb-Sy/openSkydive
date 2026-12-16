@@ -22,18 +22,25 @@ the content fit or overflow, sends `confirm` lines with a 360x220 PNG, 2 or 8 li
 toggle shortcut's route, and tries Cmd+Enter through the shortcut router. After each step it prints whether
 Allow is drawn, the reducer's `picture`/`seen`, the parts' rectangles and frame/scroll/resize counts.
 
-Steps: 1 fits; 2a-2c taller than the panel (top, picture in view with the text under the buttons, end);
-2d-2g jump straight to the bottom past the picture, then wheel-sized steps back up; 3a-3d collapse with
-Cmd+Enter and a direct allow, expand, scroll through again; 3e-3g collapse and expand when it all fits.
+Steps: 0a-0b a hidden page, then the same page made visible; 1 fits; 2a-2c taller than the panel (top, picture
+in view with the text under the buttons, end); 2d-2g jump straight to the bottom past the picture, then
+wheel-sized steps back up; 3a-3d collapse with Cmd+Enter and a direct allow, expand, scroll through again;
+3e-3g collapse and expand when it all fits.
 
-Offscreen WebKit differs from a visible window in one way that matters here: a hidden page
-(`document.visibilityState` is `hidden`) runs no `requestAnimationFrame` callbacks at all, while scroll
-events and `ResizeObserver` still arrive. The view's own look after the picture is drawn is a frame callback,
-so on steps where nothing scrolls afterwards (1b, 3e, 3g) Allow appears offscreen only if a resize delivery
-happens to land after the draw. Those steps are printed as INFO, then one scroll event dispatched on the
-panel body stands in for the frame (it runs the same check) and that `-after-one-look` step is judged.
-`takeSnapshot` of a hidden page returns the page as first painted (background only), so the PNGs in
-`shots/` show no panel; the printed rectangles are the evidence of what was in view.
+An offscreen page is hidden (`document.visibilityState` is `hidden`, as for a minimised or covered window or one
+on another Space), and a hidden page sees nothing: the view counts no part as seen and does not look on its
+timer until a `visibilitychange` says the page is visible. Step 0a checks that with the page as WebKit has it:
+Allow stays away however long it waits. From 0b on, `page/harness.ts` makes `document.hidden` and
+`document.visibilityState` say the page is visible and sends `visibilitychange`, as a window brought on screen
+does, so the layout rules can be checked offscreen. A hidden WebKit page also runs no `requestAnimationFrame`
+callbacks (`counts.raf` stays 0) while scroll events and `ResizeObserver` still arrive; the view's look after
+the picture is drawn falls back to a timer (`LOOK_AGAIN_MS`) when no frame comes, so the fits steps (1b, 3e,
+3g) are judged directly. `takeSnapshot` of a hidden page returns the page as first painted (background only),
+so the PNGs in `shots/` show no panel; the printed rectangles are the evidence of what was in view.
+
+Known limits of what the view can tell: only a hidden page and the panel's own scroll area count. A page that
+is visible but drawn at opacity 0, or a window partly off the screen or partly covered by another window, is
+not detected: parts there count as seen.
 
 Not covered: the real Tauri window (its chrome, always-on-top, `place_bar` sizing), the real bridge,
 real wheel or trackpad input, and a visible window's frame timing.

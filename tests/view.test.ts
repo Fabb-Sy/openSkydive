@@ -621,15 +621,26 @@ describe("a question's picture", () => {
   const sight = (() => {
     let boxes = new Map<Element, { top: number; bottom: number }>();
     let queued: (() => void)[] = [];
+    let hidden = false;
+    let shown: (() => void)[] = [];
     const seeing: Seeing = {
       edges: (node) => boxes.get(node) ?? { top: 0, bottom: 0 },
       later: (run) => void queued.push(run),
+      hidden: () => hidden,
+      onShown: (run) => void shown.push(run),
     };
     return {
       seeing,
       reset(): void {
         boxes = new Map();
         queued = [];
+        hidden = false;
+        shown = [];
+      },
+      /** The page stops being visible (its window covered or minimised), or becomes visible again. */
+      setHidden(now: boolean): void {
+        hidden = now;
+        if (!now) shown.forEach((run) => run());
       },
       /** Places each part, by selector, at [top, bottom]; the panel's scroll area is `body`, its buttons `actions`. */
       place(parts: Record<string, [number, number]>): void {
@@ -813,6 +824,19 @@ describe("a question's picture", () => {
     });
   });
 
+  it("counts nothing seen while the page is hidden, and looks again once it can be seen", () => {
+    const view = live([...working, ask(PNG)]);
+    load(images()[0], 480, 300);
+    sight.setHidden(true);
+    allInView();
+    sight.scroll();
+    expect(view.current().confirm?.seen).toEqual([]);
+    expect(buttons()).toEqual(["Skip"]);
+    sight.setHidden(false);
+    expect(view.current().confirm?.seen).toEqual(["picture", "question"]);
+    expect(buttons()).toEqual(["Allow", "Skip"]);
+  });
+
   it("must be drawn and seen again after the panel is collapsed and opened, and Cmd+Enter does nothing meanwhile", () => {
     const view = live([...working, ask(PNG)]);
     load(images()[0], 480, 300);
@@ -946,6 +970,22 @@ describe("an area agreement", () => {
     show(state([...started, busy, { type: "hands", task: "t1", state: "free", agreement: "a1", notice }]));
     expect(text("[data-part=pill] [data-part=title]")).toBe(notice);
   });
+
+  it("keeps a question's title over that notice, which goes under it", () => {
+    const notice = "openSkydive could not be made clickable again: the bar may not take clicks. Restart it if it stays so.";
+    show(
+      state([
+        ...started,
+        busy,
+        { type: "hands", task: "t1", state: "free", agreement: "a1", notice },
+        { type: "confirm", task: "t1", id: "c1", question: "Send this reply?", allow: "Send" },
+        { type: "ui/close" },
+      ]),
+    );
+    expect(text("[data-part=pill] [data-part=title]")).toBe("Send this reply?");
+    expect(text("[data-part=pill] [data-part=meta]")).toBe(notice);
+    expect(button("Send")).toBeDefined();
+  });
 });
 
 describe("looking again without animation frames", () => {
@@ -974,6 +1014,63 @@ describe("looking again without animation frames", () => {
     } finally {
       vi.unstubAllGlobals();
       vi.useRealTimers();
+    }
+  });
+
+  /** Makes the page hidden, or visible, as WebKit does when its window is covered or uncovered. */
+  const setPageHidden = (hidden: boolean): void => {
+    Object.defineProperty(document, "hidden", { value: hidden, configurable: true });
+    Object.defineProperty(document, "visibilityState", { value: hidden ? "hidden" : "visible", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+
+  it("does not look on a timer while the page is hidden, and looks once it becomes visible", () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.useFakeTimers();
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    try {
+      setPageHidden(true);
+      expect(PAGE_SEEING.hidden?.()).toBe(true);
+      let runs = 0;
+      PAGE_SEEING.later(() => (runs += 1));
+      vi.advanceTimersByTime(LOOK_AGAIN_MS * 50);
+      frames.forEach((frame) => frame(0));
+      expect(runs).toBe(0);
+      // Still hidden: another visibilitychange changes nothing.
+      document.dispatchEvent(new Event("visibilitychange"));
+      vi.advanceTimersByTime(LOOK_AGAIN_MS);
+      expect(runs).toBe(0);
+      setPageHidden(false);
+      expect(PAGE_SEEING.hidden?.()).toBe(false);
+      vi.advanceTimersByTime(LOOK_AGAIN_MS);
+      expect(runs).toBe(1);
+      // And only once.
+      setPageHidden(true);
+      setPageHidden(false);
+      vi.advanceTimersByTime(LOOK_AGAIN_MS * 2);
+      expect(runs).toBe(1);
+    } finally {
+      Reflect.deleteProperty(document, "hidden");
+      Reflect.deleteProperty(document, "visibilityState");
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it("says when the page can be seen again", () => {
+    let shown = 0;
+    PAGE_SEEING.onShown?.(() => (shown += 1));
+    try {
+      setPageHidden(true);
+      expect(shown).toBe(0);
+      setPageHidden(false);
+      expect(shown).toBe(1);
+    } finally {
+      Reflect.deleteProperty(document, "hidden");
+      Reflect.deleteProperty(document, "visibilityState");
     }
   });
 });

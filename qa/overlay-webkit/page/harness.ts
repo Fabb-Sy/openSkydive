@@ -45,8 +45,29 @@ controller = new Controller({
 });
 const active = controller;
 
+// An offscreen page is hidden (`document.hidden`), and a hidden page sees nothing: the view waits until it is
+// visible. To check the layout rules offscreen, the driver makes the page say it is visible, as a window brought on
+// screen does: the same getters and the same `visibilitychange` event the view reads.
+let pretendVisible = false;
+const realHidden = Object.getOwnPropertyDescriptor(Document.prototype, "hidden")?.get;
+const realState = Object.getOwnPropertyDescriptor(Document.prototype, "visibilityState")?.get;
+Object.defineProperty(document, "hidden", {
+  configurable: true,
+  get: () => (pretendVisible ? false : (realHidden?.call(document) as boolean)),
+});
+Object.defineProperty(document, "visibilityState", {
+  configurable: true,
+  get: () => (pretendVisible ? "visible" : (realState?.call(document) as DocumentVisibilityState)),
+});
+
 // What the QA driver reads and does, through the same intents the UI and the shortcuts use.
 const qa = {
+  /** Makes the page say it is visible (true) or as WebKit has it (false), and tells the page it changed. */
+  pretendVisible: (on: boolean) => {
+    pretendVisible = on;
+    document.dispatchEvent(new Event("visibilitychange"));
+    return [document.visibilityState, document.hidden];
+  },
   log,
   stamp,
   sent: transport.sent,
