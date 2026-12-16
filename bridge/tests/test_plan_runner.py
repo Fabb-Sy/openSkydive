@@ -1082,3 +1082,20 @@ def test_what_the_app_shows_instead_never_quotes_a_secret_field_and_scrubs_keys(
     long = "\t1 text " + "x" * 500 + "\n"
     assert len(seen_instead("text y", long)) <= SEEN_CHARS + 4
     assert seen_instead("button OK", tree) is None
+
+
+async def test_a_refused_plan_says_why_as_a_kind_for_the_run_log():
+    """(desktop 12-16) A plan was refused before any read, and the run log could not say why."""
+    from openskydive_bridge.plan_runner import refusal_kind
+
+    desktop = Calculator()
+    outcome = await runner(desktop)(plan({**press(9, "8")}))
+    assert outcome.refused == "element_label" and "8" not in outcome.refused
+    desktop = Calculator()
+    desktop.listing = "No visible windows observed for 'Calculator'."
+    assert (await runner(desktop)(plan(press(9, "7")))).refused == "not_on_screen"
+    outcome = await runner(Calculator())(plan(press(9, "7"), {**press(10, "8"), "element": 999}))
+    assert outcome.refused == "" and outcome.cut == "element_missing"
+    assert refusal_kind("steps must be a list of 1 to 30 steps") == "steps"
+    assert refusal_kind("could not read Calculator, which seems to have restarted, even after") == "restarted"
+    assert refusal_kind("something new") == "other"

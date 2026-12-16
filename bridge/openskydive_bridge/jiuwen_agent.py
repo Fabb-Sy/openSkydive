@@ -104,7 +104,7 @@ class JiuwenAgent(RealAgent):
 
     def _record_plan(self, outcome) -> None:
         self._run_log.mark("plan", before=outcome.before, steps=outcome.records, complete=outcome.complete,
-                           finished=outcome.finished)
+                           finished=outcome.finished, refused=outcome.refused, cut=outcome.cut)
 
     def _build(self):
         settings = from_env(self._env)

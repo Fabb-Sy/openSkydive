@@ -119,6 +119,32 @@ class Unwatched:
 
 STEERED = "not run: the user gave a new instruction, which this plan was not written for"
 
+# Why a plan or a step of it was refused, as a kind with none of the message's words (element labels,
+# app names): for the run log. The first pattern that matches gives the kind.
+_REFUSALS = (
+    ("arguments", r"the arguments must"),
+    ("app", r"app must be the selector"),
+    ("steps", r"steps must be a list"),
+    ("element_label", r"is .* in the tree, not "),
+    ("element_missing", r"is not in the app's tree now"),
+    ("label_missing", r"give `label` with `element`"),
+    ("focus_unchecked", r"into whatever has the focus"),
+    ("checkbox", r"flips it each time"),
+    ("blocked", r"Answer or close it"),
+    ("not_on_screen", r"is on screen: it is minimized"),
+    ("restarted", r"seems to have restarted"),
+    ("read_failed", r"^could not read"),
+    ("steered", r"^not run: the user gave a new instruction"),
+    ("step_fields", r"unknown fields|must be|needs|takes no|goes to an element"),
+)
+
+
+def refusal_kind(message: str) -> str:
+    for kind, pattern in _REFUSALS:
+        if re.search(pattern, message):
+            return kind
+    return "other"
+
 
 @dataclass
 class Outcome:
@@ -130,6 +156,8 @@ class Outcome:
     complete: bool = False  # every step ran and its check held
     records: list[dict] = field(default_factory=list)
     before: dict = field(default_factory=dict)  # the checks before the first step: what they found, how long
+    refused: str = ""  # why the plan was not run at all, as a kind (refusal_kind), for the run log
+    cut: str = ""  # why a later step was invalid, its steps from there not run, as a kind
 
 
 class _Stop(Exception):
@@ -167,9 +195,11 @@ class PlanRun:
         try:
             plan = await self._plan(arguments)
         except InvalidStep as error:
-            return Outcome(f"Not run: {error}. Nothing was done.", before=self._before)
+            return Outcome(f"Not run: {error}. Nothing was done.", before=self._before,
+                           refused=refusal_kind(str(error)))
         except _Stop as stop:
-            return Outcome(f"Not run: {stop}. Nothing was done.", before=self._before)
+            return Outcome(f"Not run: {stop}. Nothing was done.", before=self._before,
+                           refused=refusal_kind(str(stop)))
         records: list[dict] = []
         lines: list[str] = []
         end, stopped = "", False
@@ -189,6 +219,7 @@ class PlanRun:
         else:
             outcome = await self._ran_all(plan, lines, records)
         outcome.before = self._before
+        outcome.cut = refusal_kind(plan.cut) if plan.cut else ""
         return outcome
 
     async def _plan(self, arguments: object) -> Plan:
