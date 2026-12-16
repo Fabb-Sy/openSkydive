@@ -90,6 +90,7 @@ describe("guide ink", () => {
     const arrow = root.querySelector("[data-part=ink-arrow]") as HTMLElement;
     expect(arrow.dataset["side"]).toBe("below");
     expect([arrow.style.left, arrow.style.top, arrow.style.bottom]).toEqual(["1128px", "357px", ""]);
+    expect([arrow.style.width, arrow.style.height]).toEqual(["36px", "56px"]);
   });
 
   it("points the arrow down from above a mark near the bottom of the screen", () => {
@@ -117,10 +118,12 @@ describe("guide ink", () => {
   });
 
   it("keeps the marks of a step on screen as they are, so the spotlight's wait does not start over", () => {
+    // The ink window gets each state as JSON, a new object every second while the guide's clock ticks.
+    const viaEvent = (s: OverlayState): OverlayState => JSON.parse(JSON.stringify(s)) as OverlayState;
     const shown = state([...started("guide"), mark]);
-    show(shown);
+    show(viaEvent(shown));
     const ink = root.querySelector("[data-part=ink]");
-    show({ ...shown });
+    show(viaEvent(reduce(shown, { type: "ui/tick", at: 1000 })));
     expect(root.querySelector("[data-part=ink]")).toBe(ink);
   });
 

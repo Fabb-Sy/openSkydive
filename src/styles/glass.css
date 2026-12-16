@@ -313,8 +313,6 @@ body {
 }
 .ink-arrow {
   position: absolute;
-  width: 36px;
-  height: 56px;
   background: var(--amber);
   clip-path: polygon(50% 0, 100% 42%, 68% 42%, 68% 100%, 32% 100%, 32% 42%, 0 42%);
   --toward: -6px;

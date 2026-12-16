@@ -35,6 +35,8 @@ function guideMarks(guide: GuideMark): HTMLElement[] {
   const above = window.innerHeight - guide.y + ARROW_GAP;
   Object.assign(arrow.style, {
     left: `${guide.x + guide.w / 2 - ARROW.w / 2}px`,
+    width: `${ARROW.w}px`,
+    height: `${ARROW.h}px`,
     ...(fitsBelow ? { top: `${below}px` } : { bottom: `${above}px` }),
   });
   const labelAt = (fitsBelow ? below : above) + ARROW.h + LABEL_GAP;
@@ -44,14 +46,15 @@ function guideMarks(guide: GuideMark): HTMLElement[] {
 
 /** Draws on the whole screen, never takes the mouse: the ring while the agent acts, and guide marks. */
 export function createInkView(root: HTMLElement): (state: OverlayState) => void {
-  let drawn: GuideMark | null = null;
+  let drawn = "";
   return (state) => {
     root.dataset["ring"] = ringFor(state);
     root.dataset["dry"] = String(state.step?.dry === true);
     const guide = shownGuide(state);
-    // Redrawing restarts the CSS delay before the spotlight, so a step's marks are drawn once.
-    if (guide === drawn) return;
-    drawn = guide;
+    // Redrawing restarts the CSS delay before the spotlight; states arrive as new JSON objects, so compare values.
+    const key = guide === null ? "" : JSON.stringify(guide);
+    if (key === drawn) return;
+    drawn = key;
     root.replaceChildren(...(guide === null ? [] : guideMarks(guide)));
   };
 }
