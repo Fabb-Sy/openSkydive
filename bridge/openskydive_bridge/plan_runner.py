@@ -45,9 +45,11 @@ from typing import Awaitable, Callable, Protocol
 
 from .app_selector import Selector, ambiguity_note, ambiguous, candidates, candidates_code
 from .authorizer import NOT_RUN
+from .gate import risky_element
 from .restart import LIST_APPS, restarted
 from .plan_steps import (
     InvalidStep,
+    element_label,
     unreadable_chord,
     app_name,
     goes_to_focus,
@@ -297,6 +299,11 @@ class PlanRun:
             record["text_len"] = len(step.text)  # the length only: typed text is the user's
         records.append(record)
         why = step.risk()
+        if why is None and step.element is not None and self._tree is not None:
+            # What the app shows on the element, in the app's own words: a button labelled Enviar asks whatever
+            # the title says (desktop 12-16: "Envía el formulario" ran unasked). The gate reads the title.
+            if risky_element(element_label(self._tree, step.element)):
+                why = "its element's label names something hard to take back"
         if why is None and goes_to_focus(step) and focus_may_be_secret(self._tree, self._since):
             # A key step too: a password typed one key at a time.
             why = "types into whatever has the focus, which may be a password field"

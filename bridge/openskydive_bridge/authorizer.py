@@ -25,6 +25,7 @@ from .gate import (
     takes_over_input,
     used_global_input,
 )
+from .element_labels import ElementLabels
 from .hands_off import HandsOff
 from .run import Run
 
@@ -89,6 +90,7 @@ class Authorizer:
         self._keys_go_to: int | None = None  # in front when that click or drag ended (macOS)
         self._step: str | None = None  # the code of the step that took over and is running
         self._missed = False  # a step used global input that the gate did not see
+        self._labels = ElementLabels()  # what the trees this run read show on each element
         self._drags: set[str] = set()  # names of drags begun through computer in a step that took over
         self._may_still_send = False  # a step that took over was cancelled: its input may still be going
         self._give_back_after_step = False  # paused with Pause while a step that took over ran
@@ -102,7 +104,7 @@ class Authorizer:
         await self._arbiter.admit()
         continuing = continues_drag(code, self._drags)  # the same drag, asked about when it began
         taking_over = takes_over_input(code) or (self._missed and is_input(code) and not continuing)
-        decision = self._gate.check(title, code, taking_over, risky=risky)
+        decision = self._gate.check(title, code, taking_over, risky=risky, label=self._labels.of(code))
         match decision:
             case OutOfScope(note=note):
                 return note
@@ -156,6 +158,8 @@ class Authorizer:
     def step_ended(self, kind: str, data: Mapping[str, Any]) -> None:
         """A step is over: read where it left the front app, and note global input nobody asked about."""
         code, self._step = self._step, None
+        if kind == "tool_result":
+            self._labels.saw(data.get("result"))
         if kind == "tool_cancelled" and code is not None:
             self._may_still_send = True
             return
