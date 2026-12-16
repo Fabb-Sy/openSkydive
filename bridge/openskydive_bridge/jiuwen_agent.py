@@ -8,7 +8,9 @@ start of the cached prefix, and callers can add rails but not remove that one.
 
 So this agent assembles the same parts itself: computer-use's toolkit (its ``computer_use`` tool,
 one MCP connection to the driver, its system prompt), the model and the authorize rail of the
-default agent, and rails of our own. Within a turn the conversation is only appended to; earlier
+default agent, and tools and rails of our own: ``run_plan`` carries out several steps of one app
+in one call, each asked about like a ``computer_use`` call, run through the same connection and
+checked on the app's tree (``plan_runner``). Within a turn the conversation is only appended to; earlier
 replies are compacted at most once per turn, before its first model call, when nothing signed in
 that turn can be affected.
 
@@ -22,6 +24,8 @@ from typing import Any
 
 from .model_config import from_env
 from .openjiuwen_shapes import AgentFailed
+from .plan_runner import PlanState, Reply
+from .plan_steps import PROMPT_SECTION
 from .real_agent import NOT_INSTALLED, RealAgent, _authorize_rail, send_openjiuwen_logs_to_root
 
 AGENT_VARIABLE = "OPENSKYDIVE_AGENT"
@@ -42,6 +46,10 @@ def chosen(env) -> bool:
 class JiuwenAgent(RealAgent):
     """The default agent's port, model, configuration and authorize rail, around a loop assembled here."""
 
+    def __init__(self, env):
+        super().__init__(env)
+        self._plans = PlanState()
+
     def _build(self):
         settings = from_env(self._env)
         try:
@@ -58,10 +66,13 @@ class JiuwenAgent(RealAgent):
         toolkit = ComputerUseToolkit(config, on_event=lambda kind, data: self._on_event(kind, data))
         card = AgentCard(name=NAME, description=DESCRIPTION)
         deep = DeepAgent(card)
+        from .jiuwen_tools import RunPlanTool
+
+        desktop = ToolkitDesktop(toolkit, self._gated)
         options = {
             "card": card,
-            "tools": list(toolkit.tools),
-            "system_prompt": toolkit.system_prompt,
+            "tools": [*toolkit.tools, RunPlanTool(lambda: desktop, self._plans)],
+            "system_prompt": toolkit.system_prompt + PROMPT_SECTION,
             "rails": self._rails(toolkit),
             "max_iterations": config.max_iterations,
             "context_engine_config": ContextEngineConfig(context_window_tokens=config.context_window),
@@ -82,8 +93,43 @@ class JiuwenAgent(RealAgent):
 
     def _rails(self, toolkit) -> list:
         from .jiuwen_rails import HintRail
+        from .jiuwen_tools import PlanRail
 
-        return [_authorize_rail(lambda title, code: self._authorize(title, code)), HintRail(toolkit)]
+        return [PlanRail(self._plans), _authorize_rail(self._gated), HintRail(toolkit)]
+
+    async def _gated(self, title: str, code: str) -> str | None:
+        """The bridge's answer for one call; a call after a plan that ended the reply or the task is not asked about."""
+        return self._plans.blocked() or await self._authorize(title, code)
+
+
+class ToolkitDesktop:
+    """``run_plan``'s way to the desktop: the bridge's yes first, then the toolkit's one driver connection.
+
+    A step runs as a ``computer_use`` call of the toolkit, which reports it to the bridge as one:
+    the overlay shows it, and its input counts as the agent's own. A read for a check goes to the
+    connection directly, so the overlay does not show it as a step.
+    """
+
+    def __init__(self, toolkit: Any, authorize):
+        self._toolkit = toolkit
+        self._authorize = authorize
+
+    async def act(self, title: str, code: str) -> Reply | str:
+        note = await self._authorize(title, code)
+        if note is not None:
+            return note
+        output = await self._toolkit.call("computer_use", {"title": title, "code": code})
+        data = output.data if isinstance(output.data, dict) else {}
+        return Reply(bool(output.success), str(data.get("content") or output.error or ""))
+
+    async def read(self, code: str) -> Reply | str:
+        title = "Check the app"
+        note = await self._authorize(title, code)
+        if note is not None:
+            return note
+        result = await self._toolkit.connection.call("computer_use", {"title": title, "code": code})
+        text = "\n".join(block.text for block in result.content if getattr(block, "type", "") == "text")
+        return Reply(not result.isError, text)
 
 
 class Assembled:

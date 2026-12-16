@@ -92,7 +92,8 @@ async def test_the_system_prompt_and_tools_are_computer_uses(needs_computer_use)
     request = model.requests[0]
     system = "\n".join(m["content"] for m in request["messages"] if m["role"] == "system")
     assert system.startswith(system_prompt(routing=False)[:200])
-    assert [t["function"]["name"] for t in request["tools"]] == ["computer_use", "computer_use_reset"]
+    assert [t["function"]["name"] for t in request["tools"]] == ["computer_use", "computer_use_reset", "run_plan"]
+    assert "## run_plan" in system
 
 
 async def test_a_refused_computer_use_call_never_reaches_the_driver(needs_computer_use):
@@ -161,3 +162,161 @@ async def test_a_run_after_a_stop_still_works(needs_computer_use):
     finally:
         await agent.close()
         model.close()
+
+
+# ---- run_plan inside the agent ------------------------------------------------------------------
+
+from openskydive_bridge.run import sends_input  # noqa: E402
+
+CALC_TREE = ('Window 1: "Calculator"; computer.app(\'Calculator\').read(window=1).\nTree: full\n'
+             '\t88 text "{display}"\n\t93 7 | 94 8 | 95 9 | 96 multiply\n\t108 equals\n')
+
+
+class CalculatorDriver:
+    """Answers the driver calls of a Calculator that shows the keys pressed."""
+
+    def __init__(self):
+        self.display = "0"
+
+    def __call__(self, name: str, inputs: dict) -> str:
+        code = inputs.get("code", "")
+        for number, key in ((93, "7"), (94, "8"), (95, "9")):
+            if f".element({number}).click()" in code:
+                self.display = key if self.display == "0" else self.display + key
+                return "Action #1 dispatched."
+        if ".read(" in code:
+            return CALC_TREE.format(display=self.display)
+        return "ok"
+
+
+def _press(number: int, label: str, shows: str | None = None, **extra) -> dict:
+    expect = {"kind": "tree_text", "text": f'text "{shows}"'} if shows else {"kind": "none"}
+    return {"kind": "click", "title": f"Press {label}", "element": number, "label": label, "expect": expect, **extra}
+
+
+def _acts(connection: Connection) -> list[str]:
+    return [inputs["code"] for _, inputs in connection.calls if ".read(" not in inputs["code"]]
+
+
+async def test_a_plan_that_proves_the_task_done_ends_it_without_another_model_call(needs_computer_use):
+    model = ScriptedModel([tool_reply(("run_plan", {
+        "app": "Calculator", "steps": [_press(93, "7", "7"), _press(94, "8", "78")],
+        "done": True, "summary": "Calculator shows 78.",
+    }))])
+    connection = Connection(CalculatorDriver())
+    events, asked = [], []
+
+    async def allow(title, code):
+        asked.append(title)
+        return None
+
+    agent = _agent(model, connection)
+    try:
+        answer = await agent.run("Type 78", "p1", lambda kind, data: events.append((kind, data)), allow)
+    finally:
+        await agent.close()
+        model.close()
+    assert answer == "Calculator shows 78."
+    assert len(model.requests) == 1
+    assert _acts(connection) == ['computer.app("Calculator").element(93).click()',
+                                 'computer.app("Calculator").element(94).click()']
+    # Every step and every read was put to the bridge first; the steps reached it as computer_use calls.
+    assert asked == ["Check the app", "Press 7", "Check the app", "Press 8", "Check the app"]
+    steps = [data for kind, data in events if kind == "tool_call"]
+    assert [d["arguments"]["title"] for d in steps] == ["Press 7", "Press 8"]
+    assert all(sends_input(d) for d in steps)
+
+
+async def test_a_plan_that_fails_its_check_skips_the_rest_of_the_reply(needs_computer_use, monkeypatch):
+    model = ScriptedModel([
+        tool_reply(
+            ("run_plan", {"app": "Calculator", "steps": [_press(93, "7", "9"), _press(94, "8")]}),
+            ("computer_use", {"title": "Press equals", "code": "computer.app('Calculator').element(108).click()"}),
+        ),
+        text_reply("It did not show 9."),
+    ])
+    connection = Connection(CalculatorDriver())
+    asked = []
+
+    async def allow(title, code):
+        asked.append(title)
+        return None
+
+    from openskydive_bridge import plan_runner
+
+    monkeypatch.setitem(plan_runner.TIMEOUTS, "tree_text", 0.2)
+    agent = _agent(model, connection)
+    try:
+        answer = await agent.run("Show 9", "p2", lambda kind, data: None, allow)
+    finally:
+        await agent.close()
+        model.close()
+    assert answer == "It did not show 9."
+    assert _acts(connection) == ['computer.app("Calculator").element(93).click()']
+    assert "Press equals" not in asked
+    tools = [m for m in _messages(model.requests[1]) if m["role"] == "tool"]
+    assert "the check failed" in tools[0]["content"] and "Steps after 1 were not run." in tools[0]["content"]
+    assert "stopped before its end" in tools[1]["content"]
+
+
+async def test_a_risky_step_in_a_plan_is_not_run(needs_computer_use):
+    model = ScriptedModel([
+        tool_reply(("run_plan", {"app": "Calculator", "steps": [_press(93, "7"), _press(108, "equals", risky=True)]})),
+        text_reply("Waiting for you."),
+    ])
+    connection = Connection(CalculatorDriver())
+    asked = []
+
+    async def allow(title, code):
+        asked.append(title)
+        return None
+
+    agent = _agent(model, connection)
+    try:
+        await agent.run("Compute", "p3", lambda kind, data: None, allow)
+    finally:
+        await agent.close()
+        model.close()
+    assert _acts(connection) == ['computer.app("Calculator").element(93).click()']
+    assert "Press equals" not in asked
+    tool = [m for m in _messages(model.requests[1]) if m["role"] == "tool"][0]
+    assert "not run: it is risky" in tool["content"]
+
+
+async def test_a_step_the_user_refuses_is_not_run(needs_computer_use):
+    model = ScriptedModel([
+        tool_reply(("run_plan", {"app": "Calculator", "steps": [_press(93, "7"), _press(94, "8"), _press(95, "9")]})),
+        text_reply("Skipped."),
+    ])
+    connection = Connection(CalculatorDriver())
+
+    async def skip_eight(title, code):
+        return "Not run: the user chose Skip. Do something else, or finish." if title == "Press 8" else None
+
+    agent = _agent(model, connection)
+    try:
+        await agent.run("Type 789", "p4", lambda kind, data: None, skip_eight)
+    finally:
+        await agent.close()
+        model.close()
+    assert _acts(connection) == ['computer.app("Calculator").element(93).click()']
+
+
+async def test_a_stop_during_a_plan_returns_within_a_second(needs_computer_use):
+    model = ScriptedModel([tool_reply(("run_plan", {"app": "Calculator", "steps": [_press(93, "7"), _press(94, "8")]}))])
+    class SlowConnection(Connection):
+        async def call(self, name, inputs):
+            if ".click()" in inputs.get("code", ""):
+                self.delay = 5.0
+            else:
+                self.delay = 0.0
+            return await super().call(name, inputs)
+
+    connection = SlowConnection(CalculatorDriver())
+    agent = _agent(model, connection)
+    try:
+        assert await _stopped_within(agent, 0.8) < STOP_WITHIN
+    finally:
+        await agent.close()
+        model.close()
+    assert _acts(connection) == ['computer.app("Calculator").element(93).click()']
