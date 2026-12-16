@@ -6,6 +6,8 @@ pub trait FrontApp {
     /// The app in front, unless it is this one.
     fn frontmost(&self) -> Option<Self::Handle>;
     fn activate(&self, handle: Self::Handle);
+    /// The app's name as the person sees it, where the platform says.
+    fn name(&self, handle: Self::Handle) -> Option<String>;
 }
 
 /// The last app other than this one that was in front.
@@ -27,6 +29,11 @@ impl<P: FrontApp> FocusMemo<P> {
         if let Some(handle) = self.platform.frontmost() {
             self.previous = Some(handle);
         }
+    }
+
+    /// The name of the app the person was last in, other than this one.
+    pub fn previous_name(&self) -> Option<String> {
+        self.previous.and_then(|handle| self.platform.name(handle))
     }
 
     /// Puts the remembered app back in front. It stays remembered for the next time.
@@ -64,6 +71,11 @@ mod platform {
                 app.activateWithOptions(NSApplicationActivationOptions::empty());
             }
         }
+
+        fn name(&self, pid: i32) -> Option<String> {
+            let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
+            Some(app.localizedName()?.to_string())
+        }
     }
 }
 
@@ -97,6 +109,12 @@ mod platform {
                 SetForegroundWindow(window as _);
             }
         }
+
+        // ponytail: no name on Windows, so only apps named in a request get their notes; the window's process
+        // image name (QueryFullProcessImageNameW) would add the app in front.
+        fn name(&self, _: isize) -> Option<String> {
+            None
+        }
     }
 }
 
@@ -110,6 +128,9 @@ mod platform {
             None
         }
         fn activate(&self, _: ()) {}
+        fn name(&self, _: ()) -> Option<String> {
+            None
+        }
     }
 }
 
@@ -135,6 +156,25 @@ mod tests {
             self.activated.borrow_mut().push(handle);
             *self.front.borrow_mut() = Some(handle);
         }
+        fn name(&self, handle: u32) -> Option<String> {
+            Some(format!("App {handle}"))
+        }
+    }
+
+    #[test]
+    fn names_the_app_the_person_was_in_before_the_bar_was_clicked() {
+        let desk = Desk::default();
+        *desk.front.borrow_mut() = Some(7);
+        let mut memo = FocusMemo::new(desk.clone());
+        memo.remember();
+        *desk.front.borrow_mut() = None;
+        memo.remember();
+        assert_eq!(memo.previous_name().as_deref(), Some("App 7"));
+    }
+
+    #[test]
+    fn names_no_app_when_none_was_in_front() {
+        assert_eq!(FocusMemo::new(Desk::default()).previous_name(), None);
     }
 
     #[test]

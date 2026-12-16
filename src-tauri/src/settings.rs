@@ -46,6 +46,8 @@ pub struct Settings {
     pub shortcuts: BTreeMap<String, String>,
     /// Draw each button's shortcut on it in the overlay.
     pub show_shortcut_hints: bool,
+    /// Ask GitHub once a day whether a newer release exists.
+    pub check_updates: bool,
 }
 
 pub trait SettingsStore: Send + Sync {
@@ -81,6 +83,7 @@ impl Default for Settings {
             mcp_enabled: false,
             shortcuts: BTreeMap::new(),
             show_shortcut_hints: true,
+            check_updates: true,
         }
     }
 }
@@ -184,6 +187,23 @@ mod tests {
         assert!(store.load().show_shortcut_hints);
         let json = serde_json::to_value(Settings::default()).unwrap();
         assert_eq!(json["showShortcutHints"], true);
+    }
+
+    #[test]
+    fn update_checks_are_on_unless_switched_off_even_in_an_older_file() {
+        let (_dir, store) = store();
+        store.save(&Settings::default()).unwrap();
+        fs::write(&store.path, r#"{"appearance":"popover","showShortcutHints":false}"#).unwrap();
+        let loaded = store.load();
+        assert!(loaded.check_updates);
+        assert!(!loaded.show_shortcut_hints);
+        let off = Settings {
+            check_updates: false,
+            ..Settings::default()
+        };
+        store.save(&off).unwrap();
+        assert!(!store.load().check_updates);
+        assert_eq!(serde_json::to_value(&off).unwrap()["checkUpdates"], false);
     }
 
     #[test]

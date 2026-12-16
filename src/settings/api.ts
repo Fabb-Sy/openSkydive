@@ -21,6 +21,8 @@ export interface Settings {
   shortcuts: Record<string, string>;
   /** Draw each button's shortcut on it in the overlay. */
   showShortcutHints: boolean;
+  /** Ask GitHub once a day whether a newer release exists. */
+  checkUpdates: boolean;
 }
 
 export interface HistoryItem {
@@ -37,8 +39,28 @@ export interface KeyStatus {
   found: boolean;
 }
 
+export interface UpdateStatus {
+  current: string;
+  /** The newer release the last check found, and the download for this system. */
+  available: { version: string; url: string } | null;
+}
+
+/** Mirrors `AppNotes` in src-tauri/src/notes.rs. */
+export interface AppNotes {
+  neverSend: boolean;
+  apps: { app: string; notes: string[] }[];
+}
+
+/** The notes kept for one app at a time. Each change returns all notes; a refused one rejects with the reason. */
+export interface NotesApi {
+  appNotes(): Promise<AppNotes>;
+  addAppNote(app: string, note: string): Promise<AppNotes>;
+  removeAppNote(app: string, index: number): Promise<AppNotes>;
+  setNeverSendNotes(on: boolean): Promise<AppNotes>;
+}
+
 /** Everything the Settings window needs from the core. */
-export interface SettingsApi {
+export interface SettingsApi extends NotesApi {
   load(): Promise<Settings>;
   /** Rejects with a message a person can read. */
   save(settings: Settings): Promise<void>;
@@ -49,4 +71,7 @@ export interface SettingsApi {
   keyStatus(): Promise<KeyStatus>;
   /** Keeps the key in the system keychain. It is never written to a file. */
   storeKey(variable: string, key: string): Promise<void>;
+  updateStatus(): Promise<UpdateStatus>;
+  /** Opens the newer release's download in the browser. */
+  openUpdate(): Promise<void>;
 }
