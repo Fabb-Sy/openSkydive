@@ -61,3 +61,13 @@ def test_every_mode_answers_in_the_language_of_the_request(mode):
 
 def test_guide_asks_for_each_spot_as_numbers_so_the_overlay_can_circle_it():
     assert "computer.point((x, y)) with the numbers written " in mode_preamble("guide")
+
+
+def test_the_language_rule_comes_right_before_the_request():
+    """Offline 12-16: with the rule first and the restart paragraph after it, an English request got French
+    or Spanish titles in 6 of 20 model calls; with it last, 0 of 20 (a Chinese request: Chinese, 10 of 10)."""
+    for mode in ("act", "dry", "guide"):
+        text = with_preamble(mode, "Compute 12 times 7.")
+        before, _, request = text.rpartition("\n\n")
+        assert request == "Compute 12 times 7."
+        assert before.rstrip().endswith("even where your other instructions use another language.")

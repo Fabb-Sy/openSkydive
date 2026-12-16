@@ -1059,7 +1059,7 @@ def test_the_prompt_says_what_to_do_when_an_app_restarted():
     from openskydive_bridge.restart import PROMPT
 
     assert "A read by name opens an app that is not running: if the task quit it, do not read it again" in PROMPT
-    assert all(mode_preamble(mode).endswith(PROMPT) for mode in ("act", "dry", "guide"))
+    assert all(PROMPT in mode_preamble(mode) for mode in ("act", "dry", "guide"))
     text = " ".join(PROMPT_SECTION.split())
     assert "did not run: the app quit or restarted, and run_plan listed the apps once" in text
 

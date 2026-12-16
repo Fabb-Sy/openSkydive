@@ -34,14 +34,17 @@ _ACT = (
     "computer.click or computer.drag has put it there."
 )
 # The agent's own instructions are in English; this keeps a non-English request answered in its language.
+# It comes last, right before the request: placed first, with the restart paragraph after it, an English
+# request got French or Spanish titles in about a third of model calls (offline, 12-16: 6 of 20; 0 of 20
+# with it last, and a Chinese request still titled in Chinese 10 of 10).
 _LANGUAGE = (
-    "Write every title and reply in the same language as the request below, "
-    "even where your other instructions use another language. "
+    " Write every title and reply in the same language as the request below, "
+    "even where your other instructions use another language."
 )
 # Both agents keep one driver connection, which loses an app that quit or restarted (restart.py).
 _RESTART = " " + RESTART_PROMPT
-_PREAMBLES = {"act": _LANGUAGE + _ACT + _RESTART, "dry": _LANGUAGE + _DRY + _RESTART,
-              "guide": _LANGUAGE + _GUIDE + _RESTART}
+_PREAMBLES = {"act": _ACT + _RESTART + _LANGUAGE, "dry": _DRY + _RESTART + _LANGUAGE,
+              "guide": _GUIDE + _RESTART + _LANGUAGE}
 assert set(_PREAMBLES) == set(MODES)
 
 
