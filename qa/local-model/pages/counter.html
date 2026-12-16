@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OSD counter</title>
+<!-- qa/local-model click_bench: one button that stays put, for watch_and_click. Counts trusted clicks on the button
+     and clicks that missed it, and posts them to /result after each. ?change_after=N: after N clicks the button's
+     words change in place ("Add one" to "Reset"). ?move_after=N: after N clicks it moves 160 px right. -->
+<style>
+html, body { margin: 0; background: #f4f4f4; font: 18px sans-serif; color: #111; }
+h1 { position: absolute; left: 40px; top: 20px; margin: 0; font-size: 28px; }
+#line { position: absolute; left: 40px; top: 90px; font-size: 24px; }
+#add { position: absolute; left: 120px; top: 200px; width: 160px; height: 60px; font: bold 24px sans-serif;
+       background: #2f6bff; color: #fff; border: 0; border-radius: 10px; }
+</style>
+</head>
+<body>
+<h1>Counter</h1>
+<div id="line">Count <span id="count">0</span></div>
+<button id="add">Add one</button>
+<script>
+const query = new URLSearchParams(location.search);
+const changeAfter = parseInt(query.get("change_after") || "0", 10);
+const moveAfter = parseInt(query.get("move_after") || "0", 10);
+const button = document.getElementById("add");
+let count = 0, misses = 0, first = null, last = null;
+function post() {
+  const result = {count, misses, first_ms: first, last_ms: last, label: button.textContent, left: button.offsetLeft};
+  try { fetch("/result", {method: "POST", body: JSON.stringify(result)}); } catch (e) {}
+}
+button.addEventListener("click", (event) => {
+  if (!event.isTrusted) return;
+  event.stopPropagation();
+  count += 1;
+  const now = performance.now();
+  first = first === null ? now : first;
+  last = now;
+  document.getElementById("count").textContent = String(count);
+  if (changeAfter && count === changeAfter) button.textContent = "Reset";
+  if (moveAfter && count === moveAfter) button.style.left = "280px";
+  post();
+});
+document.addEventListener("click", (event) => { if (event.isTrusted) { misses += 1; post(); } });
+</script>
+</body>
+</html>

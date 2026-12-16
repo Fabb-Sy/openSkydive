@@ -1,7 +1,7 @@
 # Local model: desktop checks
 
-Two scripts that check, on a real machine, what the offline tests cannot: the driver's per-window
-pictures and the locate model. Each runs in one go, judges
+Three scripts that check, on a real Mac, what the offline tests cannot: the driver's per-window
+pictures, the MLX locate model, and watch_and_click on the real mouse. Each runs in one go, judges
 itself and writes one JSON result file (default `qa/local-model/results/<time>_<name>.json`,
 ignored by git): what ran (commit and whether the tree was dirty, driver commit, machine), the
 measurements, each check with PASS or FAIL, and the verdict.
@@ -17,6 +17,10 @@ bridge/.venv/bin/python qa/local-model/window_read.py --real
 
 ```bash
 bridge/.venv/bin/python qa/local-model/locate_bench.py --real
+```
+
+```bash
+bridge/.venv/bin/python qa/local-model/click_bench.py --real
 ```
 
 ## a) window_read.py: reading a window as a picture (read only, about 2 minutes)
@@ -58,6 +62,38 @@ Runs the backend the machine has: MLX on Apple silicon, else PyTorch (`OPENSKYDI
 | Duration | About 5–10 minutes in all: two model loads for the first-call part (tens of seconds each), 300 grid pictures, 50 star rounds. |
 | Desktop | The star part opens one Chrome window with its own profile, in front once, and reads it; no clicks. |
 | Cleanup | `uv pip uninstall --python bridge/.venv mlx-vlm mlx` (and any packages it added, as the dry run listed). Keep the weights to run again; to free the 4.45 GB, `hf cache delete` (it removes the shared blob too; check that nothing else uses that blob first). Delete `qa/local-model/results/` when done. |
+
+## c) click_bench.py: watch_and_click (TAKES YOUR MOUSE AND THE FRONT, about 4 minutes plus loading)
+
+Needs everything b) needs (each cycle runs the model) and the driver's text recognition (macOS
+Vision, Windows OCR: watch_and_click holds to one control by its text). Do not use the mouse or
+keyboard while it runs. It uses the bridge's own `WatchAndClick` with `TextFrames` (one read gives
+the picture and its text lines), the `Authorizer` (act mode, confirmations off) that every click
+goes through with the agreement, its own `HandsOff` on the desktop's idle time and the real
+`MacForeground`. The script answers the confirmation itself, reports each click's end to the
+Authorizer and ends the task as the session does. For each scenario it opens a counter page
+(`pages/counter.html`: an "Add one" button that stays put, the count beside it) in its own Chrome
+window on the left, and a small window on the right that is in front when the loop is asked (it
+stands for your app).
+
+| Scenario | Pass when |
+|---|---|
+| refuse | asked once, with the take-over question; after No, one look and no click |
+| bench (30 s) | every click landed on the button (the page's count equals the loop's, none beside it); at least 60 clicks a minute (provisional); asked once; no click taken for input nobody asked about; per-cycle times recorded |
+| give back | the small window is in front again after the task ends |
+| changed | the button's words change in place after 5 clicks: it ends with `changed` after exactly 5 |
+| moved | the button moves 160 px after 5 clicks: the same |
+| stop | stopped 5 s in, as the Stop button does: no click starts after it, gone within 1 s |
+| user input | the script presses Up/Down 6 times through the driver, 0.2 s apart, 4 s in: ends with `user_input`, at most 2 clicks start after the first key |
+| limits | `max_clicks` 20 gives exactly 20 clicks; `max_seconds` 3 ends within 3 s plus one cycle |
+
+Why "at most 2" for user input: the desktop tells only when its latest input was, so a move that
+falls on one of the loop's own clicks is hidden by that click; the next move is seen before the
+click after it. One short tap of a key that coincides with a click can go unnoticed for the same
+reason.
+
+It also answers what only the real driver can: that one read with text recognition brings back
+the picture too (otherwise every look ends with "no usable picture").
 
 ## What comes from PR #6 (`bench/pr6-cherry`)
 
