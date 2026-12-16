@@ -84,8 +84,8 @@ class Hands:
     def __init__(self, after=None):
         self.after, self.clicks, self.calls = after, 0, []
 
-    def started(self):
-        self.calls.append("started")
+    def started(self, grace=None):
+        self.calls.append(("started", grace))
 
     def acting(self):
         self.calls.append("acting")
@@ -604,3 +604,51 @@ async def test_a_new_instruction_through_the_session_ends_the_agreement_at_once(
     told.set()
     await overlay.until("done")
     assert answers == [None, None, REPEAT_ENDED] and not overlay.of("stopped")
+
+
+async def test_your_input_from_0_6_s_after_the_yes_stops_the_control_mode_with_at_most_one_more_click():
+    """The review's probe on the real LoopInput: the loop's own clicks every 0.2 s, then your input from 0.6 s after
+    the yes on. With the bridge's 2 s grace and its chain, your input followed on from its clicks and was taken for
+    the answer's until 2.44 s (5 more clicks); with the area mode's half second it stops at once."""
+    from openskydive_bridge.watch_area import GRACE, WORST_EXTRA_CLICKS
+    from openskydive_bridge.watch_click import input_watch
+
+    now, own, yes = [100.0], [float("-inf")], [None]
+    sent: list[float] = []
+
+    def idle():
+        last = max(own[0], yes[0] or float("-inf"))
+        if yes[0] is not None and now[0] >= yes[0] + 0.6:
+            last = now[0]  # you keep using the mouse from 0.6 s after the yes on
+        return now[0] - last
+
+    class Timed(Desk):
+        async def read(self, app, window=None):
+            now[0] += 0.1  # the look and the model
+            return await super().read(app, window)
+
+        async def step(self, name, arguments):
+            sent.append(now[0])
+            now[0] += 0.05
+            own[0] = now[0]
+            return await super().step(name, arguments)
+
+        async def authorize(self, title, code, **keywords):
+            answer = await super().authorize(title, code, **keywords)
+            if keywords.get("always_ask"):
+                yes[0] = now[0]  # the yes is a click of yours
+            return answer
+
+    async def wait(seconds):
+        now[0] += seconds
+
+    watch = input_watch(idle)
+    watch._clock = lambda: now[0]  # noqa: SLF001 - a test clock
+    desk = Timed()
+    done = await loop(desk, watch=watch, clock=lambda: now[0], sleep=wait)(
+        {"app": "Wizard", "target": "Next", "max_clicks": 1000, "max_seconds": 10})
+    began = yes[0] + 0.6
+    after = [t for t in sent if t >= began]
+    assert GRACE == 0.5 and done.ended == "user_input"
+    assert len(after) <= WORST_EXTRA_CLICKS, (len(after), round(now[0] - yes[0], 2))
+    assert len(sent) - len(after) >= 2  # its own clicks before that were not taken for yours

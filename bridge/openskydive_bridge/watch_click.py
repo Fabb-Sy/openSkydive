@@ -34,8 +34,9 @@ you agree to is "this control, here, in this window", and that is all it clicks:
 * **It stops within a cycle** when the run is stopped (its task cancelled), paused (the run's
   hold count changed), or you use the mouse or keyboard (a ``HandsOff`` of its own, with
   ``OWN_SLACK`` around its own clicks: the bridge's half second would cover all the time between
-  clicks), and at its limits: ``max_seconds`` and ``max_clicks``, both capped, clicks at least
-  ``MIN_GAP`` apart, and a picture older than ``MAX_AGE`` when the model answered is read again,
+  clicks; only input within ``watch_area.GRACE`` of the yes is the answer's own, and input that begins
+  after it lets at most one click go, the one whose last check it just missed), and at its limits:
+  ``max_seconds`` and ``max_clicks``, both capped, clicks at least ``MIN_GAP`` apart, and a picture older than ``MAX_AGE`` when the model answered is read again,
   twice at most.
 * **It never brings an app to the front itself.** What is in front at the end is the bridge's
   business, at the task's edges (the Authorizer), as for every other step.
@@ -57,7 +58,7 @@ from .app_selector import ambiguous, explain, selector
 from .plan_steps import app_handle
 from .point_check import check_code, new_mark, parse
 from .same_control import Control, buttons_corner, control, differs, quoted, seen, touches
-from .watch_area import AreaClicker, area_preview
+from .watch_area import GRACE, AreaClicker, area_preview
 from .window_frames import Frame, frame_from_result, unusable, window_of
 
 TOOL = "watch_and_click"
@@ -327,7 +328,7 @@ class WatchAndClick:
             record.update(clicks=0, ended="refused")
             return Clicked(note, ended="refused", record=record)
         holds = self._holds()
-        self._watch.started()
+        self._watch.started(grace=GRACE)  # your input from half a second after the yes on is yours, as in the area mode
         self._last_click = None
         self._in_front = None
         record["front_checked"] = self._front is not None and self._front() is not None

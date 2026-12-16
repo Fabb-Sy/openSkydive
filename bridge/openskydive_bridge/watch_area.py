@@ -78,7 +78,9 @@ MIN_GAP = 0.1  # s between the starts of two clicks
 NO_REACTION = 3
 ABSENT_FRAMES = 15
 ABSENT_SECONDS = 3.0
-GRACE = 0.5  # s after the yes in which input is the answer's own
+# s after the yes in which input is the answer's own, in both modes (watch_click uses this one): input chained to
+# the yes counts as the answer's only up to here, not up to the bridge's 2 s (hands_off.GRACE).
+GRACE = 0.5
 TO_STOP = "To stop: press Esc, or move the mouse."
 WORST_EXTRA_CLICKS = 1  # clicks sent after your input began, at most
 
