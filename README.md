@@ -260,14 +260,17 @@ pill and the panel show the app, for example "Sharing: Mail". With Private mode 
 does not start. The bar says to pick an app, and Settings opens at Privacy and safety. A task from another agent
 through MCP is turned down with the same reason.
 
-Before each step runs, openSkydive checks the step's Python code. A step runs only if every use of the desktop
-is `computer.app("Mail")`, with the name of the app you picked. The check refuses:
+Before each step runs, openSkydive checks the step's Python code. The check passes a step only if every use of
+the desktop is `computer.app("Mail")`, with the name of the app you picked. It refuses:
 
 - screenshots and reads of the whole screen,
 - other apps, an app chosen by number or window title, and the app list,
 - clicks and keys sent to the whole screen instead of to the app,
-- imports, `eval`, `exec`, `getattr`, and names that start with an underscore,
-- generator, coroutine, frame and traceback attributes such as `gi_frame` and `f_globals`.
+- imports, class statements, class patterns in `match`, and `str.format`,
+- builtins outside a short list of plain ones such as `len` and `print`, for example `type`, `getattr`,
+  `eval` and `exec`,
+- names that start with an underscore, and generator, coroutine, frame and traceback attributes such as
+  `gi_frame` and `f_globals`.
 
 A refused step does not run and is not shown. The model is told which app it may use. In Dry run and Guide,
 steps that click or type never run, and they are shown as before. Steps from another agent through MCP get the same check.
