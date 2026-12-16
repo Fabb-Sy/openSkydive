@@ -5,17 +5,25 @@ module (``locate``), which is tested without it.
 
 ``local_tools`` is what the agent adds: nothing at all (no tool, no prompt text) when this
 machine has no local model backend, so the agent then asks the model exactly as without them.
+``watch_and_click`` is added only where the desktop's idle time can be read (it must stop for the
+user's input), where the driver has text recognition (macOS, Windows: it tells one control from
+another by its text), and not on the CPU (a picture is about 2 s old when the model has answered).
 """
 
 import logging
+import sys
+from types import SimpleNamespace
 from typing import Any, Callable, Mapping
 
 from openjiuwen.core.foundation.tool import Tool, ToolCard
 from openjiuwen.core.foundation.tool.schema import ToolOutput
 
+from . import watch_click
+from .hands_off import desktop_idle
 from .locate import PROMPT_SECTION, TOOL, TOOL_DESCRIPTION, TOOL_SCHEMA, Found, Locate, min_score, point_binder
-from .locate_model import Unavailable, choose, preload
+from .locate_model import Unavailable, choose, cpu_named, preload
 from .point_check import text_checker
+from .watch_click import Clicked, TextFrames, WatchAndClick, input_watch
 from .window_frames import DeliveredFrames
 
 log = logging.getLogger(__name__)
@@ -43,11 +51,49 @@ class LocateTool(Tool):
         return output.data["content"]
 
 
+class WatchAndClickTool(Tool):
+    def __init__(self, loop: WatchAndClick, record: Callable[[Clicked], None] = lambda done: None):
+        super().__init__(
+            ToolCard(id=f"openskydive.{watch_click.TOOL}", name=watch_click.TOOL,
+                     description=watch_click.TOOL_DESCRIPTION, input_params=watch_click.TOOL_SCHEMA)
+        )
+        self._loop = loop
+        self._record = record
+
+    async def invoke(self, inputs, **kwargs):
+        done = await self._loop(inputs)
+        self._record(done)
+        ran = done.ended not in ("invalid", "unsafe", "refused")
+        return ToolOutput(success=ran, data={"content": done.text}, error=None if ran else done.text)
+
+    async def stream(self, inputs, **kwargs):
+        yield await self.invoke(inputs, **kwargs)
+
+    def render_for_llm(self, output):
+        return output.data["content"]
+
+
+def reported(step: Callable[[str, dict], Any]) -> Callable[[str, dict], Any]:
+    """The toolkit's call (a ToolOutput), as the driver's result watch_and_click reads (isError, content)."""
+
+    async def call(name: str, arguments: dict):
+        output = await step(name, arguments)
+        data = output.data if isinstance(output.data, dict) else {}
+        text = str(data.get("content") or output.error or "")
+        return SimpleNamespace(isError=not output.success, content=[SimpleNamespace(type="text", text=text)])
+
+    return call
+
+
 def local_tools(env: Mapping[str, str], call: Callable[[str, dict], Any], authorize,
-                record: Callable[[str, dict], None]) -> tuple[list, str]:
+                record: Callable[[str, dict], None], *, step: Callable[[str, dict], Any] | None = None,
+                holds: Callable[[], int] | None = None, system: str | None = None) -> tuple[list, str]:
     """The local-model tools this machine can offer, and the prompt text that goes with them.
 
     ``call`` reaches the agent's one driver connection; ``authorize`` is the bridge's answer for a call.
+    ``step`` is the toolkit's call, which reports what it sends to the bridge as the agent's own input:
+    watch_and_click clicks through it, and is offered only with it, ``holds`` (the run's pauses so far),
+    a readable idle time, text recognition (``system``) and a model not on the CPU.
     """
     backend = choose(env)
     if isinstance(backend, Unavailable):
@@ -57,5 +103,20 @@ def local_tools(env: Mapping[str, str], call: Callable[[str, dict], Any], author
     frames = DeliveredFrames(call, authorize)
     locate = Locate(frames, backend, min_score=min_score(env), bind=point_binder(call, authorize),
                     check=text_checker(call, authorize))
-    tool = LocateTool(locate, lambda found: record(TOOL, found.record))
-    return [tool], PROMPT_SECTION
+    tools, prompt = [LocateTool(locate, lambda found: record(TOOL, found.record))], PROMPT_SECTION
+    if step is None or holds is None:
+        return tools, prompt
+    if (system or sys.platform) not in ("darwin", "win32"):
+        log.info("watch_and_click is not offered: the driver has no text recognition here")
+        return tools, prompt
+    if cpu_named(env):
+        log.info("watch_and_click is not offered: on the CPU a picture is about 2 s old before the model answers")
+        return tools, prompt
+    watch = input_watch(desktop_idle())
+    if not watch.readable():
+        log.info("watch_and_click is not offered: the desktop's idle time cannot be read here")
+        return tools, prompt
+    loop = WatchAndClick(TextFrames(call, authorize), backend, reported(step), authorize, watch=watch, holds=holds,
+                         min_score=min_score(env))
+    tools.append(WatchAndClickTool(loop, lambda done: record(watch_click.TOOL, done.record)))
+    return tools, prompt + watch_click.PROMPT_SECTION

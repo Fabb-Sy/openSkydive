@@ -173,7 +173,7 @@ def choose(
     reasons = []
     for kind in ("mlx", "torch") if wanted == "auto" else (wanted,):
         why = _why_not(kind, system, machine, installed, version)
-        if why is None and kind == "torch" and not _cpu_named(env):
+        if why is None and kind == "torch" and not cpu_named(env):
             if not (gpu() if gpu is not None else gpu_present(system, machine)):
                 why = ("PyTorch found no GPU (no nvidia-smi); on the CPU a frame takes about 1.9 s, so it is used only "
                        "with OPENSKYDIVE_LOCATE_DEVICE=cpu")
@@ -214,7 +214,7 @@ def _out_of_memory(error: BaseException) -> bool:
             or "out of memory" in said or "not enough memory" in said)
 
 
-def _cpu_named(env: Mapping[str, str]) -> bool:
+def cpu_named(env: Mapping[str, str]) -> bool:
     return (env.get("OPENSKYDIVE_LOCATE_DEVICE") or "").strip().lower() == "cpu"
 
 

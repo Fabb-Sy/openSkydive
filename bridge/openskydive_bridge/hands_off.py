@@ -30,9 +30,17 @@ Idle = Callable[[], float | None]
 
 
 class HandsOff:
-    def __init__(self, idle: Idle | None, clock: Callable[[], float] = time.monotonic):
+    def __init__(
+        self, idle: Idle | None, clock: Callable[[], float] = time.monotonic, *, own_slack: float = OWN_SLACK
+    ):
+        """``own_slack``: how close to one of the agent's own steps input still counts as the agent's.
+
+        A loop that clicks more often than twice that apart needs a smaller one, or its spans cover
+        all the time between its clicks and your input there is never counted.
+        """
         self._idle = idle
         self._clock = clock
+        self._slack = own_slack
         self._grace_until = float("-inf")
         self._chain_end = float("-inf")  # the latest input taken for the press that started or resumed
         self._own: list[tuple[float, float]] = []  # the agent's own input spans, oldest first
@@ -69,7 +77,7 @@ class HandsOff:
     def _forget_old(self) -> None:
         """Drop spans that no input recent enough to count (ACTIVE_WITHIN) can fall in."""
         oldest = self._clock() - ACTIVE_WITHIN
-        self._own = [span for span in self._own if span[1] + OWN_SLACK >= oldest]
+        self._own = [span for span in self._own if span[1] + self._slack >= oldest]
 
     def user_active(self) -> bool:
         self._forget_old()
@@ -79,9 +87,9 @@ class HandsOff:
         last_input = self._clock() - idle
         if self._follows_start(last_input):
             return False
-        if any(start - OWN_SLACK <= last_input <= end + OWN_SLACK for start, end in self._own):
+        if any(start - self._slack <= last_input <= end + self._slack for start, end in self._own):
             return False
-        if self._acting_since is not None and last_input >= self._acting_since - OWN_SLACK:
+        if self._acting_since is not None and last_input >= self._acting_since - self._slack:
             return False
         return True
 

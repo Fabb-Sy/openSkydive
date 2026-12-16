@@ -1,0 +1,429 @@
+"""``watch_and_click``: keep clicking one control, in one place, while it stays the same control.
+
+This is the one local ability that uses your mouse and keyboard (global input) for a stretch of
+clicks: clicking through the app's own input is about 0.64 s a click, too slow for this. What
+you agree to is "this control, here, in this window", and that is all it clicks:
+
+* **It runs only where it can see you and tell controls apart.** It is offered only where the
+  desktop's idle time can be read (it must stop for your mouse or keyboard), where the driver
+  has text recognition (macOS, Windows; not Linux at driver 8f79c0b), and not on the CPU, where
+  a picture is about 2 s old before the model has answered.
+* **It asks first, every time, about the control it found.** One look (a picture with its text
+  lines, and the model, no click), then one question with ``always_ask``: the take-over question
+  even with confirmations off, naming the target (quoted, at most ``TARGET_LIMIT`` characters),
+  the app, the point, the text under it, that the model gives its best candidate even when the
+  target is not there, and the limits. Private mode (a global click is out of its scope) refuses
+  before anything is read.
+* **The control is taken after the yes.** A new look must find the same control as the one asked
+  about; otherwise nothing is clicked ("it changed while you were asked"). That look is the
+  reference, and its point is the first click.
+* **Every later click must be on the same control** (``same_control``): its position in the window,
+  its text, the text beside it, most of the window's text, and its look. Any one that differs
+  stops the loop, with what differed. A model score below ``min_score`` stops it too.
+* **Every click goes through the bridge** with the agreement's token (``repeat``): not asked again,
+  but checked for mode, scope, pause and your hands, and noted as the agent's own step, so the
+  bridge never takes it for input nobody asked about. A pause or stop ends the agreement, even
+  one that ended before the click. Clicks go through the toolkit, which reports them as the
+  agent's own input. Each read and click has a time limit (``CALL_TIMEOUT``).
+* **It stops within a cycle** when the run is stopped (its task cancelled), paused (the run's
+  hold count changed), or you use the mouse or keyboard (a ``HandsOff`` of its own, with
+  ``OWN_SLACK`` around its own clicks: the bridge's half second would cover all the time between
+  clicks), and at its limits: ``max_seconds`` and ``max_clicks``, both capped, clicks at least
+  ``MIN_GAP`` apart, and a picture older than ``MAX_AGE`` when the model answered is read again,
+  twice at most.
+* **It never brings an app to the front itself.** What is in front at the end is the bridge's
+  business, at the task's edges (the Authorizer), as for every other step.
+"""
+
+import asyncio
+import json
+import time
+from dataclasses import dataclass, field
+from typing import Any, Awaitable, Callable, Protocol
+
+from .hands_off import HandsOff
+from .locate import MIN_SCORE, locate_with
+from .locate_model import Backend
+from .pixels import Unreadable, decode
+from .plan_steps import app_handle
+from .point_check import check_code, new_mark, parse
+from .same_control import Control, control, differs, quoted, seen
+from .window_frames import Frame, frame_from_result, unusable
+
+TOOL = "watch_and_click"
+MAX_SECONDS = 120.0
+MAX_CLICKS = 1000
+DEFAULT_SECONDS = 30.0
+DEFAULT_CLICKS = 200
+TARGET_LIMIT = 80  # characters of the description
+# Input this close to one of the loop's own clicks is the loop's. Each click's span is timed
+# around the driver call that sends it, so only the idle reading's own lag needs room.
+OWN_SLACK = 0.1
+MAX_AGE = 1.0  # s: a picture older than this when the model answers is not clicked on
+MIN_GAP = 0.2  # s between the starts of two clicks
+CALL_TIMEOUT = 30.0  # s for one read or one click
+
+TOOL_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["app", "target"],
+    "properties": {
+        "app": {"type": "string", "description": "The selector you pass to computer.app(...) for this app."},
+        "target": {"type": "string", "description": f"The control to click each time, e.g. 'the + button' "
+                                                    f"(at most {TARGET_LIMIT} characters)."},
+        "max_seconds": {"type": "number", "description": f"At most this long; default {DEFAULT_SECONDS:g}, "
+                                                          f"at most {MAX_SECONDS:g}."},
+        "max_clicks": {"type": "integer", "description": f"At most this many clicks; default {DEFAULT_CLICKS}, "
+                                                         f"at most {MAX_CLICKS}."},
+    },
+}
+
+TOOL_DESCRIPTION = (
+    "Click one control of an app again and again, in the same place: a counter's + button, a Next "
+    "button that stays put. Before each click it reads the window with its text and checks with the "
+    "local model that the control is still there and still the same: same place, same text, same "
+    "text beside it, mostly the same window, same look. It stops as soon as any differs, so it does "
+    "not follow a target that moves (a game's moving cell). It uses the real mouse, so the user is "
+    "asked once, every time, with the control found. It stops at its limits and when the user uses "
+    "the mouse or keyboard or pauses. Answers how many clicks it made and why it stopped. Not for "
+    "one click: use computer_use or run_plan."
+)
+
+PROMPT_SECTION = f"""
+
+## watch_and_click: repeat a click on one control that stays put
+
+`watch_and_click(app, target)` clicks the control `target` describes (at most {TARGET_LIMIT} characters),
+again and again in the same place, checking before each click that it is still the same control.
+Not for one click, and not for a target that moves. The user is asked once, with the control it
+found. It stops at `max_seconds` (default {DEFAULT_SECONDS:g}, at most {MAX_SECONDS:g}) or `max_clicks` (default
+{DEFAULT_CLICKS}, at most {MAX_CLICKS}), when the user uses the mouse or keyboard, and when the control
+changes or moves: read the app then, rather than starting it again.
+"""
+
+
+@dataclass
+class Clicked:
+    """What one watch_and_click did: the text for the model and a record for the run log."""
+
+    text: str
+    clicks: int = 0
+    ended: str = ""  # why it ended: refused, limit_seconds, limit_clicks, stopped, paused, user_input, no_picture, ...
+    record: dict = field(default_factory=dict)
+
+
+Authorize = Callable[..., Awaitable[str | None]]
+Call = Callable[[str, dict], Awaitable[Any]]
+
+
+class InputWatch(Protocol):
+    """Whether you used the mouse or keyboard apart from this loop's own clicks: ``input_watch()``.
+
+    ``started`` when the loop begins (your answer to the question does not count), ``acting`` and
+    ``acted`` around each click.
+    """
+
+    def started(self) -> None: ...
+
+    def acting(self) -> None: ...
+
+    def acted(self) -> None: ...
+
+    def user_active(self) -> bool: ...
+
+    def readable(self) -> bool:
+        """Whether the desktop's input can be read here at all."""
+
+
+class LoopInput(HandsOff):
+    def readable(self) -> bool:
+        return self._read() is not None
+
+
+def input_watch(idle) -> LoopInput:
+    """The input check for one loop: the bridge's ``HandsOff`` on the desktop's idle time, with ``OWN_SLACK``."""
+    return LoopInput(idle, own_slack=OWN_SLACK)
+
+
+def click_code(app: str, x: float, y: float) -> str:
+    return f"computer.click(target={app_handle(app)}.point(({x:g}, {y:g})))"
+
+
+Read = Callable[[str], Awaitable[tuple[Frame, dict] | str]]
+
+
+class TextFrames:
+    """One driver call per look: the window's picture and its text lines, from the same read.
+
+    The driver delivers the picture of every read a call makes, with its caption, and the call
+    prints the text lines after a marker made anew for each call (``point_check``).
+    """
+
+    TITLE = "Look at the app"
+
+    def __init__(self, call: Call, authorize: Authorize, clock: Callable[[], float] = time.monotonic):
+        self._call = call
+        self._authorize = authorize
+        self._clock = clock
+
+    async def __call__(self, app: str) -> tuple[Frame, dict] | str:
+        mark = new_mark()
+        code = check_code(app, mark)
+        note = await self._authorize(self.TITLE, code)
+        if note is not None:
+            return note
+        try:
+            result = await asyncio.wait_for(self._call("computer_use", {"title": self.TITLE, "code": code}),
+                                            CALL_TIMEOUT)
+        except TimeoutError:
+            return f"the driver did not answer within {CALL_TIMEOUT:g} s"
+        frame = frame_from_result(result, self._clock())
+        if isinstance(frame, str):
+            return frame
+        found = parse(result, mark)
+        if found is None:
+            return "the driver's reply had no text recognition lines for the picture"
+        return frame, found
+
+
+class WatchAndClick:
+    def __init__(
+        self,
+        read: Read,
+        backend: Backend,
+        step: Call,
+        authorize: Authorize,
+        *,
+        watch: InputWatch | None,
+        holds: Callable[[], int],
+        run: Callable[..., Awaitable] = asyncio.to_thread,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        min_score: float = MIN_SCORE,
+    ):
+        self._read = read
+        self._backend = backend
+        self._step = step
+        self._authorize = authorize
+        self._watch = watch
+        self._holds = holds
+        self._run = run
+        self._clock = clock
+        self._sleep = sleep
+        self._min_score = min_score
+        self._last_click: float | None = None
+
+    async def __call__(self, arguments: object) -> Clicked:
+        read = _arguments(arguments)
+        if isinstance(read, str):
+            return Clicked(f"Not run: {read}.", ended="invalid")
+        app, target, seconds, most = read
+        if self._watch is None or not self._watch.readable():
+            return Clicked("Not run: watch_and_click cannot read when you last used the mouse or keyboard here, so "
+                           "it could not stop for them.", ended="unsafe", record={"result": "unsafe"})
+        record: dict = {"target_len": len(target), "max_seconds": seconds, "max_clicks": most, "cycles": []}
+        title = f"Click {quoted(target)} in {app} repeatedly"
+        note = await self._authorize(title, click_code(app, 0, 0), probe=True)
+        if note is not None:  # Private mode, dry run, guide: nothing is read or run for a click that cannot happen
+            record.update(clicks=0, ended="refused")
+            return Clicked(note, ended="refused", record=record)
+        first: dict = {}
+        record["first"] = first
+        found = await self._look(app, target, first)
+        if isinstance(found[0], str):
+            return self._ended(found, record)
+        view, x, y = found
+        asked = control(view, x, y)
+        if isinstance(asked, str):
+            return self._ended(("edge", asked), record)
+        first["text"] = bool(asked.text)
+        token = object()  # the agreement: the bridge keeps it until a pause, a stop or the task's end
+        question = (f"Click {quoted(target)} in {app} at ({x}, {y}), where the picture shows {asked.describe()}, "
+                    f"up to {most} times within {seconds:g} s. This is the local model's best candidate (it "
+                    "gives one even when the target is not there). It clicks only this control, in this place, "
+                    "and stops when it changes or you use the mouse or keyboard")
+        note = await self._authorize(question, click_code(app, x, y), always_ask=True, repeat=token)
+        if note is not None:
+            record.update(clicks=0, ended="refused")
+            return Clicked(note, ended="refused", record=record)
+        holds = self._holds()
+        self._watch.started()
+        self._last_click = None
+        started = self._clock()
+        clicks, ended, detail, stale = 0, "", "", 0
+        kept: Control | None = None
+        try:
+            while True:
+                if clicks >= most:
+                    ended = "limit_clicks"
+                    break
+                if self._clock() - started >= seconds:
+                    ended = "limit_seconds"
+                    break
+                if self._holds() != holds:
+                    ended = "paused"
+                    break
+                if self._watch.user_active():
+                    ended = "user_input"
+                    break
+                cycle: dict = {}
+                record["cycles"].append(cycle)
+                found = await self._look(app, target, cycle)
+                if isinstance(found[0], str):
+                    ended, detail = found
+                    break
+                view, x, y = found
+                if kept is None:  # the first look after the yes: still the control asked about?
+                    why = differs(asked, view, x, y, cycle)
+                    if why is not None:
+                        ended, detail = "changed_while_asked", why
+                        break
+                    taken = control(view, x, y)
+                    if isinstance(taken, str):
+                        ended, detail = "edge", taken
+                        break
+                    kept = taken
+                else:
+                    why = differs(kept, view, x, y, cycle)
+                    if why is not None:
+                        ended, detail = "changed", why
+                        break
+                ended, detail = await self._click(app, target, view.frame, x, y, cycle, holds, started + seconds,
+                                                  token)
+                if ended == "stale":
+                    stale += 1
+                    if stale < 2:
+                        ended = detail = ""
+                        continue
+                    ended = "too_slow"
+                if ended:
+                    break
+                stale = 0
+                clicks += 1
+        except asyncio.CancelledError:
+            record.update(clicks=clicks, ended="stopped", seconds=round(self._clock() - started, 3))
+            raise
+        elapsed = self._clock() - started
+        record.update(clicks=clicks, ended=ended, seconds=round(elapsed, 3))
+        text = f"Clicked {quoted(target)} {clicks} times in {elapsed:.1f} s; stopped: {_WHY[ended]}"
+        return Clicked(text + (f" ({detail})." if detail else "."), clicks, ended, record)
+
+    def _ended(self, found: tuple, record: dict) -> Clicked:
+        ended, detail = found
+        record.update(clicks=0, ended=ended)
+        return Clicked(f"Not run: {_WHY[ended]} ({detail}).", ended=ended, record=record)
+
+    async def _look(self, app: str, target: str, cycle: dict) -> tuple:
+        """A picture with its text lines and the model's point in it: (seen, x, y), or an end reason and detail."""
+        started = self._clock()
+        got = await self._read(app)
+        cycle["frame_ms"] = round((self._clock() - started) * 1000, 1)
+        if isinstance(got, str):
+            return "no_picture", got
+        frame, found = got
+        why = unusable(frame)
+        if why is not None:
+            return "no_picture", why
+        try:
+            image = decode(frame.data)
+        except Unreadable as error:
+            return "no_picture", str(error)
+        view = seen(frame, image, found)
+        if isinstance(view, str):
+            return "no_text", view
+        started = self._clock()
+        point = await locate_with(self._backend, image, target, self._run, cycle)
+        cycle["model_ms"] = round((self._clock() - started) * 1000, 1)
+        if isinstance(point, str):
+            return "model", point
+        cycle["confidence"] = round(point.confidence, 3)
+        if not frame.holds(point.x, point.y):
+            return "outside", "the model answered a point outside the window's picture"
+        if point.confidence < self._min_score:  # a guess is not clicked, let alone again and again
+            return "not_found", f"score {point.confidence:.2f}, below the {self._min_score:g} it needs"
+        return view, round(point.x), round(point.y)
+
+    async def _click(self, app: str, target: str, frame: Frame, x: int, y: int, cycle: dict, holds: int,
+                     until: float, token: object) -> tuple[str, str]:
+        """One click, through the bridge with the agreement; an end reason and its detail when it must stop instead."""
+        if self._last_click is not None:
+            wait = self._last_click + MIN_GAP - self._clock()
+            if wait > 0:
+                await self._sleep(wait)
+        # Checked again just before the click: the look and the model took time.
+        if self._holds() != holds:
+            return "paused", ""
+        if self._watch.user_active():
+            return "user_input", ""
+        now = self._clock()
+        if now >= until:
+            return "limit_seconds", ""
+        age = now - frame.taken_at
+        cycle["age_ms"] = round(age * 1000, 1)
+        if age > MAX_AGE:
+            return "stale", f"the picture was {age:.1f} s old when the model answered"
+        code = click_code(app, x, y)
+        title = f"Click {quoted(target)}"
+        note = await self._authorize(title, code, repeat=token)
+        if note is not None:
+            return "held", note
+        self._watch.acting()
+        started = self._last_click = self._clock()
+        try:
+            result = await asyncio.wait_for(self._step("computer_use", {"title": title, "code": code}), CALL_TIMEOUT)
+        except TimeoutError:
+            return "driver_timeout", f"the click did not finish within {CALL_TIMEOUT:g} s"
+        finally:
+            self._watch.acted()
+        cycle["click_ms"] = round((self._clock() - started) * 1000, 1)
+        if getattr(result, "isError", False):
+            return "click_failed", _text(result)
+        return "", ""
+
+
+_WHY = {
+    "limit_seconds": "the time limit",
+    "limit_clicks": "the click limit",
+    "paused": "the run was paused",
+    "user_input": "you used the mouse or keyboard",
+    "held": "the bridge did not let the next click run",
+    "no_picture": "no usable picture of the window",
+    "no_text": "the same control cannot be told here",
+    "outside": "the target was not found inside the window",
+    "click_failed": "a click failed",
+    "driver_timeout": "the driver did not answer in time",
+    "model": "the local model could not answer",
+    "not_found": "the model was not confident the target is there",
+    "too_slow": "the model answered too late for the picture it looked at, twice",
+    "changed_while_asked": "the control changed while you were asked, so nothing was clicked",
+    "changed": "the control changed or moved",
+    "edge": "the target is too near the window's edge to keep its look",
+}
+
+
+def _arguments(arguments: object) -> tuple[str, str, float, int] | str:
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except ValueError:
+            return "the arguments must be one JSON object"
+    if not isinstance(arguments, dict):
+        return "the arguments must be one object"
+    app, target = arguments.get("app"), arguments.get("target")
+    if not isinstance(app, str) or not app.strip() or not isinstance(target, str) or not target.strip():
+        return "watch_and_click needs `app` and `target`, both non-empty text"
+    seconds = arguments.get("max_seconds", DEFAULT_SECONDS)
+    most = arguments.get("max_clicks", DEFAULT_CLICKS)
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 < seconds:
+        return "max_seconds must be a positive number"
+    if isinstance(most, bool) or not isinstance(most, int) or most < 1:
+        return "max_clicks must be a whole number from 1"
+    if len(target.strip()) > TARGET_LIMIT:
+        return f"`target` must be at most {TARGET_LIMIT} characters"
+    return app.strip(), target.strip(), min(float(seconds), MAX_SECONDS), min(most, MAX_CLICKS)
+
+
+def _text(result: Any) -> str:
+    blocks = getattr(result, "content", None) or []
+    text = " ".join(getattr(block, "text", "") or "" for block in blocks)
+    return " ".join(text.split())[:300]

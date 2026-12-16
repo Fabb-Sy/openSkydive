@@ -1,4 +1,4 @@
-# The local model (`locate`)
+# The local model (`locate`, `watch_and_click`)
 
 With `OPENSKYDIVE_AGENT=jiuwen`, the agent can find a described target ("the third star") in an
 app's window with a vision model that runs on this machine: GUI-Actor-2B
@@ -117,7 +117,7 @@ fails its SHA-256 check is only found at the first call, which then answers "not
 | `OPENSKYDIVE_LOCATE_DTYPE=float32\|float16\|bfloat16` | PyTorch only. Default: bfloat16 on CUDA cards that support it, else float16; float16 on MPS; float32 on the CPU. |
 | `OPENSKYDIVE_LOCATE_THREADS=<n>` | PyTorch only: at most this many CPU threads. |
 
-## What `locate` answers
+## What the tools answer
 
 `locate` gives a candidate, not a finding: the model points at what looks most like the
 description even when it is not there, and its score does not tell (on two machines, targets
@@ -144,6 +144,19 @@ local model is still working on an earlier picture that took too long" rather th
 that fails or runs out of time is said ("Not checked: the window could not be read again."), and the answer
 then gives the point as numbers only, without the kept name (`osd_locate_N`): a driver call cut off by its
 limit resets the driver, which drops the names it keeps.
+
+`watch_and_click` clicks one control again and again, in the same place: a counter's button, a
+Next button that stays put. It is offered with `locate` where the desktop's idle time can be read
+(it must stop when you use the mouse or keyboard), where the driver has text recognition (macOS,
+Windows; not Linux), and not on the CPU. It looks once and asks you about that control every time
+it starts, even with confirmations off, saying what text is under the point. After your yes it
+takes the control from a new look, and before every click the control must still be the same: in
+the same place in the window, with the same text, the same text beside it, mostly the same window
+text (numbers aside, so a counter may count), and the same look. If anything differs it stops and
+says what. It does not follow a target that moves. Every click goes through the bridge, which does
+not ask again but still applies Private mode, a pause and your hands; a pause or a stop ends it
+for good. Its clicks are the agent's own input, so they do not pause the run, and it never brings
+an app to the front itself.
 
 ## Memory
 

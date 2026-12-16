@@ -150,7 +150,11 @@ class JiuwenAgent(RealAgent):
         # so asked through may_look, which leaves the step's accounting alone (review 4, N4).
         frames = DeliveredFrames(call, self._looked)
         # The local model's tools, only where this machine can run it; otherwise nothing is added.
-        local, local_prompt = local_tools(self._env, call, self._gated, self._record_local)
+        # A watch_and_click click goes through the toolkit, as a run_plan step does: it reports the call, so
+        # the bridge takes its input as the agent's own and does not pause the run for it.
+        step = lambda name, arguments: toolkit.call(name, arguments)  # noqa: E731
+        local, local_prompt = local_tools(self._env, call, self._gated, self._record_local, step=step,
+                                          holds=self.holds)
         options = {
             "card": card,
             "tools": [*toolkit.tools,

@@ -620,6 +620,36 @@ async def test_the_steps_ready_hook_runs_after_a_yes_just_before_the_step_and_ne
         assert log == ["asked", "ready"]
 
 
+async def test_watch_and_clicks_question_through_the_agent_is_asked_even_with_confirmations_off():
+    from openskydive_bridge.arbiter import Arbiter
+    from openskydive_bridge.authorizer import Authorizer
+    from openskydive_bridge.confirmation import Confirmations
+    from openskydive_bridge.gate import Gate
+    from openskydive_bridge.run import Run
+    from openskydive_bridge.scope import EveryApp
+    from openskydive_bridge.watch_click import click_code
+
+    confirmations, asked = Confirmations(), []
+
+    def emit(event):
+        if event.type == "confirm":
+            asked.append(event.fields["question"])
+            confirmations.answer(event.fields["id"], False)
+
+    run = Run("t1", emit)
+    arbiter = Arbiter(lambda: confirmations.waiting)
+    arbiter.begin(run.say)
+    agent = JiuwenAgent({})
+    agent._authorize = Authorizer(run, Gate("act", EveryApp(), confirm=False), confirmations, arbiter,
+                                  on_refused=lambda title, code: None)
+    code = click_code("Game", 50, 40)
+    note = await agent._gated("Click the lit cell in Game at (50, 40), up to 3 times within 30 s", code,
+                              always_ask=True)
+    assert len(asked) == 1 and note is not None  # asked, and the "no" stands
+    assert await agent._gated("Look at the app", 'computer.app("Game").read(view="image")') is None
+    assert len(asked) == 1  # a read with confirmations off is not asked about
+
+
 async def test_a_computer_use_call_after_a_new_instruction_is_not_run_or_asked_about():
     agent = JiuwenAgent({})
     asked = []
