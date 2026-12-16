@@ -3,7 +3,7 @@
 import asyncio
 import time
 
-from openskydive_bridge.plan_runner import Outcome, PlanRun, PlanState, Reply
+from openskydive_bridge.plan_runner import HELD, Outcome, PlanRun, PlanState, Reply
 
 # The window lines as the driver at 8f79c0b wrote them on a real desktop (macOS, 2026-12-16): Calculator
 # read in the background, its window listed, and a TextEdit window minimized (its listing, below).
@@ -391,3 +391,120 @@ async def test_a_dialog_that_comes_to_block_the_window_stops_the_plan():
     desktop.after_press = blocks
     outcome = await runner(desktop)(plan(press(93, "7", "7"), press(94, "8", "78")))
     assert "a dialog or sheet (window 2) now blocks the app's window" in outcome.text and acts(desktop) == 1
+
+
+class Watch:
+    """The user's side while a plan runs: a new instruction, or a pause, set after a given act."""
+
+    def __init__(self):
+        self.instruction = False
+        self.pauses = 0
+
+    def steered(self):
+        return self.instruction
+
+    def holds(self):
+        return self.pauses
+
+
+def after_act(desktop, n, then):
+    """Call ``then`` once the desktop's n-th act ran."""
+    act = desktop.act
+
+    async def counted(title, code, *, risky=False):
+        reply = await act(title, code, risky=risky)
+        if sum(1 for kind, _ in desktop.log if kind == "act") == n:
+            then()
+        return reply
+
+    desktop.act = counted
+
+
+async def test_a_new_instruction_stops_the_plan_at_the_next_step():
+    desktop, watch = Calculator(), Watch()
+    after_act(desktop, 2, lambda: setattr(watch, "instruction", True))
+    outcome = await runner(desktop, watch=watch)(plan(press(93, "7"), press(94, "8"), press(95, "9"), press(93, "7")))
+    assert [kind for kind, _ in desktop.log].count("act") == 2 and desktop.display == "78"
+    assert "3. Press 9 -> not run: the user gave a new instruction" in outcome.text
+    assert "The user changed the instruction: 2 of 4 steps ran, the rest were not." in outcome.text
+    assert "The app now:" in outcome.text and 'text "78"' in outcome.text
+    assert not outcome.complete and outcome.records[-1]["result"] == "steered"
+
+
+async def test_a_new_instruction_before_the_first_step_runs_nothing():
+    desktop, watch = Calculator(), Watch()
+    watch.instruction = True
+    outcome = await runner(desktop, watch=watch)(plan(press(93, "7"), press(94, "8")))
+    assert [kind for kind, _ in desktop.log].count("act") == 0
+    assert "0 of 2 steps ran" in outcome.text
+
+
+async def test_after_a_pause_the_app_is_read_again_and_a_change_hands_the_plan_back():
+    desktop, watch = Calculator(), Watch()
+
+    def you_typed_while_paused():
+        watch.pauses += 1
+        desktop.display = "5"
+
+    read = desktop.read
+
+    async def then_paused(code):
+        reply = await read(code)
+        if [kind for kind, _ in desktop.log].count("act") == 1 and desktop.display == "7":
+            you_typed_while_paused()  # after the check of step 1 saw "7"
+        return reply
+
+    desktop.read = then_paused
+    outcome = await runner(desktop, watch=watch)(plan(press(93, "7", "7"), press(94, "8", "78"), press(95, "9")))
+    assert [kind for kind, _ in desktop.log].count("act") == 1
+    assert "2. Press 8 -> not run: the run was paused, and since then the app is not as it was" in outcome.text
+    assert outcome.records[-1] == {**outcome.records[-1], "held": True, "result": "changed while paused"}
+    assert 'text "5"' in outcome.text  # the tree the model is given is the one read after the pause
+
+
+async def test_after_a_pause_with_nothing_changed_the_plan_goes_on():
+    desktop, watch = Calculator(), Watch()
+    after_act(desktop, 1, lambda: setattr(watch, "pauses", 1))
+    outcome = await runner(desktop, watch=watch)(plan(press(93, "7", "7"), press(94, "8", "78")))
+    assert outcome.complete and desktop.display == "78"
+    assert outcome.records[1].get("held") and not outcome.records[0].get("held")
+
+
+async def test_after_a_pause_a_dialog_hands_the_plan_back():
+    desktop, watch = Calculator(), Watch()
+
+    def a_dialog_while_paused():
+        watch.pauses += 1
+        desktop.blocked = "Blocked by: 1\n"
+
+    after_act(desktop, 1, a_dialog_while_paused)
+    outcome = await runner(desktop, watch=watch)(plan(press(93, "7"), press(94, "8")))
+    assert [kind for kind, _ in desktop.log].count("act") == 1
+    assert "not run: the run was paused, and since then a dialog or sheet (window 1) now blocks" in outcome.text
+
+
+async def test_a_step_held_while_asked_about_runs_only_after_the_app_is_read_again():
+    desktop, watch = Calculator(), Watch()
+    act = desktop.act
+    calls = []
+
+    async def held_once(title, code, *, risky=False):
+        calls.append(title)
+        if len(calls) == 1:  # the user moved the mouse; the bridge paused, then resumed
+            watch.pauses += 1
+            return HELD
+        return await act(title, code, risky=risky)
+
+    desktop.act = held_once
+    outcome = await runner(desktop, watch=watch)(plan(press(93, "7", "7")))
+    assert outcome.complete and calls == ["Press 7", "Press 7"]
+    kinds = [kind for kind, _ in desktop.log]
+    assert kinds == ["read", "list", "read", "act", "read"]  # read again before the step ran
+
+
+async def test_the_drivers_own_word_on_change_is_taken():
+    from openskydive_bridge.plan_runner import _changed
+
+    assert not _changed(TREE, HEADER + "Tree: unchanged\n")
+    assert _changed(TREE, HEADER + "Tree: diff\nPrevious tree body lines 2–2: no longer at this position.\n")
+    assert not _changed(TREE, TREE) and _changed(TREE, TREE.replace("add", "plus"))

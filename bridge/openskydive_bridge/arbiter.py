@@ -15,6 +15,8 @@ Rules, as the bridge had them before the arbiter (each has a test in test_sessio
 * Resume applies only to a paused run, and clears holds no stronger than itself.
 * A stop ends the run for good; nothing is admitted after it.
 * A new run starts unpaused.
+* A new instruction for the running task (steer) goes to the agent if it can take one mid-run;
+  it changes no hold. If the agent cannot, the caller starts the task over as before.
 """
 
 from dataclasses import dataclass
@@ -28,12 +30,14 @@ class Action(Enum):
     PAUSE = "pause"
     RESUME = "resume"
     STOP = "stop"
+    STEER = "steer"
 
 
 # How strong each kind of signal is; a hold is cleared only by a resume at least as strong.
 STOP_PRIORITY = 100
 USER_INPUT_PRIORITY = 50  # your mouse or keyboard
 BUTTON_PRIORITY = 40  # the pause and resume buttons
+INSTRUCTION_PRIORITY = 30  # a new instruction while the task runs
 
 
 @dataclass(frozen=True)
@@ -44,6 +48,7 @@ class Signal:
     action: Action
     priority: int
     reason: str = ""
+    text: str = ""  # a steer's instruction
 
 
 def pause_button(reason: str) -> Signal:
@@ -63,6 +68,10 @@ def stop() -> Signal:
     return Signal("stop", Action.STOP, STOP_PRIORITY)
 
 
+def new_instruction(text: str) -> Signal:
+    return Signal("follow_up", Action.STEER, INSTRUCTION_PRIORITY, text=text)
+
+
 class Arbiter:
     def __init__(self, confirming: Callable[[], bool] = lambda: False):
         self._confirming = confirming  # whether a question to you is open now
@@ -72,11 +81,17 @@ class Arbiter:
         self._stopped = False
         self._say: Callable[..., None] = lambda kind, **fields: None
         self._on_resume: Callable[[], None] = lambda: None
+        self._steer: Callable[[str], bool] | None = None
         self.epoch = 0  # counts the times the run was held: work begun before a hold can tell it was
 
-    def begin(self, say: Callable[..., None], on_resume: Callable[[], None] = lambda: None) -> None:
-        """A new run: unpaused, its events said through ``say``."""
-        self._say, self._on_resume = say, on_resume
+    def begin(
+        self,
+        say: Callable[..., None],
+        on_resume: Callable[[], None] = lambda: None,
+        steer: Callable[[str], bool] | None = None,
+    ) -> None:
+        """A new run: unpaused, its events said through ``say``; ``steer`` hands the agent a new instruction."""
+        self._say, self._on_resume, self._steer = say, on_resume, steer
         self._hold, self._stopped = None, False
         self._free.set()
 
@@ -107,6 +122,10 @@ class Arbiter:
                 self.epoch += 1
                 self._say("paused", reason=signal.reason, resumable=True)
                 return True
+            case Action.STEER:
+                if not running or self._stopped or self._steer is None:
+                    return False
+                return self._steer(signal.text)
             case Action.RESUME:
                 if not running or self._stopped or self._hold is None or signal.priority < self._hold.priority:
                     return False

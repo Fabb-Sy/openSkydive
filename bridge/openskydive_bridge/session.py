@@ -6,7 +6,7 @@ from typing import Callable
 from uuid import uuid4
 
 from .agent_port import AgentPort
-from .arbiter import Arbiter, pause_button, resume_button, stop, user_input
+from .arbiter import Arbiter, new_instruction, pause_button, resume_button, stop, user_input
 from .app_notes import with_app_notes
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
@@ -117,6 +117,12 @@ class Session:
         await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, command.text, self._scope))), self._agent)
 
     async def _follow_up(self, command: Command) -> None:
+        # The task is still running and its agent takes instructions mid-run: it carries on with this
+        # one at its next model call, in the same run (no "stopped", the step numbers go on).
+        if self._running() and self._run.task == command.task:
+            instruction = self._scope.instructions(_with_notes(command, command.text, self._scope))
+            if self._arbiter.signal(new_instruction(instruction)):
+                return
         text = command.text
         if command.task not in self._conversations:
             # A bridge started after the task began (for example after a model change)
@@ -201,7 +207,7 @@ class Session:
         await self._halt()
         self._driver = agent if isinstance(agent, Driver) else None
         run = Run(task, self._emit, self._keys_timeout, screen=self._screen)
-        self._arbiter.begin(run.say, on_resume=self._resumed)
+        self._arbiter.begin(run.say, on_resume=self._resumed, steer=getattr(agent, "steer", None))
         authorize = Authorizer(
             run,
             Gate(self._mode, self._scope, self._confirm, self._confirm_all),

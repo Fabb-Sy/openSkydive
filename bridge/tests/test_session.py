@@ -1553,3 +1553,80 @@ async def test_using_the_mouse_while_a_question_is_open_does_not_pause():
     await overlay.quiet()
     assert overlay.of("paused") == []
     await overlay.session.close()
+
+
+class Steerable(FakeAgent):
+    """A FakeAgent that takes new instructions while it runs, as the jiuwen agent does."""
+
+    def __init__(self, script, step_delay=0.0, takes=True):
+        super().__init__(script, step_delay=step_delay)
+        self.instructions = []
+        self.runs = 0
+        self._takes = takes
+
+    async def run(self, query, conversation_id, on_event, authorize):
+        self.runs += 1
+        return await super().run(query, conversation_id, on_event, authorize)
+
+    def steer(self, text):
+        if self._takes:
+            self.instructions.append(text)
+        return self._takes
+
+
+async def test_a_follow_up_while_the_task_runs_goes_to_an_agent_that_takes_it():
+    agent = Steerable([READ, CLICK], step_delay=0.02)
+    overlay = Overlay(agent)
+    await overlay.start()
+    await overlay.until("step")
+    await overlay.send("follow_up", task="t1", text="Use the PDF format")
+    await overlay.until("done")
+    assert agent.instructions == ["Use the PDF format"] and agent.runs == 1
+    assert not overlay.of("stopped")
+    assert [e.fields["n"] for e in overlay.of("step")] == [1, 2]  # the same run: its steps go on
+
+
+async def test_a_follow_up_while_paused_is_taken_and_the_run_stays_paused():
+    agent = Steerable([READ, CLICK], step_delay=0.02)
+    overlay = Overlay(agent)
+    await overlay.start()
+    await overlay.until("step")
+    await overlay.send("pause", task="t1")
+    await overlay.send("follow_up", task="t1", text="Use the PDF format")
+    await overlay.quiet()
+    assert agent.instructions == ["Use the PDF format"] and len(overlay.of("step")) == 1
+    await overlay.send("resume", task="t1")
+    await overlay.until("done")
+
+
+async def test_a_follow_up_an_agent_does_not_take_starts_over_as_before():
+    agent = Steerable([READ], step_delay=SLOW, takes=False)
+    overlay = Overlay(agent)
+    await overlay.start()
+    await overlay.until("step")
+    await overlay.send("follow_up", task="t1", text="Use the PDF format")
+    await overlay.until("stopped")
+    await overlay.until("step", 2)
+    assert agent.runs == 2 and agent.instructions == []
+    await overlay.session.close()
+
+
+async def test_a_follow_up_once_the_task_is_done_is_a_new_run():
+    agent = Steerable([READ])
+    overlay = Overlay(agent)
+    await overlay.start()
+    await overlay.until("done")
+    await overlay.send("follow_up", task="t1", text="Now email it")
+    await overlay.until("done", 2)
+    assert agent.instructions == [] and agent.runs == 2
+
+
+async def test_a_follow_up_in_private_mode_keeps_the_rule_for_the_app():
+    agent = Steerable([READ], step_delay=0.05)
+    overlay = Overlay(agent, scope=OneApp("TextEdit"))
+    await overlay.start()
+    await overlay.until("step")
+    await overlay.send("follow_up", task="t1", text="Use bold")
+    assert len(agent.instructions) == 1 and "TextEdit" in agent.instructions[0]
+    assert agent.instructions[0].endswith("Use bold")
+    await overlay.session.close()

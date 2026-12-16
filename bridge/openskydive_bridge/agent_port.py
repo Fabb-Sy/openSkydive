@@ -28,3 +28,7 @@ class AgentPort(Protocol):
     async def close(self) -> None:
         """Let go of whatever the agent holds; called once when the bridge ends."""
         ...
+
+
+# An agent may also have ``steer(text) -> bool``: take a new instruction while ``run`` is going,
+# without ending it. False (or no such method) means it cannot, and the session starts over.

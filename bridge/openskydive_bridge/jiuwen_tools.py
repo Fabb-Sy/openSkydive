@@ -11,13 +11,14 @@ from openjiuwen.core.foundation.tool import Tool, ToolCard
 from openjiuwen.core.foundation.tool.schema import ToolOutput
 from openjiuwen.core.single_agent.rail.base import AgentRail, ToolCallInputs
 
-from .plan_runner import Desktop, Outcome, PlanRun, PlanState
+from .plan_runner import Desktop, Outcome, PlanRun, PlanState, Unwatched, Watch
 from .plan_steps import TOOL, TOOL_DESCRIPTION, TOOL_SCHEMA
 
 
 class RunPlanTool(Tool):
     def __init__(self, desktop: Callable[[], Desktop], state: PlanState,
-                 record: Callable[[Outcome], None] = lambda outcome: None):
+                 record: Callable[[Outcome], None] = lambda outcome: None,
+                 watch: Callable[[], Watch] = Unwatched):
         super().__init__(
             ToolCard(id=f"openskydive.{TOOL}", name=TOOL, description=TOOL_DESCRIPTION, idempotent=False,
                      input_params=TOOL_SCHEMA)
@@ -26,9 +27,10 @@ class RunPlanTool(Tool):
         self._state = state
         self.outcomes: list = []  # this run's plans, newest last
         self._record = record
+        self._watch = watch
 
     async def invoke(self, inputs, **kwargs):
-        outcome = await PlanRun(self._desktop())(inputs)
+        outcome = await PlanRun(self._desktop(), watch=self._watch())(inputs)
         self.outcomes.append(outcome)
         self._record(outcome)
         self._state.ran(outcome)

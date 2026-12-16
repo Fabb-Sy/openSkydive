@@ -135,6 +135,11 @@ class Authorizer:
         self._on_allowed(title, code)
         return None
 
+    @property
+    def holds(self) -> int:
+        """How many times this run has been held so far (paused, or stopped): work can tell it was."""
+        return self._arbiter.epoch
+
     def step_ended(self, kind: str, data: Mapping[str, Any]) -> None:
         """A step is over: read where it left the front app, and note global input nobody asked about."""
         code, self._step = self._step, None

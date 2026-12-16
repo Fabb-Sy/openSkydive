@@ -405,3 +405,73 @@ async def test_a_stopped_run_says_so_in_its_log(needs_computer_use, tmp_path):
     log = _run_lines(tmp_path)
     assert log[-1] == {"event": "run_ended", "t_ms": log[-1]["t_ms"], "result": "stopped"}
     assert "model_call_started" in [line["event"] for line in log]
+
+
+async def test_a_new_instruction_mid_plan_stops_it_and_is_read_at_the_next_model_call(needs_computer_use):
+    """The framework's steering queue: the plan stops at its next step, and the model then reads
+    the plan's result and the new instruction, appended after what it had."""
+    model = ScriptedModel([
+        tool_reply(("run_plan", {"app": "Calculator", "steps": [_press(93, "7"), _press(94, "8"), _press(95, "9")]})),
+        text_reply("Using 9 now."),
+    ])
+    connection = Connection(CalculatorDriver())
+    agent = _agent(model, connection)
+    taken = []
+
+    async def steer_at_eight(title, code, **kwargs):
+        if title == "Press 8":
+            taken.append(agent.steer("Use 9 instead"))
+        return None
+
+    try:
+        answer = await agent.run("Type 789", "s1", lambda kind, data: None, steer_at_eight)
+    finally:
+        await agent.close()
+        model.close()
+    assert taken == [True] and answer == "Using 9 now."
+    assert _acts(connection) == ['computer.app("Calculator").element(93).click()',
+                                 'computer.app("Calculator").element(94).click()']
+    first, second = (_messages(request) for request in model.requests)
+    assert second[: len(first)] == first  # only appended to
+    tool, steering = second[len(first) + 1:]
+    assert tool["role"] == "tool" and "3. Press 9 -> not run: the user gave a new instruction" in tool["content"]
+    assert "The user changed the instruction: 2 of 3 steps ran" in tool["content"]
+    assert steering["role"] == "user" and "Use 9 instead" in steering["content"]
+
+
+async def test_a_new_instruction_with_no_run_going_is_not_taken(needs_computer_use):
+    model = ScriptedModel([])
+    agent = _agent(model, Connection(CalculatorDriver()))
+    try:
+        assert agent.steer("Use 9 instead") is False
+    finally:
+        await agent.close()
+        model.close()
+
+
+async def test_a_pause_while_a_plan_step_is_asked_about_reads_the_app_again_first(needs_computer_use):
+    model = ScriptedModel([
+        tool_reply(("run_plan", {"app": "Calculator", "steps": [_press(93, "7", "7"), _press(94, "8", "78")]})),
+        text_reply("Done."),
+    ])
+    driver = CalculatorDriver()
+    connection = Connection(driver)
+    agent = _agent(model, connection)
+
+    class Paused:
+        holds = 0
+
+        async def __call__(self, title, code, **kwargs):
+            if title == "Press 8" and self.holds == 0:
+                self.holds = 1  # paused here and resumed; meanwhile the user typed 5
+                driver.display = "5"
+            return None
+
+    try:
+        await agent.run("Type 78", "s2", lambda kind, data: None, Paused())
+    finally:
+        await agent.close()
+        model.close()
+    assert _acts(connection) == ['computer.app("Calculator").element(93).click()']
+    tool = [m for m in _messages(model.requests[1]) if m["role"] == "tool"][0]
+    assert "2. Press 8 -> not run: the run was paused, and since then the app is not as it was" in tool["content"]

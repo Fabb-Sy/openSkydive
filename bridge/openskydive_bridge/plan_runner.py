@@ -24,10 +24,21 @@ read nothing, so a dialog after them is seen at the next read.
 
 It runs on the bridge's event loop, so a stop (the run's task cancelled) ends it at whatever it
 awaits: a step already sent to the driver finishes there, no later step is sent.
+
+Two things the user does while it runs are seen at the next step boundary (``Watch``):
+
+* a new instruction for the task (steer): the plan was written for the old one, so no further
+  step runs; the result says how far it got, with the app's tree, and the model reads the new
+  instruction with it;
+* a pause (or your hands on the mouse) since the plan last looked: what the plan was written on may
+  be out of date, so the app is read again; a window that became unusable, or a tree that is not
+  the one last read, hands the plan back. A step held while it was being asked about (``HELD``)
+  is not run until that check passes.
 """
 
 import asyncio
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Protocol
@@ -60,11 +71,39 @@ class Reply:
     text: str
 
 
+class Held:
+    """``act``'s answer when the run was paused while the step was being asked about: it did not run."""
+
+
+HELD = Held()
+
+
 class Desktop(Protocol):
     # risky: the step is hard to take back, so the bridge asks the user first (when confirmations are on).
-    async def act(self, title: str, code: str, *, risky: bool = False) -> Reply | str: ...
+    async def act(self, title: str, code: str, *, risky: bool = False) -> Reply | str | Held: ...
 
     async def read(self, code: str) -> Reply | str: ...
+
+
+class Watch(Protocol):
+    def steered(self) -> bool:
+        """Whether the user gave the task a new instruction the model has not read yet."""
+        ...
+
+    def holds(self) -> int:
+        """How many times the run has been paused so far."""
+        ...
+
+
+class Unwatched:
+    def steered(self) -> bool:
+        return False
+
+    def holds(self) -> int:
+        return 0
+
+
+STEERED = "not run: the user gave a new instruction, which this plan was not written for"
 
 
 @dataclass
@@ -91,8 +130,11 @@ class PlanRun:
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         timeouts: dict[str, float] | None = None,
+        watch: Watch | None = None,
     ):
         self._desktop = desktop
+        self._watch = watch or Unwatched()
+        self._holds = self._watch.holds()  # the holds the tree last read has seen
         self._clock = clock
         self._sleep = sleep
         self._timeouts = timeouts or TIMEOUTS
@@ -116,6 +158,9 @@ class PlanRun:
             except _Stop as stop:
                 lines.append(f"{number}. {step.title} -> {stop}")
                 end = f"Steps after {number} were not run." if number < len(plan.steps) else ""
+                if str(stop) == STEERED:
+                    end = (f"The user changed the instruction: {number - 1} of {len(plan.steps)} steps ran, "
+                           "the rest were not. Read the new instruction and decide from the app as it is now.")
                 stopped = True
                 break
         if stopped:
@@ -179,13 +224,17 @@ class PlanRun:
         if why is not None:
             record["risky"] = why  # the bridge asks the user before it runs; execute_ms includes the answer
         started = self._clock()
-        if step.kind == "wait":
-            await self._sleep(step.seconds)
-            reply = Reply(True, "")
-        elif why is not None:
-            reply = await self._desktop.act(step.title, step_code(app, step), risky=True)
-        else:
-            reply = await self._desktop.act(step.title, step_code(app, step))
+        while True:
+            await self._boundary(app, record)
+            if step.kind == "wait":
+                await self._sleep(step.seconds)
+                reply: Reply | str | Held = Reply(True, "")
+            elif why is not None:
+                reply = await self._desktop.act(step.title, step_code(app, step), risky=True)
+            else:
+                reply = await self._desktop.act(step.title, step_code(app, step))
+            if not isinstance(reply, Held):
+                break
         record["execute_ms"] = round((self._clock() - started) * 1000, 1)
         if isinstance(reply, str):
             record["result"] = "refused"
@@ -200,6 +249,32 @@ class PlanRun:
         if not held:
             raise _Stop(f"ran, but the check failed: {detail}")
         return f"ok: {detail} (run {record['execute_ms']:.0f} ms, check {record['check_ms']:.0f} ms)"
+
+    async def _boundary(self, app: str, record: dict) -> None:
+        """Before a step: no step after a new instruction, and a fresh look after a pause."""
+        if self._watch.steered():
+            record["result"] = "steered"
+            raise _Stop(STEERED)
+        holds = self._watch.holds()
+        if holds == self._holds:
+            return
+        record["held"] = True
+        before, fresh = self._tree, self._fresh
+        tree = await self._read(app)
+        self._tree, self._fresh, self._holds = tree, True, holds
+        if self._watch.steered():
+            record["result"] = "steered"
+            raise _Stop(STEERED)
+        state = window_state(tree)
+        why = unusable(state)
+        odd = None if before is None else surprise(window_state(before), state)
+        # After a step with no check the tree was not read since, so a change may be the step's own.
+        if why is None and odd is None and fresh and before is not None and _changed(before, tree):
+            odd = "the app is not as it was"
+        if why is not None or odd is not None:
+            record["result"] = "changed while paused"
+            raise _Stop(f"not run: the run was paused, and since then {odd or f'its window {why}'}. "
+                        "Decide from the app as it is now")
 
     async def _check(self, app: str, step: Step, reply: Reply) -> tuple[bool, str]:
         expect = step.expect
@@ -217,7 +292,7 @@ class PlanRun:
                 return False, f"{odd}, which this step did not expect"
             if expect.kind == "tree_text" and expect.text in tree:
                 return True, f"the app shows {expect.text!r}"
-            if expect.kind == "screen_change" and before is not None and _body(tree) != _body(before):
+            if expect.kind == "screen_change" and before is not None and _changed(before, tree):
                 return True, "the app changed"
             if self._clock() >= deadline:
                 break
@@ -250,6 +325,25 @@ class PlanRun:
             return f"{text}\n\n(The app could not be read again: {stop}.)"
         shown = tree if len(tree) <= SHOWN_TREE else tree[:SHOWN_TREE] + "\n... (cut; read the app for the rest)"
         return f"{text}\n\nThe app now:\n{shown}"
+
+
+_TREE_MODE = re.compile(r"(?m)^Tree: (\w+)")
+
+
+def _changed(before: str, after: str) -> bool:
+    """Whether the app changed between two reads.
+
+    The driver says so itself after its first read of an app in a session: ``Tree: unchanged``
+    when nothing changed since it last showed the app, ``Tree: diff`` (only what changed) when
+    something did. A full tree is compared with the one before.
+    """
+    match = _TREE_MODE.search(after)
+    mode = match.group(1) if match else ""
+    if mode == "unchanged":
+        return False
+    if mode == "diff":
+        return True
+    return _body(after) != _body(before)
 
 
 def _body(tree: str) -> str:

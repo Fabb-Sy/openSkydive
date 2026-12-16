@@ -105,3 +105,26 @@ async def test_nothing_is_admitted_after_a_stop():
     arbiter.signal(stop())
     with pytest.raises(asyncio.TimeoutError):
         await asyncio.wait_for(arbiter.admit(), 0.05)
+
+
+def test_a_new_instruction_goes_to_the_agent_and_holds_nothing():
+    from openskydive_bridge.arbiter import new_instruction
+
+    taken = []
+    arbiter = Arbiter()
+    arbiter.begin(lambda kind, **fields: None, steer=lambda text: taken.append(text) or True)
+    assert arbiter.signal(new_instruction("Use 9")) and taken == ["Use 9"] and arbiter.free
+    arbiter.signal(pause_button("Paused"))
+    assert arbiter.signal(new_instruction("Use 8")) and arbiter.paused  # taken while paused; still paused
+    arbiter.signal(stop())
+    assert not arbiter.signal(new_instruction("Late")) and taken == ["Use 9", "Use 8"]
+
+
+def test_an_agent_that_cannot_take_one_says_no():
+    from openskydive_bridge.arbiter import new_instruction
+
+    arbiter = Arbiter()
+    arbiter.begin(lambda kind, **fields: None)
+    assert not arbiter.signal(new_instruction("Use 9"))
+    arbiter.begin(lambda kind, **fields: None, steer=lambda text: False)
+    assert not arbiter.signal(new_instruction("Use 9"))

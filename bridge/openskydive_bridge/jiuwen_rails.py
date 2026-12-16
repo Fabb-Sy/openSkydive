@@ -79,3 +79,19 @@ class TimingRail(AgentRail):
         name = getattr(ctx.inputs, "tool_name", "") or ""
         log.mark("tool_call", name=name, ms=log.ms_since(self._tool_started),
                  skipped=bool(ctx.extra.get("_skip_tool")))
+
+
+class SteeringRail(AgentRail):
+    """Gives ``Steering`` the invoke's steering queue while the invoke runs."""
+
+    priority = 100
+
+    def __init__(self, steering):
+        super().__init__()
+        self._steering = steering
+
+    async def before_invoke(self, ctx):
+        self._steering.bind(ctx.steering_queue)
+
+    async def after_invoke(self, ctx):
+        self._steering.unbind()

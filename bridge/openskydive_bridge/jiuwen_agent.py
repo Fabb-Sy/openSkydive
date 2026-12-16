@@ -10,7 +10,9 @@ So this agent assembles the same parts itself: computer-use's toolkit (its ``com
 one MCP connection to the driver, its system prompt), the model and the authorize rail of the
 default agent, and tools and rails of our own: ``run_plan`` carries out several steps of one app
 in one call, each asked about like a ``computer_use`` call, run through the same connection and
-checked on the app's tree (``plan_runner``). Within a turn the conversation is only appended to; earlier
+checked on the app's tree (``plan_runner``). A new instruction while the task runs (``steer``)
+goes to openJiuwen's steering queue and is read at the next model call, in the same run
+(``steering``); a plan stops at its next step for it. Within a turn the conversation is only appended to; earlier
 replies are compacted at most once per turn, before its first model call, when nothing signed in
 that turn can be affected.
 
@@ -24,10 +26,11 @@ from typing import Any
 
 from .model_config import from_env
 from .openjiuwen_shapes import AgentFailed
-from .plan_runner import PlanState, Reply
+from .plan_runner import HELD, Held, PlanState, Reply
 from .plan_steps import PROMPT_SECTION
 from .real_agent import NOT_INSTALLED, RealAgent, _authorize_rail, send_openjiuwen_logs_to_root
 from .run_log import RunLog, folder
+from .steering import Steering
 
 AGENT_VARIABLE = "OPENSKYDIVE_AGENT"
 CHOICE = "jiuwen"
@@ -52,6 +55,20 @@ class JiuwenAgent(RealAgent):
         self._plans = PlanState()
         self._log_folder = folder(env)
         self._run_log = RunLog.off()
+        self._steering = Steering()
+
+    def steer(self, text: str) -> bool:
+        """A new instruction for the run going on: read at its next model call. False when none is going."""
+        taken = self._steering.push(text)
+        if taken:
+            self._run_log.mark("steered", text_len=len(text))
+        return taken
+
+    def steered(self) -> bool:
+        return self._steering.pending()
+
+    def holds(self) -> int:
+        return getattr(self._authorize, "holds", 0)
 
     async def run(self, query: str, conversation_id: str, on_event, authorize) -> str:
         """As the default agent's run, with the run's timings written to the run log."""
@@ -63,7 +80,11 @@ class JiuwenAgent(RealAgent):
                 started = log.now()
                 self._build()
                 log.mark("agent_built", ms=log.ms_since(started))
+            self._steering.started()
             answer = await super().run(query, conversation_id, on_event, authorize)
+            # Instructions that came after the last model call: the next turn of the same run.
+            while left := self._steering.take():
+                answer = await super().run("\n\n".join(left), conversation_id, on_event, authorize)
             result = "answered"
             return answer
         except asyncio.CancelledError:
@@ -73,6 +94,7 @@ class JiuwenAgent(RealAgent):
             result = type(error).__name__
             raise
         finally:
+            self._steering.ended()
             log.mark("run_ended", result=result)
             self._run_log = RunLog.off()
 
@@ -98,10 +120,10 @@ class JiuwenAgent(RealAgent):
         deep = DeepAgent(card)
         from .jiuwen_tools import RunPlanTool
 
-        desktop = ToolkitDesktop(toolkit, self._gated)
+        desktop = ToolkitDesktop(toolkit, self._gated, self.holds)
         options = {
             "card": card,
-            "tools": [*toolkit.tools, RunPlanTool(lambda: desktop, self._plans, self._record_plan)],
+            "tools": [*toolkit.tools, RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self)],
             "system_prompt": toolkit.system_prompt + PROMPT_SECTION,
             "rails": self._rails(toolkit),
             "max_iterations": config.max_iterations,
@@ -122,10 +144,10 @@ class JiuwenAgent(RealAgent):
         return self._agent
 
     def _rails(self, toolkit) -> list:
-        from .jiuwen_rails import HintRail, TimingRail
+        from .jiuwen_rails import HintRail, SteeringRail, TimingRail
         from .jiuwen_tools import PlanRail
 
-        return [PlanRail(self._plans), _authorize_rail(self._gated), HintRail(toolkit),
+        return [SteeringRail(self._steering), PlanRail(self._plans), _authorize_rail(self._gated), HintRail(toolkit),
                 TimingRail(lambda: self._run_log)]
 
     async def _gated(self, title: str, code: str, *, risky: bool = False) -> str | None:
@@ -150,14 +172,18 @@ class ToolkitDesktop:
     connection directly, so the overlay does not show it as a step.
     """
 
-    def __init__(self, toolkit: Any, authorize):
+    def __init__(self, toolkit: Any, authorize, holds=lambda: 0):
         self._toolkit = toolkit
         self._authorize = authorize
+        self._holds = holds  # the run's pauses so far
 
-    async def act(self, title: str, code: str, *, risky: bool = False) -> Reply | str:
+    async def act(self, title: str, code: str, *, risky: bool = False) -> Reply | str | Held:
+        holds = self._holds()
         note = await self._authorize(title, code, risky=risky)
         if note is not None:
             return note
+        if self._holds() != holds:
+            return HELD  # paused while asked about: the plan looks again before it runs the step
         output = await self._toolkit.call("computer_use", {"title": title, "code": code})
         data = output.data if isinstance(output.data, dict) else {}
         return Reply(bool(output.success), str(data.get("content") or output.error or ""))
