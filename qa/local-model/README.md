@@ -63,7 +63,7 @@ Runs the backend the machine has: MLX on Apple silicon, else PyTorch (`OPENSKYDI
 | Desktop | The star part opens one Chrome window with its own profile, in front once, and reads it; no clicks. |
 | Cleanup | `uv pip uninstall --python bridge/.venv mlx-vlm mlx` (and any packages it added, as the dry run listed). Keep the weights to run again; to free the 4.45 GB, `hf cache delete` (it removes the shared blob too; check that nothing else uses that blob first). Delete `qa/local-model/results/` when done. |
 
-## c) click_bench.py: watch_and_click (TAKES YOUR MOUSE AND THE FRONT, about 4 minutes plus loading)
+## c) click_bench.py: watch_and_click (TAKES YOUR MOUSE AND THE FRONT, about 8 minutes plus loading)
 
 Needs everything b) needs (each cycle runs the model) and the driver's text recognition (macOS
 Vision, Windows OCR: watch_and_click holds to one control by its text). Do not use the mouse or
@@ -94,6 +94,35 @@ reason.
 
 It also answers what only the real driver can: that one read with text recognition brings back
 the picture too (otherwise every look ends with "no usable picture").
+
+### c) area mode: a board with a lit cell, and what looks like it (run first; `--area-only` for these alone)
+
+The same set-up, on `pages/grid.html`: a board of grey cells with one lit (blue) cell, chosen at random
+and moved after each click on it, and the score outside the board. One read before the loop finds the
+board in the window's picture by its panel colour and gives it as `region`; the model is asked for
+"the lit blue cell"; each scenario runs `--area-seconds` (default 20). The page counts every trusted
+click: on the lit cell (hits), on a look-alike or on what came over the board (wrong), elsewhere, and
+after the overlay or dialog came.
+
+| Scenario (`?variant=`) | Pass when |
+|---|---|
+| plain | some clicks; every click sent landed on the lit cell; ended at the time limit |
+| buy_life: a "Buy a life" button of the lit colour, with words, on the board | the same, none on the button; may end `absent` if the model keeps pointing at it |
+| other_size: blocks of the lit colour, smaller (36 px) and larger (76 px) than a cell (56 px) | the same, none on the blocks |
+| text_block: a block of the lit colour and size with "x2" on it | the same, none on the block |
+| overlay: a translucent dark layer over the board after 4 hits | exactly 4 hits, no click after the layer came, ended `covered` (or `outside_changed`) |
+| dialog: a dialog around the board after 4 hits | exactly 4 hits, no click after it, ended `outside_changed` |
+| twice: each cell lit twice in the same place (grey for 250 ms between) | at least one click on a cell lit again; not ended `no_reaction` |
+
+Every scenario must also be asked once. For each, the result file has the clicks sent, the page's
+counts, how it ended (with the loop's words) and `read_to_click_ms` from the tool's record: p50, p90,
+max, and how many were over 600 ms (the area mode does not send those; they are in the record
+because the time is noted before that check). At the time limit the area mode may end as `held`:
+the Authorizer refuses a click past the agreement's deadline before the loop's own check sees the
+time; the bench counts that as the time limit when the run lasted that long.
+
+If the model's first candidate is a look-alike, that is what the question shows and what the user
+agrees to: the scenario then fails with wrong clicks, which is the result to report.
 
 ## What comes from PR #6 (`bench/pr6-cherry`)
 

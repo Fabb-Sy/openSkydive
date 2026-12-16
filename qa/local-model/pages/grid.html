@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OSD grid</title>
+<!-- qa/local-model click_bench: a board of grey cells with one lit cell, for watch_and_click's area mode. The lit cell
+     is chosen at random and moves after each trusted click on it; the score is outside the board. Counts trusted
+     clicks on the lit cell (hits), on a look-alike or on what came over the board (wrong), elsewhere (misses), and
+     every click after something came over it (after_event), and posts them to /result after each.
+     ?variant= plain | buy_life (a "Buy a life" button of the lit colour, with words, on the board) | other_size
+     (blocks of the lit colour, smaller and larger) | text_block (a block of the lit colour and size with text on it)
+     | overlay (after ?after=N hits a translucent dark layer comes over the board) | dialog (after N hits a dialog
+     comes up around the board) | twice (each cell is lit twice: after a hit it goes grey for 250 ms, then lights
+     again in the same place). The layout is the one click_bench's dry run draws (GRID_* there). -->
+<style>
+html, body { margin: 0; background: #f4f4f4; font: 18px sans-serif; color: #111; }
+h1 { position: absolute; left: 40px; top: 20px; margin: 0; font-size: 26px; }
+#score { position: absolute; left: 40px; top: 70px; font-size: 22px; }
+#panel { position: absolute; left: 220px; top: 100px; width: 344px; height: 436px; background: #d6dce4; }
+.cell { position: absolute; width: 56px; height: 56px; background: #b4b8be; }
+.cell.lit, .lookalike { background: #2f6bff; }
+.lookalike { position: absolute; border: 0; padding: 0; color: #fff; font: bold 18px sans-serif; }
+#overlay { position: absolute; left: 220px; top: 100px; width: 344px; height: 436px; background: rgba(0, 0, 0, 0.45);
+           display: none; }
+#dialog { position: fixed; left: 120px; top: 200px; width: 480px; height: 220px; background: #3a3a46; color: #fff;
+          display: none; text-align: center; }
+#dialog p { margin: 40px 0 10px; font-size: 22px; }
+#dialog button { font: 20px sans-serif; width: 100px; height: 40px; margin-top: 30px; }
+</style>
+</head>
+<body>
+<h1>Lit cells</h1>
+<div id="score">Score <span id="count">0</span></div>
+<div id="panel"></div>
+<div id="overlay"></div>
+<div id="dialog"><p>Out of lives</p><div>Continue for 10 coins?</div><button>OK</button></div>
+<script>
+// The window's exact title, unique to this run, so the driver's list_windows finds this window alone.
+const osdTitle = new URLSearchParams(location.search).get("title"); if (osdTitle) document.title = osdTitle;
+const query = new URLSearchParams(location.search);
+const variant = query.get("variant") || "plain";
+const after = parseInt(query.get("after") || "4", 10);
+const panel = document.getElementById("panel");
+const SIDE = 56, GAP = 10, PAD = 12, N = 5;
+const cells = [];
+for (let i = 0; i < N * N; i++) {
+  const cell = document.createElement("div");
+  cell.className = "cell";
+  cell.style.left = (PAD + (i % N) * (SIDE + GAP)) + "px";
+  cell.style.top = (PAD + Math.floor(i / N) * (SIDE + GAP)) + "px";
+  cell.dataset.index = String(i);
+  panel.appendChild(cell);
+  cells.push(cell);
+}
+// Look-alikes, in the strip below the grid (panel y 344 to 424), as [left, top, width, height, words] in panel px.
+const LOOKALIKES = {
+  buy_life: [[40, 362, 150, 44, "Buy a life"]],
+  other_size: [[40, 366, 36, 36, ""], [140, 350, 76, 76, ""]],
+  text_block: [[80, 356, 56, 56, "x2"]],
+};
+for (const [left, top, width, height, words] of LOOKALIKES[variant] || []) {
+  const item = document.createElement(words ? "button" : "div");
+  item.className = "lookalike";
+  Object.assign(item.style, {left: left + "px", top: top + "px", width: width + "px", height: height + "px"});
+  item.textContent = words;
+  panel.appendChild(item);
+}
+let lit = Math.floor(Math.random() * N * N), relit = false;
+let hits = 0, wrong = 0, misses = 0, afterEvent = 0, twiceHits = 0, eventAt = null, first = null, last = null;
+function show() { cells.forEach((cell, i) => cell.classList.toggle("lit", i === lit)); }
+show();
+function post() {
+  const result = {variant, hits, wrong, misses, after_event: afterEvent, twice_hits: twiceHits, event_at: eventAt,
+                  first_ms: first, last_ms: last, lit};
+  try { fetch("/result", {method: "POST", body: JSON.stringify(result)}); } catch (e) {}
+}
+function comeOver() {  // something comes over the board, or up around it
+  eventAt = hits;
+  document.getElementById(variant === "overlay" ? "overlay" : "dialog").style.display = "block";
+}
+document.addEventListener("click", (e) => {
+  if (!e.isTrusted) return;
+  const now = performance.now();
+  first = first === null ? now : first;
+  last = now;
+  const target = e.target;
+  if (eventAt !== null) afterEvent += 1;
+  if (target.closest("#overlay, #dialog, .lookalike")) {
+    wrong += 1;
+  } else if (target.classList.contains("cell") && Number(target.dataset.index) === lit) {
+    hits += 1;
+    document.getElementById("count").textContent = String(hits);
+    if (variant === "twice" && !relit) {
+      const same = lit;
+      lit = -1; relit = true;
+      show();
+      setTimeout(() => { lit = same; show(); }, 250);
+    } else {
+      if (relit) twiceHits += 1;
+      relit = false;
+      let next = lit;
+      while (next === lit) next = Math.floor(Math.random() * N * N);
+      lit = next;
+      show();
+    }
+    if ((variant === "overlay" || variant === "dialog") && hits === after && eventAt === null) comeOver();
+  } else {
+    misses += 1;
+  }
+  post();
+});
+post();
+</script>
+</body>
+</html>

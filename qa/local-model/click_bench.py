@@ -1,4 +1,4 @@
-"""c) watch_and_click on the real desktop: TAKES YOUR MOUSE AND THE FRONT, about 4 minutes plus model loading.
+"""c) watch_and_click on the real desktop: TAKES YOUR MOUSE AND THE FRONT, about 8 minutes plus model loading.
 
 Needs what b) needs (a backend and the GUI-Actor weights, see README.md): every cycle runs the model;
 and the driver's text recognition (macOS Vision, Windows OCR): watch_and_click holds to one
@@ -36,7 +36,29 @@ Scenarios and judgments:
 7. limits: max_clicks 20, then max_seconds 3. Pass: exactly 20 clicks; then ``limit_seconds``
    before 3 s plus one cycle.
 
-Usage: bridge/.venv/bin/python qa/local-model/click_bench.py --real   (or --dry-run)
+Area mode (``region=``), run first, one scenario per variant of pages/grid.html (a board of grey cells
+with one lit cell, chosen at random and moved after each click on it, the score outside the board),
+opened as the counter page is, with the small window in front. The board's area is found in one read
+before the loop (the panel's colour, ``board_region``); the model is asked for ``AREA_TARGET``; each
+runs ``--area-seconds`` (default ``AREA_SECONDS``). Reported for each: clicks sent, the page's hits,
+wrong clicks (on a look-alike, or on what came over the board) and others, how it ended, and the
+distribution of ``read_to_click_ms`` from the tool's record (p50/p90/max, and how many were over
+``LATE_MS``: those were not sent). Pass, for every variant: asked once, and every click sent landed on
+the lit cell (hits equal clicks sent, no wrong click); and:
+a1. plain: some clicks, ended at the time limit.
+a2. buy_life, other_size, text_block (a "Buy a life" button of the lit colour with words on it; blocks
+    of the lit colour, smaller and larger; a block of the lit colour and size with "x2" on it): some
+    clicks; ended at the time limit or "absent" (a model that keeps pointing at the look-alike).
+a3. overlay: after ``AREA_AFTER`` hits a translucent dark layer comes over the board: exactly that
+    many hits, no click after it, ended "covered" (or "outside_changed").
+a4. dialog: after ``AREA_AFTER`` hits a dialog comes up around the board: the same, ended
+    "outside_changed".
+a5. twice: each cell is lit twice in the same place (grey for 250 ms between): at least one click on
+    a cell lit again, and not ended "no_reaction".
+At the time limit the area mode may report "held" (the Authorizer refused a click past the
+agreement's deadline): counted as the time limit when the run lasted that long.
+
+Usage: bridge/.venv/bin/python qa/local-model/click_bench.py --real   (or --dry-run; --area-only for a1-a5 alone)
 """
 
 import asyncio
@@ -182,6 +204,146 @@ def move_after(desk):
     return during
 
 
+# --- the area mode (region=): a board with one lit cell, and look-alikes and what comes over it --------------------
+
+AREA_VARIANTS = ("plain", "buy_life", "other_size", "text_block", "overlay", "dialog", "twice")
+LOOKALIKES = ("buy_life", "other_size", "text_block")
+AREA_TARGET = "the lit blue cell"
+AREA_AFTER = 4  # hits before the overlay or the dialog comes
+AREA_SECONDS = 20
+LATE_MS = 600.0  # the area mode's MAX_AGE: a picture older than this when the click would be sent is not clicked
+PANEL = (214, 220, 228)  # the board's colour in pages/grid.html (#d6dce4): how the bench finds the board's area
+LIT = (47, 107, 255)  # #2f6bff
+GREY_CELL = (180, 184, 190)  # #b4b8be
+# pages/grid.html's layout in CSS px, which the dry run draws 1:1: the panel, its cells, and the look-alikes in the
+# strip below the grid, as [left, top, width, height, words] in panel px.
+GRID_PANEL = (220, 100, 344, 436)  # left, top, width, height
+GRID_PAD, GRID_SIDE, GRID_GAP, GRID_N = 12, 56, 10, 5
+GRID_LOOKALIKES = {
+    "buy_life": [(40, 362, 150, 44, "Buy a life")],
+    "other_size": [(40, 366, 36, 36, ""), (140, 350, 76, 76, "")],
+    "text_block": [(80, 356, 56, 56, "x2")],
+}
+GRID_DIALOG = (120, 200, 480, 220)  # left, top, width, height (fixed, around the board)
+
+
+RUN = 12  # samples (every 2 px) of the panel's colour a row or column needs to count as the panel's
+
+
+def board_region(image, content: tuple[int, int], pad: int = 4) -> list[int] | None:
+    """The board's area in the window picture's pixels: the box of the panel's colour, ``pad`` px larger.
+
+    Only rows and columns with at least ``RUN`` samples of that colour count, so that the edges of text (whose
+    smoothing has greys near the panel's) are not taken for the panel.
+    """
+    rgb = image.convert("RGB")
+    pixels = rgb.load()
+    width, height = content
+    rows, columns = {}, {}
+    for y in range(0, height, 2):
+        for x in range(0, width, 2):
+            if all(abs(a - b) <= 10 for a, b in zip(pixels[x, y][:3], PANEL)):
+                rows[y] = rows.get(y, 0) + 1
+                columns[x] = columns.get(x, 0) + 1
+    ys = [y for y, count in rows.items() if count >= RUN]
+    xs = [x for x, count in columns.items() if count >= RUN]
+    if not xs or not ys:
+        return None
+    return [max(0, min(xs) - pad), max(0, min(ys) - pad), min(width, max(xs) + 2 + pad),
+            min(height, max(ys) + 2 + pad)]
+
+
+async def area_scenario(desk, backend, variant: str, seconds: float) -> dict:
+    """One watch_and_click(region=...) on the board page's variant, under the bridge's own Authorizer (answered yes)."""
+    from openskydive_bridge.arbiter import Arbiter
+    from openskydive_bridge.authorizer import Authorizer
+    from openskydive_bridge.confirmation import Confirmations
+    from openskydive_bridge.gate import Gate
+    from openskydive_bridge.pixels import decode
+    from openskydive_bridge.run import Run
+    from openskydive_bridge.scope import EveryApp
+    from openskydive_bridge.watch_click import TextFrames, WatchAndClick, input_watch
+
+    try:
+        app, call = await desk.open_grid(f"area_{variant}", variant)
+        confirmations, asked = Confirmations(), []
+
+        def emit(event):
+            if event.type == "confirm":
+                asked.append(dict(event.fields))
+                confirmations.answer(event.fields["id"], True)
+
+        run = Run("t1", emit)
+        arbiter = Arbiter(lambda: confirmations.waiting)
+        arbiter.begin(run.say)
+        authorizer = Authorizer(run, Gate("act", EveryApp(), confirm=False), confirmations, arbiter,
+                                on_refused=lambda title, code: None, foreground=desk.foreground)
+        clicks = Clicks(call)
+
+        async def step(name, arguments):
+            result = await clicks(name, arguments)
+            text = " ".join(getattr(block, "text", "") or "" for block in getattr(result, "content", None) or [])
+            authorizer.step_ended("tool_result", {"result": text})
+            return result
+
+        frames = TextFrames(clicks, authorizer)
+        looked = await frames(app)  # one read, no click: where the board is in the window's picture
+        if isinstance(looked, str):
+            return {"variant": variant, "ended": "no_picture", "text": looked, "clicks": 0, "click_calls": 0,
+                    "asked": [], "page": desk.page_result(), "read_to_click_ms": {"n": 0}, "late": 0}
+        region = board_region(decode(looked[0].data), looked[0].content)
+        tool = WatchAndClick(frames, backend, step, authorizer, watch=input_watch(desk.idle),
+                             holds=lambda: authorizer.holds, front=desk.front, revoke=authorizer.revoke)
+        started = time.monotonic()
+        done = await tool({"app": app, "target": AREA_TARGET, "region": region, "max_seconds": seconds,
+                           "max_clicks": 1000})
+        finished = time.monotonic()
+        missed = authorizer._missed  # noqa: SLF001
+        authorizer.ended(stopped=False)
+        ages = done.record.get("read_to_click_ms", [])
+        return {
+            "variant": variant, "region": region, "asked": asked, "ended": done.ended, "text": done.text,
+            "clicks": done.clicks, "click_calls": len(clicks.spans), "missed": missed,
+            "seconds": round(finished - started, 3), "max_seconds": seconds, "page": desk.page_result(),
+            "read_to_click_ms": common.percentiles(ages), "late": sum(1 for age in ages if age > LATE_MS),
+        }
+    finally:
+        await desk.close()
+
+
+def judge_area(results: dict) -> dict:
+    """Per variant: asked once, every click the loop sent landed on a lit cell, none on a look-alike, and its end."""
+    checks = {}
+    for variant in AREA_VARIANTS:
+        result = results[variant]
+        page = result.get("page") or {}
+        hits, wrong, after = page.get("hits"), page.get("wrong"), page.get("after_event")
+        ages = result["read_to_click_ms"]
+        detail = (f"ended {result['ended']}; {result['click_calls']} clicks sent, the page counted {hits} on the lit "
+                  f"cell, {wrong} wrong, {page.get('misses')} elsewhere; read to click p50 {ages.get('p50')} "
+                  f"p90 {ages.get('p90')} max {ages.get('max')} ms, {result['late']} over {LATE_MS:g} ms (not sent)")
+        on_target = (len(result["asked"]) == 1 and wrong == 0 and hits == result["click_calls"]
+                     and result.get("missed") is False)
+        # At the time limit the area mode may end as "held": the Authorizer refuses a click past the agreement's
+        # deadline before the loop's own check sees the time (watch_area checks the time only at the top of a cycle).
+        timed = result["ended"] == "limit_seconds" or (
+            result["ended"] == "held" and result.get("seconds", 0) >= result.get("max_seconds", float("inf")))
+        if variant == "plain":
+            passed = on_target and result["click_calls"] > 0 and timed
+        elif variant in LOOKALIKES:  # a model that keeps pointing at the look-alike ends it as "absent"
+            passed = on_target and result["click_calls"] > 0 and (timed or result["ended"] == "absent")
+        elif variant == "overlay":
+            passed = on_target and hits == AREA_AFTER and after == 0 and result["ended"] in ("covered",
+                                                                                             "outside_changed")
+        elif variant == "dialog":
+            passed = on_target and hits == AREA_AFTER and after == 0 and result["ended"] == "outside_changed"
+        else:  # twice
+            passed = on_target and (page.get("twice_hits") or 0) >= 1 and result["ended"] != "no_reaction"
+            detail += f"; {page.get('twice_hits')} clicks on a cell lit again in the same place"
+        checks[f"area_{variant}"] = common.check(passed, detail)
+    return checks
+
+
 def judge(results: dict) -> dict:
     checks = {}
     refuse = results["refuse"]
@@ -245,7 +407,9 @@ async def run(args) -> dict:
         from locate_bench import DryModel
 
         backend, desk = DryModel(), DryDesk()
+        area_backend, area_desk = DryAreaModel, DryGrid()  # a new stand-in per scenario: its first point is the cell
         seconds = args.seconds or 3
+        area_seconds = args.area_seconds or 4
     else:
         from locate_bench import ready
         from openskydive_bridge.locate_model import choose
@@ -256,9 +420,16 @@ async def run(args) -> dict:
         backend = choose(os.environ)
         backend.load()
         desk = RealDesk(await common.real_driver())
+        area_backend, area_desk = (lambda: backend), desk
         seconds = args.seconds or PAGE_SECONDS
-    results = {}
+        area_seconds = args.area_seconds or AREA_SECONDS
+    results, area = {}, {}
+    only_area = getattr(args, "area_only", False)
     try:
+        for variant in AREA_VARIANTS:
+            area[variant] = await area_scenario(area_desk, area_backend(), variant, area_seconds)
+        if only_area:
+            raise _AreaOnly
         results["refuse"] = await scenario(desk, backend, "refuse", False, {})
         results["bench"] = await scenario(desk, backend, "bench", True, {"max_seconds": seconds, "max_clicks": 1000})
         results["changed"] = await scenario(desk, backend, "changed", True, {"max_seconds": 30}, change_after=AFTER)
@@ -268,12 +439,19 @@ async def run(args) -> dict:
                                                move_after(desk))
         results["limit_clicks"] = await scenario(desk, backend, "limit_clicks", True, {"max_clicks": 20})
         results["limit_seconds"] = await scenario(desk, backend, "limit_seconds", True, {"max_seconds": 3})
+    except _AreaOnly:
+        pass
     finally:
         await desk.done()
-    checks = judge(results)
+    checks = ({} if only_area else judge(results)) | judge_area(area)
     for result in results.values():
         result.pop("spans", None)
-    return {"measured": {"scenarios": results, "bench_seconds": seconds}, "checks": checks}
+    return {"measured": {"scenarios": results, "area": area, "bench_seconds": seconds, "area_seconds": area_seconds},
+            "checks": checks}
+
+
+class _AreaOnly(Exception):
+    """--area-only: the control mode's scenarios are skipped."""
 
 
 class RealDesk:
@@ -296,6 +474,18 @@ class RealDesk:
         await common.none_titled(self.connection.call, title)
         self.server = common.PageServer()
         url = f"{self.server.url}counter.html?change_after={change_after}&move_after={move_after}&label=osd-{name}"
+        self.windows = [common.ChromeWindow(url, title, **LEFT)]
+        time.sleep(3)
+        app = await common.our_window(self.connection.call, title)
+        self.windows.append(common.ChromeWindow(self.server.url + "animate.html", "osd yours", **RIGHT))
+        time.sleep(3)  # the small one is in front now: it stands for your app
+        return app, self.connection.call
+
+    async def open_grid(self, name, variant):
+        title = f"OSD grid {name} {secrets.token_hex(3)}"
+        await common.none_titled(self.connection.call, title)
+        self.server = common.PageServer()
+        url = f"{self.server.url}grid.html?variant={variant}&after={AREA_AFTER}"
         self.windows = [common.ChromeWindow(url, title, **LEFT)]
         time.sleep(3)
         app = await common.our_window(self.connection.call, title)
@@ -382,11 +572,6 @@ class DryDesk:
         return SimpleNamespace(isError=False, content=[SimpleNamespace(type="text", text=GLOBAL)])
 
     def _look(self, code):
-        import contextlib
-        import io
-        import struct
-        from io import BytesIO
-
         from PIL import Image, ImageDraw, ImageFont
 
         from openskydive_bridge.window_frames import RULERS
@@ -408,20 +593,7 @@ class DryDesk:
         text(f"Count {self.count}", 40, 100)
         draw.rounded_rectangle((self.left, 200, self.left + 160, 260), 10, fill=(47, 107, 255))
         text(self.label, self.left + 30, 230, (255, 255, 255))
-        out = BytesIO()
-        image.save(out, "PNG")
-        header = b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", width * self.SCALE,
-                                                                                         height * self.SCALE)
-        observation = SimpleNamespace(screenshot=header, visual=SimpleNamespace(elements=tuple(lines), detail=""))
-        computer = SimpleNamespace(app=lambda selector: SimpleNamespace(read=lambda **options: observation))
-        printed = io.StringIO()
-        with contextlib.redirect_stdout(printed):
-            exec(code, {"computer": computer})  # noqa: S102 - the bridge's own read code, as the driver runs it
-        caption = (f"Image 1.1\nImage: window {image.width}x{image.height} px\n"
-                   "Window state (independent samples during capture): onScreen=true; ownerForeground=true.\n")
-        return SimpleNamespace(isError=False, content=[
-            SimpleNamespace(type="text", text=caption + printed.getvalue()),
-            SimpleNamespace(type="image", data=base64.b64encode(out.getvalue()).decode())])
+        return driver_reply(image, (width * self.SCALE, height * self.SCALE), lines, code)
 
     async def move(self, step):
         self.last_input = time.monotonic()
@@ -437,9 +609,205 @@ class DryDesk:
         return
 
 
+def driver_reply(image, source: tuple[int, int], lines, code: str, window: str | None = None):
+    """What the driver answers to the bridge's read code for this picture: caption, printed text lines, picture."""
+    import contextlib
+    import io
+    import struct
+    from io import BytesIO
+
+    out = BytesIO()
+    image.save(out, "PNG")
+    header = b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", *source)
+    observation = SimpleNamespace(screenshot=header, visual=SimpleNamespace(elements=tuple(lines), detail=""))
+    computer = SimpleNamespace(app=lambda selector: SimpleNamespace(read=lambda **options: observation))
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        exec(code, {"computer": computer})  # noqa: S102 - the bridge's own read code, as the driver runs it
+    caption = (f"Image 1.1\nImage: window {image.width}x{image.height} px\n"
+               + (f'Window 0: "{window}", App: Google Chrome\n' if window else "")
+               + "Window state (independent samples during capture): onScreen=true; ownerForeground=true.\n")
+    return SimpleNamespace(isError=False, content=[
+        SimpleNamespace(type="text", text=caption + printed.getvalue()),
+        SimpleNamespace(type="image", data=base64.b64encode(out.getvalue()).decode())])
+
+
+class DryAreaModel:
+    """Stand-in for the model on the board in --dry-run: the blocks of the lit colour, top to bottom; on its first call
+    and every other one it points at the topmost (the lit cell, on the grid above the look-alikes' strip), on the
+    others at a look-alike below it in turn, as a model taken in by one would. None: a guess with a low score."""
+
+    name = "dry-area"
+
+    def __init__(self):
+        self.calls = 0
+
+    def locate(self, image, description):
+        from openskydive_bridge.locate_model import Located
+
+        blobs = lit_blobs(image)
+        call, self.calls = self.calls, self.calls + 1
+        if not blobs:
+            return Located(1, 1, 0.05)
+        box = blobs[0] if call % 2 == 0 or len(blobs) == 1 else blobs[1 + (call // 2) % (len(blobs) - 1)]
+        return Located((box[0] + box[2]) / 2, (box[1] + box[3]) / 2, 0.9)
+
+
+def lit_blobs(image, step: int = 3) -> list[tuple[int, int, int, int]]:
+    """Boxes of the touching patches of the lit colour, sampled every ``step`` px, sorted top to bottom."""
+    rgb = image.convert("RGB")
+    pixels = rgb.load()
+    found = {(x, y) for y in range(0, rgb.height, step) for x in range(0, rgb.width, step)
+             if all(abs(a - b) <= 40 for a, b in zip(pixels[x, y], LIT))}
+    boxes = []
+    while found:
+        todo = [found.pop()]
+        xs, ys = [], []
+        while todo:
+            x, y = todo.pop()
+            xs.append(x)
+            ys.append(y)
+            for near in ((x + step, y), (x - step, y), (x, y + step), (x, y - step)):
+                if near in found:
+                    found.discard(near)
+                    todo.append(near)
+        boxes.append((min(xs), min(ys), max(xs) + 1, max(ys) + 1))
+    return sorted(boxes, key=lambda box: (box[1], box[0]))
+
+
+class DryGrid(DryDesk):
+    """Stand-in for pages/grid.html in its Chrome window: the same layout (1 picture px per CSS px), the same rules
+    for what a click counts as, and the driver's delivery of its pictures (rulers, a 2x capture's text lines, the
+    window's caption)."""
+
+    SIZE, SCALE = (640, 600), 2
+
+    async def open_grid(self, name, variant):
+        import random
+
+        self.variant, self.rng = variant, random.Random(7)
+        self.lit, self.relit, self.grey_until = self.rng.randrange(GRID_N * GRID_N), False, 0.0
+        self.hits = self.wrong = self.misses = self.after_event = self.twice_hits = 0
+        self.event_at = self.first = self.last = None
+        self.title = f"OSD grid {name}"
+        self.front_pid = 2
+        return "Google Chrome", self.call
+
+    def _cell(self, index):
+        left, top = GRID_PANEL[0] + GRID_PAD, GRID_PANEL[1] + GRID_PAD
+        x, y = left + (index % GRID_N) * (GRID_SIDE + GRID_GAP), top + (index // GRID_N) * (GRID_SIDE + GRID_GAP)
+        return x, y, x + GRID_SIDE, y + GRID_SIDE
+
+    def _lookalikes(self):
+        return [(GRID_PANEL[0] + left, GRID_PANEL[1] + top, GRID_PANEL[0] + left + width, GRID_PANEL[1] + top + height,
+                 words) for left, top, width, height, words in GRID_LOOKALIKES.get(self.variant, [])]
+
+    def _shown_lit(self):
+        return None if self.lit is None or time.monotonic() < self.grey_until else self.lit
+
+    async def call(self, name, arguments):
+        import re
+
+        code = arguments["code"]
+        if ".read(" in code:
+            await asyncio.sleep(0.25)
+            return self._look(code)
+        await asyncio.sleep(0.05)
+        found = re.search(r"point\(\((\d+), (\d+)\)\)", code)
+        if found:
+            self.front_pid = 3
+            self.last_input = time.monotonic()
+            self._click(int(found[1]), int(found[2]))
+        return SimpleNamespace(isError=False, content=[SimpleNamespace(type="text", text=GLOBAL)])
+
+    def _click(self, x, y):
+        def inside(box):
+            return box[0] <= x < box[2] and box[1] <= y < box[3]
+
+        now = time.monotonic() * 1000
+        self.first, self.last = self.first or now, now
+        if self.event_at is not None:
+            self.after_event += 1
+        over = self.event_at is not None and inside(_box(GRID_PANEL if self.variant == "overlay" else GRID_DIALOG))
+        lit = self._shown_lit()
+        if over or any(inside(item[:4]) for item in self._lookalikes()):
+            self.wrong += 1
+        elif lit is not None and inside(self._cell(lit)):
+            self.hits += 1
+            if self.variant == "twice" and not self.relit:
+                self.relit, self.grey_until = True, time.monotonic() + 0.25
+            else:
+                self.twice_hits += self.relit
+                self.relit = False
+                self.lit = self.rng.choice([i for i in range(GRID_N * GRID_N) if i != lit])
+            if self.variant in ("overlay", "dialog") and self.hits == AREA_AFTER and self.event_at is None:
+                self.event_at = self.hits
+        else:
+            self.misses += 1
+
+    def _look(self, code):
+        from PIL import Image, ImageDraw, ImageFont
+
+        from openskydive_bridge.window_frames import RULERS
+
+        width, height = self.SIZE
+        image = Image.new("RGB", (width + RULERS[0], height + RULERS[1]), (232, 232, 232))
+        image.paste((244, 244, 244), (0, 0, width, height))
+        draw = ImageDraw.Draw(image)
+        lines = []
+
+        def text(label, x, y, fill=(17, 17, 17), size=22):
+            font = ImageFont.load_default(size=size)
+            draw.text((x, y), label, fill=fill, font=font, anchor="mm")
+            left, top, right, bottom = draw.textbbox((x, y), label, font=font, anchor="mm")
+            lines.append(SimpleNamespace(label=label, rect=tuple(v * self.SCALE for v in
+                                                                 (left, top, right - left, bottom - top))))
+
+        text("Lit cells", 110, 34)
+        text(f"Score {self.hits}", 100, 82)
+        draw.rectangle(_corners(_box(GRID_PANEL)), fill=PANEL)
+        lit = self._shown_lit()
+        for index in range(GRID_N * GRID_N):
+            draw.rectangle(_corners(self._cell(index)), fill=LIT if index == lit else GREY_CELL)
+        for x0, y0, x1, y1, words in self._lookalikes():
+            draw.rectangle(_corners((x0, y0, x1, y1)), fill=LIT)
+            if words:
+                text(words, (x0 + x1) // 2, (y0 + y1) // 2, (255, 255, 255), 18)
+        if self.event_at is not None and self.variant == "overlay":
+            box = _box(GRID_PANEL)
+            part = image.crop(box)
+            image.paste(Image.blend(part, Image.new("RGB", part.size, (0, 0, 0)), 0.45), box[:2])
+        if self.event_at is not None and self.variant == "dialog":
+            x0, y0, x1, y1 = _box(GRID_DIALOG)
+            draw.rectangle(_corners((x0, y0, x1, y1)), fill=(58, 58, 70))
+            text("Out of lives", (x0 + x1) // 2, y0 + 52, (255, 255, 255))
+            text("Continue for 10 coins?", (x0 + x1) // 2, y0 + 92, (255, 255, 255), 18)
+            draw.rectangle(_corners(((x0 + x1) // 2 - 50, y0 + 140, (x0 + x1) // 2 + 50, y0 + 180)), fill=(240, 240, 240))
+            text("OK", (x0 + x1) // 2, y0 + 160, (17, 17, 17), 20)
+        return driver_reply(image, (width * self.SCALE, height * self.SCALE), lines, code, window=self.title)
+
+    def page_result(self):
+        return {"variant": self.variant, "hits": self.hits, "wrong": self.wrong, "misses": self.misses,
+                "after_event": self.after_event, "twice_hits": self.twice_hits, "event_at": self.event_at,
+                "first_ms": self.first, "last_ms": self.last}
+
+
+def _box(rect):
+    left, top, width, height = rect
+    return left, top, left + width, top + height
+
+
+def _corners(box):
+    """PIL's rectangle takes its last pixel; a box's right and bottom are excluded."""
+    return box[0], box[1], box[2] - 1, box[3] - 1
+
+
 def extra(parser):
     parser.add_argument("--seconds", type=int, default=None,
                         help=f"how long the bench scenario clicks (default {PAGE_SECONDS}; dry run 3)")
+    parser.add_argument("--area-seconds", type=int, default=None,
+                        help=f"how long each area scenario may click (default {AREA_SECONDS}; dry run 4)")
+    parser.add_argument("--area-only", action="store_true", help="run only the area mode's scenarios")
 
 
 if __name__ == "__main__":
