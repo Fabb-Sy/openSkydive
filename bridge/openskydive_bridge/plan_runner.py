@@ -47,12 +47,12 @@ from .plan_steps import (
     InvalidStep,
     app_name,
     goes_to_focus,
+    count_shown,
     deletes,
     focus_may_be_secret,
     moves_the_focus,
     presses_the_focus,
     selects_all,
-    visible,
     Plan,
     Step,
     none_on_screen,
@@ -434,8 +434,7 @@ _PARTIAL = re.compile(r"(?m)^Tree: (?:diff|unchanged)$")
 def _shows_new(text: str, before: str | None, after: str) -> bool:
     """Whether a tree shows the text more often than the tree before the step did: text that was
     already there (a key's own label, the window's name) proves nothing about the step."""
-    text, after = visible(text), visible(after)
-    return after.count(text) > (0 if before is None else visible(before).count(text))
+    return count_shown(text, after) > (0 if before is None else count_shown(text, before))
 
 
 def _changed(before: str, after: str) -> bool:

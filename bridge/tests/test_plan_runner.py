@@ -880,3 +880,26 @@ async def test_one_driver_call_that_times_out_is_not_called_the_plan_running_out
         outcome = await runner(desktop)(plan(press(9, "7", "7")))
         assert "ran out of its time" not in outcome.text, (where, outcome.text)
         assert "the driver did not answer in time" in outcome.text, (where, outcome.text)
+
+
+# ---- review 2, item 7: a short text found in an element's number ----------------------------------------
+
+def renumbered(tree: str, old: int, new: int) -> str:
+    """The tree after the app rebuilt an element: the driver gives it a new number (real: AC, 8 -> 59)."""
+    return re.sub(rf"(?m)((?:^\t*|\| ){old})(?= )", lambda m: m.group(1)[: -len(str(old))] + str(new), tree)
+
+
+def test_a_short_text_is_not_found_in_an_element_number_or_a_reference_to_one():
+    from openskydive_bridge.plan_runner import _shows_new
+    before = calculator("0")
+    after = renumbered(before, 8, 59).replace("at capture: element 31.", "at capture: element 5.")
+    assert "59 " in after and after != before
+    assert not _shows_new("5", before, after)
+    assert not _shows_new("text 5", before, after)
+
+
+def test_a_short_text_the_display_now_shows_is_found():
+    from openskydive_bridge.plan_runner import _shows_new
+    before = calculator("0")
+    assert _shows_new("5", before, renumbered(calculator("5"), 8, 59))
+    assert _shows_new("text 5", before, calculator("5"))

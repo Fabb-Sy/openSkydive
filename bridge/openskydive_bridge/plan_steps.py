@@ -288,6 +288,27 @@ def element_label(tree: str, number: int) -> str:
     return _element(tree, number)[1]
 
 
+_REFERENCE = re.compile(r"\belements? \d+(?:\s*[–-]\s*\d+)?")
+
+
+def words_of(tree: str) -> str:
+    """The tree without element numbers and references to them ("element 31", "elements 98–109"):
+    the driver renumbers an element it rebuilds, so a number proves nothing about what the app shows."""
+    without_ids = _ID.sub(lambda m: m.group(0)[: m.start(1) - m.start(0)], tree)
+    return _REFERENCE.sub("", without_ids)
+
+
+def count_shown(text: str, tree: str) -> int:
+    """How often the tree's words show this text, as a whole token where it starts or ends with a letter
+    or a digit: "5" is not in "59"."""
+    text, words = visible(text), visible(words_of(tree))
+    if not text:
+        return 0
+    head = r"(?<![0-9A-Za-z])" if text[0].isascii() and text[0].isalnum() else ""
+    tail = r"(?![0-9A-Za-z])" if text[-1].isascii() and text[-1].isalnum() else ""
+    return len(re.findall(head + re.escape(text) + tail, words))
+
+
 def visible(text: str) -> str:
     """The text without the direction marks the driver writes around values."""
     return _INVISIBLE.sub("", text)
