@@ -18,6 +18,9 @@ import math
 import re
 from dataclasses import dataclass
 
+from .app_selector import DESCRIPTION as APP_DESCRIPTION
+from .app_selector import MAX_CANDIDATES, Selector, candidates, selector
+
 TOOL = "run_plan"
 KINDS = ("click", "double_click", "type", "key", "scroll", "wait")
 EXPECT_KINDS = ("tree_text", "screen_change", "none")
@@ -61,7 +64,7 @@ TOOL_SCHEMA = {
     "additionalProperties": False,
     "required": ["app", "steps"],
     "properties": {
-        "app": {"type": "string", "description": "The selector you passed to computer.app(...) to read this app."},
+        "app": {"type": "string", "description": APP_DESCRIPTION},
         "steps": {"type": "array", "items": STEP_SCHEMA, "minItems": 1, "maxItems": MAX_STEPS},
         "done": {"type": "boolean", "description": "True if the last step's tree_text check proves the task done."},
         "summary": {"type": "string", "description": "With done: one sentence for the user."},
@@ -198,7 +201,7 @@ class Step:
 
 @dataclass(frozen=True)
 class Plan:
-    app: str
+    app: Selector  # a name, or the driver's app id of one running app (app_selector)
     steps: tuple[Step, ...]
     cut: str  # why the steps after these were dropped, or ""
     done: bool
@@ -519,7 +522,7 @@ def on_screen_code(app: str) -> str:
     return f"print(computer.list_windows(app_name={json.dumps(app, ensure_ascii=False)}))"
 
 
-def none_on_screen(listing: str) -> bool:
+def none_on_screen(listing: str, app_id: int | None = None) -> bool:
     """Whether a window listing says, with nothing held back, that none of the app's windows is on screen.
 
     The driver (client/computer.py list_windows, interaction/agent/pipeline.py) lists only windows
@@ -527,7 +530,15 @@ def none_on_screen(listing: str) -> bool:
     with no stop reason is taken as certain; anything else is not.
     """
     rows = [line.strip() for line in listing.splitlines() if line.strip()]
-    return len(rows) == 1 and rows[0].startswith("No visible windows observed for ")
+    if len(rows) == 1 and rows[0].startswith("No visible windows observed for "):
+        return True
+    if app_id is None or not rows:
+        return False
+    # One app of several with that name (an app id): none of the windows listed is its own, and every
+    # line is a window row (anything else may be a stop reason, and then nothing is certain).
+    windows = candidates(listing)
+    return (len(rows) <= MAX_CANDIDATES and len(windows) == len(rows)
+            and all(listed != app_id for listed, _ in windows))
 
 
 def unusable(state: WindowState) -> str | None:
@@ -798,9 +809,9 @@ def read_plan(data: object, tree: str | None) -> Plan:
             raise InvalidStep("the arguments must be one JSON object") from None
     if not isinstance(data, dict):
         raise InvalidStep("the arguments must be one object")
-    app = data.get("app")
-    if not isinstance(app, str) or not app.strip():
-        raise InvalidStep("app must be the selector you passed to computer.app(...)")
+    app = selector(data.get("app"))
+    if app is None:
+        raise InvalidStep("app must be the selector you passed to computer.app(...): its name, or an app_id number")
     raw = data.get("steps")
     if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_STEPS:
         raise InvalidStep(f"steps must be a list of 1 to {MAX_STEPS} steps")
@@ -820,18 +831,24 @@ def read_plan(data: object, tree: str | None) -> Plan:
             break
     if not steps:
         raise InvalidStep(cut.replace(" it and the steps after it were not run", " nothing was run"))
-    return Plan(app.strip(), tuple(steps), cut, done and not cut, summary.strip())
+    return Plan(app, tuple(steps), cut, done and not cut, summary.strip())
 
 
 # ---- the code each step runs ---------------------------------------------------------------------
 
 
-def app_handle(app: str) -> str:
-    """``computer.app("<app>")``, the one form Private mode lets through."""
-    return f"computer.app({json.dumps(app, ensure_ascii=False)})"
+def app_handle(app: str | int) -> str:
+    """``computer.app("<app>")``, the one form Private mode lets through; an app reference (digits) as an integer.
+
+    The driver binds ``computer.app(293)`` to the one running app list_apps or list_windows numbered 293,
+    and reads ``computer.app("293")`` as a name that matches nothing (see app_selector).
+    """
+    from .app_selector import literal
+
+    return f"computer.app({literal(app)})"
 
 
-def _place(app: str, step: Step) -> str:
+def _place(app: Selector, step: Step) -> str:
     return f"{app_handle(app)}.element({step.element})" if step.element is not None else app_handle(app)
 
 
@@ -840,7 +857,7 @@ def _at(step: Step) -> str:
     return f"at=({x:g}, {y:g})"
 
 
-def step_code(app: str, step: Step) -> str | None:
+def step_code(app: Selector, step: Step) -> str | None:
     """The SDK code that carries out this step through the app's object input; None for a wait."""
     target = _place(app, step)
     match step.kind:
@@ -859,7 +876,7 @@ def step_code(app: str, step: Step) -> str | None:
     return None
 
 
-def read_code(app: str) -> str:
+def read_code(app: Selector) -> str:
     """A read of the whole tree.
 
     On one connection the driver delivers a later read only as what changed since it last gave that

@@ -43,6 +43,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Protocol
 
+from .app_selector import Selector, ambiguity_note, ambiguous, candidates, candidates_code
 from .restart import LIST_APPS, restarted
 from .plan_steps import (
     InvalidStep,
@@ -124,6 +125,7 @@ STEERED = "not run: the user gave a new instruction, which this plan was not wri
 _REFUSALS = (
     ("arguments", r"the arguments must"),
     ("app", r"app must be the selector"),
+    ("ambiguous_app", r"more than one running app answers to"),
     ("steps", r"steps must be a list"),
     ("element_label", r"is .* in the tree, not "),
     ("element_missing", r"is not in the app's tree now"),
@@ -237,7 +239,7 @@ class PlanRun:
         why = unusable(state)
         if why is not None:
             raise _Stop(f"{plan.app}'s window {why}. Answer or close it with computer_use first")
-        self._before["on_screen"] = await self._on_screen(app_name(self._tree) or plan.app)
+        self._before["on_screen"] = await self._on_screen(plan.app)
         if self._before["on_screen"] == "no":
             raise _Stop(
                 f"no window of {plan.app} is on screen: it is minimized, hidden or on another desktop space, "
@@ -245,11 +247,19 @@ class PlanRun:
                 "the user has in front; do that with computer_use if the task needs it")
         return read_plan(arguments, self._tree)
 
-    async def _on_screen(self, app: str) -> str:
-        """"no" only when the driver lists, with nothing held back, no window of the app on screen."""
+    async def _on_screen(self, app: Selector) -> str:
+        """"no" only when the driver lists, with nothing held back, no window of the app on screen.
+
+        list_windows takes the app's display name (the tree's header gives it), and lists the windows of
+        every running app with that name: an app id is looked for among them (app_selector).
+        """
+        name = app_name(self._tree) or (app if isinstance(app, str) else None)
+        if name is None:
+            log.info("run_plan: whether the app's window is on screen is unknown (no name to list it by)")
+            return "unknown"
         started = self._clock()
         try:
-            reply = await self._within_budget(self._desktop.read(on_screen_code(app)))
+            reply = await self._within_budget(self._desktop.read(on_screen_code(name)))
         except Exception as error:  # noqa: BLE001 - not knowing is "unknown", as a refusal is
             reply = Reply(False, type(error).__name__)
         self._before["on_screen_ms"] = round((self._clock() - started) * 1000, 1)
@@ -257,7 +267,7 @@ class PlanRun:
             # Refused (Private mode shares only computer.app), or the platform has no such list.
             log.info("run_plan: whether the app's window is on screen is unknown")
             return "unknown"
-        return "no" if none_on_screen(reply.text) else "listed"
+        return "no" if none_on_screen(reply.text, app if isinstance(app, int) else None) else "listed"
 
     async def _ran_all(self, plan: Plan, lines: list[str], records: list[dict]) -> Outcome:
         last = plan.steps[-1]
@@ -270,7 +280,7 @@ class PlanRun:
         text = await self._report(plan.app, lines, "All steps ran and their checks held." + note)
         return Outcome(text, complete=True, records=records)
 
-    async def _step(self, app: str, step: Step, records: list[dict]) -> str:
+    async def _step(self, app: Selector, step: Step, records: list[dict]) -> str:
         record: dict = {"kind": step.kind, "expect": step.expect.kind}
         if step.kind == "type" and step.text is not None:
             record["text_len"] = len(step.text)  # the length only: typed text is the user's
@@ -358,7 +368,7 @@ class PlanRun:
             record["result"] = "error"
             raise _Stop(f"failed: {type(error).__name__}: {_short(str(error))}; it may or may not have run") from None
 
-    async def _look_before(self, app: str, record: dict) -> None:
+    async def _look_before(self, app: Selector, record: dict) -> None:
         """The tree a screen_change is seen against: read just before its step, not left from earlier steps."""
         before = self._tree
         tree = await self._read(app)
@@ -368,7 +378,7 @@ class PlanRun:
             record["result"] = "not run"
             raise _Stop(f"not run: since the last read, {odd}")
 
-    async def _boundary(self, app: str, record: dict) -> None:
+    async def _boundary(self, app: Selector, record: dict) -> None:
         """Before a step: no step after a new instruction, and a fresh look after a pause."""
         if self._watch.steered():
             record["result"] = "steered"
@@ -398,7 +408,7 @@ class PlanRun:
             raise _Stop(f"not run: the run was paused, and since then {odd or f'its window {why}'}. "
                         "Decide from the app as it is now")
 
-    async def _check(self, app: str, step: Step, reply: Reply) -> tuple[bool, str]:
+    async def _check(self, app: Selector, step: Step, reply: Reply) -> tuple[bool, str]:
         expect = step.expect
         if expect.kind == "none":
             return True, "nothing to check"
@@ -437,7 +447,18 @@ class PlanRun:
             return False
         return isinstance(reply, Reply) and reply.ok
 
-    async def _read_once(self, app: str):
+    async def _which_app(self, name: str) -> str:
+        """For a name more than one running app answers to: nothing ran; the candidates, if they may be listed."""
+        rows = None
+        try:
+            reply = await self._within_budget(self._desktop.read(candidates_code(name)))
+            if isinstance(reply, Reply) and reply.ok:
+                rows = candidates(reply.text) or None
+        except Exception:  # noqa: BLE001 - the note still says how to choose
+            pass
+        return ambiguity_note(name, rows)
+
+    async def _read_once(self, app: Selector):
         try:
             return await self._within_budget(self._desktop.read(read_code(app)))
         except _DriverTimeout:
@@ -447,10 +468,12 @@ class PlanRun:
         except Exception as error:  # noqa: BLE001 - as a failed read
             raise _Stop(f"could not read {app}: {type(error).__name__}: {_short(str(error))}") from None
 
-    async def _read(self, app: str) -> str:
+    async def _read(self, app: Selector) -> str:
         reply = await self._read_once(app)
         if isinstance(reply, str):
             raise _Stop(reply)
+        if not reply.ok and isinstance(app, str) and ambiguous(reply.text):
+            raise _Stop(await self._which_app(app))
         if not reply.ok and restarted(reply.text):
             # The connection keeps the app's old process until the driver lists the apps (desktop, 12-16).
             # It is not read again here: a read by name opens an app that is not running (restart.py).
@@ -466,7 +489,7 @@ class PlanRun:
         self._since = []  # every tree read here becomes self._tree
         return reply.text
 
-    async def _report(self, app: str, lines: list[str], end: str) -> str:
+    async def _report(self, app: Selector, lines: list[str], end: str) -> str:
         """What ran, why it ended, and the app's tree now, so the model can go on without a turn of its own."""
         text = "\n".join([*lines, end] if end else lines)
         try:
