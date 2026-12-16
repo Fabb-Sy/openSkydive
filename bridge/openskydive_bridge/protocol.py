@@ -7,8 +7,6 @@ from typing import Any, Callable, Literal, Mapping
 
 from .app_notes import is_app_notes
 
-from .redact import Redactor
-
 MODES = ("act", "dry", "guide")
 Outcome = Literal["ran", "not_run", "stopped", "failed", "no_task"]
 
@@ -67,8 +65,8 @@ class StepAnswer:
     note: str = ""
 
 
-def encode_event(event: Event, redactor: Redactor) -> str:
-    fields = {name: redactor.scrub(value) if isinstance(value, str) else value for name, value in event.fields.items()}
+def encode_event(event: Event, scrub: Callable[[str], str]) -> str:
+    fields = {name: scrub(value) if isinstance(value, str) else value for name, value in event.fields.items()}
     return json.dumps({"dir": "event", "type": event.type, **fields}, ensure_ascii=False, separators=(",", ":"))
 
 

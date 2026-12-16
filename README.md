@@ -265,8 +265,10 @@ provider through its OpenAI-compatible endpoint.
 | Custom OpenAI-compatible URL | `OPENSKYDIVE_API_BASE`, and `OPENSKYDIVE_API_KEY` if it needs one |
 
 Error text in the overlay, in History and in the bridge's log shows `[redacted]` in place of a key. The bridge
-replaces the value of each variable above (8 characters or longer), and anything shaped like a key: `Bearer`
-tokens, `sk-` keys, `key=` and `token=` values, `api-key:` headers and the password in a `user:password@` URL.
+replaces the value of each variable above (8 characters or longer), and anything shaped like a key of 16 or
+more characters: `Bearer` tokens, `sk-` keys, and values after names ending in `key`, `token` or `secret`
+(`key=`, `access_token=`, `x-api-key:`, `'api_key': '...'`). It also replaces the password in a
+`user:password@` URL. openJiuwen writes no log files of its own; its log lines go to the bridge's log.
 
 ## Appearance
 

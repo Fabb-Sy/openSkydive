@@ -1,10 +1,10 @@
 """Keeps model keys, tokens and proxy passwords out of the text the bridge sends and logs."""
 
+import io
 import logging
 import re
 import sys
 from dataclasses import dataclass
-from types import TracebackType
 from typing import Mapping, TextIO
 
 from .model_config import KEY_VARIABLES
@@ -15,12 +15,13 @@ LOG_FORMAT = "%(levelname)s %(name)s: %(message)s"
 # such letter; lower it if a provider issues keys this short.
 MIN_SECRET_LENGTH = 8
 
+# Short values after "bearer" or "key=" are ordinary words and arguments, not keys.
+_TOKEN = r"[A-Za-z0-9._~+/=-]{16,}"
 # Group 1 is kept; the rest of the match is the secret.
 _SHAPES = (
-    re.compile(r"(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]+"),
-    re.compile(r"()\bsk-[A-Za-z0-9_-]{16,}"),
-    re.compile(r"(?i)(\b(?:api[_-]?)?(?:key|token)=)[^\s&\"',;]+"),
-    re.compile(r"(?i)(\b(?:x-(?:goog-)?)?api-key:\s*)[^\s\"',;]+"),
+    re.compile(rf"(?i)(\bbearer[ \t]+){_TOKEN}"),
+    re.compile(r"()(?<![\w-])sk-[A-Za-z0-9_-]{16,}"),
+    re.compile(rf"(?i)((?<![a-z0-9])(?:[a-z0-9]+[_-])*(?:key|token|secret)[\"']?[ \t]*[=:][ \t]*[\"']?){_TOKEN}"),
     re.compile(r"(://[^/\s:@]+:)[^/\s@]+(?=@)"),
 )
 
@@ -44,25 +45,31 @@ class Redactor:
         return text
 
 
-class RedactingFormatter(logging.Formatter):
-    """Scrubs each record as written, traceback included."""
+class ScrubbedStream(io.TextIOBase):
+    """A text stream that scrubs each write before passing it on."""
 
-    def __init__(self, fmt: str, redactor: Redactor) -> None:
-        super().__init__(fmt)
+    def __init__(self, stream: TextIO, redactor: Redactor) -> None:
+        self._stream = stream
         self._redactor = redactor
 
-    def format(self, record: logging.LogRecord) -> str:
-        return self._redactor.scrub(super().format(record))
+    def write(self, text: str) -> int:
+        # ponytail: each write is scrubbed alone, so a key split across two writes would pass;
+        # buffer to line ends if a writer ever splits one.
+        self._stream.write(self._redactor.scrub(text))
+        return len(text)
+
+    def flush(self) -> None:
+        self._stream.flush()
+
+    def fileno(self) -> int:
+        return self._stream.fileno()
+
+    @property
+    def encoding(self) -> str:
+        return self._stream.encoding
 
 
-def log_to(stream: TextIO, redactor: Redactor) -> None:
-    """Send log records, warnings and uncaught errors to `stream`, scrubbed."""
-    handler = logging.StreamHandler(stream)
-    handler.setFormatter(RedactingFormatter(LOG_FORMAT, redactor))
-    logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
-    logging.captureWarnings(True)
-    sys.excepthook = _log_uncaught
-
-
-def _log_uncaught(kind: type[BaseException], error: BaseException, trace: TracebackType | None) -> None:
-    logging.getLogger("openskydive_bridge").critical("The bridge stopped", exc_info=(kind, error, trace))
+def scrub_stderr(redactor: Redactor) -> None:
+    """Scrub every Python-level write to stderr and send log records there."""
+    sys.stderr = ScrubbedStream(sys.stderr, redactor)
+    logging.basicConfig(stream=sys.stderr, level=logging.INFO, format=LOG_FORMAT, force=True)

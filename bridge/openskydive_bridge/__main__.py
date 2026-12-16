@@ -10,7 +10,7 @@ from .fake_agent import DEMO_SCRIPT, DemoDesktop, FakeAgent
 from .hands_off import HandsOff, desktop_idle
 from .pointer import screen_size
 from .protocol import Event, StepAnswer, encode_event, encode_reply
-from .redact import Redactor, log_to
+from .redact import Redactor, scrub_stderr
 from .server import serve
 from .session import Session
 from .stdio import claim_stdout
@@ -58,7 +58,7 @@ async def _run(args, redactor: Redactor) -> None:
     events = claim_stdout()
 
     def write(event: Event) -> None:
-        print(encode_event(event, redactor), file=events, flush=True)
+        print(encode_event(event, redactor.scrub), file=events, flush=True)
 
     def answer(step: StepAnswer) -> None:
         print(encode_reply(step), file=events, flush=True)
@@ -83,7 +83,7 @@ async def _run(args, redactor: Redactor) -> None:
 
 def main(argv=None) -> int:
     redactor = Redactor.from_env(os.environ)
-    log_to(sys.stderr, redactor)
+    scrub_stderr(redactor)
     asyncio.run(_run(_arguments(argv), redactor))
     return 0
 

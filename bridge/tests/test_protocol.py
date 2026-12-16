@@ -26,17 +26,17 @@ def test_parses_every_command_fixture(fixture):
 def test_encodes_every_event_fixture_unchanged(fixture):
     fields = {k: v for k, v in fixture.items() if k not in ("dir", "type")}
     event = protocol.Event(fixture["type"], fields)
-    assert json.loads(protocol.encode_event(event, Redactor(()))) == fixture
+    assert json.loads(protocol.encode_event(event, Redactor(()).scrub)) == fixture
 
 
 def test_encoded_event_keeps_text_in_other_languages_as_written():
     event = protocol.Event("done", {"task": "t1", "summary": "Gespeichert unter Downloads → Café", "steps": 1})
-    assert "Downloads → Café" in protocol.encode_event(event, Redactor(()))
+    assert "Downloads → Café" in protocol.encode_event(event, Redactor(()).scrub)
 
 
 def test_encoded_event_is_a_single_line():
     event = protocol.Event("failed", {"task": "t1", "reason": "line one\nline two", "detail": ""})
-    assert "\n" not in protocol.encode_event(event, Redactor(()))
+    assert "\n" not in protocol.encode_event(event, Redactor(()).scrub)
 
 
 @pytest.mark.parametrize(

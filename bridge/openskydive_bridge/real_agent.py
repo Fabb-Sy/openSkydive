@@ -13,6 +13,8 @@ from .openjiuwen_shapes import AgentFailed, answer_text, call_arguments
 GATED_TOOL = "computer_use"
 KEYLESS = "not-needed"
 NOT_INSTALLED = "The computer-use agent is not installed"
+# With no outputs of its own, openJiuwen's records reach only the root logger and the scrubbed stderr.
+OPENJIUWEN_LOGS = {"output": [], "interface_output": [], "performance_output": []}
 REFUSED = "This step was not run on purpose. It was shown to the user. Continue with the next step, or finish if done."
 
 
@@ -60,6 +62,7 @@ class RealAgent:
     def _build(self):
         settings = from_env(self._env)
         try:
+            send_openjiuwen_logs_to_root()
             from computer_use_agent import create_agent
         except ModuleNotFoundError as error:
             raise AgentFailed(NOT_INSTALLED) from error
@@ -86,6 +89,13 @@ class RealAgent:
         )
         install_stream_retry(model)
         return model
+
+
+def send_openjiuwen_logs_to_root() -> None:
+    """Stop openJiuwen writing its own console lines and ./logs files, which nothing scrubs."""
+    from openjiuwen.core.common.logging.log_config import configure_log_config
+
+    configure_log_config(OPENJIUWEN_LOGS)
 
 
 def _authorize_rail(authorize: Authorize):
