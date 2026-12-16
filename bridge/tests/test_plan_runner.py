@@ -5,6 +5,8 @@ import time
 
 from openskydive_bridge.plan_runner import HELD, Outcome, PlanRun, PlanState, Reply
 
+from .driver_delivery import Delivery
+
 # The window lines as the driver at 8f79c0b wrote them on a real desktop (macOS, 2026-12-16): Calculator
 # read in the background, its window listed, and a TextEdit window minimized (its listing, below).
 # Only the instance id is replaced. The tree body is made up.
@@ -16,7 +18,12 @@ NONE_LISTED = "No visible windows observed for 'Calculator'."
 
 
 class Calculator:
-    """A desktop whose Calculator shows what was pressed; reads and steps are recorded in order."""
+    """A desktop whose Calculator shows what was pressed; reads and steps are recorded in order.
+
+    Reads and steps are answered as the driver delivers them on one connection (driver_delivery):
+    after the first read, only what changed, unless the read asks for full=True; a step's reply is
+    its receipt and the observation after it.
+    """
 
     def __init__(self, refuse: dict[str, str] | None = None, fail: set[str] | None = None, stuck: bool = False):
         self.display = "0"
@@ -30,9 +37,12 @@ class Calculator:
         self.listing: object = LISTED  # what list_windows answers: text, a refusal, or a failed Reply
         self.after_press = None  # what a press does to the windows, if anything
         self.risky: list[bool] = []  # per act, whether it was passed on as risky
+        self.delivery = Delivery()
+        self.extra = ""  # more lines of the window's tree, such as a password field
 
     def tree(self) -> str:
-        return self.head + "Tree: full\n" + self.part + "\n" + self.blocked + BODY.format(display=self.display)
+        return (self.head + "Tree: full\n" + self.part + "\n" + self.blocked + BODY.format(display=self.display)
+                + self.extra)
 
     async def act(self, title: str, code: str, *, risky: bool = False):
         self.log.append(("act", code))
@@ -47,7 +57,7 @@ class Calculator:
                     self.display = key if self.display == "0" else self.display + key
                     if self.after_press:
                         self.after_press(self)
-        return Reply(True, "Action #1 dispatched.")
+        return Reply(True, self.delivery.receipt(title, "click", self.tree()))
 
     async def read(self, code: str):
         if code.startswith("computer.list_windows("):
@@ -55,7 +65,12 @@ class Calculator:
             return Reply(True, self.listing) if isinstance(self.listing, str) and not self.listing.startswith(
                 "Not run") else self.listing
         self.log.append(("read", code))
-        return Reply(True, self.tree())
+        return Reply(True, self.delivery.read(code, self.tree()))
+
+    async def model_reads(self):
+        """The model reads the app with computer_use first, on the same connection, as it always does."""
+        await self.read('computer.app("Calculator").read(view="tree")')
+        self.log.pop()
 
 
 def press(number: int, label: str, shows: str | None = None, **extra) -> dict:
@@ -502,9 +517,85 @@ async def test_a_step_held_while_asked_about_runs_only_after_the_app_is_read_aga
     assert kinds == ["read", "list", "read", "act", "read"]  # read again before the step ran
 
 
-async def test_the_drivers_own_word_on_change_is_taken():
-    from openskydive_bridge.plan_runner import _changed
+async def test_a_read_that_gives_only_the_changes_stops_the_plan():
+    """Every read here asks for the whole tree; a driver that still answers with a diff is not guessed at."""
+    desktop = Calculator()
+    read = desktop.read
 
-    assert not _changed(TREE, HEADER + "Tree: unchanged\n")
-    assert _changed(TREE, HEADER + "Tree: diff\nPrevious tree body lines 2–2: no longer at this position.\n")
-    assert not _changed(TREE, TREE) and _changed(TREE, TREE.replace("add", "plus"))
+    async def partial(code):
+        reply = await read(code)
+        return Reply(True, HEADER + "Tree: diff\n~88 text \"7\"\n") if desktop.log[-1][0] == "read" and len(desktop.log) > 3 else reply
+
+    desktop.read = partial
+    outcome = await runner(desktop)(plan(press(93, "7", "7")))
+    assert not outcome.complete and "the driver gave only what changed" in outcome.text
+
+
+# ---- reads as the driver delivers them (review 1, item 1; driver_delivery) ----------------------------
+
+PASSWORD_LINE = "\t120 secure text field Password\n"
+
+
+async def test_a_plan_naming_elements_runs_after_the_model_read_the_app():
+    """(a) The model has read the app on the same connection, so a plain read gets "unchanged": the
+    plan's own reads ask for the whole tree."""
+    desktop = Calculator()
+    await desktop.model_reads()
+    outcome = await runner(desktop)(plan(press(93, "7", "7"), press(94, "8", "78")))
+    assert outcome.complete, outcome.text
+    assert all("full=True" in code for kind, code in desktop.log if kind == "read")
+
+
+async def test_screen_change_holds_after_the_steps_receipt_moved_the_drivers_base():
+    """(b) The step's reply carries the observation after it, so a plain read then says "unchanged"."""
+    desktop = Calculator()
+    await desktop.model_reads()
+    outcome = await runner(desktop)(plan({**press(93, "7"), "expect": {"kind": "screen_change"}}))
+    assert outcome.complete, outcome.text
+
+
+async def test_typing_into_a_password_field_is_asked_about_after_the_model_read_the_app():
+    """(c) The field is found in the whole tree, not in a diff that does not show it."""
+    desktop = Calculator()
+    desktop.extra = PASSWORD_LINE
+    await desktop.model_reads()
+    step = {"kind": "type", "title": "Type the password", "element": 120, "label": "secure text field Password",
+            "text": "hunter2", "expect": {"kind": "none"}}
+    outcome = await runner(desktop)(plan(step))
+    assert desktop.risky == [True], outcome.text
+
+
+async def test_the_app_now_given_to_the_model_is_the_whole_tree():
+    """(d) After an unchecked last step the report reads the app: the model gets every element."""
+    desktop = Calculator()
+    await desktop.model_reads()
+    outcome = await runner(desktop)(plan(press(93, "7")))
+    now = outcome.text.split("The app now:", 1)[1]
+    assert "93 7 | 94 8" in now and "Tree: unchanged" not in now and "Tree: diff" not in now
+
+
+async def test_tree_text_is_looked_for_in_the_tree_not_in_the_steps_receipt():
+    """(5) The receipt says "click" and names the window; neither proves the step did anything."""
+    desktop = Calculator(stuck=True)
+    outcome = await runner(desktop, timeouts={"tree_text": 0.05, "screen_change": 0.05, "none": 0})(
+        plan({**press(93, "7"), "expect": {"kind": "tree_text", "text": "click"}}, done=True))
+    assert not outcome.complete and not outcome.finished
+
+
+async def test_tree_text_already_shown_before_the_step_proves_nothing():
+    """(5) "94 8" is a key's own line: it was there before the press, so it cannot show the press worked."""
+    desktop = Calculator(stuck=True)
+    outcome = await runner(desktop, timeouts={"tree_text": 0.05, "screen_change": 0.05, "none": 0})(
+        plan({**press(93, "7"), "expect": {"kind": "tree_text", "text": "94 8"}}, done=True))
+    assert not outcome.complete and not outcome.finished
+
+
+async def test_screen_change_is_seen_against_the_tree_just_before_its_own_step():
+    """(9) The step before changed the app and read nothing; that change is not this step's."""
+    desktop = Calculator()
+    no_op = {"kind": "click", "title": "Press multiply", "element": 96, "label": "multiply",
+             "expect": {"kind": "screen_change"}}
+    outcome = await runner(desktop, timeouts={"tree_text": 0.05, "screen_change": 0.05, "none": 0})(
+        plan(press(93, "7"), no_op))
+    assert not outcome.complete
+    assert "2. Press multiply -> ran, but the check failed: screen_change did not hold" in outcome.text

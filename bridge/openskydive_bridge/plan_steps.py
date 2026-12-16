@@ -88,7 +88,8 @@ screen will change in a way you cannot predict (a page loads, a menu or dialog o
   after the number in the tree), or `at`, a point in the app's latest screenshot.
 - `expect` is checked right after the step: `tree_text` with `text` (the tree will then contain
   exactly this text: a display value, a field's new value, a checkbox's new state; write enough of the
-  line that it cannot match something already there, e.g. `text "84"`, not `84`), `screen_change`
+  line that it cannot match something already there, e.g. `text "84"`, not `84`; it holds only if the
+  text shows more often than before the step), `screen_change`
   (the app's tree changes) or `none`. A click on a checkbox, switch or radio button needs `tree_text`.
 - A step whose check fails ends the plan; you get the tree and what ran. So does a dialog of the app
   coming to block its window, or its current window changing, after a step whose `expect` is not
@@ -618,4 +619,12 @@ def step_code(app: str, step: Step) -> str | None:
 
 
 def read_code(app: str) -> str:
-    return f"{app_handle(app)}.read(view=\"tree\")"
+    """A read of the whole tree.
+
+    On one connection the driver delivers a later read only as what changed since it last gave that
+    scope ("Tree: diff") or "Tree: unchanged", and every action's reply carries an observation that
+    moves that base. ``full=True`` asks for the whole tree, and changes nothing else about the read:
+    it is the same capture, delivered whole (computer-use 8f79c0b, views/pipeline.py; its contract
+    test test_mcp_default_diff_delivery.py).
+    """
+    return f"{app_handle(app)}.read(view=\"tree\", full=True)"

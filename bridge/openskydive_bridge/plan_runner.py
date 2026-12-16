@@ -223,6 +223,8 @@ class PlanRun:
         why = step.risk()
         if why is not None:
             record["risky"] = why  # the bridge asks the user before it runs; execute_ms includes the answer
+        if step.expect.kind == "screen_change" and not self._fresh:
+            await self._look_before(app, record)
         started = self._clock()
         while True:
             await self._boundary(app, record)
@@ -249,6 +251,16 @@ class PlanRun:
         if not held:
             raise _Stop(f"ran, but the check failed: {detail}")
         return f"ok: {detail} (run {record['execute_ms']:.0f} ms, check {record['check_ms']:.0f} ms)"
+
+    async def _look_before(self, app: str, record: dict) -> None:
+        """The tree a screen_change is seen against: read just before its step, not left from earlier steps."""
+        before = self._tree
+        tree = await self._read(app)
+        self._tree, self._fresh = tree, True
+        odd = None if before is None else surprise(window_state(before), window_state(tree))
+        if odd is not None:
+            record["result"] = "not run"
+            raise _Stop(f"not run: since the last read, {odd}")
 
     async def _boundary(self, app: str, record: dict) -> None:
         """Before a step: no step after a new instruction, and a fresh look after a pause."""
@@ -280,8 +292,6 @@ class PlanRun:
         expect = step.expect
         if expect.kind == "none":
             return True, "nothing to check"
-        if expect.kind == "tree_text" and expect.text in reply.text:
-            return True, f"the app shows {expect.text!r}"
         before = self._tree
         deadline = self._clock() + self._timeouts[expect.kind]
         while True:
@@ -290,7 +300,7 @@ class PlanRun:
             self._tree, self._fresh = tree, True
             if odd is not None and expect.kind != "screen_change":
                 return False, f"{odd}, which this step did not expect"
-            if expect.kind == "tree_text" and expect.text in tree:
+            if expect.kind == "tree_text" and _shows_new(expect.text, before, tree):
                 return True, f"the app shows {expect.text!r}"
             if expect.kind == "screen_change" and before is not None and _changed(before, tree):
                 return True, "the app changed"
@@ -307,6 +317,8 @@ class PlanRun:
             raise _Stop(reply)
         if not reply.ok:
             raise _Stop(f"could not read {app}: {_short(reply.text)}")
+        if _PARTIAL.search(reply.text):
+            raise _Stop(f"the driver gave only what changed in {app}, not its whole tree; read it with computer_use")
         return reply.text
 
     async def _report(self, app: str, lines: list[str], end: str) -> str:
@@ -327,22 +339,17 @@ class PlanRun:
         return f"{text}\n\nThe app now:\n{shown}"
 
 
-_TREE_MODE = re.compile(r"(?m)^Tree: (\w+)")
+_PARTIAL = re.compile(r"(?m)^Tree: (?:diff|unchanged)$")
+
+
+def _shows_new(text: str, before: str | None, after: str) -> bool:
+    """Whether a tree shows the text more often than the tree before the step did: text that was
+    already there (a key's own label, the window's name) proves nothing about the step."""
+    return after.count(text) > (0 if before is None else before.count(text))
 
 
 def _changed(before: str, after: str) -> bool:
-    """Whether the app changed between two reads.
-
-    The driver says so itself after its first read of an app in a session: ``Tree: unchanged``
-    when nothing changed since it last showed the app, ``Tree: diff`` (only what changed) when
-    something did. A full tree is compared with the one before.
-    """
-    match = _TREE_MODE.search(after)
-    mode = match.group(1) if match else ""
-    if mode == "unchanged":
-        return False
-    if mode == "diff":
-        return True
+    """Whether the app changed between two whole trees (every read here asks for one)."""
     return _body(after) != _body(before)
 
 

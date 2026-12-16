@@ -10,6 +10,7 @@ from openskydive_bridge.jiuwen_agent import JiuwenAgent, chosen
 from openskydive_bridge.real_agent import RealAgent
 
 from .jiuwen_stand_ins import Connection, ScriptedModel, text_reply, tool_reply
+from .driver_delivery import Delivery
 
 STOP_WITHIN = 1.0
 
@@ -174,19 +175,21 @@ CALC_TREE = ('Window 0: "计算器", App: "计算器"; computer.app(\'instance:A
 
 
 class CalculatorDriver:
-    """Answers the driver calls of a Calculator that shows the keys pressed."""
+    """Answers the driver calls of a Calculator that shows the keys pressed, delivered as the driver does
+    (driver_delivery): a later read of the same connection gets only what changed, unless full=True."""
 
     def __init__(self):
         self.display = "0"
+        self.delivery = Delivery()
 
     def __call__(self, name: str, inputs: dict) -> str:
         code = inputs.get("code", "")
         for number, key in ((93, "7"), (94, "8"), (95, "9")):
             if f".element({number}).click()" in code:
                 self.display = key if self.display == "0" else self.display + key
-                return "Action #1 dispatched."
+                return self.delivery.receipt(f"Button {key}", "click", CALC_TREE.format(display=self.display))
         if ".read(" in code:
-            return CALC_TREE.format(display=self.display)
+            return self.delivery.read(code, CALC_TREE.format(display=self.display))
         if code.startswith("computer.list_windows("):
             return "app=0 window=0 '计算器' (background app)"
         return "ok"
