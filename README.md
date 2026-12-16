@@ -433,8 +433,8 @@ scripts/test-live.sh     # the real agent and model: a dry run on your screen an
 `scripts/record-overlay.sh` records the demo agent and measures how the bar moves between frames, to catch
 flicker (it needs ffmpeg, uv and Screen Recording permission).
 
-To change the logo, edit `brand/app-icon.svg`, export it to `brand/app-icon.png` at 1024 px and run
-`npx tauri icon brand/app-icon.png -o src-tauri/icons`.
+To change the logo or the menu bar glyph, edit `brand/app-icon.svg` or `brand/tray-template.svg` and run
+`scripts/export-icons.sh`. It renders both with transparent backgrounds and rebuilds `src-tauri/icons`.
 
 ## Acknowledgements
 
