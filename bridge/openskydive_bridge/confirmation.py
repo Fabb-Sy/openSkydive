@@ -39,12 +39,16 @@ def question_for(title: str) -> str:
     return f"{text}?" if text else PLAIN_QUESTION
 
 
-def take_over_question(title: str) -> str:
-    """Asking for your mouse and keyboard for this step, such as "Take over your mouse and keyboard to click Save?"."""
+def take_over_question(title: str, keys_into: str | None = None) -> str:
+    """Asking for your mouse and keyboard for this step, such as "Take over your mouse and keyboard to click Save?".
+
+    keys_into: the app in front, for a step whose keys go to whichever app that is.
+    """
     text = " ".join(_verb_and_rest(title)).rstrip(".!?… ").strip()
-    if not text:
-        return f"{TAKE_OVER}?"
-    return f"{TAKE_OVER} to {text[0].lower()}{text[1:]}?"
+    question = f"{TAKE_OVER} to {text[0].lower()}{text[1:]}?" if text else f"{TAKE_OVER}?"
+    if keys_into:
+        question += f" The keys go to {keys_into}, the app in front now."
+    return question
 
 
 def allow_label(title: str) -> str:

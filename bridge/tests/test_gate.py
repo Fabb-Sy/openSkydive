@@ -1,6 +1,7 @@
 import pytest
 
 from openskydive_bridge.gate import (
+    keys_to_front,
     Decision,
     Gate,
     OutOfScope,
@@ -263,3 +264,20 @@ def test_a_receipt_of_background_input_is_not():
     assert not used_global_input(_receipt("globalHID", state="notInvoked"))
     assert not used_global_input({})
     assert not used_global_input(None)
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("computer.type_text('Ann')", True),
+        ("computer.press_key('cmd+w')", True),
+        ("c = computer\nc.paste('Ann')", True),
+        ("computer.click(target=p)\ncomputer.type_text('Ann')", False),
+        ("computer.click(at=(3, 4))\ncomputer.press_key('return')", False),
+        ("app.element(4).type_text('Ann')", False),
+        ("computer.scroll('down', at=(3, 4))", False),
+        ("computer.read()", False),
+    ],
+)
+def test_keys_through_computer_with_nothing_clicked_go_to_the_app_in_front(code, expected):
+    assert keys_to_front(code) is expected

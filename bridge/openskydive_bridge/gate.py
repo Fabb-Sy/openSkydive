@@ -192,6 +192,20 @@ def used_global_input(result: Any) -> bool:
     return False
 
 
+_KEYS_TO_FRONT = re.compile(r"\.\s*(?:type_text|press_key|paste)\s*\(")
+_POINTED = re.compile(r"\.\s*(?:click|drag|begin_drag)\s*\(")
+
+
+def keys_to_front(code: str) -> bool:
+    """Whether this code sends keys through ``computer`` with no click of its own to say where they go.
+
+    Computer.type_text, press_key and paste type into the app in front, whichever it is; click,
+    scroll, drag and begin_drag go to a point or element they are given. A click anywhere in the
+    same code counts as saying where the keys go. Best effort, like takes_over_input.
+    """
+    return bool(_KEYS_TO_FRONT.search(code)) and not _POINTED.search(code) and takes_over_input(code)
+
+
 def presses_keys(code: str) -> bool:
     """Whether this code presses keys, which may include the Esc the app holds while a task runs."""
     return bool(_PRESS_KEY.search(code))

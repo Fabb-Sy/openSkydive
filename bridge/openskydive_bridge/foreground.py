@@ -1,8 +1,10 @@
 """Which app is in front, and bringing it back after a step that took over the mouse and keyboard.
 
-A click through ``computer`` brings the app it clicks forward and leaves it there. When such a
-step ends, the app you had in front is brought back. Only macOS can do this here; elsewhere
-nothing is brought back.
+A click through ``computer`` brings the app it clicks forward and leaves it there, and keys typed
+through ``computer`` then go to that app. So the app you had in front is brought back only once
+the agent stops using your mouse and keyboard: before a step that does not use them, and when the
+task is paused, ends or a step is not run. Only macOS can do this here; elsewhere nothing is
+brought back.
 """
 
 import logging
@@ -15,6 +17,7 @@ log = logging.getLogger(__name__)
 
 _PID = re.compile(r'"pid"\s*=\s*(\d+)')
 _BUNDLE = re.compile(r'"LSBundlePath"\s*=\s*"([^"]+)"')
+_NAME = re.compile(r'"LSDisplayName"\s*=\s*"([^"]+)"')
 _TIMEOUT = 2.0
 
 
@@ -24,6 +27,9 @@ class Foreground(Protocol):
 
     def bring_back(self, app: int) -> bool:
         """Ask for this app to be in front again; whether the request was made."""
+
+    def name(self, app: int) -> str | None:
+        """The name the app shows, or None if that cannot be told."""
 
 
 class MacForeground:
@@ -55,6 +61,14 @@ class MacForeground:
         except (OSError, subprocess.SubprocessError):
             return False
         return opened.returncode == 0
+
+    def name(self, app: int) -> str | None:
+        try:
+            asn = _lsappinfo("find", f"pid={app}").strip()
+            found = _NAME.search(_lsappinfo("info", "-only", "name", asn)) if asn else None
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return found.group(1) if found else None
 
 
 def _lsappinfo(*args: str) -> str:

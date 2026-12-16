@@ -41,3 +41,15 @@ def test_an_app_is_brought_back_by_opening_its_bundle(monkeypatch):
 def test_an_app_that_has_quit_is_not_brought_back(monkeypatch):
     monkeypatch.setattr(foreground, "_lsappinfo", lambda *args: "")
     assert not MacForeground().bring_back(4242)
+
+
+def test_the_name_of_an_app_is_read_from_launch_services(monkeypatch):
+    answers = {("find", "pid=4242"): "ASN:0x0-0x1a01a:\n",
+               ("info", "-only", "name", "ASN:0x0-0x1a01a:"): '"LSDisplayName"="Notes"\n'}
+    monkeypatch.setattr(foreground, "_lsappinfo", lambda *args: answers[args])
+    assert MacForeground().name(4242) == "Notes"
+
+
+def test_an_app_that_has_quit_has_no_name(monkeypatch):
+    monkeypatch.setattr(foreground, "_lsappinfo", lambda *args: "")
+    assert MacForeground().name(4242) is None

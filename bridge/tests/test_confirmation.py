@@ -86,3 +86,9 @@ def test_an_ing_word_that_is_not_in_the_table_is_left_alone():
 )
 def test_a_step_that_takes_over_asks_for_the_mouse_and_keyboard(title, question):
     assert take_over_question(title) == question
+
+
+def test_a_step_that_types_into_the_app_in_front_names_it():
+    assert take_over_question("Type the name", "Contacts") == (
+        "Take over your mouse and keyboard to type the name? The keys go to Contacts, the app in front now."
+    )

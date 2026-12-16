@@ -88,6 +88,7 @@ class Session:
         self._unpaused = asyncio.Event()
         self._unpaused.set()
         self._run: Run | None = None
+        self._authorize: Authorizer | None = None
         self._worker: asyncio.Task | None = None
         self._commands = {
             "start": self._start,
@@ -158,6 +159,8 @@ class Session:
     async def _pause(self, command: Command) -> None:
         if self._running() and self._unpaused.is_set():
             self._unpaused.clear()
+            if self._authorize is not None:
+                self._authorize.paused()
             self._run.say("paused", reason=PAUSED_BY_USER, resumable=True)
 
     async def _resume(self, command: Command) -> None:
@@ -195,6 +198,8 @@ class Session:
             free = self._unpaused.is_set() and not self._confirmations.waiting and not run.ended
             if free and self._hands_off.user_active():
                 self._unpaused.clear()
+                if self._authorize is not None:
+                    self._authorize.paused()
                 run.say("paused", reason=YOU_MOVED, resumable=True)
 
     def _running(self) -> bool:
@@ -218,6 +223,7 @@ class Session:
         if self._hands_off is not None:
             self._hands_off.started()
         self._run = run
+        self._authorize = authorize
         run.say("thinking")
         self._worker = asyncio.create_task(self._drive(agent, run, request, self._conversations[task], authorize))
 
