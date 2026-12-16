@@ -552,6 +552,16 @@ def desk_checks() -> list[str]:
         time.sleep(0.5)
 
 
+def front_app() -> str | None:
+    """The bundle id of the app in front, from lsappinfo (no permission needed)."""
+    asn = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True).stdout.strip()
+    if not asn:
+        return None
+    info = subprocess.run(["lsappinfo", "info", "-only", "bundleid", asn], capture_output=True, text=True).stdout
+    found = re.search(r'"CFBundleIdentifier"="([^"]+)"', info)
+    return found[1] if found else None
+
+
 def give_back(front: str | None) -> None:
     """After the last run: the app that was in front before the suite started is brought back in front."""
     if front:
@@ -580,7 +590,7 @@ def run_real(a, agents, items, out: Path) -> int:
 
     meta["load"] = {"before": system_load()}
     meta_path.write_text(json.dumps(meta, indent=1, ensure_ascii=False))
-    front = bt.front_app()
+    front = front_app()
 
     port = live_run.free_port()
     proxy = subprocess.Popen([sys.executable, str(HERE / "model_proxy.py"), str(port), str(out / "proxy.jsonl"), a.model,
