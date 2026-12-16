@@ -15,9 +15,9 @@ Options: `--tasks calc,form`, `--agents default,default:anthropic`, `--model cla
 `--bridge-python` (default: this repository's `bridge/.venv`), `--out DIR`, `--diag` (log the pause
 check's decisions next to each run). `python3 qa/live/summarize.py DIR` re-summarizes a results directory.
 
-**Status.** The offline self-test passes. The suite was written and run on the PR #6 branch, where it measured
-the numbers in `baseline.json`; on this branch the full run and `e2e.py` have not been run on a real
-desktop yet.
+**Status.** The offline self-test passes. On this branch, calc and form ran on a real macOS desktop
+(`--tasks calc,form --agents default,default:anthropic --warm 3 --diag`), and `baseline.json` comes from that
+run. `e2e.py` has not been run on this branch.
 
 ### The fast agent (PR #6)
 
@@ -77,8 +77,9 @@ as the first line of `summary.md` and into `summary.json`; `run.py` exits with i
 | PASS (exit 0) | none of these |
 
 A run where no config has a baseline also exits 2. Every baseline entry keeps the commit, model and results
-directory it came from. `baseline.json` here keeps only `calc/default` and `form/default`, measured on the PR #6
-branch (the default agent there is this repository's bridge); a first run on this branch should replace them.
+directory it came from. `baseline.json` keeps `calc/default` and `form/default` from this repository's own run
+(written by `verdict.write_baseline` from a clean run's summary, these two configs only). It replaced numbers
+measured on the PR #6 branch, where `form/default` took 10.92 s against 14.65 s here.
 The baseline changes only on request, and only from a run with clean `bridge/` (and `agent/` where present):
 `run.py ... --write-baseline`, or `summarize.py RESULTS_DIR --write-baseline` for a finished run. It replaces the
 run's configs and keeps the others; configs without a successful warm run are skipped. Configs of a new agent

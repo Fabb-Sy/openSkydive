@@ -1,5 +1,5 @@
 {
- "written": "2026-12-16T11:28:26Z",
+ "written": "2026-12-16T12:10:46Z",
  "rules": {
   "slower_pct": 30.0,
   "more_calls": 2,
@@ -9,23 +9,23 @@
  "configs": {
   "calc/default": {
    "success": 1.0,
-   "warm_ok": 2,
-   "warm_valid": 2,
-   "wall_s": 17.34,
-   "calls": 5.0,
-   "commit": "840b00091f7fb92e9260726ed04015e0716f1bd3",
+   "warm_ok": 3,
+   "warm_valid": 3,
+   "wall_s": 13.35,
+   "calls": 4,
+   "commit": "fce3fc12817ed65022dcaef8c5553999f25c0e92",
    "model": "claude-sonnet-5-5",
-   "source": "qa/live/results/run3"
+   "source": "qa/live/results/mainfix-run1"
   },
   "form/default": {
    "success": 1.0,
-   "warm_ok": 2,
-   "warm_valid": 2,
-   "wall_s": 10.92,
-   "calls": 6.5,
-   "commit": "2b3874dce023c831129870b5a28d3d90e90b2cd6",
+   "warm_ok": 3,
+   "warm_valid": 3,
+   "wall_s": 14.65,
+   "calls": 6,
+   "commit": "fce3fc12817ed65022dcaef8c5553999f25c0e92",
    "model": "claude-sonnet-5-5",
-   "source": "qa/live/results/run6-pausecheck"
+   "source": "qa/live/results/mainfix-run1"
   }
  },
  "previous_written": "2026-12-16T11:28:26Z"
