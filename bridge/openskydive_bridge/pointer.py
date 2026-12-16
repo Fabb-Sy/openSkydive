@@ -21,6 +21,8 @@ _NUMBER = r"\s*(-?\d+(?:\.\d+)?)\s*"
 _POINT = re.compile(rf"(?:computer\.point|\.at)\(\({_NUMBER},{_NUMBER}\)")
 # The SDK's desktop read says where the screen sits in the picture, e.g. "Display 1" (0, 0, 1982, 1115).
 _DISPLAY = re.compile(rf'"Display \d+" \({_NUMBER},{_NUMBER},{_NUMBER},{_NUMBER}\)')
+# A step that already knows its spot in screen points says so in a comment (fast_agent.py).
+_SCREEN_POINT = re.compile(rf"# screen point \({_NUMBER},{_NUMBER}\)")
 _DESKTOP_READ = re.compile(r"computer\.read\s*\(")
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # The SDK draws coordinate rulers along the right and bottom of each desktop picture it gives the
@@ -36,6 +38,12 @@ def point_in(code: str) -> tuple[float, float] | None:
     """The spot a step names in screenshot pixels, when it is written out as numbers."""
     matches = _POINT.findall(code)
     return (float(matches[-1][0]), float(matches[-1][1])) if matches else None
+
+
+def screen_point_in(code: str) -> tuple[float, float] | None:
+    """The spot a step names in screen points, which needs no screenshot to place."""
+    match = _SCREEN_POINT.search(code)
+    return (float(match.group(1)), float(match.group(2))) if match else None
 
 
 def png_size(data: str) -> tuple[int, int] | None:
@@ -141,6 +149,9 @@ class Pointer:
         self._image = screen_box(code, result) or self._image
 
     def place(self, code: str) -> tuple[float, float] | None:
+        spot = screen_point_in(code)
+        if spot is not None:
+            return spot
         point = point_in(code)
         if point is None or self._image is None or self._screen is None:
             log.info(

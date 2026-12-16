@@ -6,6 +6,7 @@ import logging
 import os
 import sys
 
+from . import agent_choice
 from .driver import Desktop, Driving
 from .fake_agent import DEMO_SCRIPT, DemoDesktop, FakeAgent
 from .hands_off import HandsOff, desktop_idle
@@ -30,9 +31,7 @@ def _arguments(argv):
 def _agent(args):
     if args.fake:
         return FakeAgent(DEMO_SCRIPT, step_delay=args.step_delay)
-    from .real_agent import RealAgent
-
-    return RealAgent(os.environ)
+    return agent_choice.build(os.environ)
 
 
 def _desktop(args) -> Desktop:
@@ -43,11 +42,18 @@ def _desktop(args) -> Desktop:
     return ComputerUseDesktop()
 
 
-def _hands_off(args) -> HandsOff | None:
-    """Pause when you use the mouse or keyboard; on unless the app says otherwise, off for the demo."""
+def _hands_off(args, agent) -> HandsOff | None:
+    """Pause when you use the mouse or keyboard; on unless the app says otherwise, off for the demo.
+
+    An agent that can tell your input from its own brings its own watch; the others share the desktop's idle time.
+    """
     if args.fake or os.environ.get(PAUSE_VARIABLE, "1").strip() == "0":
         return None
-    return HandsOff(desktop_idle())
+    own = getattr(agent, "hands_off", None)
+    if own is None:
+        return HandsOff(desktop_idle())
+    own.otherwise(desktop_idle())  # for tasks another agent drives, which the agent's own watch does not see
+    return own
 
 
 async def _read_line() -> str:
@@ -70,7 +76,7 @@ async def _run(args) -> None:
         write,
         confirm=not args.no_confirm,
         confirm_all=args.confirm_all,
-        hands_off=_hands_off(args),
+        hands_off=_hands_off(args, agent),
         screen=screen_size(),
         driving=Driving(desktop, answer),
     )

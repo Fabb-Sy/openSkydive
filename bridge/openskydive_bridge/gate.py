@@ -21,6 +21,9 @@ _RISKY = re.compile(
 )
 
 
+# The fast agent ends a title with this when its planner or its own rules call the step risky.
+_MARKED_RISKY = "[risky:"
+
 _PRESS_KEY = re.compile(r"\.press_key\s*\(")
 
 
@@ -45,7 +48,7 @@ def needs_confirmation(title: str, code: str) -> bool:
 
     Best effort: it reads the words the model chose for the step, not what is on screen.
     """
-    return is_input(code) and bool(_RISKY.search(title) or _RISKY.search(code))
+    return is_input(code) and bool(_RISKY.search(title) or _RISKY.search(code) or _MARKED_RISKY in title)
 
 
 class Gate:
