@@ -8,7 +8,7 @@ SCRIPT = [("Reading the window", "app.read()"), ("Clicking Export", "app.element
 
 
 async def allow(title, code):
-    return True
+    return None
 
 
 async def play(agent, authorize=allow):
@@ -36,7 +36,7 @@ async def test_permission_is_asked_before_a_call_is_announced():
 
     async def authorize(title, code):
         order.append(("authorize", title))
-        return True
+        return None
 
     await FakeAgent(SCRIPT[:1]).run("x", "c", lambda kind, data: order.append((kind, data["name"])), authorize)
     assert order == [("authorize", "Reading the window"), ("tool_call", "computer_use"), ("tool_result", "computer_use")]
@@ -44,7 +44,7 @@ async def test_permission_is_asked_before_a_call_is_announced():
 
 async def test_a_refused_call_is_not_made():
     async def only_reads(title, code):
-        return code == "app.read()"
+        return None if code == "app.read()" else "Not run."
 
     _, seen = await play(FakeAgent(SCRIPT), only_reads)
     assert [data["arguments"]["title"] for kind, data in seen if kind == "tool_call"] == ["Reading the window"]
@@ -57,7 +57,7 @@ async def test_the_answer_says_how_much_was_done():
 
 async def test_the_answer_says_when_steps_were_left_out():
     async def only_reads(title, code):
-        return code == "app.read()"
+        return None if code == "app.read()" else "Not run."
 
     answer, _ = await play(FakeAgent(SCRIPT), only_reads)
     assert answer == "Finished 1 of 2 steps"

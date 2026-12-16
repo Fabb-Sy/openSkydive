@@ -10,13 +10,13 @@ import pytest
 
 from openskydive_bridge.model_config import MissingKey
 from openskydive_bridge.openjiuwen_shapes import AgentFailed
-from openskydive_bridge.real_agent import REFUSED, RealAgent
+from openskydive_bridge.real_agent import RealAgent
 
 LIBRARY_ABSENT = importlib.util.find_spec("computer_use_agent") is None
 
 
 async def refuse(title, code):
-    return False
+    return "Not run."
 
 
 async def test_a_missing_key_is_reported_before_anything_is_built():
@@ -34,9 +34,3 @@ async def test_a_missing_library_is_reported_in_plain_words():
 
 async def test_closing_an_agent_that_was_never_built_is_harmless():
     await RealAgent({}).close()
-
-
-def test_a_refused_call_is_explained_to_the_model_without_naming_a_mode():
-    assert REFUSED == (
-        "This step was not run on purpose. It was shown to the user. Continue with the next step, or finish if done."
-    )

@@ -1,6 +1,6 @@
 import pytest
 
-from openskydive_bridge.gate import Decision, Gate, is_input, needs_confirmation, presses_keys
+from openskydive_bridge.gate import Decision, Gate, OutOfScope, is_input, needs_confirmation, presses_keys
 from openskydive_bridge.scope import EveryApp, OneApp
 
 
@@ -97,7 +97,7 @@ def test_other_steps_do_not_press_keys(code):
 @pytest.mark.parametrize("mode", ["act", "dry", "guide"])
 def test_private_mode_keeps_even_a_read_outside_the_shared_app_from_running(mode):
     gate = Gate(mode, OneApp("Mail"))
-    assert gate.check("Look at the screen", "computer.read()") == Decision.OUT_OF_SCOPE
+    assert gate.check("Look at the screen", "computer.read()") == OutOfScope(OneApp("Mail").refusal("computer.read()"))
     assert gate.check("Read Mail", 'computer.app("Mail").read()') == Decision.ALLOW
 
 
@@ -111,4 +111,4 @@ def test_a_click_outside_the_shared_app_is_still_shown_in_a_mode_that_never_clic
 
 
 def test_a_click_outside_the_shared_app_is_kept_from_running_when_acting():
-    assert Gate("act", OneApp("Mail")).check("Click Export", "computer.point((120, 40)).click()") == Decision.OUT_OF_SCOPE
+    assert isinstance(Gate("act", OneApp("Mail")).check("Click Export", "computer.point((120, 40)).click()"), OutOfScope)

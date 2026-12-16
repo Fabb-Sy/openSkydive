@@ -6,16 +6,9 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Protocol
 
 from .agent_port import Authorize, OnEvent
-from .gate import is_input
 from .protocol import Outcome, StepAnswer
-from .scope import Scope
 
 TOOL = "computer_use"
-NOT_RUN = {
-    "act": "Not run: the user chose Skip. Do something else, or finish.",
-    "dry": "Not run: this is a dry run. The step was added to the plan shown to the user.",
-    "guide": "Not run: the user is being guided. The step was shown to the user to do themselves.",
-}
 STOPPED = "The user stopped the task. Steps already taken are not undone."
 FAILED = "The desktop helper failed. Something may have changed; look before going on."
 NO_TASK = "No task is being driven. Call begin first."
@@ -66,8 +59,6 @@ class Driver:
     """An AgentPort whose decisions come from outside, one step at a time, until it is told to finish."""
 
     driving: Driving
-    mode: str
-    scope: Scope
     _queue: asyncio.Queue = field(default_factory=asyncio.Queue)
     _current: _Step | None = None
 
@@ -105,12 +96,9 @@ class Driver:
                     self.driving.answer(answer)
 
     async def _carry_out(self, step: _Step, on_event: OnEvent, authorize: Authorize) -> StepAnswer:
-        # Input outside act mode never runs, so the gate shows it to the user wherever it reaches.
-        outside = self.scope.refusal(step.code) if self.mode == "act" or not is_input(step.code) else None
-        if outside is not None:
-            return StepAnswer(step.id, "not_run", note=outside)
-        if not await authorize(step.title, step.code):
-            return StepAnswer(step.id, "not_run", note=NOT_RUN[self.mode])
+        note = await authorize(step.title, step.code)
+        if note is not None:
+            return StepAnswer(step.id, "not_run", note=note)
         on_event("tool_call", {"name": TOOL, "arguments": {"code": step.code, "title": step.title}})
         try:
             result = await self.driving.desktop.call(step.title, step.code)

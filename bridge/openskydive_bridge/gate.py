@@ -1,6 +1,7 @@
 """Decides whether one tool call may run, must be confirmed, or is refused."""
 
 import re
+from dataclasses import dataclass
 from enum import Enum
 
 from .protocol import MODES
@@ -29,8 +30,13 @@ class Decision(Enum):
     ALLOW = "allow"
     CONFIRM = "confirm"
     REFUSE = "refuse"
-    # Private mode: the code could reach beyond the shared app, so it neither runs nor is shown.
-    OUT_OF_SCOPE = "out_of_scope"
+
+
+@dataclass(frozen=True)
+class OutOfScope:
+    """Private mode: the code could reach beyond the shared app, so it neither runs nor is shown."""
+
+    note: str
 
 
 def is_input(code: str) -> bool:
@@ -66,12 +72,17 @@ class Gate:
         self._confirm = confirm
         self._confirm_all = confirm_all
 
-    def check(self, title: str, code: str) -> Decision:
+    @property
+    def mode(self) -> str:
+        return self._mode
+
+    def check(self, title: str, code: str) -> Decision | OutOfScope:
         # Input never runs outside act mode, so it is shown as the plan or the guide whatever it reaches.
         if is_input(code) and self._mode != "act":
             return Decision.REFUSE
-        if self._scope.refusal(code) is not None:
-            return Decision.OUT_OF_SCOPE
+        outside = self._scope.refusal(code)
+        if outside is not None:
+            return OutOfScope(outside)
         if not is_input(code):
             return Decision.ALLOW
         if self._confirm_all or (self._confirm and needs_confirmation(title, code)):

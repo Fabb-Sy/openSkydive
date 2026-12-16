@@ -9,6 +9,8 @@ COMPUTER = "computer"
 _OPAQUE = frozenset(
     {"eval", "exec", "compile", "getattr", "setattr", "delattr", "globals", "locals", "vars", "breakpoint", "open"}
 )
+# Generator, coroutine, frame and traceback attributes lead to frames, whose globals include computer.
+_FRAME_PREFIXES = ("gi_", "cr_", "ag_", "f_", "tb_")
 _RULE = (
     "Private mode is on: only the app {app} is shared with you. Get it with computer.app({app}), written exactly "
     "so, and do everything through that handle. Any other use of computer is refused, including desktop "
@@ -72,10 +74,14 @@ def _reaches_out(node: ast.AST, bound: set[int]) -> bool:
         case ast.Name(id=name):
             return name.startswith("_") or name in _OPAQUE or (name == COMPUTER and id(node) not in bound)
         case ast.Attribute(attr=attr):
-            return attr.startswith("_")
+            return _unreadable(attr)
         case ast.MatchClass(kwd_attrs=attrs):
-            return any(attr.startswith("_") for attr in attrs)
+            return any(_unreadable(attr) for attr in attrs)
     return False
+
+
+def _unreadable(attr: str) -> bool:
+    return attr.startswith(("_", *_FRAME_PREFIXES))
 
 
 Scope = EveryApp | OneApp

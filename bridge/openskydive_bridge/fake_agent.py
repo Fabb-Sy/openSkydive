@@ -26,7 +26,7 @@ class FakeAgent:
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         made = 0
         for title, code in self._script:
-            if not await authorize(title, code):
+            if await authorize(title, code) is not None:
                 continue
             on_event("tool_call", {"name": TOOL, "arguments": {"code": code, "title": title}})
             await asyncio.sleep(self._step_delay)

@@ -3,7 +3,8 @@
 from typing import Any, Awaitable, Callable, Protocol, runtime_checkable
 
 OnEvent = Callable[[str, dict[str, Any]], None]
-Authorize = Callable[[str, str], Awaitable[bool]]
+# Resolves to why the call may not run, which the model is told, or None to run it.
+Authorize = Callable[[str, str], Awaitable[str | None]]
 
 
 @runtime_checkable
@@ -19,7 +20,7 @@ class AgentPort(Protocol):
         ``on_event(kind, data)`` reports progress: ``tool_call`` with
         ``{"name", "arguments": {"code", "title"}}``, ``tool_result``,
         ``tool_error``, ``desktop_paused`` and so on. ``authorize(title, code)``
-        is awaited before each tool call runs; False means the call is refused.
+        is awaited before each tool call runs; a note means the call is refused.
         """
         ...
 

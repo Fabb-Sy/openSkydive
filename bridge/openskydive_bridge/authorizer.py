@@ -1,12 +1,17 @@
 """Answers the agent's question before each tool call: may this run?"""
 
 YOU_MOVED = "Paused: you used the mouse or keyboard"
+NOT_RUN = {
+    "act": "Not run: the user chose Skip. Do something else, or finish.",
+    "dry": "Not run: this is a dry run. The step was added to the plan shown to the user.",
+    "guide": "Not run: the user is being guided. The step was shown to the user to do themselves.",
+}
 
 import asyncio
 from typing import Callable
 
 from .confirmation import Confirmations, allow_label, question_for
-from .gate import Decision, Gate, is_input, presses_keys
+from .gate import Decision, Gate, OutOfScope, is_input, presses_keys
 from .hands_off import HandsOff
 from .run import Run
 
@@ -33,23 +38,24 @@ class Authorizer:
         self._on_allowed = on_allowed
         self._hands_off = hands_off
 
-    async def __call__(self, title: str, code: str) -> bool:
+    async def __call__(self, title: str, code: str) -> str | None:
+        """Why this call may not run, told to the model, or None once it may."""
         await self._unpaused.wait()
-        decision = self._gate.check(title, code)
-        if decision is Decision.OUT_OF_SCOPE:
-            return False
-        if decision is Decision.REFUSE:
-            self._on_refused(title, code)
-            return False
-        if decision is Decision.CONFIRM and not await self._ask(title):
-            return False
+        match self._gate.check(title, code):
+            case OutOfScope(note=note):
+                return note
+            case Decision.REFUSE:
+                self._on_refused(title, code)
+                return NOT_RUN[self._gate.mode]
+            case Decision.CONFIRM if not await self._ask(title):
+                return NOT_RUN[self._gate.mode]
         await self._unpaused.wait()
         if is_input(code):
             await self._hands_off_first()
         if presses_keys(code):
             await self._run.keys.hold()
         self._on_allowed(title, code)
-        return True
+        return None
 
     async def _hands_off_first(self) -> None:
         """If you are using the mouse or keyboard, wait for Resume before the agent takes them."""

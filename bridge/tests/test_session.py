@@ -489,7 +489,7 @@ def press_keys_then_report(order):
 
     async def run(on_event, authorize):
         title, code = PRESS_ESC
-        assert await authorize(title, code)
+        assert await authorize(title, code) is None
         order.append("allowed")
         on_event("tool_call", {"name": "computer_use", "arguments": {"title": title, "code": code}})
         on_event("tool_result", {"name": "computer_use", "result": {}})
@@ -522,7 +522,7 @@ async def test_a_step_that_presses_keys_goes_ahead_when_the_app_never_answers():
 
 async def test_esc_is_handed_back_before_the_run_ends():
     async def run(on_event, authorize):
-        assert await authorize(*PRESS_ESC)
+        assert await authorize(*PRESS_ESC) is None
         return "Pressed and finished without a result event"
 
     overlay = Overlay(Scripted(run), keys_timeout=0.01)
@@ -791,3 +791,34 @@ async def test_private_mode_tells_the_model_which_app_it_may_use_on_every_turn()
     assert [query for query, _ in agent.conversations] == [
         MAIL.instructions(acting("Export this report")), MAIL.instructions(acting("Now reply")),
     ]
+
+
+def asks(*calls, into):
+    async def run(on_event, authorize):
+        for title, code in calls:
+            into.append(await authorize(title, code))
+        return "done"
+
+    return run
+
+
+@pytest.mark.parametrize(
+    ("mode", "reason"),
+    [("act", 'Private mode shares only "Mail"'), ("dry", "dry run"), ("guide", "being guided")],
+)
+async def test_the_model_hears_why_a_step_did_not_run(mode, reason):
+    notes = []
+    calls = [("Read Mail", 'computer.app("Mail").read()'), ("Click on screen", "computer.click(at=(1, 2))")]
+    overlay = Overlay(Scripted(asks(*calls, into=notes)), scope=MAIL)
+    await overlay.start(mode=mode)
+    await overlay.until("done")
+    assert notes[0] is None
+    assert reason in notes[1]
+
+
+async def test_a_step_outside_the_shared_app_is_explained_to_the_model_with_the_app_to_use():
+    notes = []
+    overlay = Overlay(Scripted(asks(("Look at the screen", "computer.read()"), into=notes)), scope=MAIL)
+    await overlay.start(mode="dry")
+    await overlay.until("done")
+    assert notes == [MAIL.refusal("computer.read()")]

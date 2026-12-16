@@ -128,7 +128,7 @@ class Session:
             return
         self._mode = command.mode
         self._conversations[command.task] = uuid4().hex
-        await self._begin(command.task, command.text, Driver(self._driving, command.mode, self._scope))
+        await self._begin(command.task, command.text, Driver(self._driving))
 
     async def _step(self, command: Command) -> None:
         driver = self._driver_of(command.task)

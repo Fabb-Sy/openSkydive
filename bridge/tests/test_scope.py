@@ -38,6 +38,13 @@ REFUSED_BY_MAIL = {
     "globals": 'globals()["computer"].read()',
     "a pattern that reads a hidden attribute": "match mail:\n    case object(_controller=c):\n        c.run(None)",
     "code that does not parse": "computer.app('Mail'",
+    "a generator's globals": 'g = (x for x in [0])\ng.gi_frame.f_globals["computer"].read()',
+    "a generator's builtins": 'g = (x for x in [0])\ng.gi_frame.f_builtins["eval"]("1")',
+    "a coroutine's globals": 'async def f():\n    pass\nf().cr_frame.f_globals["computer"].read()',
+    "an async generator's frame": "async def f():\n    yield 1\nf().ag_frame.f_back",
+    "a pattern that reads a generator's frame": "match (x for x in [0]):\n    case object(gi_frame=frame):\n        pass",
+    "a frame's locals": "g = (x for x in [0])\nframe = g.gi_frame\nframe.f_locals",
+    "a traceback's frame": "try:\n    1 / 0\nexcept ZeroDivisionError as error:\n    trace = error.with_traceback(None)\n    trace.tb_frame",
 }
 
 

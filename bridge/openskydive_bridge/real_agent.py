@@ -15,16 +15,16 @@ KEYLESS = "not-needed"
 NOT_INSTALLED = "The computer-use agent is not installed"
 # With no outputs of its own, openJiuwen's records reach only the root logger and the scrubbed stderr.
 OPENJIUWEN_LOGS = {"output": [], "interface_output": [], "performance_output": []}
-REFUSED = "This step was not run on purpose. It was shown to the user. Continue with the next step, or finish if done."
+NO_RUN = "Not run: no task is running."
 
 
 def _ignore(kind: str, data: dict[str, Any]) -> None:
     """No run is listening."""
 
 
-async def _refuse(title: str, code: str) -> bool:
+async def _refuse(title: str, code: str) -> str | None:
     """No run is in charge, so nothing may be done."""
-    return False
+    return NO_RUN
 
 
 class RealAgent:
@@ -108,13 +108,14 @@ def _authorize_rail(authorize: Authorize):
             inputs = ctx.inputs
             if not isinstance(inputs, ToolCallInputs) or inputs.tool_name != GATED_TOOL:
                 return
-            if await authorize(*call_arguments(inputs.tool_args)):
+            note = await authorize(*call_arguments(inputs.tool_args))
+            if note is None:
                 return
             # The shared rail contract for rejecting a call: the tool body is
             # skipped and the model is given this result in its place.
             call_id = str(getattr(inputs.tool_call, "id", "") or "")
             ctx.extra["_skip_tool"] = True
-            inputs.tool_result = {"error": REFUSED}
-            inputs.tool_msg = ToolMessage(content=REFUSED, tool_call_id=call_id)
+            inputs.tool_result = {"error": note}
+            inputs.tool_msg = ToolMessage(content=note, tool_call_id=call_id)
 
     return AuthorizeRail()
