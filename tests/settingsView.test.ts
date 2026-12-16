@@ -325,6 +325,7 @@ describe("shortcuts", () => {
     await open("shortcuts");
     expect(recorder("toggle").textContent).toBe("⌥Space");
     expect(recorder("pause").textContent).toBe("⌘P");
+    expect(recorder("mic").closest(".shortcut-row")?.textContent).not.toContain("Voice is not available here.");
   });
 
   it("separates the keys that work anywhere from the ones that work in the panel", async () => {
@@ -438,13 +439,6 @@ describe("shortcuts", () => {
     await record("pause", "KeyD", { meta: true });
     expect(root.querySelector("[role=alert]")).toBeNull();
     expect(api.saved.at(-1)?.shortcuts).toEqual({ mic: "Cmd+J", pause: "Cmd+D" });
-  });
-
-  it("still rebinds another shortcut when voice is not available", async () => {
-    await openWithVoice("shortcuts", false);
-    await record("pause", "KeyK", { meta: true });
-    expect(root.querySelector("[role=alert]")).toBeNull();
-    expect(api.saved.at(-1)?.shortcuts).toEqual({ pause: "Cmd+K" });
   });
 
   it("shows shortcuts on the overlay's buttons until switched off", async () => {

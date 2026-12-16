@@ -388,6 +388,7 @@ body {
 .pane .btn.primary { background: #1f6feb; color: #fff; border-color: transparent; }
 .shortcut-row { grid-template-columns: 220px auto 1fr; }
 .shortcut-row .btn { margin-top: 0; justify-self: start; min-width: 96px; }
+.shortcut-row .hint { grid-column: 2 / -1; }
 .pane .btn.link { border-color: transparent; background: none; color: #1f6feb; min-width: 0; }
 .alert { color: #b42318; font-weight: 500; }
 .ok { color: #1a7f37; }
