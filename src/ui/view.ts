@@ -38,10 +38,25 @@ export const PAGE_SEEING: Seeing = {
     return { top, bottom };
   },
   later: (run) => {
-    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => run());
-    else queueMicrotask(run);
+    if (typeof requestAnimationFrame !== "function") {
+      queueMicrotask(run);
+      return;
+    }
+    // WebKit runs no animation frames while the page is not visible (an offscreen or occluded window), so a timer
+    // looks again too: whichever comes first, once. Seen in WKWebView offscreen (qa/overlay-webkit).
+    let done = false;
+    const once = () => {
+      if (done) return;
+      done = true;
+      run();
+    };
+    requestAnimationFrame(once);
+    setTimeout(once, LOOK_AGAIN_MS);
   },
 };
+
+/** How long the panel waits for a frame before looking again without one. */
+export const LOOK_AGAIN_MS = 100;
 
 type Tone = "blue" | "amber" | "green" | "red";
 

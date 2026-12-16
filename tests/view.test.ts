@@ -1,8 +1,8 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HANDS_BUSY, initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
 import { defaultBindings, keyLabels, NO_KEY_LABELS, type KeyLabels } from "../src/core/shortcuts";
 import { routeKey, routeShortcut } from "../src/core/shortcutRouter";
-import { createView, type Intent, type Seeing } from "../src/ui/view";
+import { createView, LOOK_AGAIN_MS, PAGE_SEEING, type Intent, type Seeing } from "../src/ui/view";
 
 let root: HTMLElement;
 let intents: Intent[];
@@ -945,5 +945,35 @@ describe("an area agreement", () => {
     const notice = "openSkydive could not be made clickable again: the bar may not take clicks. Restart it if it stays so.";
     show(state([...started, busy, { type: "hands", task: "t1", state: "free", agreement: "a1", notice }]));
     expect(text("[data-part=pill] [data-part=title]")).toBe(notice);
+  });
+});
+
+describe("looking again without animation frames", () => {
+  it("runs once on a timer when no frame comes, and not again when one does", () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.useFakeTimers();
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    try {
+      let runs = 0;
+      PAGE_SEEING.later(() => (runs += 1));
+      vi.advanceTimersByTime(LOOK_AGAIN_MS - 1);
+      expect(runs).toBe(0);
+      vi.advanceTimersByTime(1);
+      expect(runs).toBe(1);
+      frames.forEach((frame) => frame(0));
+      expect(runs).toBe(1);
+
+      PAGE_SEEING.later(() => (runs += 1));
+      frames.at(-1)?.(0);
+      expect(runs).toBe(2);
+      vi.advanceTimersByTime(LOOK_AGAIN_MS);
+      expect(runs).toBe(2);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
   });
 });
