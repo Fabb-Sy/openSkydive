@@ -16,14 +16,13 @@
   <img src="https://img.shields.io/badge/MCP-server-6E56CF" alt="MCP server">
 </p>
 
-<!-- Placeholder: these links work once a GitHub Release has assets with exactly these names. -->
 <p align="center">
   <a href="https://github.com/ThinkFlowLab/openSkydive/releases/latest/download/openSkydive-macOS.dmg"><img src="brand/download-macos.svg" width="260" alt="Download openSkydive for macOS 14 or later on Apple silicon (DMG)"></a>
   <a href="https://github.com/ThinkFlowLab/openSkydive/releases/latest/download/openSkydive-Windows-setup.exe"><img src="brand/download-windows.svg" width="260" alt="Download openSkydive for Windows x64 (setup .exe)"></a>
   <a href="https://github.com/ThinkFlowLab/openSkydive/releases/latest/download/openSkydive-Linux.deb"><img src="brand/download-linux.svg" width="260" alt="Download openSkydive for Linux x64 (.deb)"></a>
 </p>
 
-<p align="center"><sub>The downloads arrive with the first release. Until then, build from source with the quick start below.
+<p align="center"><sub>To build from source, see the quick start below.
 The Linux .deb needs a system whose python3 is 3.12, such as Ubuntu 24.04.</sub></p>
 
 openSkydive is a small glass overlay at the top of your screen. Press **⌥Space** (Windows and Linux: **Ctrl+Shift+Space**),
@@ -494,7 +493,7 @@ and on `python3-gi`, `gir1.2-atspi-2.0`, `at-spi2-core`, `libx11-6`, `libxss1` a
 them with it. `libxss1` lets the agent see that the mouse or keyboard was used on X11 and pause; without it, the
 agent does not pause for the user.
 
-When Actions is turned on, `.github/workflows/build.yml` builds the installers for all three systems on GitHub
+`.github/workflows/build.yml` builds the installers for all three systems on GitHub
 every night from `main`, and on demand with `gh workflow run build.yml --ref <branch>`. It attaches them to the
 run as artifacts. Pushing a `v*` tag also publishes them as a GitHub Release, named
 `openSkydive-macOS.dmg`, `openSkydive-Windows-setup.exe` and `openSkydive-Linux.deb`. The download buttons
