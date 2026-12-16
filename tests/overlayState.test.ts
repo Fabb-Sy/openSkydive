@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chosenIn, initialState, reduce, type OverlayInput, type OverlayState, type Sharing } from "../src/core/overlayState";
+import { chosenIn, initialState, preferencesIn, reduce, type OverlayInput, type OverlayState, type Sharing } from "../src/core/overlayState";
 
 const run = (inputs: OverlayInput[], from: OverlayState = initialState()): OverlayState =>
   inputs.reduce(reduce, from);
@@ -375,6 +375,12 @@ describe("private mode", () => {
     expect(running.shared).toBe("Mail");
     const next = submit(reduce(running, { type: "ui/stop" }));
     expect(next.shared).toBeNull();
+  });
+
+  it("starts from the stored settings, or from its own defaults when there are none", () => {
+    const stored = { micOn: false, defaultView: "panel", privateMode: true, privateApp: "Mail" } as const;
+    expect(preferencesIn(stored)).toEqual({ micOn: false, defaultView: "panel", sharing: mail });
+    expect(preferencesIn(null)).toEqual({});
   });
 
   it("reads the setting: off shares every app, on with no pick shares none yet", () => {

@@ -43,6 +43,11 @@ export interface Turn {
 /** What the agent may see: every app, the one app Private mode shares, or nothing until one is picked. */
 export type Sharing = { kind: "all" } | { kind: "app"; app: string } | { kind: "unpicked" };
 
+/** What the overlay starts with: the stored settings, or its own defaults in the browser preview, which has none. */
+export function preferencesIn(settings: Pick<Settings, "micOn" | "defaultView" | "privateMode" | "privateApp"> | null): Preferences {
+  return settings === null ? {} : { micOn: settings.micOn, ...chosenIn(settings) };
+}
+
 /** The overlay's part of the settings, which can change while it is open. */
 export type Chosen = Pick<OverlayState, "defaultView" | "sharing">;
 
