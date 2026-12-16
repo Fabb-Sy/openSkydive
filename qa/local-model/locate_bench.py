@@ -169,6 +169,8 @@ async def run(args) -> dict:
     from openskydive_bridge.locate import MIN_SCORE
 
     times, hits, present = [], 0, []
+    raw = {"grid_hit": [], "grid_miss": [], "grid_absent": [], "small_whole_hit": [], "small_whole_miss": [],
+           "small_region_hit": [], "small_region_miss": []}  # every score, by what the picture held and where it pointed
     for _ in range(args.frames):
         image, box = draw_grid(rng)
         started = time.monotonic()
@@ -177,8 +179,10 @@ async def run(args) -> dict:
         if inside(point, box):
             hits += 1
             present.append(point.confidence)
+        raw["grid_hit" if inside(point, box) else "grid_miss"].append(round(point.confidence, 3))
     absent = [backend.locate(draw_grid(rng, lit_cell=False)[0], "click the blue square").confidence
               for _ in range(args.absent)]
+    raw["grid_absent"] = [round(score, 3) for score in absent]
     measured["grid"] = {"frames": args.frames, "hits": hits, "ms": common.percentiles(times)}
     measured["scores"] = {"present_hits": common.percentiles(present), "absent": common.percentiles(absent),
                           "threshold": MIN_SCORE, "best": suggest(present, absent)}
@@ -188,11 +192,16 @@ async def run(args) -> dict:
     small_ms = []
     for _ in range(args.small):
         image, box, (rx, ry, rx1, ry1) = draw_small(rng)
-        whole += inside(backend.locate(image, "click the blue square"), box)
+        seen = backend.locate(image, "click the blue square")
+        whole += inside(seen, box)
+        raw["small_whole_hit" if inside(seen, box) else "small_whole_miss"].append(round(seen.confidence, 3))
         started = time.monotonic()
         point = backend.locate(image.crop((rx, ry, rx1, ry1)), "click the blue square")
         small_ms.append((time.monotonic() - started) * 1000)
-        region += inside(SimpleNamespace(x=point.x + rx, y=point.y + ry), box)
+        landed = inside(SimpleNamespace(x=point.x + rx, y=point.y + ry), box)
+        region += landed
+        raw["small_region_hit" if landed else "small_region_miss"].append(round(point.confidence, 3))
+    measured["raw_scores"] = raw
     measured["small"] = {"pictures": args.small, "whole_hits": whole, "region_hits": region,
                          "region_ms": common.percentiles(small_ms)}
     checks = {
