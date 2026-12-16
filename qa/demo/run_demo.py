@@ -245,7 +245,7 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
     reset_ok = server.result(task).get("clicks") in ([], None) and not found
     while not bridge.q.empty():
         bridge.q.get_nowait()
-    tag = f"demo{n}"
+    tag = f"demo-{item}-{n}"  # unique per item and run: a late event of the previous item is not this run's
     events, paused, questions = [], None, []
     t0 = time.time()
     bridge.send({"type": "start", "task": tag, "text": spec["text"], "mode": "act"})
