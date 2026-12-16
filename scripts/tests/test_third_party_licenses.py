@@ -15,7 +15,7 @@ HOST = "aarch64-apple-darwin"
 
 def write(path: Path, content: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(textwrap.dedent(content).lstrip())
+    path.write_text(textwrap.dedent(content).lstrip(), encoding="utf-8")
     return path
 
 
@@ -115,13 +115,13 @@ class RustTest(unittest.TestCase):
         manifest = self.tree.app(
             f"""
             [dependencies]
-            linked = {{ path = "{linked}" }}
+            linked = {{ path = "{linked.as_posix()}" }}
             [build-dependencies]
-            builder = {{ path = "{vendor / 'builder'}" }}
+            builder = {{ path = "{(vendor / 'builder').as_posix()}" }}
             [dev-dependencies]
-            tester = {{ path = "{vendor / 'tester'}" }}
+            tester = {{ path = "{(vendor / 'tester').as_posix()}" }}
             [target.'cfg(windows)'.dependencies]
-            winonly = {{ path = "{vendor / 'winonly'}" }}
+            winonly = {{ path = "{(vendor / 'winonly').as_posix()}" }}
             """
         )
 
@@ -138,7 +138,7 @@ class RustTest(unittest.TestCase):
 
     def test_a_second_run_rewrites_the_same_file(self) -> None:
         linked = crate(self.tree.vendor, "linked", 'license = "MIT"', "")
-        manifest = self.tree.app(f'[dependencies]\nlinked = {{ path = "{linked}" }}\n')
+        manifest = self.tree.app(f'[dependencies]\nlinked = {{ path = "{linked.as_posix()}" }}\n')
         self.tree.run_rust(manifest)
         first = self.tree.out.read_text()
 
@@ -150,7 +150,7 @@ class RustTest(unittest.TestCase):
     def test_a_declared_licence_file_outside_the_usual_names_is_embedded(self) -> None:
         custom = crate(self.tree.vendor, "custom", 'license-file = "legal/terms.txt"', "")
         write(custom / "legal" / "terms.txt", "custom terms\n")
-        manifest = self.tree.app(f'[dependencies]\ncustom = {{ path = "{custom}" }}\n')
+        manifest = self.tree.app(f'[dependencies]\ncustom = {{ path = "{custom.as_posix()}" }}\n')
 
         result = self.tree.run_rust(manifest)
 
@@ -162,7 +162,7 @@ class RustTest(unittest.TestCase):
     def test_a_licence_exception_needs_no_standard_text_of_its_own(self) -> None:
         write(self.tree.texts / "Apache-2.0.txt", "Standard Apache text.\n")
         llvm = crate(self.tree.vendor, "llvm", 'license = "Apache-2.0 WITH LLVM-exception OR MIT"', "")
-        manifest = self.tree.app(f'[dependencies]\nllvm = {{ path = "{llvm}" }}\n')
+        manifest = self.tree.app(f'[dependencies]\nllvm = {{ path = "{llvm.as_posix()}" }}\n')
 
         result = self.tree.run_rust(manifest)
 
@@ -174,7 +174,7 @@ class RustTest(unittest.TestCase):
     def test_a_crate_without_licence_files_gets_its_authors_and_the_standard_text_once(self) -> None:
         bare = crate(self.tree.vendor, "bare", 'license = "MIT"', "")
         other = crate(self.tree.vendor, "other", 'license = "MIT"', "")
-        manifest = self.tree.app(f'[dependencies]\nbare = {{ path = "{bare}" }}\nother = {{ path = "{other}" }}\n')
+        manifest = self.tree.app(f'[dependencies]\nbare = {{ path = "{bare.as_posix()}" }}\nother = {{ path = "{other.as_posix()}" }}\n')
 
         result = self.tree.run_rust(manifest)
 
@@ -187,7 +187,7 @@ class RustTest(unittest.TestCase):
     def test_fails_naming_each_crate_whose_licence_has_no_text(self) -> None:
         first = crate(self.tree.vendor, "first", 'license = "BSD-3-Clause"', "")
         second = crate(self.tree.vendor, "second", 'license = "Zlib OR MIT"', "")
-        manifest = self.tree.app(f'[dependencies]\nfirst = {{ path = "{first}" }}\nsecond = {{ path = "{second}" }}\n')
+        manifest = self.tree.app(f'[dependencies]\nfirst = {{ path = "{first.as_posix()}" }}\nsecond = {{ path = "{second.as_posix()}" }}\n')
         write(self.tree.out, "stale file from an earlier build\n")
 
         result = self.tree.run_rust(manifest)
@@ -199,7 +199,7 @@ class RustTest(unittest.TestCase):
 
     def test_fails_on_a_crate_with_no_licence_identifier_or_file(self) -> None:
         unlabelled = crate(self.tree.vendor, "unlabelled", "", "")
-        manifest = self.tree.app(f'[dependencies]\nunlabelled = {{ path = "{unlabelled}" }}\n')
+        manifest = self.tree.app(f'[dependencies]\nunlabelled = {{ path = "{unlabelled.as_posix()}" }}\n')
 
         result = self.tree.run_rust(manifest)
 
