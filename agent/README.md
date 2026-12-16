@@ -8,8 +8,9 @@ Voice input and slower intent engines come later.
 
 **Status: early, macOS on Apple silicon only.** What works today: the click loop (`openskydive run click`),
 task runs where a cloud planner writes a short plan and a local click model acts on the newest frame
-(`openskydive run task`), the screen stream and the benchmark pages. Nothing in the overlay uses this
-package yet.
+(`openskydive run task`), the screen stream and the benchmark page. The overlay's bridge runs this package
+when it is started with `OPENSKYDIVE_AGENT=fast`. It is off by default. The
+[root README](../README.md#the-macos-agent-off-by-default) says how to turn it on and what was measured.
 
 ## Install
 
@@ -38,27 +39,32 @@ rustup toolchain install 1.85.1                     # once; the driver's tree re
 uv sync --extra cua --extra planner --extra models
 native/build.sh                                     # screen-capture and input-tap helpers
 uv run openskydive setup ax-reader                  # builds the tree reader if the install could not
-export ANTHROPIC_API_KEY=...                        # in this shell only; never stored by openSkydive
+uv run hf download microsoft/GUI-Actor-2B-Qwen2-VL   # once; 4.5 GB
+export ANTHROPIC_API_KEY=...                        # or OPENROUTER_API_KEY; in this shell only, never stored
 uv run openskydive run task "Compute 12 times 7." --app Calculator
 ```
 
 Permissions, each granted once in System Settings > Privacy & Security:
 Screen Recording to `native/dist/SkydiveCapture.app`, Input Monitoring to
-`native/dist/SkydiveInput.app`, Accessibility to "Jiuwen CUA" (the driver; macOS asks on its first
-action). `setup ax-reader` builds the pinned SDK with Rust in a throw-away environment and keeps
+`native/dist/SkydiveInput.app`, Accessibility and Screen Recording to "Jiuwen CUA" (the driver; macOS
+asks on its first action). `setup ax-reader` builds the pinned SDK with Rust in a throw-away environment and keeps
 only the reader module (`~/Library/Caches/openskydive/ax-read`); reinstalling the SDK itself
 would create a new driver runtime that needs the Accessibility grant again.
 
 `openskydive run task "<sentence>"` acts only in one app: `--app NAME` (opened and brought to the
 front), `--url URL` or `--dry-page` (a dedicated browser window), or by default the frontmost app
-(not the terminal that started it). The first line of output names the scope. Each step waits for
-the window to settle, reads the app's accessibility tree and the newest frame of its window, asks
-the planner for one action, resolves a visual target with the fast engine (GUI-Actor-2B), and runs
-the action through the executor. Element actions must come from the scoped app's own tree; point
+(not the terminal that started it). The first line of output names the scope. When the app has
+several windows, the run takes the one the task names. If the task names none, the planner picks
+from the window titles alone, and asks when it cannot tell. The run waits for the window to settle,
+reads the app's accessibility tree and the newest frame of its window, and asks the planner for a
+short plan (`--mode plan`, the default). It carries the plan out step by step and returns to the
+planner only when a step fails or the screen is not what the plan expected. `--mode step` asks the
+planner for one action at a time. A visual target is resolved with the fast engine (GUI-Actor-2B),
+and every action runs through the executor. Element actions must come from the scoped app's own tree; point
 actions must fall inside its front window; before every action the window guard checks that the
 app's window is frontmost and on top. A risky step asks `Proceed? [y/N]` in the terminal (default
 no); a question from the planner is printed and takes one answer line. Esc or any mouse movement
-stops at once. Limits: `--max-steps` (15), `--time-limit` (180 s). Transcript:
+stops at once. Limits: `--max-steps` (15), `--max-plans` (8), `--time-limit` (180 s). Transcript:
 `task-runs/<stamp>_task.jsonl` with observe, plan, resolve and execute times per step.
 **Privacy:** every step sends the task, the app's accessibility-tree text and a downscaled
 screenshot of its window to the model provider (Anthropic, or OpenRouter: see the planner section).
@@ -198,4 +204,6 @@ This also runs the benchmark page's own logic check (`benchmarks/click/check_log
 
 ## License
 
-Not chosen yet.
+Apache-2.0, as the rest of this repository ([LICENSE](../LICENSE)). Two files are written after
+Microsoft's GUI-Actor (MIT): see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The click model's
+weights are not part of this repository.

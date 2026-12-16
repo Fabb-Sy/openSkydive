@@ -201,6 +201,68 @@ The overlay sends commands (`start`, `stop`, `pause`, `answer`) and draws the ev
 `confirm`, `done`, `failed`). The Rust core starts the bridge, registers the global hotkeys and reads keys from
 the keychain. The TypeScript, Rust and Python tests all check the same contract, `protocol/fixtures.jsonl`.
 
+## The macOS agent (off by default)
+
+openSkydive has a second agent for Macs with Apple silicon, in [`agent/`](agent/README.md). A cloud model writes a
+short plan for the task. A small model on your computer then finds each thing to click in the newest picture of
+the window, so most steps need no call to the cloud. It is early, and it stays off until it does everything the
+default agent does. The MCP *Drive* tools use the default driver either way.
+
+To turn it on, work from a checkout (the installers do not include it) and run the macOS quick start once. Then:
+
+```bash
+uv pip install --python bridge/.venv -e "agent[planner]" "mlx-vlm>=0.3" pillow "filelock<4"
+agent/native/build.sh
+bridge/.venv/bin/hf download microsoft/GUI-Actor-2B-Qwen2-VL
+OPENSKYDIVE_AGENT=fast scripts/start.sh
+```
+
+1. **The packages.** The first line adds the agent and the runtime of its click model to the bridge's
+   environment.
+2. **Two more permissions.** `agent/native/build.sh` builds two helpers. In System Settings → Privacy & Security,
+   turn on **SkydiveCapture** under Screen & System Audio Recording and **SkydiveInput** under Input Monitoring.
+   The first one reads the screen many times a second. The second one only listens, so that the agent stops
+   when you move the mouse or press Esc.
+3. **The click model.** Its weights (4.5 GB, `microsoft/GUI-Actor-2B-Qwen2-VL`) are not part of openSkydive and
+   are not downloaded for you. The third line puts them in
+   `~/.cache/huggingface/hub/models--microsoft--GUI-Actor-2B-Qwen2-VL` (or under `HF_HOME` if you set it). Until
+   they are there, a task stops at once and shows this command.
+4. **The key.** The planner uses the provider and the model from Settings → Models, with the same key as the
+   default agent (OpenRouter by default).
+
+`OPENSKYDIVE_AGENT=computer-use`, or no value, runs the default agent. Name the app in the task ("in
+Calculator"), or set `OPENSKYDIVE_FAST_APP`; otherwise the agent works in the app that is in front.
+
+What was measured, on one Apple silicon Mac, with few runs:
+
+| Test | This agent | Default agent |
+| --- | --- | --- |
+| Click a blue square that moves on a 16×16 grid, 60 seconds | 147 correct clicks a minute, 396 ms mean reaction, 98.7% correct | 23 a minute, 2552 ms, no miss |
+| "Compute 12 times 7 in Calculator", through the bridge | 8 of 8, 7.5 s median | 3 of 3, 12.5 s median |
+| Fill and submit a test web form, through the bridge | 1 of 5, 16.2 s; see below | 3 of 3, 13.6 s median |
+
+The two agents used different models: Claude Sonnet 5.5 as this agent's planner, Claude Haiku 5.5 for the
+default agent. In the click test, this agent's local model decided every click. On a second run the default
+agent wrote its own loop that finds the square by its colour, and reached 80 clicks a minute with no model call
+per click. That is a different method, so it is not in the table. In the form test, five browser windows were
+open for this agent and one for the default agent. In four of the five runs this agent stopped and asked which
+window has the form.
+
+Keep in mind:
+
+- It has been checked on Calculator and one test web form only, and the form test mostly ended in a question.
+- Whether the click model finds a target depends on the words the planner uses for it. A target it does not
+  find sends the task back to the planner.
+- A click at a spot under the overlay's pill lands on the pill. Use the menu bar popover or the mascot if the
+  app you work in sits under the pill.
+- The packages add about 650 MB to the bridge's environment, measured on the runtime the installers bundle. The
+  weights are another 4.5 GB.
+- Each planner call sends the task, the accessibility tree of the chosen window and a scaled-down screenshot of
+  it to your model provider. When an app has several windows, the titles of all of them go too, hidden and
+  minimised ones included. A title can hold private text, such as a mail subject.
+- When the planner needs to ask you something, the task ends with the question as its result. Answer with a
+  follow-up.
+
 ## Modes
 
 | Mode | What happens |
