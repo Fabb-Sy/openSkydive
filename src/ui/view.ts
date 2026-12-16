@@ -252,9 +252,10 @@ class Pill {
 
 const TAKES_REQUEST: readonly Phase[] = ["prompt", "done", "failed"];
 
-function placeholder(state: OverlayState): string {
+function placeholder(state: OverlayState, voice: boolean): string {
   if (isRunning(state.phase)) return "Working… Stop it to change course";
   if (state.phase !== "prompt") return "Follow up";
+  if (!voice) return "Type what to do (voice is not available here)";
   return state.micOn ? "Say or type what to do" : "Type what to do (mic is off, click the mic to turn it on)";
 }
 
@@ -289,7 +290,10 @@ class Panel {
   private shownTurns = -1;
   private phase: Phase = "idle";
 
-  constructor(emit: Emit) {
+  constructor(
+    emit: Emit,
+    private readonly voice: boolean,
+  ) {
     this.dot = el("span", { class: "dot" });
     this.status = el("span", { class: "status", "data-part": "status" });
     const headButton = (spec: ButtonSpec & { key: keyof KeyLabels }): HTMLButtonElement => {
@@ -312,7 +316,11 @@ class Panel {
     });
     this.mic = el("button", { type: "button", class: "btn icon mic", "aria-label": "Microphone" }, [icon("mic")]);
     this.mic.addEventListener("click", () => emit({ type: "toggleMic" }));
-    this.hinted.push([this.mic, "mic"]);
+    if (voice) this.hinted.push([this.mic, "mic"]);
+    else {
+      this.mic.disabled = true;
+      this.mic.title = "Voice is not available here";
+    }
     this.run = el("button", { type: "button", class: "btn primary" }, ["Run"]);
     this.run.addEventListener("click", () => emit({ type: "submit", text: this.input.value }));
     const segments = MODES.map(({ mode, label, hint, key }) => {
@@ -375,10 +383,10 @@ class Panel {
     const takes = TAKES_REQUEST.includes(state.phase);
     // What was typed went out as the request: clear it once the task runs.
     if (TAKES_REQUEST.includes(this.phase) && !takes) this.input.value = "";
-    setAttr(this.input, "placeholder", placeholder(state));
+    setAttr(this.input, "placeholder", placeholder(state, this.voice));
     if (this.input.disabled === takes) this.input.disabled = !takes;
     if (this.run.disabled === takes) this.run.disabled = !takes;
-    setAttr(this.mic, "aria-pressed", String(state.micOn));
+    setAttr(this.mic, "aria-pressed", String(this.voice && state.micOn));
     for (const [mode, button] of this.modes) setAttr(button, "aria-pressed", String(mode === state.mode));
     setText(this.modeHint, MODES.find((m) => m.mode === state.mode)?.hint ?? "");
     setShown(this.modesRow, takes);
@@ -462,8 +470,11 @@ class Panel {
   }
 }
 
-/** Draws the overlay for a state. All behaviour lives in the reducer; this only shows it. `keys` is read on every draw. */
-export function createView(root: HTMLElement, emit: Emit, keys: () => KeyLabels): Show {
+/**
+ * Draws the overlay for a state. All behaviour lives in the reducer; this only shows it. `keys` is read on every draw;
+ * `voice` says whether speech recognition exists here, and without it the mic is greyed out.
+ */
+export function createView(root: HTMLElement, emit: Emit, keys: () => KeyLabels, voice: boolean): Show {
   let pill: Pill | null = null;
   let panel: Panel | null = null;
   let focused = false;
@@ -476,7 +487,7 @@ export function createView(root: HTMLElement, emit: Emit, keys: () => KeyLabels)
       return;
     }
     if (state.phase === "prompt" || state.view === "panel") {
-      panel ??= new Panel(emit);
+      panel ??= new Panel(emit, voice);
       if (root.firstChild !== panel.node) root.replaceChildren(panel.node);
       panel.update(state, keys());
       if (state.focused && !focused) panel.focus();

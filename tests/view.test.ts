@@ -26,7 +26,7 @@ beforeEach(() => {
   document.body.innerHTML = '<div id="root"></div>';
   root = document.getElementById("root") as HTMLElement;
   intents = [];
-  show = createView(root, (intent) => intents.push(intent), () => NO_KEY_LABELS);
+  show = createView(root, (intent) => intents.push(intent), () => NO_KEY_LABELS, true);
 });
 
 describe("idle", () => {
@@ -51,7 +51,7 @@ describe("prompt", () => {
 
   it("says the mic is off in the same words whatever the mic shortcut is", () => {
     const rebound = keyLabels({ ...defaultBindings("windows"), mic: "Ctrl+Shift+M" }, "windows");
-    createView(root, () => {}, () => rebound)(state([{ type: "ui/open" }, { type: "ui/toggleMic" }]));
+    createView(root, () => {}, () => rebound, true)(state([{ type: "ui/open" }, { type: "ui/toggleMic" }]));
     expect(root.querySelector("input")?.placeholder).toBe(MIC_OFF);
   });
 
@@ -433,7 +433,7 @@ describe("shortcut hints", () => {
 
   beforeEach(() => {
     labels = MAC;
-    show = createView(root, (intent) => intents.push(intent), () => labels);
+    show = createView(root, (intent) => intents.push(intent), () => labels, true);
   });
 
   it("shows only the keys that work from any app on the pill, which never has the keyboard", () => {
@@ -547,5 +547,51 @@ describe("private mode", () => {
     expect(root.querySelector("[data-part=pill] [data-part=tag]")).toBeNull();
     show(state([...started, { type: "ui/open" }]));
     expect(root.querySelector<HTMLElement>("[data-part=sharing]")?.hidden).toBe(true);
+  });
+});
+
+describe("without voice", () => {
+  const NO_VOICE = "Type what to do (voice is not available here)";
+  const prompt = state([{ type: "ui/open" }]);
+  const micOff = state([{ type: "ui/open" }, { type: "ui/toggleMic" }]);
+  const opened = (inputs: OverlayInput[]): OverlayState => state([...inputs, { type: "ui/open" }]);
+  const placeholder = (): string => (root.querySelector("input") as HTMLInputElement).placeholder;
+
+  beforeEach(() => {
+    show = createView(root, (intent) => intents.push(intent), () => NO_KEY_LABELS, false);
+  });
+
+  it("asks for typing only, whether the mic is on or off", () => {
+    show(prompt);
+    expect(placeholder()).toBe(NO_VOICE);
+    show(micOff);
+    expect(placeholder()).toBe(NO_VOICE);
+  });
+
+  it("greys out the mic, says why, and never shows it pressed", () => {
+    for (const shown of [prompt, micOff]) {
+      show(shown);
+      const mic = button("Microphone");
+      expect([mic.disabled, mic.title, mic.getAttribute("aria-pressed")]).toEqual([
+        true,
+        "Voice is not available here",
+        "false",
+      ]);
+    }
+  });
+
+  it("puts no key cap on the mic, though other buttons keep theirs", () => {
+    show = createView(root, () => {}, () => keyLabels(defaultBindings("mac"), "mac"), false);
+    show(prompt);
+    expect(button("Microphone").querySelector("kbd")).toBeNull();
+    const act = [...root.querySelectorAll("button")].find((b) => b.firstChild?.textContent === "Act");
+    expect(act?.querySelector("kbd")?.textContent).toBe("⌘1");
+  });
+
+  it("keeps the running and follow-up placeholders", () => {
+    show(opened(started));
+    expect(placeholder()).toBe("Working… Stop it to change course");
+    show(opened([...started, { type: "done", task: "t1", summary: "Saved", steps: 1 }]));
+    expect(placeholder()).toBe("Follow up");
   });
 });
