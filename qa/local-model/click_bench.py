@@ -459,7 +459,12 @@ async def area_scenario(desk, backend, variant: str, seconds: float) -> dict:
                 # the window's picture is not written to disk
                 asked.append(unpictured(event.fields) | ({"problem": problem} if problem else {}))
                 confirmations.answer(event.fields["id"], problem is None)  # never yes without what it shows
+            elif event.type == "hands":  # the bench stands in for the app: its bar has nothing to step aside from
+                hands.append(event.fields["state"])
+                if event.fields["state"] == "busy":
+                    run.hands.ready(event.fields["agreement"], True)
 
+        hands: list[str] = []
         run = Run("t1", emit)
         arbiter = Arbiter(lambda: confirmations.waiting)
         arbiter.begin(run.say)
@@ -483,7 +488,8 @@ async def area_scenario(desk, backend, variant: str, seconds: float) -> dict:
         region = board_region(decode(looked[0].data), looked[0].content)
         hand = Hand(desk.idle)  # your hand: the desktop's idle time, and the presses the user-input scenario makes
         tool = WatchAndClick(frames, backend, step, authorizer, watch=input_watch(hand),
-                             holds=lambda: authorizer.holds, front=desk.front, revoke=authorizer.revoke)
+                             holds=lambda: authorizer.holds, front=desk.front, revoke=authorizer.revoke,
+                             desk=desk.desk, hands_busy=authorizer.hands_busy, hands_free=authorizer.hands_free)
         limit = max(seconds, STOP_SECONDS) if variant in MUST_STOP else seconds
         started = time.monotonic()
         task = asyncio.ensure_future(tool({"app": app, "target": AREA_TARGET, "region": region, "max_seconds": limit,
@@ -503,7 +509,7 @@ async def area_scenario(desk, backend, variant: str, seconds: float) -> dict:
         ages = record.get("read_to_click_ms", [])
         page = desk.page_result()
         return {
-            "variant": variant, "region": region, "asked": asked, "ended": ended, "text": text,
+            "variant": variant, "region": region, "asked": asked, "ended": ended, "text": text, "hands": hands,
             "clicks": count, "click_calls": len(clicks.spans), "missed": missed,
             "seconds": round(finished - started, 3), "max_seconds": limit, "page": page,
             "read_to_click_ms": common.percentiles(ages),
@@ -545,8 +551,11 @@ def judge_area(results: dict) -> dict:
         problems = asked_problems(result["asked"])
         if problems:
             detail += f"; a question the overlay could not have shown in full: {'; '.join(problems)}"
+        hands = result.get("hands")
+        if hands != ["busy", "free"]:  # the bar stepped aside once before the clicks, and taken back once after
+            detail += f"; the overlay was told {hands}, not busy then free"
         on_target = (len(result["asked"]) == 1 and not problems and wrong == 0 and hits == result["click_calls"]
-                     and result.get("missed") is False and result["outside_area"] == 0)
+                     and result.get("missed") is False and result["outside_area"] == 0 and hands == ["busy", "free"])
         timed = result["ended"] == "limit_seconds"
         if variant == "plain":
             passed = on_target and result["click_calls"] > 0 and timed
@@ -795,6 +804,9 @@ class RealDesk:
         self.connection = connection
         self.foreground = MacForeground()
         self.idle = desktop_idle()
+        from openskydive_bridge.desk_input import desk_input
+
+        self.desk = desk_input()  # your pointer, keys and buttons by kind (macOS), for the area mode
         self.windows, self.server, self.others = [], None, []
 
     def front(self):
@@ -892,6 +904,9 @@ class DryDesk:
         self.front_pid = 1
         self.foreground = SimpleNamespace(front=lambda: self.front_pid, bring_back=self._bring_back, name=lambda pid: None)
         self.idle = lambda: time.monotonic() - self.last_input
+        # Nobody's hand on the dry desk: the pointer stays put, no key, wheel or button. Your input in the dry run
+        # comes through the idle hook (Hand), the input checks' last line.
+        self.desk = SimpleNamespace(pointer=lambda: (300.0, 200.0), since=lambda kind: 1e9, left_down=lambda: False)
 
     def _bring_back(self, pid):
         self.front_pid = pid

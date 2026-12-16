@@ -158,6 +158,13 @@ and the scenario fails. The control-mode scenarios' take-over questions carry no
 that did would be held to the same check. `qa/live/bridge_task.py` sends `start` without `ui`, so the
 bridge there refuses the area mode (no overlay to show the picture): that is intended.
 
+Before an area agreement's first click the bridge tells the app `hands` busy and waits for its `hands_ready`. The
+bench answers ok in the app's place (it has no overlay to step aside), and each area scenario must see busy then
+free exactly once. Whether the real overlay lets the clicks through and stops at Esc or a moved mouse is the
+desktop check with the app (not this bench). The area mode reads your input by kind (`desk_input`: the pointer,
+key, wheel and button idle times, the left button); with `--real` that is your real desk, so keep your hands off
+the mouse and keyboard while it runs: the pointer tolerance is still 0 px.
+
 For each, the result file has the clicks sent, the page's
 counts, how it ended (with the loop's words) and `read_to_click_ms` from the tool's record: p50, p90,
 max of the clicks sent, and how many pictures were over 600 ms when the click would have been sent
