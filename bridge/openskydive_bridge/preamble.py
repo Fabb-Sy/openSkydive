@@ -22,8 +22,9 @@ _DRY = (
 _ACT = (
     "Give each computer_use call a short imperative title that says what it does. "
     "If a step sends, deletes, removes, empties, pays, buys, purchases, submits, posts, publishes "
-    "or transfers something, or types a password or passcode, start its title with that word, "
-    'such as "Send the reply to Mara" or "Delete the old drafts". '
+    "or transfers something, or types a password or passcode, start its title with that English word, "
+    "even when the rest of the title is in another language, "
+    'such as "Send the reply to Mara", "Delete the old drafts" or "Submit: enviar el formulario". '
     # The gate asks before any step that takes over the mouse and keyboard (gate.takes_over_input).
     "Use App and Element calls, such as app.element(...).click() or app.type_text(...), wherever they work: "
     "they act on one app in the background. Input through computer itself, such as computer.click or "

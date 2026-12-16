@@ -5,7 +5,10 @@ from openskydive_bridge.preamble import mode_preamble, with_preamble
 
 def test_acting_asks_for_titles_that_name_risky_actions():
     text = mode_preamble("act")
-    assert "start its title with that word" in text
+    # (desktop 12-16 22:15) A Spanish request got the title "Envía el formulario", which the gate's English
+    # words did not catch: the word that names the risk is asked for in English, whatever the request's language.
+    assert "start its title with that English word, even when the rest of the title is in another language" in text
+    assert '"Submit: enviar el formulario"' in text
     for verb in ("send", "delete", "pay", "submit", "password"):
         assert verb in text.lower()
 
