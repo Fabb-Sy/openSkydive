@@ -14,6 +14,7 @@ import { createInkView } from "./ui/inkView";
 import { createMascotView } from "./ui/mascotView";
 import { createWelcomeView, type Permissions } from "./welcome/welcomeView";
 import type { KeyStatus } from "./settings/api";
+import { attachBarDrag } from "./ui/barDrag";
 import { createBarSizer } from "./ui/barSizer";
 import { createShellSync } from "./ui/shellSync";
 import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
@@ -36,6 +37,10 @@ async function startBar(): Promise<void> {
   const settings = tauri ? await tauriShell.invoke("get_settings") as Settings : null;
   const transport = tauri && params.get("fake") !== "1" ? new TauriTransport(tauriShell) : new FakeTransport();
   let appearance = settings?.appearance ?? "pill";
+  // The popover hangs from the tray icon; the other styles can be dragged.
+  const movable = (): boolean => appearance !== "popover";
+  const markMovable = (): void => void (document.documentElement.dataset["movable"] = String(movable()));
+  markMovable();
   const keys = await PanelKeys.load(await shortcutSource());
   const sync = tauri ? createShellSync(tauriShell, () => ({ quiet: appearance === "mascot" })) : () => {};
   let controller: Controller | null = null;
@@ -65,6 +70,7 @@ async function startBar(): Promise<void> {
   if (tauri) {
     listenJson<Settings>("settings-changed", (next) => {
       appearance = next.appearance;
+      markMovable();
       active.handle({ type: "setDefaultView", view: next.defaultView });
       void keys.reload().then(() => show(active.current));
     });
@@ -80,6 +86,7 @@ async function startBar(): Promise<void> {
       const intent = routeShortcut(action, active.current);
       if (intent !== null) active.handle(intent);
     });
+    attachBarDrag(root, tauriShell, movable, (run) => requestAnimationFrame(run));
     // A long answer may use most of the screen before the panel scrolls.
     const bodyMax = Math.max(320, Math.round(screen.availHeight - 300));
     document.documentElement.style.setProperty("--body-max", `${bodyMax}px`);

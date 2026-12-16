@@ -402,7 +402,8 @@ and on `python3-gi`, `gir1.2-atspi-2.0`, `at-spi2-core`, `libx11-6` and `libxkbc
 it.
 
 When Actions is turned on, `.github/workflows/build.yml` builds the installers for all three systems on GitHub
-and attaches them to the run as artifacts. Pushing a `v*` tag also publishes them as a GitHub Release, named
+every night from `main`, and on demand with `gh workflow run build.yml --ref <branch>`. It attaches them to the
+run as artifacts. Pushing a `v*` tag also publishes them as a GitHub Release, named
 `openSkydive-macOS.dmg`, `openSkydive-Windows-setup.exe` and `openSkydive-Linux.deb`. The download buttons
 above link to these names. The released Linux package needs
 Python 3.12. The build machine, Ubuntu 22.04, has python3 3.10. The build therefore prepares the driver for the
@@ -433,8 +434,8 @@ scripts/test-live.sh     # the real agent and model: a dry run on your screen an
 `scripts/record-overlay.sh` records the demo agent and measures how the bar moves between frames, to catch
 flicker (it needs ffmpeg, uv and Screen Recording permission).
 
-To change the logo, edit `brand/app-icon.svg`, export it to `brand/app-icon.png` at 1024 px and run
-`npx tauri icon brand/app-icon.png -o src-tauri/icons`.
+To change the logo or the menu bar glyph, edit `brand/app-icon.svg` or `brand/tray-template.svg` and run
+`scripts/export-icons.sh`. It renders both with transparent backgrounds and rebuilds `src-tauri/icons`.
 
 ## Acknowledgements
 

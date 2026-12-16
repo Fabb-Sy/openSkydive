@@ -17,12 +17,16 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use crate::agent::{bridge_dir, Agent};
 use crate::backend::Invocation;
+use crate::bar_spot::SpotFile;
 use crate::esc_esc::EscEsc;
 use crate::focus::{system_focus, SystemFocus};
 use crate::history::{History, HistoryEntry};
 use crate::key_hold::{self, KeyLine};
 use crate::keys::{self, key_variable, SystemVault};
-use crate::layout::{bar_origin, clamp_size, needs_move, popover_origin, Area, Placement};
+use crate::layout::{
+    bar_origin, clamp_size, dragged, nearest_area, needs_move, popover_origin, spot_of, spot_origin, Area, Placement,
+    Spot,
+};
 use crate::login_env;
 use crate::permissions::{self, Permissions};
 use crate::remote::{self, RemoteAction, RemoteHub, Reply};
@@ -61,6 +65,11 @@ struct Core {
     tray_icon: Mutex<Option<Area>>,
     /// Where the bar was last put, so an unchanged size never touches the window.
     placed: Mutex<Option<Placement>>,
+    /// Where the person dragged the bar; none puts it in its default place.
+    spot: Mutex<Option<Spot>>,
+    /// The spot when the current drag began, while one is under way.
+    drag_from: Mutex<Option<Spot>>,
+    spot_file: SpotFile,
 }
 
 fn now_ms() -> u64 {
@@ -113,21 +122,33 @@ fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
     app.get_webview_window(label)
 }
 
+/// A monitor's work area in logical pixels.
+fn logical_work_area(monitor: &tauri::Monitor) -> Area {
+    let scale = monitor.scale_factor();
+    let rect = monitor.work_area();
+    Area {
+        x: rect.position.x as f64 / scale,
+        y: rect.position.y as f64 / scale,
+        w: rect.size.width as f64 / scale,
+        h: rect.size.height as f64 / scale,
+    }
+}
+
 fn work_area(win: &WebviewWindow) -> Option<(Area, f64)> {
     let monitor = win
         .current_monitor()
         .ok()
         .flatten()
         .or_else(|| win.primary_monitor().ok().flatten())?;
-    let scale = monitor.scale_factor();
-    let rect = monitor.work_area();
-    let area = Area {
-        x: rect.position.x as f64 / scale,
-        y: rect.position.y as f64 / scale,
-        w: rect.size.width as f64 / scale,
-        h: rect.size.height as f64 / scale,
-    };
-    Some((area, scale))
+    Some((logical_work_area(&monitor), monitor.scale_factor()))
+}
+
+// ponytail: exact on macOS, where tao scales each screen's points by its own factor; on Windows and Linux,
+// screens with different scales leave gaps or overlaps in this space. Placing in physical pixels fixes that.
+fn work_areas(win: &WebviewWindow) -> Vec<Area> {
+    win.available_monitors()
+        .map(|monitors| monitors.iter().map(logical_work_area).collect())
+        .unwrap_or_default()
 }
 
 fn cover_screen(win: &WebviewWindow) {
@@ -161,24 +182,93 @@ fn started_task(line: &str) -> Option<String> {
 #[tauri::command]
 fn place_bar(app: AppHandle, width: f64, height: f64) {
     let Some(bar) = window(&app, BAR) else { return };
-    let Some((area, _)) = work_area(&bar) else { return };
-    let (w, h) = clamp_size(area, width.ceil(), height.ceil());
     let core = app.state::<Core>();
+    let appearance = core.store.load().appearance;
+    // The popover hangs from the tray icon, so a spot dragged in another style does not apply to it.
+    let spot = (*core.spot.lock().unwrap()).filter(|_| appearance != Appearance::Popover);
+    let area = spot.and_then(|spot| nearest_area((spot.centre_x, spot.top), &work_areas(&bar)));
+    let Some(area) = area.or_else(|| work_area(&bar).map(|(area, _)| area)) else {
+        return;
+    };
+    let (w, h) = clamp_size(area, width.ceil(), height.ceil());
     let icon = *core.tray_icon.lock().unwrap();
-    let (x, y) = match (core.store.load().appearance, icon) {
-        (Appearance::Popover, Some(icon)) => popover_origin(icon, area, w, h),
+    let (x, y) = match (appearance, icon, spot) {
+        (Appearance::Popover, Some(icon), _) => popover_origin(icon, area, w, h),
+        (_, _, Some(spot)) => spot_origin(spot, area, w, h),
         _ => bar_origin(area, w),
     };
+    move_bar(&bar, &core, (x, y, w, h));
+}
+
+fn move_bar(bar: &WebviewWindow, core: &Core, next: Placement) {
     let mut last = core.placed.lock().unwrap();
-    if !needs_move(*last, (x, y, w, h)) {
+    if !needs_move(*last, next) {
         return;
     }
-    *last = Some((x, y, w, h));
+    *last = Some(next);
+    let (x, y, w, h) = next;
     if std::env::var_os("OPENSKYDIVE_TRACE_LAYOUT").is_some() {
         eprintln!("openSkydive layout: place_bar {w}x{h} at {x},{y}");
     }
     let _ = bar.set_size(LogicalSize::new(w, h));
     let _ = bar.set_position(LogicalPosition::new(x, y));
+}
+
+#[tauri::command]
+fn begin_bar_drag(core: tauri::State<'_, Core>) {
+    let placed = *core.placed.lock().unwrap();
+    *core.drag_from.lock().unwrap() = placed.map(spot_of);
+}
+
+/// Moves the bar by the pointer's offset from where the drag began.
+#[tauri::command]
+fn drag_bar(app: AppHandle, dx: f64, dy: f64) {
+    let Some(bar) = window(&app, BAR) else { return };
+    let core = app.state::<Core>();
+    // The style can switch to the popover mid-drag; the popover stays under the tray icon.
+    if core.store.load().appearance == Appearance::Popover {
+        return;
+    }
+    let from = *core.drag_from.lock().unwrap();
+    let placed = *core.placed.lock().unwrap();
+    let (Some(from), Some((_, _, w, h))) = (from, placed) else {
+        return;
+    };
+    let spot = dragged(from, dx, dy, &work_areas(&bar), w, h);
+    *core.spot.lock().unwrap() = Some(spot);
+    move_bar(&bar, &core, (spot.centre_x - w / 2.0, spot.top, w, h));
+}
+
+#[tauri::command]
+fn end_bar_drag(core: tauri::State<'_, Core>) {
+    if core.drag_from.lock().unwrap().take().is_none() {
+        return;
+    }
+    save_spot(&core);
+}
+
+/// Sends the bar back to its default place, now and after a restart.
+#[tauri::command]
+fn reset_bar_spot(app: AppHandle) {
+    let core = app.state::<Core>();
+    *core.spot.lock().unwrap() = None;
+    save_spot(&core);
+    place_again(&app);
+}
+
+/// Places the bar again at its current size, after something other than its size changed where it goes.
+fn place_again(app: &AppHandle) {
+    let placed = *app.state::<Core>().placed.lock().unwrap();
+    if let Some((_, _, w, h)) = placed {
+        place_bar(app.clone(), w, h);
+    }
+}
+
+fn save_spot(core: &Core) {
+    let spot = *core.spot.lock().unwrap();
+    if let Err(error) = core.spot_file.save(spot) {
+        eprintln!("openSkydive: could not save where the bar is: {error}");
+    }
 }
 
 #[tauri::command]
@@ -307,6 +397,7 @@ fn save_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
     }
     if before.appearance != settings.appearance {
         show_mascot(&app, settings.appearance == Appearance::Mascot);
+        place_again(&app);
     }
     if before.mcp_enabled != settings.mcp_enabled {
         set_remote(&app, settings.mcp_enabled);
@@ -544,6 +635,7 @@ fn above_the_dock(window: &WebviewWindow) {
 fn above_the_dock(_window: &WebviewWindow) {}
 
 /// Matches `--radius` in glass.css, so the window's edge and the CSS border share one curve.
+#[cfg(target_os = "macos")]
 const BAR_RADIUS: f64 = 24.0;
 
 /// Rounds the bar by clipping its content view's layer, which Core Animation anti-aliases at any scale.
@@ -809,6 +901,7 @@ pub fn run() {
             let (commands, queue) = mpsc::channel::<String>();
             let worker = agent.clone();
             std::thread::spawn(move || queue.iter().for_each(|line| worker.send(&line)));
+            let spot_file = SpotFile::new(config.join("bar-spot.json"));
             app.manage(Core {
                 agent,
                 commands: Mutex::new(commands),
@@ -824,6 +917,12 @@ pub fn run() {
                 pending_steps: Mutex::new(HashMap::new()),
                 tray_icon: Mutex::new(None),
                 placed: Mutex::new(None),
+                spot: Mutex::new(spot_file.load().unwrap_or_else(|error| {
+                    eprintln!("openSkydive: ignoring the saved bar spot: {error}");
+                    None
+                })),
+                drag_from: Mutex::new(None),
+                spot_file,
                 mcp_file: std::env::var_os("OPENSKYDIVE_MCP_FILE")
                     .map(PathBuf::from)
                     .unwrap_or(data.join("mcp.json")),
@@ -849,6 +948,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             send_command,
             place_bar,
+            begin_bar_drag,
+            drag_bar,
+            end_bar_drag,
+            reset_bar_spot,
             show_bar,
             hide_bar,
             take_focus,
@@ -874,13 +977,34 @@ pub fn run() {
         .expect("openSkydive failed to start");
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use objc2::runtime::AnyObject;
+
+    /// The highest alpha among the four corner pixels, and whether any pixel is fully drawn.
+    fn corner_and_mark(image: &tauri::image::Image<'_>) -> (u8, bool) {
+        let (w, h, rgba) = (image.width() as usize, image.height() as usize, image.rgba());
+        let alpha = |x: usize, y: usize| rgba[(y * w + x) * 4 + 3];
+        let corners = [alpha(0, 0), alpha(w - 1, 0), alpha(0, h - 1), alpha(w - 1, h - 1)];
+        (corners.into_iter().max().unwrap(), rgba.chunks(4).any(|pixel| pixel[3] == 255))
+    }
 
     #[test]
+    fn the_tray_glyph_is_see_through_around_the_mark() {
+        assert_eq!(corner_and_mark(&TRAY_GLYPH), (0, true));
+    }
+
+    #[test]
+    fn the_app_icons_have_see_through_corners() {
+        let large = tauri::include_image!("icons/icon.png");
+        assert_eq!(corner_and_mark(&MENU_ICON), (0, true));
+        assert_eq!(corner_and_mark(&large), (0, true));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
     fn a_clipped_view_draws_inside_the_bar_radius() {
+        use objc2::runtime::AnyObject;
         // SAFETY: the view is created here, used only here and released at the end. It runs on a test
         // thread, which AppKit does not promise to allow for NSView; it never joins a window or draws.
         unsafe {

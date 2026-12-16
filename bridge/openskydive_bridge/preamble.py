@@ -24,7 +24,7 @@ _ACT = (
     "or transfers something, or types a password or passcode, start its title with that word, "
     'such as "Send the reply to Mara" or "Delete the old drafts".'
 )
-# The agent's own instructions are partly in Chinese; without this it may answer in Chinese.
+# The agent's own instructions are in English; this keeps a non-English request answered in its language.
 _LANGUAGE = (
     "Write every title and reply in the same language as the request below, "
     "even where your other instructions use another language. "

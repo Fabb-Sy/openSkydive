@@ -219,7 +219,8 @@ class Pill {
     this.dot = el("span", { class: "dot" });
     this.title = el("span", { class: "title", "data-part": "title" });
     this.buttons = new ButtonRow(emit, "actions");
-    this.row = el("div", { class: "pill-row" }, [this.dot, this.title, this.buttons.node]);
+    const grip = el("span", { class: "grip", "aria-hidden": "true" });
+    this.row = el("div", { class: "pill-row" }, [grip, this.dot, this.title, this.buttons.node]);
     this.tag = new Optional(this.row, el("span", { class: "tag", "data-part": "tag" }), () => this.title);
     this.meta = new Optional(this.row, el("span", { class: "meta", "data-part": "meta" }), () => this.buttons.node);
     this.node = el("div", { class: "glass pill", "data-part": "pill", role: "status" }, [this.row]);
