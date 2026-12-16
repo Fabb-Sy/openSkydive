@@ -25,14 +25,18 @@
 // The window's exact title, unique to this run, so the driver's list_windows finds this window alone.
 const osdTitle = new URLSearchParams(location.search).get("title"); if (osdTitle) document.title = osdTitle;
 const cv = document.getElementById("star");
+let starBox = null;  // the star's points' box in the canvas, CSS px
 function drawStar() {
   const g = cv.getContext("2d");
   g.clearRect(0, 0, cv.width, cv.height);
   g.beginPath();
+  const xs = [], ys = [];
   for (let i = 0; i < 10; i++) {
     const a = Math.PI / 5 * i - Math.PI / 2, r = i % 2 ? 16 : 36;
-    g.lineTo(45 + r * Math.cos(a), 45 + r * Math.sin(a));
+    xs.push(45 + r * Math.cos(a)); ys.push(45 + r * Math.sin(a));
+    g.lineTo(xs[i], ys[i]);
   }
+  starBox = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
   g.closePath();
   g.fillStyle = "#ddd"; g.fill();
   g.strokeStyle = "#a07000"; g.lineWidth = 2; g.stroke();
@@ -45,7 +49,13 @@ async function poll() {
       cv.style.left = s.x + "px"; cv.style.top = s.y + "px";
       drawStar();
       round = s.round;
-      requestAnimationFrame(() => requestAnimationFrame(() => fetch("/shown?round=" + round, {method: "POST"})));
+      // Where the star is, as the page itself knows it: the harness's ground truth (CSS px; the window's
+      // sizes give the offset of the page in the window and the scale of the window's picture).
+      const r = cv.getBoundingClientRect();
+      const where = {left: r.left, top: r.top, star: starBox, innerWidth, innerHeight, outerWidth, outerHeight,
+                     devicePixelRatio};
+      requestAnimationFrame(() => requestAnimationFrame(() =>
+        fetch("/shown?round=" + round, {method: "POST", body: JSON.stringify(where)})));
     }
   } catch (e) {}
   setTimeout(poll, 50);

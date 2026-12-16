@@ -43,6 +43,7 @@ import common
 
 MAX_P50_MS = 716.0
 MIN_HITS = 0.98
+MIN_SMALL_SAMPLE = 100  # the small targets' floor is judged on this many pictures or more
 GRID, CELL_PT, SCALE = 16, 40, 2
 OUTLINE = (0xA0, 0x70, 0x00)
 
@@ -96,19 +97,70 @@ def suggest(present: list[float], absent: list[float]) -> dict:
     return best
 
 
+def outline_like(r: int, g: int, b: int) -> bool:
+    """A pixel of the star's dark-orange outline (#a07000), allowing for colour management and anti-aliasing."""
+    return 100 <= r <= 225 and 60 <= g <= 175 and b <= 90 and r - g >= 25 and g - b >= 40
+
+
 def star_box(image):
-    """Where the star is in a picture of the star page: the box of its outline colour, or None."""
+    """Where the star's outline colour is in a picture: a cross-check of the page's own word, or None."""
     rgb = image.convert("RGB")
     raw = rgb.tobytes()
     width = rgb.width
     xs, ys = [], []
     for index in range(0, len(raw), 3):
-        r, g, b = raw[index], raw[index + 1], raw[index + 2]
-        if abs(r - OUTLINE[0]) < 30 and abs(g - OUTLINE[1]) < 30 and b < 40:
+        if outline_like(raw[index], raw[index + 1], raw[index + 2]):
             pixel = index // 3
             xs.append(pixel % width)
             ys.append(pixel // width)
     return (min(xs), min(ys), max(xs) + 1, max(ys) + 1) if len(xs) > 20 else None
+
+
+STAR_PAD = 2  # CSS px around the star's points, for its 2 px outline
+
+
+def star_truth(where: dict, content: tuple[int, int], whole_window: bool = True):
+    """The star's box in the window's picture, from what the page said: its place in CSS px, and the window's sizes.
+
+    The picture is the whole window (title bar included), so the page sits ``outerHeight - innerHeight`` below its
+    top, and a CSS px is ``picture width / outerWidth`` picture px. None if the page's word is not usable.
+    ``whole_window=False`` is for a picture of the page alone (a headless screenshot).
+    """
+    try:
+        if whole_window:
+            scale = content[0] / float(where["outerWidth"])
+            dx = (float(where["outerWidth"]) - float(where["innerWidth"])) / 2
+            dy = float(where["outerHeight"]) - float(where["innerHeight"])
+        else:
+            scale, dx, dy = content[0] / float(where["innerWidth"]), 0.0, 0.0
+        x0, y0, x1, y1 = (float(v) for v in where["star"])
+        left, top = float(where["left"]), float(where["top"])
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return None
+    if scale <= 0 or dy < 0:
+        return None
+    return ((left + x0 - STAR_PAD + dx) * scale, (top + y0 - STAR_PAD + dy) * scale,
+            (left + x1 + STAR_PAD + dx) * scale, (top + y1 + STAR_PAD + dy) * scale)
+
+
+def overlaps(a, b) -> bool:
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+def colours_in(image, box, keep: int = 6) -> dict:
+    """The most common non-white, non-grey colours inside ``box``: what the outline looked like, for a miss."""
+    from collections import Counter
+
+    crop = image.convert("RGB").crop(tuple(int(round(v)) for v in box))
+    raw = crop.tobytes()
+    counts = Counter()
+    for i in range(0, len(raw), 3):
+        r, g, b = raw[i], raw[i + 1], raw[i + 2]
+        if max(r, g, b) - min(r, g, b) > 30:  # coloured, not the white page or the #ddd fill
+            counts[(r // 8 * 8, g // 8 * 8, b // 8 * 8)] += 1
+    nearest = min(((abs(r - OUTLINE[0]) + abs(g - OUTLINE[1]) + abs(b - OUTLINE[2]), (r, g, b))
+                   for i in range(0, len(raw), 3) for r, g, b in [raw[i:i + 3]]), default=None)
+    return {"common": [[list(c), n] for c, n in counts.most_common(keep)], "nearest_to_outline": nearest and list(nearest[1])}
 
 
 def inside(point, box) -> bool:
@@ -213,9 +265,13 @@ async def run(args) -> dict:
                                        f"best separating threshold {measured['scores']['best']}"),
         "hits_kept": common.check(hits and kept / hits >= MIN_HITS,
                                   f"{kept}/{hits} hits scored at least {MIN_SCORE:g} (>= {MIN_HITS:.0%})"),
-        "small_region_hits": common.check(args.small and region / args.small >= MIN_HITS,
-                                          f"{region}/{args.small} small targets hit with a region (>= {MIN_HITS:.0%});"
-                                          f" {whole}/{args.small} in the whole picture"),
+        "small_region_hits": (common.check(region / args.small >= MIN_HITS,
+                                           f"{region}/{args.small} small targets hit with a region (>= {MIN_HITS:.0%});"
+                                           f" {whole}/{args.small} in the whole picture")
+                              if args.small >= MIN_SMALL_SAMPLE else
+                              common.not_judged(f"{region}/{args.small} small targets hit with a region, "
+                                                f"{whole}/{args.small} in the whole picture: too few to judge "
+                                                f"(the {MIN_HITS:.0%} floor is judged on {MIN_SMALL_SAMPLE} or more)")),
     }
     measured["answers"] = await answers(backend, rng)
     if not args.dry_run:
@@ -226,9 +282,11 @@ async def run(args) -> dict:
         star_result = measured["star"]
         checks["star_time"] = common.check(star_result["ms"].get("p50", 1e9) <= MAX_P50_MS,
                                            f"p50 {star_result['ms'].get('p50')} ms per picture, model only")
-        checks["star_hits"] = common.check(star_result["judged"] and star_result["hits"] / star_result["judged"]
-                                           >= MIN_HITS, f"{star_result['hits']}/{star_result['judged']} hits "
-                                                        f"({star_result['unjudged']} pictures without a visible star)")
+        colour = star_result["colour_check"]
+        checks["star_hits"] = common.check(
+            star_result["judged"] >= args.rounds * 0.9 and star_result["hits"] / star_result["judged"] >= MIN_HITS,
+            f"{star_result['hits']}/{star_result['judged']} hits against the page's own word of where the star is "
+            f"(not judged: {star_result['unjudged']}); colour cross-check: {colour}")
     return {"measured": measured, "checks": checks}
 
 
@@ -277,7 +335,10 @@ async def star(args, backend, rng) -> dict:
     from openskydive_bridge.pixels import decode
 
     title = f"OSD star {secrets.token_hex(3)}"
-    times, hits, judged, unjudged, reads = [], 0, 0, 0, []
+    times, hits, judged, reads = [], 0, 0, []
+    unjudged = {"no_picture": 0, "page_said_nothing": 0}
+    colour = {"found": 0, "agrees": 0, "missing": 0, "elsewhere": 0}
+    saved, stamp = [], time.strftime("%Y%m%dT%H%M%S")
     if args.dry_run:
         frames = DryStar()
         cleanup = []
@@ -310,21 +371,35 @@ async def star(args, backend, rng) -> dict:
             found = await Locate(frames, timed, run=_inline)({"app": app, "target": "the star"})
             reads.append(found.record.get("frame_ms"))
             if found.frame is None:
-                unjudged += 1
+                unjudged["no_picture"] += 1
                 continue
-            box = star_box(decode(found.frame.data))
-            if box is None:
-                unjudged += 1
+            truth = star_truth(frames.server.shown_where.get(round_) or {}, found.frame.content)
+            if truth is None:
+                unjudged["page_said_nothing"] += 1
                 continue
             times.append(timed.ms)
             judged += 1
-            hits += found.point is not None and inside(found.point, box)
+            hits += found.point is not None and inside(found.point, truth)
+            image = decode(found.frame.data)
+            seen = star_box(image)
+            colour["found" if seen else "missing"] += 1
+            if seen and overlaps(seen, truth):
+                colour["agrees"] += 1
+            elif seen:
+                colour["elsewhere"] += 1
+            if (seen is None or not overlaps(seen, truth)) and len(saved) < 3:
+                out = common.HERE / "results" / f"{stamp}_star_round{round_}.png"
+                out.parent.mkdir(parents=True, exist_ok=True)
+                image.save(out)
+                saved.append({"round": round_, "file": str(out), "truth": [round(v, 1) for v in truth],
+                              "colour_box": seen, "colours": colours_in(image, truth)})
     finally:
         for step in cleanup:
             done = step()
             if asyncio.iscoroutine(done):
                 await done
-    return {"rounds": args.rounds, "judged": judged, "unjudged": unjudged, "hits": hits,
+    return {"rounds": args.rounds, "judged": judged, "unjudged": unjudged, "hits": hits, "truth": "the page's own word",
+            "colour_check": colour, "saved_pictures": saved,
             "ms": common.percentiles(times), "picture_ms": common.percentiles([r for r in reads if r is not None])}
 
 
@@ -370,11 +445,23 @@ class DryModel:
         return Located((box[0] + box[2]) / 2, (box[1] + box[3]) / 2, 0.9)
 
 
+# the page's star points' box in its 90 px canvas (what star_page.html posts): x 45 ± 36·cos 18°, y 9 to 45 + 36·sin 54°
+DRY_STAR = [10.76, 9.0, 79.24, 74.12]
+
+
 class DryStar:
     """Stand-in for the driver's pictures of the star page: the window's 1200x900 px and the driver's rulers."""
 
+    def __init__(self):
+        self.server = SimpleNamespace(shown_where={})
+        self.round = 0
+
     def place(self, x, y):
         self.x, self.y = x, y
+        self.round += 1
+        # what the real page posts with /shown: 600x450 CSS px drawn at 2 picture px each, no title bar
+        self.server.shown_where[self.round] = {"left": x, "top": y, "star": DRY_STAR, "innerWidth": 600,
+                                               "innerHeight": 450, "outerWidth": 600, "outerHeight": 450}
 
     async def latest(self, app):
         from io import BytesIO

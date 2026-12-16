@@ -29,7 +29,7 @@ It clicks and types nothing. It needs no model. It judges:
 | caption | 10 of 10 reads give a PNG of the size the caption says, `onScreen`, usable coordinates |
 | redelivery | two reads with nothing changed both give a picture, and the same pixels |
 | covered | with another window on top, the picture is still the page |
-| preview | the preview stream gives at least 10 frames per second while the page animates (PR #6 looped at 10 Hz); still-page rate and frame size recorded |
+| preview | the preview stream gives at least 10 frames per second while the page animates (PR #6 looped at 10 Hz); still-page rate and frame size recorded. Also recorded, not judged (`read_parts`): where one read's time goes, from outside the driver: a `print(1)` call (connection and code runner), a call that only finds the app, the whole read (its excess is the driver's capture, PNG encoding and the picture's transfer, not split further without changing the driver), the picture's size, and this side's base64 and PNG decoding |
 | text_check | locate's check of a point gives the word on each of the page's two orange patches (one near the top-left, one in the bottom-right corner, where taking the driver's rulers for window is off the most), each found in the delivered picture by its colour; a point on the ruler comes back as not checked. Picture size, rulers and capture size recorded (on Retina the capture is larger). Needs text recognition: fails on Linux |
 
 ## b) locate_bench.py: the local model (no mouse; GPU fully used for a few minutes)
@@ -40,9 +40,9 @@ Runs the backend the machine has: MLX on Apple silicon, else PyTorch (`OPENSKYDI
 |---|---|---|
 | first call | in two fresh processes in turn: default (load on first call) and `OPENSKYDIVE_LOCATE_PRELOAD=1`, each 5 s after building the backend | recorded, no threshold |
 | grid | 300 synthetic 16×16 grid pictures, "click the blue square" | p50 ≤ 716 ms per picture and ≥ 98% inside the lit cell (perf-roadmap-v4 T1) |
-| star | 50 rounds of the star on a page in its own Chrome window, read through the driver | the same thresholds; a picture where the star cannot be found by its colour is not judged and is counted |
+| star | 50 rounds of the star on a page in its own Chrome window, read through the driver | the same thresholds, against where the page itself says it drew the star (its place in CSS px and the window's sizes, posted with each round, mapped into the window's picture). A round whose page said nothing, or with no picture, is not judged and counted, and at least 90% of the rounds must be judged. Finding the star's outline colour in the picture is a cross-check only (`colour_check`: found, agrees, missing, elsewhere); for the first three rounds where it is missing or elsewhere, the picture is saved next to the results with the colours seen where the star should be |
 | absent | 100 grid pictures with no lit cell: the model still points somewhere, its score must tell | ≥ 95% score below locate's floor (0.1; the probability inside the region pointed at) and ≥ 98% of the grid hits at or above it; every score is kept (`raw_scores`) and the best separating threshold recorded |
-| small | 100 pictures of a 1440×900 pt window as delivered on Retina (1944×1215 px) with a 22 px target, located in the whole picture and with a 420×300 px `region` | ≥ 98% hits with the region; whole-picture hits recorded |
+| small | 100 pictures of a 1440×900 pt window as delivered on Retina (1944×1215 px) with a 22 px target, located in the whole picture and with a 420×300 px `region` | ≥ 98% hits with the region, judged on 100 pictures or more (fewer: shown as SKIP, too few to judge); whole-picture hits recorded (a known weak spot: a target this small in the whole picture is mostly missed) |
 
 `--no-desktop` skips the star part (no driver, no window).
 
@@ -72,3 +72,9 @@ Runs the backend the machine has: MLX on Apple silicon, else PyTorch (`OPENSKYDI
 
 Not reused: PR #6's ScreenCaptureKit display stream. The bridge reads pictures per window from the
 driver, and a) checks that path instead.
+
+## The checks' Chrome
+
+Each check's Chrome starts with `--lang=en-US --disable-features=Translate` and a profile whose preferences turn
+off translation, the default-browser check and password saving: a "Translate this page?" bubble once sat over the
+page's top-right corner in the window's picture.

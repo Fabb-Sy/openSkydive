@@ -63,6 +63,56 @@ async def read_picture(call, app: str):
     return frame_from_result(result, time.monotonic()), (time.monotonic() - started) * 1000
 
 
+async def read_parts(call, app) -> dict:
+    """Where one read's time goes, as far as it can be told from outside the driver (the driver is not changed).
+
+    call_only: a call that runs ``print(1)``: the connection and the driver's code runner.
+    app_lookup: a call that only finds the app: the above plus the driver's lookup.
+    read_image: the whole read. Its excess over app_lookup is the driver's capture, PNG encoding and the base64
+    picture's transfer, which cannot be split further from here; the picture's size is recorded for the transfer.
+    b64_decode and png_decode: this side's work on the reply.
+    """
+    import base64
+
+    from openskydive_bridge.pixels import decode
+    from openskydive_bridge.window_frames import app_handle, image_code
+
+    times: dict[str, list] = {"call_only": [], "app_lookup": [], "read_image": [], "b64_decode": [], "png_decode": []}
+    base64_chars, png_bytes = [], []
+
+    async def timed(key, code):
+        started = time.monotonic()
+        result = await call("computer_use", {"title": "Time a read", "code": code})
+        times[key].append((time.monotonic() - started) * 1000)
+        return result
+
+    for _ in range(READS):
+        await timed("call_only", "print(1)")
+        await timed("app_lookup", f"print(bool({app_handle(app)}))")
+        result = await timed("read_image", image_code(app))
+        images = [b for b in getattr(result, "content", None) or [] if getattr(b, "type", None) == "image"]
+        if not images:
+            continue
+        data = images[0].data
+        base64_chars.append(len(data))
+        started = time.monotonic()
+        raw = base64.b64decode(data)
+        times["b64_decode"].append((time.monotonic() - started) * 1000)
+        png_bytes.append(len(raw))
+        started = time.monotonic()
+        decode(raw).load()
+        times["png_decode"].append((time.monotonic() - started) * 1000)
+    parts = {key: common.percentiles(values) for key, values in times.items()}
+    p50 = {key: value.get("p50") for key, value in parts.items()}
+    return {"ms": parts, "base64_chars": common.percentiles(base64_chars), "png_bytes": common.percentiles(png_bytes),
+            "p50_split": {"connection_and_runner": p50["call_only"],
+                          "app_lookup": None if None in (p50["app_lookup"], p50["call_only"])
+                          else round(p50["app_lookup"] - p50["call_only"], 1),
+                          "capture_encode_transfer": None if None in (p50["read_image"], p50["app_lookup"])
+                          else round(p50["read_image"] - p50["app_lookup"], 1),
+                          "b64_decode": p50["b64_decode"], "png_decode": p50["png_decode"]}}
+
+
 def blue_share(frame) -> float:
     from openskydive_bridge.pixels import decode
 
@@ -151,6 +201,7 @@ async def run(args) -> dict:
 
             same = not compare(decode(captions[-2].data), decode(captions[-1].data)).changed
         measured["redelivery"] = {"pictures": len(captions), "of": READS, "last_two_same_pixels": same}
+        measured["read_parts"] = await read_parts(call, app)
         measured["text_check"] = await text_check(call, app)  # before the square moves: it starts top-left
 
         cover(True)
@@ -184,7 +235,8 @@ async def run(args) -> dict:
         "covered": common.check(measured["covered"]["picture"] and (measured["covered"]["blue_share"] or 0) > 0.001,
                                 f"covered window's picture shows the page: blue share {measured['covered']['blue_share']}"),
         "preview": common.check(fps >= MIN_FPS, f"{fps} frames/s while animating (need >= {MIN_FPS:g}); "
-                                                f"{measured['preview']['still']['fps']} while still"),
+                                                f"{measured['preview']['still']['fps']} while still; one read, p50 ms: "
+                                                f"{measured['read_parts']['p50_split']}"),
         "text_check": text_check_verdict(measured["text_check"]),
     }
     return {"measured": measured, "checks": checks}

@@ -64,19 +64,26 @@ def write_result(name: str, args, result: dict) -> Path:
         "driver": None if args.dry_run else driver_version(),
         "machine": {"system": sys.platform, "machine": platform.machine(), "python": platform.python_version()},
         **result,
-        "verdict": "PASS" if checks and all(c.get("pass") for c in checks.values()) else "FAIL",
+        "verdict": "PASS" if any(c.get("judged", True) for c in checks.values())
+                   and all(c.get("pass") for c in checks.values()) else "FAIL",
     }
     out = args.out or HERE / "results" / f"{time.strftime('%Y%m%dT%H%M%S')}_{name}{'_dry' if args.dry_run else ''}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, indent=2, ensure_ascii=False))
     for key, check in checks.items():
-        print(f"{'PASS' if check.get('pass') else 'FAIL'}  {key}: {check.get('detail', '')}")
+        status = "SKIP" if check.get("judged") is False else "PASS" if check.get("pass") else "FAIL"
+        print(f"{status}  {key}: {check.get('detail', '')}")
     print(f"{result['verdict']}  -> {out}")
     return out
 
 
 def check(passed: bool, detail: str, **data) -> dict:
     return {"pass": bool(passed), "detail": detail, **data}
+
+
+def not_judged(detail: str, **data) -> dict:
+    """A check with too little to go on: shown as SKIP, neither passing nor failing the run."""
+    return {"pass": True, "judged": False, "detail": detail, **data}
 
 
 def percentiles(values: list[float]) -> dict:
@@ -98,6 +105,7 @@ class PageServer:
         self.state = dict(state or {})
         self.results: list = []
         self.shown: dict[int, float] = {}
+        self.shown_where: dict[int, dict] = {}  # what the page said about the round it drew, if anything
         self.lock = threading.Lock()
         owner = self
 
@@ -131,7 +139,14 @@ class PageServer:
                     elif parts.path == "/result":
                         owner.results.append(json.loads(body or b"null"))
                     elif parts.path == "/shown":
-                        owner.shown[int(parse_qs(parts.query)["round"][0])] = time.monotonic()
+                        round_ = int(parse_qs(parts.query)["round"][0])
+                        owner.shown[round_] = time.monotonic()
+                        try:
+                            where = json.loads(body) if body else None
+                        except ValueError:
+                            where = None
+                        if isinstance(where, dict):
+                            owner.shown_where[round_] = where
                 self._send(204)
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -146,6 +161,16 @@ class PageServer:
         self.server.shutdown()
 
 
+def quiet_profile(profile: Path) -> None:
+    """No "Translate this page?" bubble (it sat over the page's top-right corner) or other offers in the profile."""
+    default = profile / "Default"
+    default.mkdir(parents=True, exist_ok=True)
+    (default / "Preferences").write_text(json.dumps({
+        "translate": {"enabled": False}, "translate_blocked_languages": ["en", "zh-CN", "zh"],
+        "browser": {"check_default_browser": False}, "credentials_enable_service": False,
+        "profile": {"password_manager_enabled": False}}))
+
+
 class ChromeWindow:
     """One Chrome window of its own profile (a separate Chrome process), closed and deleted afterwards.
 
@@ -156,9 +181,11 @@ class ChromeWindow:
         self.title = title  # the page takes it as its exact window title (``?title=``)
         url += ("&" if "?" in url else "?") + "title=" + quote(title)
         self.profile = Path(tempfile.mkdtemp(prefix="osd-local-model-chrome-"))
+        quiet_profile(self.profile)
         self.process = subprocess.Popen(
             [CHROME, f"--user-data-dir={self.profile}", f"--app={url}", "--no-first-run",
-             "--no-default-browser-check", f"--window-position={position[0]},{position[1]}",
+             "--no-default-browser-check", "--lang=en-US", "--disable-features=Translate",
+             f"--window-position={position[0]},{position[1]}",
              f"--window-size={size[0]},{size[1]}"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
