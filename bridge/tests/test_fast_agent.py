@@ -340,7 +340,7 @@ async def test_without_the_click_models_weights_a_run_fails_and_names_the_comman
     await overlay.until("failed")
     reason = (
         "The click model is not downloaded yet. Run this once in a terminal: "
-        'hf download microsoft/GUI-Actor-2B-Qwen2-VL --include "*.json" "*.safetensors" "*.txt"'
+        'hf download microsoft/GUI-Actor-2B-Qwen2-VL'
     )
     assert overlay.events[-1] == event("failed", reason=reason, detail="nothing changed")
     assert stand_in.options == {}

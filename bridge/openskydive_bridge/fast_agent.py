@@ -55,7 +55,7 @@ ENGINE_VARIABLE = "OPENSKYDIVE_FAST_ENGINE"  # gui-actor-mlx or gui-actor; unset
 MLX_ENGINE = "gui-actor-mlx"
 NOT_INSTALLED = "The fast agent is not installed"
 WEIGHTS = "microsoft/GUI-Actor-2B-Qwen2-VL"
-GET_WEIGHTS = f'hf download {WEIGHTS} --include "*.json" "*.safetensors" "*.txt"'
+GET_WEIGHTS = f'hf download {WEIGHTS}'
 NO_WEIGHTS = f"The click model is not downloaded yet. Run this once in a terminal: {GET_WEIGHTS}"
 RECAP = 'Earlier in this task you were asked: "{request}". It ended with: "{summary}". Carry on from there.'
 # The bridge decides when a run has waited too long (Stop, Esc Esc); a pause or a question may
