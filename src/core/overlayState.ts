@@ -54,7 +54,7 @@ export type Chosen = Pick<OverlayState, "defaultView" | "sharing">;
 export function chosenIn(settings: Pick<Settings, "defaultView" | "privateMode" | "privateApp">): Chosen {
   const { defaultView, privateMode, privateApp } = settings;
   if (!privateMode) return { defaultView, sharing: { kind: "all" } };
-  return { defaultView, sharing: privateApp === null ? { kind: "unpicked" } : { kind: "app", app: privateApp } };
+  return { defaultView, sharing: privateApp === null || privateApp === "" ? { kind: "unpicked" } : { kind: "app", app: privateApp } };
 }
 
 export const PICK_APP = "Pick the app to share";

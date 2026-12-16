@@ -266,10 +266,11 @@ is `computer.app("Mail")`, with the name of the app you picked. The check refuse
 - screenshots and reads of the whole screen,
 - other apps, an app chosen by number or window title, and the app list,
 - clicks and keys sent to the whole screen instead of to the app,
-- imports, `eval`, `exec`, `getattr`, and names that start with an underscore.
+- imports, `eval`, `exec`, `getattr`, and names that start with an underscore,
+- generator, coroutine, frame and traceback attributes such as `gi_frame` and `f_globals`.
 
-A refused step does not run and is not shown. In Dry run and Guide, steps that click or type never run, and
-they are shown as before. Steps from another agent through MCP get the same check.
+A refused step does not run and is not shown. The model is told which app it may use. In Dry run and Guide,
+steps that click or type never run, and they are shown as before. Steps from another agent through MCP get the same check.
 
 Windows on top of the shared app stay out of its screenshots. openJiuwen captures one window's own pixels:
 ScreenCaptureKit on macOS, Windows.Graphics.Capture or PrintWindow on Windows, XComposite on X11. This is from
@@ -279,8 +280,8 @@ What Private mode does not guarantee:
 
 - **Code written to get past the check could still reach another app.** The check reads the code text before
   it runs. The code then runs as Python with openSkydive's rights, and openJiuwen has no setting that limits it
-  to one app. The check refuses the escape routes it knows, such as imports and hidden attributes. Python may
-  have others.
+  to one app. The check refuses only the routes listed above. Python may have other routes that the check
+  misses.
 - **What the shared app shows goes to the model**, including anything from another app that it displays, such
   as a pasted screenshot or a quoted message.
 - **Guide mode can place a circle off its target**, because Guide circles use whole-screen coordinates and
@@ -431,10 +432,12 @@ in Settings → Updates → *Check for updates*.
 ## What leaves your computer
 
 - **To the model provider you pick:** your task, and the screenshots and accessibility text of the apps the
-  agent works in. In [Private mode](#private-mode), only the screenshots and accessibility text of the one app
-  you share. With Ollama or LM Studio, model calls stay on your computer.
+  agent works in. In [Private mode](#private-mode), only steps that pass the check run, so screenshots and
+  accessibility text come from the one app you share. Code written to get past the check is not covered; see
+  [what Private mode does not guarantee](#private-mode). With Ollama or LM Studio, model calls stay on your computer.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to.
-- **Notes for one app** stay on your computer and go to the model provider only with a request for that app. In Private mode only the shared app's notes are sent.
+- **Notes for one app** stay on your computer and go to the model provider only with a request for that app.
+  In Private mode only the shared app's notes are sent.
 - **History** stays on your computer and keeps no screenshots. Private mode writes nothing to it.
 - **The update check** is one GET request to `api.github.com` for the latest release, at launch and once a
   day, with a generic user agent and nothing else about you. Turn it off in Settings → Updates.

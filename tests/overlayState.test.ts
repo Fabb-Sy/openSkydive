@@ -388,6 +388,7 @@ describe("private mode", () => {
       chosenIn({ defaultView: "panel", privateMode, privateApp }).sharing;
     expect(sharing(false, "Mail")).toEqual({ kind: "all" });
     expect(sharing(true, null)).toEqual({ kind: "unpicked" });
+    expect(sharing(true, "")).toEqual({ kind: "unpicked" });
     expect(sharing(true, "Mail")).toEqual(mail);
     expect(chosenIn({ defaultView: "panel", privateMode: true, privateApp: "Mail" }).defaultView).toBe("panel");
   });
