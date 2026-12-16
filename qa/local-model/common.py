@@ -205,9 +205,7 @@ async def our_chrome(call, before: set[str], wait: float = 10.0) -> str:
         new = await chrome_instances(call) - before
         if len(new) == 1:
             return new.pop()
-        if time.monotonic() >= end:
-            if not before and not new:
-                return CHROME_APP
+        if time.monotonic() >= end:  # never the plain name: it could reach your own Chrome
             raise RuntimeError(f"cannot tell the benchmark's Chrome from the others (before {sorted(before)}, "
                                f"new {sorted(new)}); close your own Chrome and run again")
         await asyncio.sleep(0.5)

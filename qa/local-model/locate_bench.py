@@ -208,6 +208,10 @@ async def run(args) -> dict:
                                           f"{region}/{args.small} small targets hit with a region (>= {MIN_HITS:.0%});"
                                           f" {whole}/{args.small} in the whole picture"),
     }
+    measured["answers"] = await answers(backend, rng)
+    if not args.dry_run:
+        measured["load_ms"] = getattr(backend, "load_ms", None)
+        measured["memory"] = mlx_memory()
     if not args.no_desktop:
         measured["star"] = await star(args, backend, rng)
         star_result = measured["star"]
@@ -217,6 +221,46 @@ async def run(args) -> dict:
                                            >= MIN_HITS, f"{star_result['hits']}/{star_result['judged']} hits "
                                                         f"({star_result['unjudged']} pictures without a visible star)")
     return {"measured": measured, "checks": checks}
+
+
+async def answers(backend, rng) -> dict:
+    """What locate tells the agent's model, word for word: for a grid with its lit cell, and for one without.
+
+    The real ``Locate`` on this backend, with the picture given in memory (no driver: no kept point and
+    no text check, which ``window_read`` checks on a real window).
+    """
+    from io import BytesIO
+
+    from openskydive_bridge.locate import Locate
+    from openskydive_bridge.window_frames import Frame
+
+    class InMemory:
+        def __init__(self, image):
+            out = BytesIO()
+            image.save(out, "PNG")
+            self.frame = Frame(out.getvalue(), image.width, image.height, time.monotonic(), on_screen=True)
+
+        async def latest(self, app):
+            return self.frame
+
+    said = {}
+    for name, lit in (("present", True), ("absent", False)):
+        image, _ = draw_grid(rng, lit_cell=lit)
+        found = await Locate(InMemory(image), backend, run=_inline)({"app": "Grid", "target": "the blue square"})
+        said[name] = {"text": found.text, "score": round(found.point.confidence, 3) if found.point else
+                      found.record.get("confidence")}
+    return said
+
+
+def mlx_memory() -> dict | None:
+    """MLX's own count of the memory it holds for the model (Apple's GPU memory is not all in the process's RSS)."""
+    try:
+        import mlx.core as mx
+    except ImportError:
+        return None
+    gb = 1024 ** 3
+    return {"active_gb": round(mx.get_active_memory() / gb, 2), "peak_gb": round(mx.get_peak_memory() / gb, 2),
+            "cache_gb": round(mx.get_cache_memory() / gb, 2)}
 
 
 async def star(args, backend, rng) -> dict:
