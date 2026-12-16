@@ -192,3 +192,49 @@ def test_a_questions_picture_is_kept_as_it_was_and_its_words_are_scrubbed():
     assert KEY not in sent["question"] and KEY not in sent["screen_text"][0]
     other = json.loads(encode_event(Event("step", {"task": "t1", "preview": f"x {KEY}"}), Redactor.from_env(ENV).scrub))
     assert KEY not in other["preview"]  # only a confirm's picture is pixels
+
+
+# --- a question's screen text and target, fitted so the scrub as they are sent cannot break their limits ------------
+
+SHORT_KEY = "ab12cd34"  # 8 characters: "[redacted]" is 10, so the scrub makes a line longer
+
+
+def test_screen_text_is_scrubbed_then_cut_so_it_keeps_to_8_lines_of_80_once_sent():
+    from openskydive_bridge.authorizer import CUT, MORE_TEXT, SCREEN_LINE, SCREEN_LINES, fit_screen_text, valid_screen_text
+
+    redactor = Redactor.from_env({"OPENROUTER_API_KEY": SHORT_KEY})
+    exact = "x" * (SCREEN_LINE - len(SHORT_KEY)) + SHORT_KEY  # 80 characters, 82 once scrubbed
+    assert len(redactor.scrub(exact)) > SCREEN_LINE
+    lines = [exact, "Row 3", f"token={KEY}" + "y" * 80] + [f"Row {n}" for n in range(10)]
+    fitted = fit_screen_text(lines, redactor.scrub)
+    assert len(fitted) == SCREEN_LINES and fitted[-1] == MORE_TEXT  # lines were left out, and it says so
+    assert fitted[0].endswith(CUT) and fitted[0].startswith("x" * 70) and SHORT_KEY not in fitted[0]
+    assert fitted[1] == "Row 3"
+    event = Event("confirm", {"task": "t1", "id": "c1", "question": "Click?", "allow": "Allow",
+                              "preview": "data:image/png;base64,iVBORw0KGgo=", "screen_text": fitted})
+    sent = json.loads(encode_event(event, redactor.scrub))
+    assert sent["screen_text"] == fitted and valid_screen_text(sent["screen_text"])
+    assert all(SHORT_KEY not in line for line in sent["screen_text"])
+    # Fewer lines than fit are all kept, with no mark.
+    assert fit_screen_text(["a", "b"], redactor.scrub) == ["a", "b"]
+    assert fit_screen_text([f"{n}" for n in range(SCREEN_LINES)], redactor.scrub)[-1] == "7"
+
+
+def test_a_key_past_the_80th_character_is_scrubbed_before_the_line_is_cut():
+    from openskydive_bridge.authorizer import fit_screen_text
+
+    key = "sk-proj-" + "A1b2C3d4" * 4  # a key shape the scrub knows, but only whole
+    line = "y" * 69 + " " + key
+    assert key[:10] in line[:80]  # cut first, the key's start would be shown and no longer look like a key
+    fitted = fit_screen_text([line], Redactor(()).scrub)[0]
+    assert "sk-proj" not in fitted and fitted.startswith("y" * 69 + " [redac")
+
+
+def test_the_target_is_scrubbed_then_cut_to_200():
+    from openskydive_bridge.authorizer import CUT, TARGET_LIMIT, fit_target, valid_target
+
+    redactor = Redactor.from_env({"OPENROUTER_API_KEY": SHORT_KEY})
+    target = "z" * (TARGET_LIMIT - len(SHORT_KEY)) + SHORT_KEY
+    fitted = fit_target(target, redactor.scrub)
+    assert len(fitted) == TARGET_LIMIT and fitted.endswith(CUT) and valid_target(redactor.scrub(fitted))
+    assert fit_target("the lit cell", redactor.scrub) == "the lit cell"

@@ -5,6 +5,7 @@ YOU_MOVED = "Paused: you used the mouse or keyboard"
 import ast
 import asyncio
 import logging
+import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -30,6 +31,7 @@ from .gate import (
 )
 from .element_labels import ElementLabels
 from .hands_off import HandsOff
+from .redact import Redactor
 from .run import Run
 
 log = logging.getLogger(__name__)
@@ -77,6 +79,47 @@ def valid_screen_text(lines: object) -> bool:
 
 def valid_target(target: object) -> bool:
     return isinstance(target, str) and 0 < len(target) <= TARGET_LIMIT
+
+
+MORE_TEXT = "… more text not shown"  # the last line of a question's screen text when lines were left out
+CUT = "…"  # ends a line or a target that was cut to its limit
+
+
+def sent_scrub() -> Callable[[str], str]:
+    """The scrub every line the bridge sends goes through (redact.py, applied in __main__ from the same
+    environment): a key in it becomes ``[redacted]``, which can make a string longer."""
+    return Redactor.from_env(os.environ).scrub
+
+
+def _cut(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit - len(CUT)] + CUT
+
+
+def fit_screen_text(lines: list[str], scrub: Callable[[str], str]) -> list[str]:
+    """Text read from the window as a question may show it, within SCREEN_LINES x SCREEN_LINE once sent.
+
+    Each line is scrubbed first, then cut (ending in CUT), so the scrub that runs again as it is sent has
+    nothing left to lengthen and no key is cut short of its scrub. When there are more lines than fit, the
+    last one kept is MORE_TEXT.
+    """
+    fitted = [_cut(scrub(line), SCREEN_LINE) for line in lines]
+    return fitted if len(fitted) <= SCREEN_LINES else [*fitted[:SCREEN_LINES - 1], MORE_TEXT]
+
+
+def fit_target(target: str, scrub: Callable[[str], str]) -> str:
+    """The assistant's description of its target, scrubbed and then cut to TARGET_LIMIT."""
+    return _cut(scrub(target), TARGET_LIMIT)
+
+
+def sendable(preview: object, screen_text: object, target: object, scrub: Callable[[str], str]) -> bool:
+    """Whether a question's picture, screen text and target keep to their limits as the overlay will get them:
+    after the scrub they go through as they are sent, not only as they were made."""
+    if not valid_preview(preview):
+        return False
+    if screen_text is not None and not (valid_screen_text(screen_text)
+                                        and valid_screen_text([scrub(line) for line in screen_text])):
+        return False
+    return target is None or (valid_target(target) and valid_target(scrub(target)))
 
 
 @dataclass
@@ -159,9 +202,12 @@ class Authorizer:
         hands_off: HandsOff | None = None,
         foreground: Foreground | None = None,
         pictures: bool = False,
+        scrub: Callable[[str], str] | None = None,
     ):
-        """``pictures``: the overlay that asks shows a question's picture, and allows nothing without it."""
+        """``pictures``: the overlay that asks shows a question's picture, and allows nothing without it.
+        ``scrub``: what every line sent goes through (by default the bridge's own, ``sent_scrub``)."""
         self.pictures = pictures
+        self.scrub = scrub if scrub is not None else sent_scrub()
         self._run = run
         self._gate = gate
         self._confirmations = confirmations
@@ -213,13 +259,13 @@ class Authorizer:
 
         ``preview`` (with ``screen_text``, the text read from the window, and ``target``, the
         assistant's own words for what it clicks) is shown with the question, apart from it. A question
-        that has one is never asked without it: not when it is not a usable picture, and not when
-        the overlay cannot show it (``pictures``).
+        that has one is never asked without it: not when it is not a usable picture, not when the text
+        or the target break their limits as they will be sent (after the scrub, which can lengthen them),
+        and not when the overlay cannot show it (``pictures``).
         """
         shown = None
         if preview is not None or screen_text is not None or target is not None:
-            if not (valid_preview(preview) and (screen_text is None or valid_screen_text(screen_text))
-                    and (target is None or valid_target(target))):
+            if not sendable(preview, screen_text, target, self.scrub):
                 return PICTURE_NOT_MADE
             if not self.pictures:
                 return PICTURE_NOT_SHOWN

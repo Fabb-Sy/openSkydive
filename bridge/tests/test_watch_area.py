@@ -331,6 +331,26 @@ def test_without_a_picture_nothing_is_asked_and_the_window_text_goes_apart_as_re
     assert done.ended == "no_preview" and not [a for a in desk.asked if a[2].get("always_ask")]
 
 
+def test_the_window_text_and_the_target_are_asked_with_scrubbed_then_cut_to_their_limits(monkeypatch):
+    from openskydive_bridge import watch_area
+    from openskydive_bridge.authorizer import MORE_TEXT, sendable
+    from openskydive_bridge.redact import Redactor
+
+    key = "ab12cd34"
+    read = ["x" * 75 + key] + [f"Row {n}" for n in range(9)]
+    monkeypatch.setattr(watch_area, "lines_in", lambda lines, area: list(read))
+    desk = Desk([{"lit": (2, 3)}], answer="Not run: the user chose Skip.")
+    clicker = loop(desk)
+    scrub = Redactor((key,)).scrub
+    clicker._area._scrub = scrub  # noqa: SLF001 - the key the bridge would scrub as it sends
+    target = "the lit cell " + "z" * 200
+    asyncio.run(clicker({"app": 7, "target": target[:80], "max_seconds": 30, "max_clicks": 20, "region": REGION}))
+    keywords = next(a[2] for a in desk.asked if a[2].get("always_ask"))
+    shown = keywords["screen_text"]
+    assert len(shown) == 8 and shown[-1] == MORE_TEXT and key not in shown[0] and len(shown[0]) == 80
+    assert sendable(keywords["preview"], shown, keywords["target"], scrub)
+
+
 def test_once_asked_the_loop_keeps_no_whole_picture_of_the_window():
     import gc
     import weakref

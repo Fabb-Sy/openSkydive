@@ -248,3 +248,24 @@ async def test_a_question_whose_picture_cannot_be_shown_is_not_asked():
     authorizer, _, questions = authorizer_for(pictures=False)  # an overlay that does not show pictures
     assert await authorizer("Click", CLICK, always_ask=True, repeat=agreement(), preview=good) == PICTURE_NOT_SHOWN
     assert questions == []
+
+
+async def test_a_question_whose_text_the_scrub_would_lengthen_past_its_limits_is_not_asked():
+    from openskydive_bridge.authorizer import PICTURE_NOT_MADE
+    from openskydive_bridge.redact import Redactor
+
+    good = "data:image/png;base64,iVBORw0KGgo="
+    key = "ab12cd34"  # "[redacted]" is two characters longer
+    scrub = Redactor((key,)).scrub
+    for options in ({"screen_text": ["x" * 72 + key]}, {"target": "y" * 192 + key}):
+        authorizer, _, questions = authorizer_for()
+        authorizer.scrub = scrub
+        token = agreement()
+        assert await authorizer("Click", CLICK, always_ask=True, repeat=token, preview=good, **options) == PICTURE_NOT_MADE
+        assert questions == []
+    # One character less and the scrubbed line is 80, the target 200: asked.
+    authorizer, _, questions = authorizer_for()
+    authorizer.scrub = scrub
+    assert await authorizer("Click", CLICK, always_ask=True, repeat=agreement(), preview=good,
+                            screen_text=["x" * 70 + key], target="y" * 190 + key) is None
+    assert len(questions) == 1

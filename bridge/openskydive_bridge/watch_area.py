@@ -38,7 +38,7 @@ from typing import Any, Awaitable, Callable
 
 from PIL import Image, ImageDraw
 
-from .authorizer import PREVIEW_LIMIT, SCREEN_LINE, SCREEN_LINES, TARGET_LIMIT, Agreement
+from .authorizer import PREVIEW_LIMIT, Agreement, fit_screen_text, fit_target, sent_scrub
 from .color_block import Block, agreed, changed, matches
 from .locate import MIN_REGION, locate_with
 from .locate_model import Backend
@@ -226,7 +226,7 @@ def placed(area: tuple[int, int, int, int], content: tuple[int, int]) -> str:
 class AreaClicker:
     def __init__(self, read: Read, backend: Backend, step: Call, authorize: Authorize, *, watch, holds, front,
                  revoke, user_moved=None, run=asyncio.to_thread, clock=time.monotonic, sleep=asyncio.sleep,
-                 preview=None, system=None):
+                 preview=None, system=None, scrub=None):
         self._read = read
         self._backend = backend
         self._step = step
@@ -241,6 +241,7 @@ class AreaClicker:
         self._sleep = sleep
         self._system = system
         self._preview = preview  # (frame, area, point, block) -> a picture for the question, or None
+        self._scrub = scrub if scrub is not None else sent_scrub()  # what the question's text goes through as sent
 
     async def __call__(self, app, target: str, region: object, seconds: float, most: int, click_code,
                        title: str) -> Done:
@@ -284,9 +285,10 @@ class AreaClicker:
         picture = self._preview(looked.content, looked.image, area, (x, y), block) if self._preview else None
         if picture is None:  # never asked without the picture of what it agrees to
             return self._ended(("no_preview", "no picture of the area could be made for the question"), record)
-        shown = [text[:SCREEN_LINE] for text in lines_in(looked.raw, area)[:SCREEN_LINES]]
+        # Scrubbed, then cut: what the overlay gets keeps to 8 lines of 80, and says when lines were left out.
+        shown = fit_screen_text(lines_in(looked.raw, area), self._scrub)
         note = await self._authorize(question, click_code(app, x, y), always_ask=True, repeat=agreement,
-                                     preview=picture, screen_text=shown, target=target[:TARGET_LIMIT])
+                                     preview=picture, screen_text=shown, target=fit_target(target, self._scrub))
         del picture
         if note is not None:
             record.update(clicks=0, ended="refused")
