@@ -366,7 +366,9 @@ def is_toggle(tree: str, number: int | None) -> bool:
 
 _SINGLE = re.compile(r"^Window (\S+?)(?::.*)?, App: ")
 _DETAILED = re.compile(r"(?m)^Detailed observation: Window (\S+?);")
-_MEMBER = re.compile(r"^Window (\S+?):(?: .*?)?(?: \(([^()]*)\))?; window=\S+")
+# A window line, with its title or without one (`Window 0: (main, current, reports input); window=0`):
+# a title never starts with "(", so the flags are not taken for one.
+_MEMBER = re.compile(r"^Window (\S+?):(?: (?!\()[^;]*?)?(?: \(([^()]*)\))?; window=\S+")
 _BLOCKED = re.compile(r"^Blocked by: (.+)$")
 
 
@@ -664,6 +666,11 @@ def may_open_a_window(step: Step) -> bool:
     except ValueError:
         return True
     return name in _PRESSES or ("+" in name and name not in _SAFE_CHORDS)
+
+
+def presses_the_focus(step: Step) -> bool:
+    """Return, Space or Escape with no element: it presses the focused or default button, or closes a dialog."""
+    return step.kind == "key" and step.element is None and _key_name(step) in _PRESSES
 
 
 def unchecked_then_focus(before: list[Step], step: Step) -> bool:

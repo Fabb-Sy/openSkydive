@@ -48,6 +48,7 @@ from .plan_steps import (
     app_name,
     goes_to_focus,
     focus_may_be_secret,
+    presses_the_focus,
     visible,
     Plan,
     Step,
@@ -154,6 +155,7 @@ class PlanRun:
         self._before: dict = {}
         self._dialog: str | None = None  # a dialog a screen_change step opened: focus steps go to it
         self._since: list[Step] = []  # the steps run since the tree in self._tree was read
+        self._screen_changed = False  # a screen_change check held in this plan
 
     async def __call__(self, arguments: object) -> Outcome:
         try:
@@ -241,6 +243,9 @@ class PlanRun:
             why = "types into whatever has the focus, which may be a password field"
         if why is None and goes_to_focus(step) and self._dialog is not None:
             why = f"goes to whatever has the focus, and {self._dialog}"
+        if why is None and self._screen_changed and presses_the_focus(step):
+            # A confirmation inside the window or a page changes the tree, not the window lines.
+            why = "presses the focused or default button after the screen changed; a dialog in the window may have opened"
         if why is not None:
             record["risky"] = why  # the bridge asks the user before it runs; execute_ms includes the answer
         if step.expect.kind == "screen_change" and not self._fresh:
@@ -348,6 +353,7 @@ class PlanRun:
             if expect.kind == "tree_text" and _shows_new(expect.text, before, tree):
                 return True, f"the app shows {expect.text!r}"
             if expect.kind == "screen_change" and before is not None and _changed(before, tree):
+                self._screen_changed = True
                 return True, "the app changed"
             if self._clock() >= deadline:
                 break

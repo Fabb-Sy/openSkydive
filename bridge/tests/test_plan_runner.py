@@ -775,3 +775,24 @@ async def test_a_display_value_is_checked_as_the_model_writes_it_without_the_dri
         desktop = Calculator()
         outcome = await runner(desktop)(plan({**press(9, "7"), "expect": {"kind": "tree_text", "text": text}}))
         assert outcome.complete, (text, outcome.text)
+
+
+# ---- review 2, item 4: a dialog inside the window or the page ------------------------------------------
+
+def form_key(key: str) -> dict:
+    return {"kind": "key", "title": f"Press {key}", "text": key, "expect": {"kind": "none"}}
+
+
+async def test_return_space_or_escape_after_a_screen_change_is_asked_about_though_no_window_opened():
+    """A confirmation inside the page changes the tree but not the window lines: Return would press its button."""
+    for key in ("return", "space", "escape"):
+        desktop = Form()
+        outcome = await runner(desktop)(form_plan(form_click(14, "文本栏 Name"), form_key(key)))
+        assert desktop.risky == [False, True], (key, outcome.text)
+        assert "screen changed" in outcome.records[1]["risky"]
+
+
+async def test_a_letter_after_a_screen_change_is_not_asked_about():
+    desktop = Form()
+    outcome = await runner(desktop)(form_plan(form_click(14, "文本栏 Name"), form_key("a")))
+    assert desktop.risky == [False, False], outcome.text

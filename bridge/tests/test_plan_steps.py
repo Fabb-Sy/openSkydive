@@ -408,3 +408,10 @@ def test_only_the_field_itself_says_whether_it_is_a_password_field():
 def test_the_focus_the_driver_reported_is_read():
     assert reported_focus(CHROME_FORM) == 8 and reported_focus(calculator()) == 31
     assert reported_focus("Tree: full\n0 standard window\n") is None
+
+
+def test_a_window_line_with_no_title_still_says_which_window_is_current():
+    """(review 2, item 4) Chrome's window is written `Window 0: (main, current, reports input); window=0`."""
+    assert window_state(CHROME_FORM).target == "0"
+    assert window_state('App: "X".\nWindow 0: "Doc (draft)" (main); window=0\n'
+                        'Window 1: (current, modal, parent=0); window=1\nTree: full\n').modal_for == "0"
