@@ -62,7 +62,7 @@ async def test_a_no_means_it_does_not_run():
 
 # --- the agreement for repeated clicks (``repeat``) and the gate-only question (``probe``) -------------------------
 
-CLICK = 'computer.click(target=computer.app("Wizard").point((195, 214)))'
+CLICK = 'computer.click(target=computer.app("Wizard").point((195, 214), window=0))'
 
 
 def authorizer_for(confirm=False, pictures=True):
@@ -86,14 +86,14 @@ def authorizer_for(confirm=False, pictures=True):
     return authorizer, arbiter, questions
 
 
-def agreement(clicks=10, until=1e9, clock=lambda: 0.0, app="Wizard", area=(150, 180, 250, 260)):
+def agreement(clicks=10, until=1e9, clock=lambda: 0.0, app="Wizard", area=(150, 180, 250, 260), window=0):
     from openskydive_bridge.authorizer import Agreement
 
-    return Agreement(app, area, clicks, until, clock)
+    return Agreement(app, area, clicks, until, clock, window=window)
 
 
-def click(x, y, app='"Wizard"'):
-    return f"computer.click(target=computer.app({app}).point(({x}, {y})))"
+def click(x, y, app='"Wizard"', window="0"):
+    return f"computer.click(target=computer.app({app}).point(({x}, {y}), window={window}))"
 
 
 async def test_later_clicks_of_the_agreement_are_not_asked_about_even_with_confirmations_on():
@@ -133,13 +133,33 @@ async def test_the_agreement_covers_its_app_inside_its_area_edges_included_and_n
     assert await authorizer("Click", click(200, 179.5), repeat=token) == REPEAT_ENDED
     assert await authorizer("Click", click(200, 200, app='"Other"'), repeat=token) == REPEAT_ENDED
     assert await authorizer("Click", click(200, 200, app="7"), repeat=token) == REPEAT_ENDED  # an app id, not the name
-    for code in ('computer.type_text("x")', 'computer.click(target=computer.app("Wizard").point((200, 200)), count=2)',
-                 'computer.click(target=computer.app("Wizard").point((200, 200))); computer.type_text("x")',
+    for code in ('computer.type_text("x")',
+                 'computer.click(target=computer.app("Wizard").point((200, 200), window=0), count=2)',
+                 'computer.click(target=computer.app("Wizard").point((200, 200), window=0)); computer.type_text("x")',
                  'computer.click(at=(200, 200))', 'computer.app("Wizard").click(at=(200, 200))'):
         assert await authorizer("Other", code, repeat=token) == REPEAT_ENDED, code
     assert await authorizer("Click", CLICK, repeat=agreement()) == REPEAT_ENDED  # another agreement never asked about
     authorizer.ended(stopped=False)
     assert await authorizer("Click", CLICK, repeat=token) == REPEAT_ENDED
+
+
+async def test_the_agreement_covers_only_clicks_on_its_window_named_in_the_code():
+    """R3: the window the loop reads is in the agreement; a click on another window, or naming none, is not run."""
+    from openskydive_bridge.authorizer import REPEAT_ENDED, agreed_click
+
+    authorizer, _, _ = authorizer_for()
+    token = agreement(window=3)
+    assert await authorizer("Click repeatedly", click(200, 200, window="3"), always_ask=True, repeat=token) is None
+    assert agreed_click(click(200, 200, window="3")) == ("Wizard", 200.0, 200.0, 3)
+    assert await authorizer("Click", click(200, 200, window="3"), repeat=token) is None
+    missing = 'computer.click(target=computer.app("Wizard").point((200, 200)))'
+    for code in (click(200, 200, window="4"), missing, click(200, 200, window="True"), click(200, 200, window='"3"'),
+                 click(200, 200, window="3.0"), click(200, 200, window="ref"), click(200, 200, window="-3 + 6"),
+                 'computer.click(target=computer.app("Wizard").point((200, 200), window=3, scale=1))',
+                 'computer.click(target=computer.app("Wizard").point((200, 200), 3))'):
+        assert agreed_click(code) is None or agreed_click(code)[3] != 3, code
+        assert await authorizer("Click", code, repeat=token) == REPEAT_ENDED, code
+    assert token.used == 1  # the one allowed after the question
 
 
 async def test_the_one_asked_about_must_be_covered_too_and_is_not_asked_otherwise():

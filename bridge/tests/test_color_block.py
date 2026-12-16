@@ -5,8 +5,8 @@ Pictures are drawn here as a game board and the things that must not pass for it
 
 from PIL import Image, ImageDraw
 
-from openskydive_bridge.color_block import agreed, changed, grow, matches
-from openskydive_bridge.region_guard import grid, lines_in, new_text, outside, over
+from openskydive_bridge.color_block import agreed, changed, find, grow, matches
+from openskydive_bridge.region_guard import grid, lines_in, new_text, outside, over, wordy
 
 GREY, BLUE, WHITE = (200, 200, 200), (47, 107, 255), (255, 255, 255)
 AREA = (100, 100, 500, 500)  # the board: 8 x 8 cells of 50 px, 40 px of colour each
@@ -117,3 +117,30 @@ def test_new_words_in_the_area_stop_it_and_a_counting_score_does_not():
     assert area_lines == ["Score 12"]
     assert new_text(area_lines, ["Score 13"]) is None
     assert "Game over" in new_text(area_lines, ["Score 13", "Game over"])
+
+
+def test_a_block_that_grew_or_shrank_beyond_the_size_limit_has_changed_and_one_within_it_has_not():
+    # R7: the colour stays, so only its size tells the click had an effect.
+    block = kept()
+    assert not changed(board(cell=40), block) and not changed(board(cell=44), block)  # 10%: the same block
+    for cell in (48, 30):  # 20% larger, 25% smaller
+        image = board(cell=cell)
+        assert not isinstance(agreed(image, *middle(2, 3), AREA, []), str)  # still an even block of the colour
+        assert changed(image, block), cell
+
+
+def test_the_agreed_block_is_found_anywhere_in_the_area_or_not_at_all():
+    block = kept()
+    found = find(board(lit=((7, 0),)), AREA, block, [])
+    assert found is not None and found.box == (455, 105, 495, 145)
+    assert find(board(lit=()), AREA, block, []) is None  # nothing lit
+    assert find(board(lit=((7, 0),), colour=(255, 140, 0)), AREA, block, []) is None  # another colour
+    assert find(board(lit=((7, 0),), cell=24), AREA, block, []) is None  # another size
+    assert find(board(lit=((7, 0),)), (100, 100, 400, 500), block, []) is None  # only outside this area
+    labelled = [("x2", (460, 110, 480, 130))]
+    assert find(board(lit=((7, 0),)), AREA, block, labelled) is None  # text on it
+
+
+def test_a_line_with_a_letter_is_words_and_numbers_alone_are_not():
+    assert wordy("Buy a life") and wordy("x2") and wordy("Score 12")
+    assert not wordy("1250") and not wordy("1,250") and not wordy("+1") and not wordy("12:30") and not wordy("")

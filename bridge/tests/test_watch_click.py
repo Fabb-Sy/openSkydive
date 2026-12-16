@@ -33,11 +33,13 @@ class Desk:
         self.answer = answer  # to the question
         self.later = later  # to each later click: None lets it run
         self.log: list = []
+        self.windows: list = []
         self.asked: list = []
         self.on_click = None
         self.last = self.scenes[0]
 
-    async def read(self, app):
+    async def read(self, app, window=None):
+        self.windows.append(window)
         self.log.append("look")
         self.last = self.scenes.pop(0) if len(self.scenes) > 1 else self.scenes[0]
         return dataclasses.replace(self.last.frame, taken_at=self.clock()), self.last.found
@@ -109,6 +111,7 @@ async def nap(seconds):
 
 def loop(desk, model=None, **kwargs):
     kwargs.setdefault("watch", Hands())
+    kwargs.setdefault("front", lambda: 5)
     kwargs.setdefault("holds", lambda: 0)
     kwargs.setdefault("sleep", nap)
     if "clock" in kwargs:
@@ -120,7 +123,7 @@ def clicks(desk):
     return [entry for entry in desk.log if isinstance(entry, tuple)]
 
 
-CLICK = click_code("Wizard", *POINT)
+CLICK = click_code("Wizard", *POINT, 0)
 
 
 async def test_it_checks_scope_looks_asks_then_takes_the_control_and_clicks_each_time_through_the_bridge():
@@ -355,6 +358,7 @@ def driver_reply(scene, code):
     with contextlib.redirect_stdout(out):
         exec(code, {"computer": computer})  # noqa: S102 - the bridge's own code, as the driver runs it
     caption = (f"Image 1.1\nImage: window {scene.frame.width}x{scene.frame.height} px\n"
+               'Window 0: "Wizard", App: Wizard\n'
                "Window state (independent samples during capture): onScreen=true; ownerForeground=true.\n")
     return SimpleNamespace(isError=False, content=[
         SimpleNamespace(type="text", text=caption + out.getvalue()),
@@ -430,7 +434,7 @@ async def test_with_the_bridges_authorizer_it_asks_once_and_no_click_is_taken_fo
         return SimpleNamespace(isError=False, content=[])
 
     tool = WatchAndClick(desk.read, Model(desk), step, authorizer, run=inline, watch=Hands(), holds=lambda: 0,
-                         sleep=nap)
+                         sleep=nap, front=lambda: 5)
     done = await tool({"app": "Wizard", "target": "Next", "max_clicks": 4})
     assert done.clicks == 4 and len(questions) == 1
     assert not authorizer._missed  # noqa: SLF001 - the bug the review found: every later step taken as taking over
@@ -454,5 +458,149 @@ async def test_another_app_in_front_after_the_first_click_stops_the_control_mode
     desk = Desk()
     done = await loop(desk, front=lambda: next(fronts, 9))({"app": "Wizard", "target": "Next"})
     assert done.ended == "front_changed" and done.clicks == 2 and done.record["front_checked"]
-    unread = await loop(Desk(), front=lambda: None)({"app": "Wizard", "target": "Next", "max_clicks": 2})
-    assert unread.ended == "limit_clicks" and not unread.record["front_checked"]
+    for front in (lambda: None, None):  # it cannot be read now, or not at all here
+        desk = Desk()
+        unread = await loop(desk, front=front)({"app": "Wizard", "target": "Next", "max_clicks": 3})
+        assert unread.ended == "front_unknown" and unread.clicks == 1 and len(clicks(desk)) == 1
+        assert not unread.record["front_checked"] and "could not be read" in unread.text
+    once = await loop(Desk(), front=lambda: None)({"app": "Wizard", "target": "Next", "max_clicks": 1})
+    assert once.ended == "limit_clicks" and once.clicks == 1  # a single click is still allowed
+
+
+# --- the audit of 4b6e648: one window, the app in front, the agreement's end -------------------------------------
+
+def test_the_check_code_reads_the_window_it_is_given():
+    from openskydive_bridge.point_check import check_code
+
+    mark = "OSD_POINT_CHECK_" + "0" * 32
+    assert check_code("Wizard", mark, 3).startswith(
+        'osd_check = computer.app("Wizard").read(view="image", visual="always", window=3)\n')
+    assert check_code(7, mark).startswith('osd_check = computer.app(7).read(view="image", visual="always")\n')
+    assert ", window=" not in check_code("Wizard", mark)
+
+
+async def test_every_later_look_reads_the_window_asked_about_and_every_click_names_it():
+    desk = Desk()
+    done = await loop(desk)({"app": "Wizard", "target": "Next", "max_clicks": 3})
+    assert done.clicks == 3 and desk.windows[0] is None and set(desk.windows[1:]) == {0}
+    assert all(code.endswith(", window=0))") for _, code in clicks(desk))
+    question = next(k for _, _, k in desk.asked if k.get("always_ask"))
+    assert question["repeat"].window == 0
+
+
+@pytest.mark.parametrize("later", [page(Button("Next", 150, 200), title="Settings"),
+                                   page(Button("Next", 150, 200), size=(420, 300))], ids=["title", "size"])
+async def test_a_window_with_another_title_or_size_stops_it(later):
+    desk = Desk([NEXT, NEXT, later])
+    done = await loop(desk)({"app": "Wizard", "target": "Next"})
+    assert done.ended == "window_changed" and done.clicks == 1
+
+
+async def test_a_picture_that_does_not_say_its_window_is_never_asked_about():
+    desk = Desk([page(Button("Next", 150, 200))])
+    desk.scenes = [dataclasses.replace(desk.scenes[0], frame=dataclasses.replace(desk.scenes[0].frame, caption=""))]
+    done = await loop(desk)({"app": "Wizard", "target": "Next"})
+    assert done.ended == "no_picture" and "which window" in done.text and "ask" not in desk.log
+
+
+async def test_with_the_real_authorizer_the_agreement_is_revoked_when_the_loop_ends():
+    from openskydive_bridge.authorizer import REPEAT_ENDED
+
+    authorizer, _, questions = authorizer_for()
+    desk, tokens = Desk([NEXT, NEXT, NEXT, page(Button("Install", 150, 200))]), []
+
+    async def authorize(title, code, **keywords):
+        if keywords.get("repeat") is not None and keywords["repeat"] not in tokens:
+            tokens.append(keywords["repeat"])
+        return await authorizer(title, code, **keywords)
+
+    async def step(name, arguments):
+        await desk.step(name, arguments)
+        authorizer.step_ended("tool_result", GLOBAL)
+        return SimpleNamespace(isError=False, content=[])
+
+    revoked = []
+
+    def revoke(agreement):
+        revoked.append(agreement)
+        authorizer.revoke(agreement)
+
+    tool = WatchAndClick(desk.read, Model(desk, points=[POINT]), step, authorize, run=inline, watch=Hands(),
+                         holds=lambda: 0, sleep=nap, front=lambda: 5, revoke=revoke)
+    done = await tool({"app": "Wizard", "target": "Next", "max_clicks": 5})
+    token = tokens[0]
+    assert done.ended == "changed" and done.clicks == 2 and revoked == [token] and token.used == 2
+    assert token.covers(CLICK)  # its app, window, area, count and time would still hold: only the revoke ends it
+    assert await authorizer("Click", CLICK, repeat=token) == REPEAT_ENDED and len(questions) == 1
+
+
+async def test_your_input_pauses_the_bridges_run_through_the_real_authorizer():
+    authorizer, arbiter, _ = authorizer_for()
+    desk = Desk()
+
+    async def step(name, arguments):
+        await asyncio.sleep(0)  # the toolkit's call yields to the loop, as a real one does: the question closes
+        await desk.step(name, arguments)
+        authorizer.step_ended("tool_result", GLOBAL)
+        return SimpleNamespace(isError=False, content=[])
+
+    before = arbiter.epoch
+    tool = WatchAndClick(desk.read, Model(desk), step, authorizer, run=inline, watch=Hands(after=1),
+                         holds=lambda: authorizer.holds, sleep=nap, front=lambda: 5, user_moved=authorizer.user_moved)
+    done = await tool({"app": "Wizard", "target": "Next"})
+    assert done.ended == "user_input" and done.clicks == 1
+    assert arbiter.paused and arbiter.epoch == before + 1 and not arbiter.free
+
+
+def test_the_area_modes_half_second_grace_counts_input_after_it_and_not_before():
+    from openskydive_bridge.watch_click import input_watch
+
+    now, last = [100.0], [None]
+    watch = input_watch(lambda: 100.0 if last[0] is None else now[0] - last[0])
+    watch._clock = lambda: now[0]  # noqa: SLF001 - a test clock
+    watch.started(grace=0.5)
+    last[0] = now[0] + 0.4  # your answer's own click, 0.4 s after the loop began
+    now[0] += 0.45
+    assert not watch.user_active()
+    last[0] = now[0] = 100.6  # input 0.6 s after: yours
+    assert watch.user_active()
+    watch.started()  # the bridge's own grace when none is given: input that follows on from the start
+    last[0] = now[0] = now[0] + 0.4
+    assert not watch.user_active()
+    last[0] = now[0] = now[0] + 0.6  # a gap longer than the chain (hands_off.CHAIN): yours, within the 2 s too
+    assert watch.user_active()
+
+
+async def test_a_new_instruction_through_the_session_ends_the_agreement_at_once():
+    """follow_up -> the arbiter's steer -> the jiuwen agent's steer -> Authorizer.revoke_all, with the session's own parts."""
+    import asyncio as aio
+
+    from openskydive_bridge.authorizer import Agreement, REPEAT_ENDED
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+
+    from .test_session import Overlay
+
+    answers, told = [], aio.Event()
+
+    class Agent(JiuwenAgent):
+        async def run(self, query, conversation_id, on_event, authorize):  # a run that holds an agreement
+            self._authorize = authorize
+            self._steering.started()
+            token = Agreement("Wizard", (100, 100, 300, 300), 10, float("inf"), window=0)
+            answers.append(await authorize("Click Next repeatedly", CLICK, always_ask=True, repeat=token))
+            answers.append(await authorize("Click Next", CLICK, repeat=token))
+            await told.wait()
+            answers.append(await authorize("Click Next", CLICK, repeat=token))
+            return "done"
+
+    overlay = Overlay(Agent({}), confirm=False)
+    await overlay.start()
+    await overlay.until("confirm")
+    await overlay.send("answer", task="t1", id=overlay.of("confirm")[0].fields["id"], allow=True)
+    async with aio.timeout(2):
+        while len(answers) < 2:
+            await aio.sleep(0.001)
+    await overlay.send("follow_up", task="t1", text="stop clicking")
+    told.set()
+    await overlay.until("done")
+    assert answers == [None, None, REPEAT_ENDED] and not overlay.of("stopped")

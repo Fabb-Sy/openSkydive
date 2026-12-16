@@ -3,7 +3,8 @@
 A window of ``SIZE`` px is drawn, then the driver's rulers (64 px right, 38 px below) are added, as
 every delivered window picture has them; the text recognition's lines are given as the driver gives
 them, in the pixels of a capture twice as large (a 2x screen), so every test also maps through the
-rulers and the scale as ``point_check`` does.
+rulers and the scale as ``point_check`` does. The caption names the window (``Window 0: "Wizard"``) as
+the driver's does, so the loop knows which window it reads and clicks.
 """
 
 from dataclasses import dataclass
@@ -55,7 +56,10 @@ class Scene:
     centres: dict
 
 
-def window(items, *, size=SIZE, taken_at=0.0, recognised=True) -> Scene:
+CAPTION = 'Image 1.1\nImage: window {w}x{h} px\nWindow {n}: "{title}", App: Wizard\n'
+
+
+def window(items, *, size=SIZE, taken_at=0.0, recognised=True, title="Wizard", number=0) -> Scene:
     width, height = size
     image = Image.new("RGB", (width + RULERS[0], height + RULERS[1]), (232, 232, 232))
     image.paste((246, 246, 246), (0, 0, width, height))
@@ -83,7 +87,7 @@ def window(items, *, size=SIZE, taken_at=0.0, recognised=True) -> Scene:
     out = BytesIO()
     image.save(out, "PNG")
     frame = Frame(out.getvalue(), image.width, image.height, taken_at, on_screen=True, points_usable=True,
-                  margins=RULERS)
+                  margins=RULERS, caption=CAPTION.format(w=image.width, h=image.height, n=number, title=title))
     found = {"source": [width * SCALE, height * SCALE], "elements": elements if recognised else [],
              "detail": "" if recognised else "no OCR here"}
     return Scene(frame, found, image, centres)

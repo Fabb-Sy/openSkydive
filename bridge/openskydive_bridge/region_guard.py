@@ -113,6 +113,11 @@ def _words(text: str) -> str:
     return re.sub(r"\d+", "#", " ".join(text.split()).casefold())
 
 
+def wordy(text: str) -> bool:
+    """Whether a line is more than numbers (a score, a timer): it has a letter."""
+    return any(ch.isalpha() for ch in text)
+
+
 def lines_in(lines, area: Box) -> list[str]:
     """The text lines inside the area (their middle in it), as recognised."""
     found = []

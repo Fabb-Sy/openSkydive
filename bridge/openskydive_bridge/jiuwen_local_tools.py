@@ -8,6 +8,8 @@ machine has no local model backend, so the agent then asks the model exactly as 
 ``watch_and_click`` is added only where the desktop's idle time can be read (it must stop for the
 user's input), where the driver has text recognition (macOS, Windows: it tells one control from
 another by its text), and not on the CPU (a picture is about 2 s old when the model has answered).
+Its ``region`` (the area mode) is offered only where the app in front can be read (``front``): that
+mode must stop when another app comes to the front, and cannot run without it.
 """
 
 import logging
@@ -52,10 +54,12 @@ class LocateTool(Tool):
 
 
 class WatchAndClickTool(Tool):
-    def __init__(self, loop: WatchAndClick, record: Callable[[Clicked], None] = lambda done: None):
+    def __init__(self, loop: WatchAndClick, record: Callable[[Clicked], None] = lambda done: None, *,
+                 region: bool = True):
+        schema, description, _ = watch_click.offered(region)
         super().__init__(
-            ToolCard(id=f"openskydive.{watch_click.TOOL}", name=watch_click.TOOL,
-                     description=watch_click.TOOL_DESCRIPTION, input_params=watch_click.TOOL_SCHEMA)
+            ToolCard(id=f"openskydive.{watch_click.TOOL}", name=watch_click.TOOL, description=description,
+                     input_params=schema)
         )
         self._loop = loop
         self._record = record
@@ -95,7 +99,7 @@ def local_tools(env: Mapping[str, str], call: Callable[[str, dict], Any], author
     ``step`` is the toolkit's call, which reports what it sends to the bridge as the agent's own input:
     watch_and_click clicks through it, and is offered only with it, ``holds`` (the run's pauses so far),
     a readable idle time, text recognition (``system``) and a model not on the CPU. ``front`` reads the
-    app in front (its area mode needs it), ``revoke`` ends an agreement when a loop ends, ``user_moved``
+    app in front (``foreground.front_reader()``): its area mode (``region``) is offered only with it, ``revoke`` ends an agreement when a loop ends, ``user_moved``
     pauses the run when a loop stopped for your input.
     """
     backend = choose(env)
@@ -122,5 +126,9 @@ def local_tools(env: Mapping[str, str], call: Callable[[str, dict], Any], author
     loop = WatchAndClick(TextFrames(call, authorize), backend, reported(step), authorize, watch=watch, holds=holds,
                          min_score=min_score(env), front=front, revoke=revoke or (lambda agreement: None),
                          user_moved=user_moved)
-    tools.append(WatchAndClickTool(loop, lambda done: record(watch_click.TOOL, done.record)))
-    return tools, prompt + watch_click.PROMPT_SECTION
+    region = front is not None
+    if not region:
+        log.info("watch_and_click is offered without `region`: the app in front cannot be read here")
+    _, _, section = watch_click.offered(region)
+    tools.append(WatchAndClickTool(loop, lambda done: record(watch_click.TOOL, done.record), region=region))
+    return tools, prompt + section

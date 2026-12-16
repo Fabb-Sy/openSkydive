@@ -61,3 +61,63 @@ def test_the_name_of_an_app_is_read_from_launch_services(monkeypatch):
 def test_an_app_that_has_quit_has_no_name(monkeypatch):
     monkeypatch.setattr(foreground, "_lsappinfo", lambda *args: "")
     assert MacForeground().name(4242) is None
+
+
+# --- Windows: the app in front, read through user32 (R5) ---------------------------------------------------------
+# A faked ctypes layer: these run on every OS. Not yet run against a real Windows desktop.
+
+
+class User32:
+    """user32's two calls as ctypes makes them: the foreground window, and the process that owns a window."""
+
+    def __init__(self, window=0x1A2B, pids=None, fails=None):
+        self.window, self.fails = window, fails
+        self.pids = {0x1A2B: 4242} if pids is None else pids
+        self.asked = []
+
+    def GetForegroundWindow(self):  # noqa: N802 - user32's own name
+        if self.fails:
+            raise self.fails
+        return self.window
+
+    def GetWindowThreadProcessId(self, window, pid):  # noqa: N802
+        self.asked.append(window)
+        pid._obj.value = self.pids.get(window, 0)  # what byref() points at, written as the API does
+        return 77  # the thread id, not used
+
+
+def test_on_windows_the_front_app_is_the_process_of_the_foreground_window():
+    from openskydive_bridge.foreground import WindowsFront
+
+    user32 = User32()
+    assert WindowsFront(user32).front() == 4242 and user32.asked == [0x1A2B]
+
+
+@pytest.mark.parametrize("user32", [User32(window=0), User32(window=None), User32(pids={}), User32(fails=OSError(5)),
+                                    User32(fails=ValueError("x"))], ids=["no-window", "null", "no-pid", "os", "value"])
+def test_on_windows_no_foreground_window_or_a_failing_call_is_none(user32):
+    from openskydive_bridge.foreground import WindowsFront
+
+    assert WindowsFront(user32).front() is None
+
+
+def test_the_reader_watch_and_click_uses_is_offered_on_macos_and_windows_only():
+    from openskydive_bridge.foreground import front_reader
+
+    assert front_reader("win32", user32=User32())() == 4242
+    assert front_reader("darwin").__self__.__class__ is MacForeground
+    assert front_reader("linux") is None and front_reader("linux", user32=User32()) is None
+
+
+def test_off_windows_the_windows_reader_imports_and_loads_nothing(monkeypatch):
+    import ctypes
+
+    from openskydive_bridge.foreground import front_reader
+
+    monkeypatch.delattr(ctypes, "WinDLL", raising=False)  # as on macOS and Linux
+    assert front_reader("win32") is None
+
+
+def test_on_windows_nothing_is_brought_back_by_the_bridge(monkeypatch):
+    monkeypatch.setattr(foreground.sys, "platform", "win32")
+    assert desktop_foreground() is None  # only read for watch_and_click; the Authorizer's keys rule is unchanged

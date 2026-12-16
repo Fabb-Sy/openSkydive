@@ -156,12 +156,10 @@ class JiuwenAgent(RealAgent):
         # A watch_and_click click goes through the toolkit, as a run_plan step does: it reports the call, so
         # the bridge takes its input as the agent's own and does not pause the run for it.
         step = lambda name, arguments: toolkit.call(name, arguments)  # noqa: E731
-        from .foreground import desktop_foreground
+        from .foreground import front_reader
 
-        foreground = desktop_foreground()
         local, local_prompt = local_tools(
-            self._env, call, self._gated, self._record_local, step=step, holds=self.holds,
-            front=foreground.front if foreground is not None else None,
+            self._env, call, self._gated, self._record_local, step=step, holds=self.holds, front=front_reader(),
             revoke=lambda agreement: getattr(self._authorize, "revoke", lambda _: None)(agreement),
             user_moved=lambda: getattr(self._authorize, "user_moved", lambda: None)())
         options = {

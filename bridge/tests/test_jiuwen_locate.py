@@ -91,12 +91,32 @@ async def test_with_a_local_model_locate_is_offered_with_its_prompt(monkeypatch)
 async def test_where_input_can_be_read_watch_and_click_is_offered_too(monkeypatch):
     from openskydive_bridge.watch_click import PROMPT_SECTION as WATCH_SECTION
 
+    from openskydive_bridge import foreground
+
     monkeypatch.setattr(jiuwen_local_tools, "desktop_idle", lambda: lambda: 5.0)
     monkeypatch.setattr(jiuwen_local_tools.sys, "platform", "darwin")
+    monkeypatch.setattr(foreground, "front_reader", lambda: lambda: 5)
     request = await _first_request({"OPENSKYDIVE_LOCATE": ""}, Model(), monkeypatch)
     assert [t["function"]["name"] for t in request["tools"]] == [*FAST_PATH_TOOLS, "locate", "watch_and_click"]
     system = _system(request)
     assert WATCH_SECTION.strip() in system and system.index("## watch_and_click") > system.index("## locate")
+    assert "region" in request["tools"][-1]["function"]["parameters"]["properties"]
+
+
+async def test_where_the_app_in_front_cannot_be_read_region_is_not_offered(monkeypatch):
+    """R5: the area mode cannot run without reading the app in front, so neither the schema nor the prompt has it."""
+    from openskydive_bridge import foreground
+    from openskydive_bridge.watch_click import CONTROL_DESCRIPTION, CONTROL_SECTION, REGION_SECTION
+
+    monkeypatch.setattr(jiuwen_local_tools, "desktop_idle", lambda: lambda: 5.0)
+    monkeypatch.setattr(jiuwen_local_tools.sys, "platform", "darwin")
+    monkeypatch.setattr(foreground, "front_reader", lambda: None)  # as where nothing can read the app in front
+    request = await _first_request({"OPENSKYDIVE_LOCATE": ""}, Model(), monkeypatch)
+    tool = request["tools"][-1]["function"]
+    assert tool["name"] == "watch_and_click" and "region" not in tool["parameters"]["properties"]
+    assert tool["description"] == CONTROL_DESCRIPTION and "region" not in tool["description"]
+    system = _system(request)
+    assert CONTROL_SECTION.strip() in system and REGION_SECTION.strip() not in system
 
 
 @pytest.mark.parametrize("platform, env", [("linux", {}), ("darwin", {"OPENSKYDIVE_LOCATE_DEVICE": "cpu"})])
@@ -201,6 +221,9 @@ async def test_watch_and_click_clicks_through_the_toolkit_so_the_bridge_sees_its
     monkeypatch.setattr(jiuwen_local_tools, "choose", lambda env: backend)
     monkeypatch.setattr(jiuwen_local_tools, "desktop_idle", lambda: lambda: 100.0)  # no input from the user
     monkeypatch.setattr(jiuwen_local_tools.sys, "platform", "darwin")
+    from openskydive_bridge import foreground
+
+    monkeypatch.setattr(foreground, "front_reader", lambda: lambda: 5)  # the app in front, as read after a click
     model = ScriptedModel([
         tool_reply(("watch_and_click", {"app": "Wizard", "target": "the Next button", "max_clicks": 2})),
         text_reply("Done."),
@@ -220,7 +243,7 @@ async def test_watch_and_click_clicks_through_the_toolkit_so_the_bridge_sees_its
         await agent.close()
         model.close()
     x, y = NEXT.centres["Next"]
-    click = f'computer.click(target=computer.app("Wizard").point(({x}, {y})))'
+    click = f'computer.click(target=computer.app("Wizard").point(({x}, {y}), window=0))'
     reported = [data["arguments"]["code"] for kind, data in events if kind == "tool_call"]
     assert reported == [click, click]  # the clicks, and not the picture reads
     clicks_asked = [o for _, code, o in asked if "computer.click(" in code]

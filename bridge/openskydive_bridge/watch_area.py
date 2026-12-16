@@ -4,10 +4,11 @@ For a target with no text that shows somewhere new each time (a game's lit cell)
 and how hard:
 
 * **Where: a hard limit.** Every click is inside the area, by the bridge's Authorizer (``Agreement``:
-  the app, the area shrunk by ``EDGE``, the number of clicks, the time), which reads the point from
-  the click's own code. The window: the one asked about (``read(window=n)``, its title and size
-  every time; a resized window stops it, and the driver itself refuses a click on a window that
-  changed size). The app in front: the one the first click brought there, before every later click.
+  the app, the window, the area shrunk by ``EDGE``, the number of clicks, the time), which reads the
+  point and the window from the click's own code (``point((x, y), window=n)``). The window: the one
+  asked about (``read(window=n)``, its title and size every time; a resized window stops it, and the
+  driver itself refuses a click on a window that changed size). The app in front: the one the first
+  click brought there, before every later click; where it cannot be read then, no second click.
 * **What: as well as it can be told, and said so when asked.** The model looks only inside the area
   (``region``: a target there is seen at its own pixels); the block under its point must be the
   agreed kind (``color_block``: even, the swatch's colour, the same size, no text on it). It stops
@@ -18,7 +19,11 @@ and how hard:
   is sent at most ``MAX_AGE`` after it (checked after the bridge's answer), and each click's time
   from picture to click is in the run log. Between the picture and the click, changes are not seen:
   the question says so, in the bridge's own words.
-* **Not stuck, not blind.** A click whose block did not change in the next picture "did not react";
+* **Still there after the yes.** The first picture after the yes must still show the agreed block
+  somewhere in the area (``color_block.find``), and the window around it as asked; otherwise
+  nothing is clicked ("it changed while you were asked").
+* **Not stuck, not blind.** A click whose block did not change (colour, evenness, size) in the next
+  picture "did not react";
   ``NO_REACTION`` of them in a row stop it (the same cell lit twice is still clicked twice). With no
   target for ``ABSENT_FRAMES`` pictures or ``ABSENT_SECONDS``, it stops.
 
@@ -31,6 +36,7 @@ to the front itself. Offered where text recognition and the front app can be rea
 import asyncio
 import base64
 import dataclasses
+import json
 import time
 from io import BytesIO
 from dataclasses import dataclass, field
@@ -38,12 +44,12 @@ from typing import Any, Awaitable, Callable
 
 from PIL import Image, ImageDraw
 
-from .authorizer import PREVIEW_LIMIT, Agreement, fit_screen_text, fit_target, sent_scrub
-from .color_block import Block, agreed, changed, matches
+from .authorizer import MORE_TEXT, PREVIEW_LIMIT, Agreement, fit_screen_text, fit_target, sent_scrub
+from .color_block import Block, agreed, changed, find, matches
 from .locate import MIN_REGION, locate_with
 from .locate_model import Backend
 from .pixels import Unreadable, decode
-from .region_guard import Grid, grid, lines_in, new_text, outside, over
+from .region_guard import Grid, grid, lines_in, new_text, outside, over, wordy
 from .same_control import buttons_corner, quoted, seen, touches
 from .window_frames import Frame, unusable, window_of
 
@@ -54,8 +60,7 @@ MIN_TARGET_IN_INPUT = 16  # px the agreed block must have in the model's input (
 EDGE = 4  # px inside the area's edge a click must be
 MIN_SCORE = 0.15  # only spares a click where nothing stands out; not what tells the target
 MAX_AGE = 0.6  # s from asking for the picture to sending the click
-CLICK_TIMEOUT = 2.0
-READ_TIMEOUT = 30.0
+CLICK_TIMEOUT = 2.0  # each read is bounded by its reader (``TextFrames``: ``watch_click.CALL_TIMEOUT``)
 MIN_GAP = 0.1  # s between the starts of two clicks
 NO_REACTION = 3
 ABSENT_FRAMES = 15
@@ -98,6 +103,7 @@ WHY = {
     "paused": "the run was paused",
     "user_input": "you used the mouse or keyboard",
     "front_changed": "another app came to the front",
+    "front_unknown": "the app in front cannot be read, so it stops after one click",
     "held": "the bridge did not let the next click run",
     "no_picture": "no usable picture of the window",
     "window_changed": "the window is not the one agreed to any more",
@@ -279,15 +285,18 @@ class AreaClicker:
                                             "model in an area this large: give a smaller area around where it shows"),
                                record)
         words = lines_in(looked.lines, area)
+        window = looked.window[0]
         inner = (area[0] + EDGE, area[1] + EDGE, area[2] - EDGE, area[3] - EDGE)
-        agreement = Agreement(app, inner, most, float("inf"), self._clock)
-        question = self._question(app, area, looked, block, bool(words), most, seconds)
+        agreement = Agreement(app, inner, most, float("inf"), self._clock, window=window)
+        read = lines_in(looked.raw, area)
+        question = self._question(app, area, looked, block, [line for line in read if wordy(line)], bool(read),
+                                  most, seconds)
         picture = self._preview(looked.content, looked.image, area, (x, y), block) if self._preview else None
         if picture is None:  # never asked without the picture of what it agrees to
             return self._ended(("no_preview", "no picture of the area could be made for the question"), record)
         # Scrubbed, then cut: what the overlay gets keeps to 8 lines of 80, and says when lines were left out.
-        shown = fit_screen_text(lines_in(looked.raw, area), self._scrub)
-        note = await self._authorize(question, click_code(app, x, y), always_ask=True, repeat=agreement,
+        shown = fit_screen_text(read, self._scrub)
+        note = await self._authorize(question, click_code(app, x, y, window), always_ask=True, repeat=agreement,
                                      preview=picture, screen_text=shown, target=fit_target(target, self._scrub))
         del picture
         if note is not None:
@@ -301,14 +310,23 @@ class AreaClicker:
         finally:
             self._revoke(agreement)
 
-    def _question(self, app, area, looked: Look, block: Block, words: bool, most, seconds) -> str:
-        """The bridge's own words: what the assistant wrote and the window's text are shown apart from them."""
+    def _question(self, app, area, looked: Look, block: Block, words: list[str], any_text: bool, most,
+                  seconds) -> str:
+        """The bridge's own words, with the area's lines that are more than numbers quoted in its warning (scrubbed
+        and cut as the screen text is); what the assistant wrote and all the window's text are shown apart."""
         return (f"Click in {app}, again and again, {block.describe()} wherever one shows inside the area "
                 f"{placed(area, looked.content)} (outlined in the picture); up to {most} clicks within {seconds:g} s."
-                + (" The text in the area, shown below, is not clicked." if words else " There is no text in the area.")
+                + (f" There is text in the area: {self._quoted(words)}; it is not clicked." if words
+                   else "" if any_text else " There is no text in the area.")
                 + f" It stops when the window around the area changes, something comes over the area, new words "
                 f"show in it, another app comes to the front, or you use the mouse or keyboard. {TRUE_TO_YOU} "
                 f"{HALF_SECOND}")
+
+    def _quoted(self, words: list[str]) -> str:
+        fitted = fit_screen_text(words, self._scrub)
+        more = fitted[-1] == MORE_TEXT
+        quoted = ", ".join(json.dumps(line, ensure_ascii=False) for line in (fitted[:-1] if more else fitted))
+        return quoted + (" and more not shown" if more else "")
 
     async def _loop(self, app, target, area, asked: Look, block: Block, words, agreement, seconds, most, click_code,
                     record) -> Done:
@@ -350,6 +368,8 @@ class AreaClicker:
                     break
                 if reference is None:  # the first picture after the yes: still the window asked about?
                     why = outside(asked.grid, looked.grid, area)
+                    if why is None and find(looked.image, area, block, looked.lines) is None:
+                        why = f"{block.describe()} no longer shows anywhere in the area"
                     if why is not None:
                         ended, detail = "changed_while_asked", why
                         break
@@ -410,6 +430,10 @@ class AreaClicker:
                 if self._watch.user_active():
                     ended = "user_input"
                     break
+                if clicks and front is None:
+                    ended, detail = "front_unknown", ("after the first click the app in front could not be read, so "
+                                                      "another app coming to the front could not be told")
+                    break
                 if front is not None and self._front() != front:
                     ended = "front_changed"
                     break
@@ -424,7 +448,7 @@ class AreaClicker:
                 if self._clock() - started >= seconds:  # the look and the model took the last of the time
                     ended = "limit_seconds"
                     break
-                code = click_code(app, x, y)
+                code = click_code(app, x, y, window[0])
                 note = await self._authorize(f"Click {quoted(target)}", code, repeat=agreement)
                 if note is not None:
                     ended, detail = "held", note

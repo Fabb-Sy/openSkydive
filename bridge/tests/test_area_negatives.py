@@ -221,8 +221,11 @@ async def test_a_buy_a_life_button_of_the_lit_colour_with_words_on_it_is_never_c
     assert clicked_cells(game) == [0, 5, 10] and game.wrong == []
     assert done.clicks == 3 and done.ended == "absent"  # after the lit cells, only the button stood out
     assert len(played.questions) == 1
-    assert negative.label in played.confirms[0]["screen_text"] and "is not clicked" in played.questions[0]
-    assert negative.label not in played.questions[0]  # the window's words are shown apart from the bridge's
+    assert negative.label in played.confirms[0]["screen_text"]  # every line in the area is shown apart
+    if wide:  # words in the area: the question's warning quotes them
+        assert 'There is text in the area: "Buy a life"; it is not clicked.' in played.questions[0]
+    else:  # "+1" is numbers alone (a score may show so): no warning, and not "no text" either
+        assert "There is text" not in played.questions[0] and "no text" not in played.questions[0]
     misses = {c["miss"] for c in done.record["cycles"] if "miss" in c}
     # The wide button's fill outgrows what a 40x40 target may be; the cell-sized one is not even under its words.
     assert misses == {"the block of the point's colour is larger than a target can be here" if wide
@@ -320,19 +323,23 @@ async def test_a_point_the_model_gives_outside_the_area_is_never_clicked():
 
 
 async def test_the_authorizer_itself_refuses_a_click_outside_the_area_and_the_agreement_ends_with_the_loop():
-    inside = click_code(APP, *cell_centre(15))
-    edge = click_code(APP, AREA[0] + 2, 100)  # in the area, but within its EDGE: outside what was agreed
-    outside = click_code(APP, AREA[2] + 10, 100)
-    other_app = click_code("Other", *cell_centre(15))
+    inside = click_code(APP, *cell_centre(15), 0)
+    edge = click_code(APP, AREA[0] + 2, 100, 0)  # in the area, but within its EDGE: outside what was agreed
+    outside = click_code(APP, AREA[2] + 10, 100, 0)
+    other_app = click_code("Other", *cell_centre(15), 0)
+    other_window = click_code(APP, *cell_centre(15), 1)
+    no_window = click_code(APP, *cell_centre(15))
 
     async def during(authorizer, agreement):
-        return [await authorizer("Click", code, repeat=agreement) for code in (outside, edge, other_app, inside)]
+        return [await authorizer("Click", code, repeat=agreement)
+                for code in (outside, edge, other_app, other_window, no_window, inside)]
 
     clock = Clock()
     game = Game(clock, [0])
     played = await play(game, during=during)
     assert clicked_cells(game) == [0]
-    assert played.during == [[REPEAT_ENDED, REPEAT_ENDED, REPEAT_ENDED, None]]
+    assert played.during == [[REPEAT_ENDED] * 5 + [None]]
+    assert played.agreements[0].window == 0  # the window the loop reads (its caption's "Window 0")
     assert played.done.ended == "absent"  # not its limits: the agreement still had clicks and time left
     agreement = played.agreements[0]
     assert agreement.used < agreement.clicks and clock() < agreement.until and agreement.covers(inside)

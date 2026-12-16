@@ -17,6 +17,12 @@ you agree to is "this control, here, in this window", and that is all it clicks:
 * **The control is taken after the yes.** A new look must find the same control as the one asked
   about; otherwise nothing is clicked ("it changed while you were asked"). That look is the
   reference, and its point is the first click.
+* **One window.** The window asked about is the one its picture's caption names; every later look
+  reads that window (``window=n``) and stops when its title or size changed, and every click names
+  it (``point((x, y), window=n)``), which the bridge's agreement holds it to.
+* **The app in front.** After the first click (which brings the app forward, as the question says),
+  the app in front is read before every click: another one there stops it, and where it cannot be
+  read, it stops after that one click.
 * **Every later click must be on the same control** (``same_control``): its position in the window,
   its text, the text beside it, most of the window's text, and its look. Any one that differs
   stops the loop, with what differed. A model score below ``min_score`` stops it too.
@@ -52,7 +58,7 @@ from .plan_steps import app_handle
 from .point_check import check_code, new_mark, parse
 from .same_control import Control, buttons_corner, control, differs, quoted, seen, touches
 from .watch_area import AreaClicker, area_preview
-from .window_frames import Frame, frame_from_result, unusable
+from .window_frames import Frame, frame_from_result, unusable, window_of
 
 TOOL = "watch_and_click"
 MAX_SECONDS = 120.0
@@ -66,6 +72,8 @@ OWN_SLACK = 0.1
 MAX_AGE = 1.0  # s: a picture older than this when the model answers is not clicked on
 MIN_GAP = 0.2  # s between the starts of two clicks
 CALL_TIMEOUT = 30.0  # s for one read or one click
+FRONT_UNKNOWN = ("after the first click the app in front could not be read, so another app coming to the front "
+                 "could not be told")
 AREA_SLACK = 8  # px around the control's box that its clicks may land in (the bridge holds them to it)
 
 TOOL_SCHEMA = {
@@ -87,7 +95,10 @@ TOOL_SCHEMA = {
     },
 }
 
-TOOL_DESCRIPTION = (
+TOOL_SCHEMA_NO_REGION = {**TOOL_SCHEMA, "properties": {k: v for k, v in TOOL_SCHEMA["properties"].items()
+                                                         if k != "region"}}
+
+CONTROL_DESCRIPTION = (
     "Click one control of an app again and again, in the same place: a counter's + button, a Next "
     "button that stays put. Before each click it reads the window with its text and checks with the "
     "local model that the control is still there and still the same: same place, same text, same "
@@ -95,12 +106,16 @@ TOOL_DESCRIPTION = (
     "not follow a target that moves (a game's moving cell). It uses the real mouse, so the user is "
     "asked once, every time, with the control found. It stops at its limits and when the user uses "
     "the mouse or keyboard or pauses. Answers how many clicks it made and why it stopped. Not for "
-    "one click: use computer_use or run_plan. With `region`, for a target with no text that shows "
+    "one click: use computer_use or run_plan."
+)
+REGION_DESCRIPTION = (
+    " With `region`, for a target with no text that shows "
     "somewhere new each time (a game's lit cell): it clicks blocks like the first one found, only "
     "inside that part of the window, and the user is shown the part when asked."
 )
+TOOL_DESCRIPTION = CONTROL_DESCRIPTION + REGION_DESCRIPTION
 
-PROMPT_SECTION = f"""
+CONTROL_SECTION = f"""
 
 ## watch_and_click: repeat a click on one control that stays put
 
@@ -110,11 +125,21 @@ Not for one click, and not for a target that moves. The user is asked once, with
 found. It stops at `max_seconds` (default {DEFAULT_SECONDS:g}, at most {MAX_SECONDS:g}) or `max_clicks` (default
 {DEFAULT_CLICKS}, at most {MAX_CLICKS}), when the user uses the mouse or keyboard, and when the control
 changes or moves: read the app then, rather than starting it again.
-For a target with no text that shows somewhere new each time (a game's lit cell), give `region=[x0, y0, x1, y1]`:
+"""
+REGION_SECTION = """For a target with no text that shows somewhere new each time (a game's lit cell), give `region=[x0, y0, x1, y1]`:
 the part of the window it shows in (at least 112 px each way, at most 60% of the window). It then clicks blocks of
 the same colour and size as the first one found, only inside that part, and stops when the window around it
 changes, something comes over it, or the target stops showing.
 """
+PROMPT_SECTION = CONTROL_SECTION + REGION_SECTION
+
+
+def offered(region: bool) -> tuple[dict, str, str]:
+    """The tool's schema, description and prompt text, with ``region`` or without it (where the app in front
+    cannot be read, the area mode cannot run, so it is not offered)."""
+    if region:
+        return TOOL_SCHEMA, TOOL_DESCRIPTION, PROMPT_SECTION
+    return TOOL_SCHEMA_NO_REGION, CONTROL_DESCRIPTION, CONTROL_SECTION
 
 
 @dataclass
@@ -166,11 +191,13 @@ def input_watch(idle) -> LoopInput:
     return LoopInput(idle, own_slack=OWN_SLACK)
 
 
-def click_code(app: str | int, x: float, y: float) -> str:
-    return f"computer.click(target={app_handle(app)}.point(({x:g}, {y:g})))"
+def click_code(app: str | int, x: float, y: float, window: int | None = None) -> str:
+    """The one click the agreement covers: at (x, y) of the picture of ``window`` (none: only for the probe)."""
+    which = "" if window is None else f", window={int(window)}"
+    return f"computer.click(target={app_handle(app)}.point(({x:g}, {y:g}){which}))"
 
 
-Read = Callable[[str], Awaitable[tuple[Frame, dict] | str]]
+Read = Callable[..., Awaitable[tuple[Frame, dict] | str]]
 
 
 class TextFrames:
@@ -274,7 +301,7 @@ class WatchAndClick:
         found = await self._look(app, target, first)
         if isinstance(found[0], str):
             return self._ended(found, record)
-        view, x, y = found
+        view, x, y, window = found
         asked = control(view, x, y)
         if isinstance(asked, str):
             return self._ended(("edge", asked), record)
@@ -285,12 +312,12 @@ class WatchAndClick:
             return self._ended(("buttons", "it is at the window's own close, minimize and zoom buttons"), record)
         # The agreement: the bridge holds every click to this control's box (with AREA_SLACK), this app, the count and
         # the time, and keeps it until a pause, a stop, a new instruction, the loop's end or the task's.
-        token = Agreement(app, allowed, most, float("inf"), self._clock)
+        token = Agreement(app, allowed, most, float("inf"), self._clock, window=window[0])
         question = (f"Click {quoted(target)} in {app} at ({x}, {y}), where the picture shows {asked.describe()}, "
                     f"up to {most} times within {seconds:g} s. This is the local model's best candidate (it "
                     "gives one even when the target is not there). It clicks only this control, in this place, "
                     "and stops when it changes or you use the mouse or keyboard")
-        note = await self._authorize(question, click_code(app, x, y), always_ask=True, repeat=token)
+        note = await self._authorize(question, click_code(app, x, y, window[0]), always_ask=True, repeat=token)
         if note is not None:
             record.update(clicks=0, ended="refused")
             return Clicked(note, ended="refused", record=record)
@@ -302,11 +329,13 @@ class WatchAndClick:
         started = self._clock()
         token.until = started + seconds
         try:
-            return await self._control(app, target, asked, token, holds, started, seconds, most, record)
+            return await self._control(app, target, asked, (window, view.content), token, holds, started, seconds,
+                                       most, record)
         finally:
             self._revoke(token)
 
-    async def _control(self, app, target, asked, token, holds, started, seconds, most, record) -> Clicked:
+    async def _control(self, app, target, asked, window, token, holds, started, seconds, most, record) -> Clicked:
+        (number, title), size = window
         clicks, ended, detail, stale = 0, "", "", 0
         kept: Control | None = None
         try:
@@ -325,11 +354,14 @@ class WatchAndClick:
                     break
                 cycle: dict = {}
                 record["cycles"].append(cycle)
-                found = await self._look(app, target, cycle)
+                found = await self._look(app, target, cycle, number)
                 if isinstance(found[0], str):
                     ended, detail = found
                     break
-                view, x, y = found
+                view, x, y, seen_window = found
+                if seen_window != (number, title) or view.content != size:
+                    ended, detail = "window_changed", "its title or size is not the one asked about"
+                    break
                 if kept is None:  # the first look after the yes: still the control asked about?
                     why = differs(asked, view, x, y, cycle)
                     if why is not None:
@@ -346,7 +378,7 @@ class WatchAndClick:
                         ended, detail = "changed", why
                         break
                 ended, detail = await self._click(app, target, view.frame, x, y, cycle, holds, started + seconds,
-                                                  token)
+                                                  token, number)
                 if ended == "stale":
                     stale += 1
                     if stale < 2:
@@ -372,10 +404,11 @@ class WatchAndClick:
         record.update(clicks=0, ended=ended)
         return Clicked(f"Not run: {_WHY[ended]} ({detail}).", ended=ended, record=record)
 
-    async def _look(self, app: str, target: str, cycle: dict) -> tuple:
-        """A picture with its text lines and the model's point in it: (seen, x, y), or an end reason and detail."""
+    async def _look(self, app: str, target: str, cycle: dict, window: int | None = None) -> tuple:
+        """A picture of ``window`` (none: the driver's pick) with its text lines and the model's point in it:
+        (seen, x, y, (window number, title)), or an end reason and detail."""
         started = self._clock()
-        got = await self._read(app)
+        got = await (self._read(app) if window is None else self._read(app, window=window))
         cycle["frame_ms"] = round((self._clock() - started) * 1000, 1)
         if isinstance(got, str):
             return "no_picture", got
@@ -383,6 +416,9 @@ class WatchAndClick:
         why = unusable(frame)
         if why is not None:
             return "no_picture", why
+        which = window_of(frame.caption)
+        if which is None:
+            return "no_picture", "the picture does not say which window it is of"
         try:
             image = decode(frame.data)
         except Unreadable as error:
@@ -400,10 +436,10 @@ class WatchAndClick:
             return "outside", "the model answered a point outside the window's picture"
         if point.confidence < self._min_score:  # a guess is not clicked, let alone again and again
             return "not_found", f"score {point.confidence:.2f}, below the {self._min_score:g} it needs"
-        return view, round(point.x), round(point.y)
+        return view, round(point.x), round(point.y), which
 
     async def _click(self, app: str, target: str, frame: Frame, x: int, y: int, cycle: dict, holds: int,
-                     until: float, token: Agreement) -> tuple[str, str]:
+                     until: float, token: Agreement, window: int) -> tuple[str, str]:
         """One click, through the bridge with the agreement; an end reason and its detail when it must stop instead."""
         if self._last_click is not None:
             wait = self._last_click + MIN_GAP - self._clock()
@@ -421,9 +457,11 @@ class WatchAndClick:
         cycle["age_ms"] = round(age * 1000, 1)
         if age > MAX_AGE:
             return "stale", f"the picture was {age:.1f} s old when the model answered"
+        if self._last_click is not None and self._in_front is None:
+            return "front_unknown", FRONT_UNKNOWN
         if self._in_front is not None and self._front() != self._in_front:
             return "front_changed", ""
-        code = click_code(app, x, y)
+        code = click_code(app, x, y, window)
         title = f"Click {quoted(target)}"
         note = await self._authorize(title, code, repeat=token)
         if note is not None:
@@ -450,6 +488,8 @@ _WHY = {
     "paused": "the run was paused",
     "user_input": "you used the mouse or keyboard",
     "front_changed": "another app came to the front",
+    "front_unknown": "the app in front cannot be read, so it stops after one click",
+    "window_changed": "the window is not the one asked about any more",
     "buttons": "the target is at the window's own buttons",
     "held": "the bridge did not let the next click run",
     "no_picture": "no usable picture of the window",

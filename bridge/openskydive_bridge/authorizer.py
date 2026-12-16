@@ -8,7 +8,7 @@ import logging
 import os
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import KW_ONLY, dataclass, field
 from typing import Any, Callable, Mapping
 
 from .arbiter import Arbiter, user_input
@@ -126,12 +126,14 @@ def sendable(preview: object, screen_text: object, target: object, scrub: Callab
 class Agreement:
     """What the user agreed to for repeated clicking, held by the Authorizer, not by the loop.
 
-    Each click it covers is ``computer.click(target=computer.app(<app>).point((x, y)))`` with exactly
-    this ``app`` and (x, y) inside ``area`` (the window picture's pixels, edges included), at most
-    ``clicks`` of them after the question (whose code names the first point, and is not a click),
-    before ``until`` on ``clock``. The Authorizer
-    reads the click's app and point from the code itself, so a loop that goes wrong still clicks
-    nowhere else. It ends with any pause or stop, a new instruction, ``revoke``, or the task.
+    Each click it covers is ``computer.click(target=computer.app(<app>).point((x, y), window=<window>))``
+    with exactly this ``app``, this ``window`` (the driver's number for the window the loop reads, as its
+    picture's caption names it: ``app.point((x, y), window=ref)`` maps the point through that window's
+    picture) and (x, y) inside ``area`` (the window picture's pixels, edges included), at most ``clicks``
+    of them after the question (whose code names the first point, and is not a click), before ``until``
+    on ``clock``. The Authorizer reads the click's app, window and point from the code itself, so a loop
+    that goes wrong still clicks nowhere else: a click with no window, or another one, is not covered.
+    It ends with any pause or stop, a new instruction, ``revoke``, or the task.
     """
 
     app: str | int
@@ -139,19 +141,29 @@ class Agreement:
     clicks: int
     until: float
     clock: Callable[[], float] = time.monotonic
+    _: KW_ONLY
+    window: int
     used: int = field(default=0, init=False)
 
     def covers(self, code: str) -> bool:
         clicked = agreed_click(code)
-        if clicked is None or clicked[0] != self.app:
+        if clicked is None or clicked[0] != self.app or clicked[3] != self.window:
             return False
         x0, y0, x1, y1 = self.area
         x, y = clicked[1], clicked[2]
         return x0 <= x <= x1 and y0 <= y <= y1 and self.used < self.clicks and self.clock() < self.until
 
 
-def agreed_click(code: str) -> tuple[str | int, float, float] | None:
-    """(app, x, y) of code that is exactly ``computer.click(target=computer.app(<app>).point((x, y)))``, else None."""
+def _number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def agreed_click(code: str) -> tuple[str | int, float, float, int] | None:
+    """(app, x, y, window) of code that is exactly
+    ``computer.click(target=computer.app(<app>).point((x, y), window=<window>))``, else None.
+
+    ``window`` is a whole number; a click without it, with other arguments, or with anything else in the
+    code is not this shape."""
     try:
         tree = ast.parse(code)
     except SyntaxError:
@@ -163,10 +175,11 @@ def agreed_click(code: str) -> tuple[str | int, float, float] | None:
                     func=ast.Attribute(value=ast.Call(
                         func=ast.Attribute(value=ast.Name(id="computer"), attr="app"),
                         args=[ast.Constant(value=app)], keywords=[]), attr="point"),
-                    args=[ast.Tuple(elts=[ast.Constant(value=x), ast.Constant(value=y)])], keywords=[]))]))]:
-            if (isinstance(app, (str, int)) and not isinstance(app, bool)
-                    and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (x, y))):
-                return app, float(x), float(y)
+                    args=[ast.Tuple(elts=[ast.Constant(value=x), ast.Constant(value=y)])],
+                    keywords=[ast.keyword(arg="window", value=ast.Constant(value=window))]))]))]:
+            if (isinstance(app, (str, int)) and not isinstance(app, bool) and _number(x) and _number(y)
+                    and isinstance(window, int) and not isinstance(window, bool)):
+                return app, float(x), float(y), window
     return None
 
 
@@ -249,7 +262,7 @@ class Authorizer:
         confirmations off: repeated clicking holds your mouse and keyboard for a while, once agreed.
 
         ``repeat`` is the ``Agreement`` for repeated clicking. Asked about with ``always_ask``, a yes
-        records it; later clicks it covers (its app, inside its area, within its count and time) are
+        records it; later clicks it covers (its app and window, inside its area, within its count and time) are
         not asked about again, and everything else applies as to any step: the gate's mode and scope,
         a pause, your hands, and the note of the step that takes over, so its input is not taken for
         input nobody asked about. A click it does not cover is not run, the one asked about included.

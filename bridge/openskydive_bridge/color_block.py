@@ -95,19 +95,30 @@ def agreed(image, x: int, y: int, area: Box, lines) -> Block | str:
     return why if why is not None else block
 
 
+def _reach(kept: Block, x: int, y: int, within: Box) -> Box:
+    """The box a block of the agreed size around (x, y) may grow in, with room to show it is larger, inside ``within``."""
+    w, h = kept.size
+    reach_x, reach_y = int(w * (1 + SIZE)) + SIZE_PX + 1, int(h * (1 + SIZE)) + SIZE_PX + 1
+    return (max(within[0], x - reach_x), max(within[1], y - reach_y), min(within[2], x + reach_x + 1),
+            min(within[3], y + reach_y + 1))
+
+
+def _other_size(block: Block, kept: Block) -> bool:
+    """Whether a side differs from the agreed one by more than ``SIZE`` of it (and ``SIZE_PX``)."""
+    (bw, bh), (w, h) = block.size, kept.size
+    return abs(bw - w) > max(SIZE * w, SIZE_PX) or abs(bh - h) > max(SIZE * h, SIZE_PX)
+
+
 def matches(image, x: int, y: int, area: Box, kept: Block, lines) -> Block | str:
     """The block at (x, y) when it is the agreed kind (even, same colour, same size, no text), else what differs."""
     w, h = kept.size
-    reach_x, reach_y = int(w * (1 + SIZE)) + SIZE_PX + 1, int(h * (1 + SIZE)) + SIZE_PX + 1
-    bound = (max(area[0], x - reach_x), max(area[1], y - reach_y), min(area[2], x + reach_x + 1),
-             min(area[3], y + reach_y + 1))
-    block = grow(image, x, y, bound)
+    block = grow(image, x, y, _reach(kept, x, y, area))
     if isinstance(block, str):
         return block
     if any(abs(a - b) > COLOUR for a, b in zip(block.colour, kept.colour)):
         return f"the colour there (#{bytes(block.colour).hex()}) is not the agreed one (#{bytes(kept.colour).hex()})"
     bw, bh = block.size
-    if abs(bw - w) > max(SIZE * w, SIZE_PX) or abs(bh - h) > max(SIZE * h, SIZE_PX):
+    if _other_size(block, kept):
         return f"the block there is {bw}x{bh} px, not about {w}x{h} px as agreed"
     why = _not_solid(block, lines)
     return why if why is not None else block
@@ -123,8 +134,34 @@ def _not_solid(block: Block, lines) -> str | None:
 
 
 def changed(image, kept: Block) -> bool:
-    """Whether the block's place no longer shows it: another colour there, or not even any more."""
+    """Whether the block's place no longer shows it: another colour there, not even any more, or a block of
+    another size (grown from its middle: a side off by more than ``SIZE``, or no block that can be told)."""
     crop = image.crop(kept.box).convert("RGB")
     stat = ImageStat.Stat(crop)
     colour = tuple(int(v) for v in stat.median)
-    return any(abs(a - b) > COLOUR for a, b in zip(colour, kept.colour)) or max(stat.stddev) > SPREAD
+    if any(abs(a - b) > COLOUR for a, b in zip(colour, kept.colour)) or max(stat.stddev) > SPREAD:
+        return True
+    x, y = (kept.box[0] + kept.box[2]) // 2, (kept.box[1] + kept.box[3]) // 2
+    block = grow(image, x, y, _reach(kept, x, y, (0, 0, image.width, image.height)))
+    return isinstance(block, str) or _other_size(block, kept)
+
+
+def find(image, area: Box, kept: Block, lines) -> Block | None:
+    """A block of the agreed kind anywhere in the area (``matches`` at points no farther apart than half its
+    shorter side, so every such block holds one), or None. Points already in a block looked at are skipped."""
+    step = max(1, min(kept.size) // 2)
+    pixels = image.load()
+    looked: list[Box] = []
+    for y in range(area[1], area[3], step):
+        for x in range(area[0], area[2], step):
+            if any(b[0] <= x < b[2] and b[1] <= y < b[3] for b in looked):
+                continue
+            if any(abs(a - b) > COLOUR for a, b in zip(pixels[x, y][:3], kept.colour)):
+                continue
+            block = matches(image, x, y, area, kept, lines)
+            if not isinstance(block, str):
+                return block
+            grown = grow(image, x, y, _reach(kept, x, y, area))
+            if not isinstance(grown, str):
+                looked.append(grown.box)
+    return None

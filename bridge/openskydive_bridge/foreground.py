@@ -5,13 +5,17 @@ through ``computer`` then go to that app. The Authorizer reads the front app to 
 go, brings that app forward before keys or a click at a point when another came in front, and
 brings your app back at the edges of the task (see its docstring). Only macOS can read and bring
 apps forward here; elsewhere nothing is read or brought back.
+
+watch_and_click needs only to read which app is in front, to stop when another comes there
+(``front_reader``): macOS reads it as above, Windows from the foreground window's process
+(``WindowsFront``), with nothing brought back there.
 """
 
 import logging
 import re
 import subprocess
 import sys
-from typing import Protocol
+from typing import Callable, Protocol
 
 log = logging.getLogger(__name__)
 
@@ -83,6 +87,68 @@ def _lsappinfo(*args: str) -> str:
     return subprocess.run(
         ["/usr/bin/lsappinfo", *args], capture_output=True, text=True, timeout=_TIMEOUT, check=False
     ).stdout
+
+
+class WindowsFront:
+    """Reads the app in front on Windows: the process of the foreground window (user32, through ctypes).
+
+    ``GetForegroundWindow`` gives the window that has the focus (0 when none has, for instance while
+    the focus is changing hands); ``GetWindowThreadProcessId`` gives the process id that owns it.
+    Neither needs a permission. Nothing is brought forward here. ``user32`` is given for tests.
+    """
+
+    def __init__(self, user32=None):
+        self._user32 = user32 if user32 is not None else _user32()
+
+    def front(self) -> int | None:
+        import ctypes
+
+        try:
+            window = self._user32.GetForegroundWindow()
+            if not window:
+                return None
+            pid = ctypes.c_ulong(0)
+            self._user32.GetWindowThreadProcessId(window, ctypes.byref(pid))
+        except (OSError, AttributeError, ValueError, TypeError):
+            return None
+        return pid.value or None
+
+
+def _user32():
+    """Windows' user32 with the two calls' types declared, or None where there is none (macOS, Linux)."""
+    import ctypes
+
+    loader = getattr(ctypes, "WinDLL", None)
+    if loader is None:
+        return None
+    from ctypes import wintypes
+
+    try:
+        user32 = loader("user32", use_last_error=True)
+    except OSError:
+        return None
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetForegroundWindow.argtypes = []
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    return user32
+
+
+def front_reader(platform: str | None = None, user32=None) -> Callable[[], int | None] | None:
+    """What reads the app in front for watch_and_click (macOS, Windows), or None where nothing can.
+
+    Windows only reads it: nothing is brought back there (``desktop_foreground`` stays None).
+    """
+    system = platform or sys.platform
+    if system == "darwin":
+        return MacForeground().front
+    if system == "win32":
+        user32 = user32 if user32 is not None else _user32()
+        if user32 is None:
+            log.info("Cannot read the app in front here: user32 could not be loaded")
+            return None
+        return WindowsFront(user32).front
+    return None
 
 
 def desktop_foreground() -> Foreground | None:
