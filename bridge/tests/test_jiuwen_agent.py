@@ -53,6 +53,13 @@ async def _allow(title: str, code: str) -> str | None:
     return None
 
 
+async def _may_look(code: str) -> str | None:
+    return None
+
+
+_allow.may_look = _may_look  # as the bridge's Authorizer: the bridge's own looks (restart.py) are let through
+
+
 def _messages(request: dict) -> list:
     return request["messages"]
 

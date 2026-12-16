@@ -1004,20 +1004,30 @@ class Restarted(Calculator):
         return await super().act(title, code, risky=risky)
 
 
-async def test_a_read_of_an_app_that_restarted_lists_the_apps_once_and_reads_again():
+async def test_a_read_of_an_app_that_restarted_lists_the_apps_once_and_reads_nothing_again():
+    """(review 4, item 2) A read by name opens an app that is not running (the driver's allow_launch):
+    after a task quit the app, reading it again would start it. run_plan lists the apps and stops."""
     desktop = Restarted()
-    outcome = await runner(desktop)(plan(press(9, "7", "7")))
-    assert outcome.complete, outcome.text
-    assert desktop.listed == 1
-    assert [kind for kind, _ in desktop.log][:3] == ["read", "list_apps", "read"]
-
-
-async def test_an_app_still_unreadable_after_listing_the_apps_ends_the_plan_and_says_so():
-    desktop = Restarted(recovers=False)
     outcome = await runner(desktop)(plan(press(9, "7", "7")))
     assert not any(kind == "act" for kind, _ in desktop.log), outcome.text
     assert desktop.listed == 1
-    assert "restarted" in outcome.text and "computer.list_apps()" in outcome.text
+    assert [kind for kind, _ in desktop.log] == ["read", "list_apps"]
+    assert "quit or restarted" in outcome.text and "read nothing again" in outcome.text
+    assert outcome.refused == "restarted"
+
+
+async def test_where_the_apps_may_not_be_listed_a_restarted_app_ends_the_plan_and_says_so():
+    desktop = Restarted()
+    read = desktop.read
+
+    async def private(code):
+        if code == "print(computer.list_apps())":
+            return "Not run: Private mode shares only Calculator"
+        return await read(code)
+
+    desktop.read = private
+    outcome = await runner(desktop)(plan(press(9, "7", "7")))
+    assert desktop.listed == 0 and "cannot be read again in this task" in outcome.text
 
 
 async def test_a_step_that_fails_on_an_app_that_restarted_is_not_run_again():
@@ -1032,12 +1042,15 @@ async def test_a_step_that_fails_on_an_app_that_restarted_is_not_run_again():
     desktop.act = restarts_on_the_click
     outcome = await runner(desktop)(plan(press(9, "7", "7"), press(10, "8")))
     assert sum(1 for kind, _ in desktop.log if kind == "act") == 1, outcome.text
-    assert "1. Press 7 -> failed:" in outcome.text and "computer.list_apps()" in outcome.text
+    assert desktop.listed == 1
+    assert "1. Press 7 -> failed:" in outcome.text and "this step did not run. run_plan listed the apps" in outcome.text
 
 
 def test_the_prompt_says_what_to_do_when_an_app_restarted():
     from openskydive_bridge.plan_steps import PROMPT_SECTION
-    assert "target process exited or changed" in PROMPT_SECTION and "computer.list_apps()" in PROMPT_SECTION
+    text = " ".join(PROMPT_SECTION.split())
+    assert "target process exited or changed" in text and "lists the apps once for you" in text
+    assert "A read by name opens an app that is not running: if the task quit it, do not read it again" in text
 
 
 def test_the_stand_in_display_is_the_driver_s_own_while_a_sum_is_typed():
@@ -1097,5 +1110,21 @@ async def test_a_refused_plan_says_why_as_a_kind_for_the_run_log():
     outcome = await runner(Calculator())(plan(press(9, "7"), {**press(10, "8"), "element": 999}))
     assert outcome.refused == "" and outcome.cut == "element_missing"
     assert refusal_kind("steps must be a list of 1 to 30 steps") == "steps"
-    assert refusal_kind("could not read Calculator, which seems to have restarted, even after") == "restarted"
+    assert refusal_kind("Calculator quit or restarted since it was last read; run_plan listed") == "restarted"
     assert refusal_kind("something new") == "other"
+
+
+def test_what_the_app_shows_instead_is_scrubbed_before_it_is_cut_and_stops_early(monkeypatch):
+    """(review 4, items 3 and 4) Cut first, a key's first characters showed; a huge tree took a minute."""
+    import time
+
+    from openskydive_bridge.plan_steps import SEEN_LINES, seen_instead
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "kq1Zr8Lw3Xn5Vt7Bp9Hd2Fj4")
+    line = "\t1 text " + "y" * 70 + "kq1Zr8Lw3Xn5Vt7Bp9Hd2Fj4\n"
+    seen = seen_instead("text z", line)
+    assert "kq1Z" not in seen  # cut first, its first characters would have been within the 80
+    huge = "".join(f"\t{n} text value {n}\n" for n in range(200_000))
+    started = time.monotonic()
+    assert seen_instead("text z", huge).count('"text value') == SEEN_LINES
+    assert time.monotonic() - started < 5

@@ -13,6 +13,7 @@ the tree writes beside a name.
 """
 
 import json
+import os
 import math
 import re
 from dataclasses import dataclass
@@ -112,8 +113,9 @@ screen will change in a way you cannot predict (a page loads, a menu or dialog o
   `summary`: once the check holds the task ends there, with no further call. Leave `done` out only
   when something is left to do after the plan.
 - If reading an app says `target process exited or changed` or that its instance selector expired,
-  the app restarted: call `computer.list_apps()` once, then read it again (run_plan does this for its
-  own reads). A step that failed that way did not run: read the app before you do it again.
+  the app quit or restarted: openSkydive then lists the apps once for you (so does run_plan), and a new
+  read finds it if it is running. A read by name opens an app that is not running: if the task quit
+  it, do not read it again. A step that failed that way did not run: read the app before you do it again.
 """
 
 # Key chords that do something hard to take back, recognised from the chord alone, on any of the three
@@ -324,25 +326,33 @@ def seen_instead(expected: str, tree: str) -> str | None:
     """What the tree shows where the expected text was looked for, for a failed tree_text check.
 
     The tree's segments whose role word is the expected text's first word ("text" in "text 7"),
-    at most SEEN_LINES of them, each cut to SEEN_CHARS. A secret field's segment is never quoted,
-    and key shapes are scrubbed (redact.py). It is screen content: the caller quotes it as data.
+    the first SEEN_LINES of them, each scrubbed (redact.py, with the keys this process holds, and key
+    shapes) and then cut to SEEN_CHARS. A secret field's segment is never quoted. It is screen
+    content: the caller quotes it as data. It stops at SEEN_LINES, so a huge tree costs one pass.
     """
     from .redact import Redactor
 
     head = visible(expected).split(" ", 1)[0]
     if not head:
         return None
+    scrub = Redactor.from_env(os.environ).scrub
     found: list[str] = []
     for line in words_of(tree).splitlines():
         for segment in line.split(" | "):
             words = visible(segment).strip()
-            if _SECRET.search(segment) or not words.startswith(head + " ") or words in found:
+            if _SECRET.search(segment) or not words.startswith(head + " "):
                 continue
-            found.append(words[:SEEN_CHARS] + ("…" if len(words) > SEEN_CHARS else ""))
+            words = scrub(words)
+            words = words[:SEEN_CHARS] + ("…" if len(words) > SEEN_CHARS else "")
+            if words not in found:
+                found.append(words)
+            if len(found) == SEEN_LINES:
+                break
+        if len(found) == SEEN_LINES:
+            break
     if not found:
         return None
-    scrub = Redactor(()).scrub
-    return "; ".join(json.dumps(scrub(words), ensure_ascii=False) for words in found[:SEEN_LINES])
+    return "; ".join(json.dumps(words, ensure_ascii=False) for words in found)
 
 
 def visible(text: str) -> str:

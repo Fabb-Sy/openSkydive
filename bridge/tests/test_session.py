@@ -1652,3 +1652,48 @@ async def test_a_question_given_up_by_the_agent_leaves_the_bar_and_a_late_answer
     await overlay.send("answer", task="t1", id=question, allow=True)
     assert overlay.events[-1] == event("thinking")
     await overlay.session.close()
+
+
+# Review 4 of the fast path, item 1: the bridge lists the apps on its own before a task's first call
+# (restart.py). Through Authorizer.__call__ that ended the step the user had just said yes to, so its
+# global input was "not recognised"; Authorizer.may_look changes none of that accounting.
+
+def lists_the_apps_inside_the_step(foreground, look):
+    async def run(on_event, authorize):
+        assert await authorize(*TAKE_OVER) is None
+        await look(authorize)
+        on_event("tool_call", {"name": "computer_use", "arguments": {"code": TAKE_OVER[1], "title": TAKE_OVER[0]}})
+        foreground.now = OTHER_APP
+        on_event("tool_result", {"name": "computer_use", "result": GLOBAL_RECEIPT})
+        return "Made 1"
+
+    return run
+
+
+@pytest.mark.parametrize(("look", "recognised"), [
+    (lambda authorize: authorize.may_look("print(computer.list_apps())"), True),
+    (lambda authorize: authorize("List the apps", "print(computer.list_apps())"), False),  # the bug, as it was
+])
+async def test_the_bridge_s_own_listing_of_the_apps_leaves_the_step_the_user_agreed_to(caplog, look, recognised):
+    foreground = FakeForeground()
+    overlay = Overlay(Scripted(lists_the_apps_inside_the_step(foreground, look)), foreground=foreground)
+    with caplog.at_level("WARNING", logger="openskydive_bridge.authorizer"):
+        await overlay.start()
+        await overlay.until("confirm")
+        await overlay.send("answer", task="t1", id="c1", allow=True)
+        await overlay.until("done")
+    assert ("not recognised" not in caplog.text) is recognised
+
+
+async def test_private_mode_lets_the_bridge_list_no_apps():
+    seen = []
+
+    async def run(on_event, authorize):
+        seen.append(await authorize.may_look("print(computer.list_apps())"))
+        seen.append(await authorize.may_look('computer.app("Mail").read()'))
+        return "done"
+
+    overlay = Overlay(Scripted(run), scope=MAIL)
+    await overlay.start()
+    await overlay.until("done")
+    assert seen[0] is not None and "Private mode" in seen[0] and seen[1] is None

@@ -121,7 +121,7 @@ class JiuwenAgent(RealAgent):
         config = self._config()
         toolkit = ComputerUseToolkit(config, on_event=lambda kind, data: self._on_event(kind, data))
         plain_call = toolkit.call  # run_plan's steps: its own reads already handle an app that restarted
-        self._refresh_apps(toolkit, lambda event, **fields: self._run_log.mark(event, **fields), lambda: self._gated)
+        self._refresh_apps(toolkit, lambda event, **fields: self._run_log.mark(event, **fields))
         card = AgentCard(name=NAME, description=DESCRIPTION)
         deep = DeepAgent(card)
         from .jiuwen_tools import RunPlanTool
@@ -152,8 +152,10 @@ class JiuwenAgent(RealAgent):
     def _rails(self, toolkit) -> list:
         from .jiuwen_rails import HintRail, SteeringRail, TimingRail
         from .jiuwen_tools import PlanRail
+        from .real_agent import _list_apps_rail
 
-        return [SteeringRail(self._steering), PlanRail(self._plans), _authorize_rail(self._gated), HintRail(toolkit),
+        return [SteeringRail(self._steering), PlanRail(self._plans), _list_apps_rail(lambda: self._refresher),
+                _authorize_rail(self._gated), HintRail(toolkit),
                 TimingRail(lambda: self._run_log)]
 
     async def _gated(self, title: str, code: str, *, risky: bool = False) -> str | None:

@@ -88,17 +88,18 @@ class RealAgent:
             # openJiuwen adds its own prompt sections in Chinese unless told otherwise.
             language="en",
             on_event=lambda kind, data: self._on_event(kind, data),
-            rails=[_authorize_rail(lambda title, code: self._authorize(title, code))],
+            rails=[_list_apps_rail(lambda: self._refresher),
+                   _authorize_rail(lambda title, code: self._authorize(title, code))],
         )
         self._refresh_apps(getattr(self._agent, "toolkit", None))
         return self._agent
 
-    def _refresh_apps(self, toolkit, mark=lambda event, **fields: None, authorize=None) -> None:
-        """List the apps before a task's first computer_use call, and read again an app that restarted
-        (restart.py): the toolkit's computer_use goes through its ``call``."""
+    def _refresh_apps(self, toolkit, mark=lambda event, **fields: None) -> None:
+        """List the apps before a task's first computer_use call (the list-apps rail), and once more after
+        a call meets an app that restarted (restart.py): the toolkit's computer_use goes through its ``call``."""
         if toolkit is None or not hasattr(toolkit, "call") or not hasattr(toolkit, "connection"):
             return
-        authorize = authorize or (lambda: self._authorize)
+        authorize = lambda: self._authorize  # noqa: E731 - read at each listing: the run's own
         # The connection is looked up at each call: it is the toolkit's, which may replace it.
         self._refresher = Refresher(toolkit.call, lambda name, inputs: toolkit.connection.call(name, inputs),
                                     authorize, mark)
@@ -142,6 +143,21 @@ async def screen(arguments: object, authorize: Authorize) -> Call | str:
         _LOG.exception("The check before a computer_use call failed")
         return CHECK_FAILED
     return call if note is None else note
+
+
+def _list_apps_rail(refresher):
+    """A rail, placed before the authorize rail, that lists the apps before a task's first computer_use
+    call (restart.Refresher.before_call): nothing then runs between a call's yes and its dispatch."""
+    from openjiuwen.core.single_agent.rail.base import AgentRail, ToolCallInputs
+
+    class ListAppsRail(AgentRail):
+        async def before_tool_call(self, ctx):
+            inputs = ctx.inputs
+            current = refresher()
+            if current is not None and isinstance(inputs, ToolCallInputs) and inputs.tool_name == GATED_TOOL:
+                await current.before_call()
+
+    return ListAppsRail()
 
 
 def _authorize_rail(authorize: Authorize):

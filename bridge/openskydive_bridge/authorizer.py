@@ -135,6 +135,19 @@ class Authorizer:
         self._on_allowed(title, code)
         return None
 
+    async def may_look(self, code: str) -> str | None:
+        """Whether a look the bridge makes on its own, not the model's call, may run; None once it may.
+
+        Only the run's arbiter (it waits while the run is paused) and the gate's scope (Private mode
+        refuses what reaches past the shared app). Unlike ``__call__`` it changes nothing this keeps
+        about the steps: a look between a step's yes and its end must not end that step's accounting.
+        """
+        await self._arbiter.admit()
+        decision = self._gate.check("", code)
+        if isinstance(decision, OutOfScope):
+            return decision.note
+        return None if decision is Decision.ALLOW else NOT_RUN[self._gate.mode]
+
     @property
     def holds(self) -> int:
         """How many times this run has been held so far (paused, or stopped): work can tell it was."""
