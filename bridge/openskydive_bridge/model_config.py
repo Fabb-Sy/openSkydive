@@ -29,6 +29,8 @@ _PROVIDERS: Mapping[str, tuple[str, str | None]] = {
     "lmstudio": ("http://localhost:1234/v1", None),
 }
 CUSTOM = "custom"
+# Every variable that may hold a model key the bridge is given.
+KEY_VARIABLES = (*(key for _, key in _PROVIDERS.values() if key is not None), CUSTOM_KEY_VARIABLE)
 
 
 class ConfigError(ValueError):

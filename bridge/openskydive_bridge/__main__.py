@@ -2,7 +2,6 @@
 
 import argparse
 import asyncio
-import logging
 import os
 import sys
 
@@ -11,6 +10,7 @@ from .fake_agent import DEMO_SCRIPT, DemoDesktop, FakeAgent
 from .hands_off import HandsOff, desktop_idle
 from .pointer import screen_size
 from .protocol import Event, StepAnswer, encode_event, encode_reply
+from .redact import Redactor, log_to
 from .server import serve
 from .session import Session
 from .stdio import claim_stdout
@@ -54,11 +54,11 @@ async def _read_line() -> str:
     return await asyncio.to_thread(sys.stdin.readline)
 
 
-async def _run(args) -> None:
+async def _run(args, redactor: Redactor) -> None:
     events = claim_stdout()
 
     def write(event: Event) -> None:
-        print(encode_event(event), file=events, flush=True)
+        print(encode_event(event, redactor), file=events, flush=True)
 
     def answer(step: StepAnswer) -> None:
         print(encode_reply(step), file=events, flush=True)
@@ -82,8 +82,9 @@ async def _run(args) -> None:
 
 
 def main(argv=None) -> int:
-    logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-    asyncio.run(_run(_arguments(argv)))
+    redactor = Redactor.from_env(os.environ)
+    log_to(sys.stderr, redactor)
+    asyncio.run(_run(_arguments(argv), redactor))
     return 0
 
 

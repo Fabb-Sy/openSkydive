@@ -264,6 +264,10 @@ provider through its OpenAI-compatible endpoint.
 | LM Studio, on this computer | none |
 | Custom OpenAI-compatible URL | `OPENSKYDIVE_API_BASE`, and `OPENSKYDIVE_API_KEY` if it needs one |
 
+Error text in the overlay, in History and in the bridge's log shows `[redacted]` in place of a key. The bridge
+replaces the value of each variable above (8 characters or longer), and anything shaped like a key: `Bearer`
+tokens, `sk-` keys, `key=` and `token=` values, `api-key:` headers and the password in a `user:password@` URL.
+
 ## Appearance
 
 Settings → Appearance: **Top pill** (default), **Menu bar popover** (opens under the tray icon), or **Mascot**
