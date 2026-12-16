@@ -100,7 +100,10 @@ class Authorizer:
             case Decision.REFUSE:
                 self._on_refused(title, code)
                 return NOT_RUN[self._gate.mode]
-        keys = keys_to_front(code) or (self._missed and mentions_keys(code))
+        # After unseen global input, any .type_text( may be the Computer's. Only where the front app can be read
+        # (macOS), where App and Element input does not use the global devices; on Windows and Linux it may,
+        # and every App keys step would then be refused.
+        keys = keys_to_front(code) or (self._missed and self._foreground is not None and mentions_keys(code))
         aimed_here = aims_its_keys(code)
         if taking_over and self._user_app is None:
             self._user_app = self._front()
