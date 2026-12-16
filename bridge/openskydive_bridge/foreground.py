@@ -1,10 +1,10 @@
-"""Which app is in front, and bringing it back after a step that took over the mouse and keyboard.
+"""Which app is in front, and bringing an app forward.
 
 A click through ``computer`` brings the app it clicks forward and leaves it there, and keys typed
-through ``computer`` then go to that app. So the app you had in front is brought back only once
-the agent stops using your mouse and keyboard: before a step that does not use them, and when the
-task is paused, ends or a step is not run. Only macOS can do this here; elsewhere nothing is
-brought back.
+through ``computer`` then go to that app. The Authorizer reads the front app to know where keys
+go, brings that app forward before keys or a click at a point when another came in front, and
+brings your app back at the edges of the task (see its docstring). Only macOS can read and bring
+apps forward here; elsewhere nothing is read or brought back.
 """
 
 import logging

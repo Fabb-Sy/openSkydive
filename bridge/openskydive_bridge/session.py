@@ -168,6 +168,8 @@ class Session:
             self._run.say("resumed")
             if self._hands_off is not None:
                 self._hands_off.started()
+            if self._authorize is not None:
+                self._authorize.resumed()
             self._unpaused.set()
 
     async def _answer(self, command: Command) -> None:

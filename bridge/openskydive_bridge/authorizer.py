@@ -14,9 +14,11 @@ from .gate import (
     Gate,
     OutOfScope,
     aims_its_keys,
+    continues_drag,
+    drags_held,
     is_input,
     keys_to_front,
-    mentions_keys,
+    points_at_screen,
     points_globally,
     presses_keys,
     takes_over_input,
@@ -86,13 +88,15 @@ class Authorizer:
         self._keys_go_to: int | None = None  # in front when that click or drag ended (macOS)
         self._step: str | None = None  # the code of the step that took over and is running
         self._missed = False  # a step used global input that the gate did not see
+        self._drags: set[str] = set()  # names of drags begun through computer in a step that took over
         self._may_still_send = False  # a step that took over was cancelled: its input may still be going
         self._give_back_after_step = False  # paused with Pause while a step that took over ran
 
     async def __call__(self, title: str, code: str) -> str | None:
         """Why this call may not run, told to the model, or None once it may."""
         await self._unpaused.wait()
-        taking_over = takes_over_input(code) or (self._missed and is_input(code))
+        continuing = continues_drag(code, self._drags)  # the same drag, asked about when it began
+        taking_over = takes_over_input(code) or (self._missed and is_input(code) and not continuing)
         decision = self._gate.check(title, code, taking_over)
         match decision:
             case OutOfScope(note=note):
@@ -100,10 +104,7 @@ class Authorizer:
             case Decision.REFUSE:
                 self._on_refused(title, code)
                 return NOT_RUN[self._gate.mode]
-        # After unseen global input, any .type_text( may be the Computer's. Only where the front app can be read
-        # (macOS), where App and Element input does not use the global devices; on Windows and Linux it may,
-        # and every App keys step would then be refused.
-        keys = keys_to_front(code) or (self._missed and self._foreground is not None and mentions_keys(code))
+        keys = keys_to_front(code)  # through computer only: App and Element input is never held to the aim rule
         aimed_here = aims_its_keys(code)
         if taking_over and self._user_app is None:
             self._user_app = self._front()
@@ -117,9 +118,15 @@ class Authorizer:
             await self._hands_off_first()
         if keys and not aimed_here and not await self._in_front(self._keys_go_to, settle=asked):
             return self._keys_not_run(self._front(), moved=True)
+        # A click, scroll or drag at a point lands on whatever is there: after a question, the bar may have
+        # handed the focus to another app.
+        if asked and self._agent_app is not None and points_at_screen(code):
+            if not await self._in_front(self._agent_app, settle=True):
+                return self._pointer_not_run(self._front())
         if presses_keys(code):
             await self._run.keys.hold()
-        self._step = code if taking_over else None
+        self._step = code if taking_over or continuing else None
+        self._drags |= drags_held(code) if taking_over else set()
         self._on_allowed(title, code)
         return None
 
@@ -133,11 +140,13 @@ class Authorizer:
         if used and code is None:
             log.warning("A step used the mouse and keyboard but was not recognised as doing so before it ran")
             self._missed = True
-        if code is not None or used:
+        if code is not None:  # a step the gate missed may have left the user's own choice in front: not noted
             front = self._front()
             self._agent_app = front
-            if used and code is not None and points_globally(code):
-                self._aimed, self._keys_go_to = True, front
+            if used and points_globally(code):
+                # Where the front app can be read, a step whose end it cannot read aims nothing.
+                self._aimed = self._foreground is None or front is not None
+                self._keys_go_to = front
         if self._give_back_after_step:
             self.give_back()
 
@@ -149,6 +158,10 @@ class Authorizer:
             self._give_back_after_step = True
         else:
             self.give_back()
+
+    def resumed(self) -> None:
+        """Resumed before a step that took over ended: nothing waits to be brought back after it."""
+        self._give_back_after_step = False
 
     def ended(self, stopped: bool) -> None:
         """The task is over. Stopped inside a step that took over, its input may still be going: leave the front app."""
@@ -234,6 +247,15 @@ class Authorizer:
             f"Not run: computer.type_text, press_key and paste type into {where}, and {why}. "
             "Type through the app instead, as app.element(n).type_text(...) does, which needs no app in front. "
             "Only if that cannot work: click the field with computer.click(target=...) first, then type."
+        )
+
+    def _pointer_not_run(self, front: int | None) -> str:
+        app = self._name(front)
+        where = f"{app} is in front" if app else "another app is in front"
+        return (
+            f"Not run: {where}, not the app the agent used last, and it could not be brought back; "
+            "a click, scroll or drag at a point would land on it. Use app.element(n) input, "
+            "or computer.click(target=...), which brings its target forward."
         )
 
     async def _hands_off_first(self) -> None:

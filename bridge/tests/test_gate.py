@@ -1,6 +1,9 @@
 import pytest
 
 from openskydive_bridge.gate import (
+    continues_drag,
+    drags_held,
+    points_at_screen,
     aims_its_keys,
     keys_to_front,
     Decision,
@@ -319,3 +322,24 @@ def test_looking_at_the_computer_object_is_not_input_in_a_dry_run(code):
 )
 def test_keys_are_aimed_only_by_a_global_click_or_drag_written_before_them(code, expected):
     assert aims_its_keys(code) is expected
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("computer.click(at=(1, 2))", True),
+        ("computer.scroll('down', at=(1, 2))", True),
+        ("computer.drag(a, b)", True),
+        ("computer.click(target=p)", False),
+        ("app.element(2).click()", False),
+    ],
+)
+def test_input_at_a_screen_point_is_told_from_input_at_a_target(code, expected):
+    assert points_at_screen(code) is expected
+
+
+def test_a_drag_begun_in_one_step_is_continued_by_its_methods_in_the_next():
+    held = drags_held("g = computer.begin_drag(p)")
+    assert held == {"g"}
+    assert continues_drag("g.release()", held) and continues_drag("g.move_and_observe(q)", held)
+    assert not continues_drag("h.release()", held) and not continues_drag("g.release()", set())

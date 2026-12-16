@@ -270,6 +270,68 @@ def _computer_calls(code: str, methods: frozenset[str]) -> list[tuple[int, int]]
     return sorted(found)
 
 
+def _computer_call_nodes(tree: ast.AST, methods: frozenset[str]) -> list[ast.Call]:
+    _, objects, classes = _sdk_imports(tree)
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    names = _computer_names(tree, parents, objects | classes, classes)
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in methods:
+            base = node.func.value
+            if _reference(base, names) is not None or (isinstance(base, ast.Call) and _is_class(base.func, classes)):
+                found.append(node)
+    return found
+
+
+def _parsed(code: str) -> ast.AST | None:
+    try:
+        return ast.parse(code)
+    except (SyntaxError, ValueError):
+        return None
+
+
+def points_at_screen(code: str) -> bool:
+    """Whether the code clicks, scrolls or drags through ``computer`` at whatever is at a point now:
+    every such call but ``click(target=...)``, which exposes its target's window first."""
+    tree = _parsed(code)
+    if tree is None:
+        return False
+    for call in _computer_call_nodes(tree, POINTER_METHODS | {"scroll"}):
+        if not (call.func.attr == "click" and any(k.arg == "target" for k in call.keywords)):
+            return True
+    return False
+
+
+def drags_held(code: str) -> set[str]:
+    """Names this code binds to a drag it starts through ``computer`` (``g = computer.begin_drag(p)``)."""
+    tree = _parsed(code)
+    if tree is None:
+        return set()
+    starts = set(map(id, _computer_call_nodes(tree, frozenset(("begin_drag",)))))
+    return {
+        target.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign) and id(node.value) in starts
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+
+
+def continues_drag(code: str, held: set[str]) -> bool:
+    """Whether this code calls a method of a drag an earlier step started (``g.release()``), as the driver
+    teaches: the same take-over, already asked about, going on."""
+    tree = _parsed(code)
+    if tree is None or not held:
+        return False
+    return any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id in held
+        for node in ast.walk(tree)
+    )
+
+
 def keys_to_front(code: str) -> bool:
     """Whether this code types through ``computer``: type_text, press_key and paste go to the app in front.
 
@@ -279,11 +341,6 @@ def keys_to_front(code: str) -> bool:
     if calls is None:
         return bool(_KEYS_WORD.search(code)) and takes_over_input(code)
     return bool(calls)
-
-
-def mentions_keys(code: str) -> bool:
-    """Whether the code calls type_text, press_key or paste on anything, for code whose Computer the gate cannot see."""
-    return bool(_KEYS_WORD.search(code))
 
 
 def aims_its_keys(code: str) -> bool:
