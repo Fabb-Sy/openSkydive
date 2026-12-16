@@ -272,3 +272,19 @@ async def test_the_answer_is_a_candidate_with_what_the_check_found_under_it():
 
     guess = await Locate(Frames(frame()), Model(Located(10, 10, 0.05)), check=check)({"app": "A", "target": "x"})
     assert guess.point is None and len(checked) == 1  # a guess is not checked
+
+
+async def test_a_low_score_is_a_candidate_above_the_floor_with_a_region_suggested_only_without_one():
+    from openskydive_bridge.locate import LOW_SCORE, MIN_SCORE
+
+    assert MIN_SCORE == 0.1 and LOW_SCORE == 0.5
+    found = await Locate(Frames(frame(on_screen=True)), Model(Located(120, 80, 0.3)))({"app": "A", "target": "the star"})
+    assert found.point is not None and found.record["result"] == "found"
+    assert found.text.startswith("Candidate for 'the star': (120, 80)")
+    assert "the model gives one even when the target is not there" in found.text  # the same words as before
+    assert "look again with `region` around this candidate (at least 112 px each way)" in found.text
+    regional = await Locate(Frames(frame(on_screen=True)), Model(Located(60, 60, 0.3)))(
+        {"app": "A", "target": "the star", "region": [0, 0, 150, 150]})
+    assert regional.point is not None and "look again with `region`" not in regional.text
+    high = await Locate(Frames(frame(on_screen=True)), Model(Located(120, 80, 0.7)))({"app": "A", "target": "the star"})
+    assert "look again with `region`" not in high.text

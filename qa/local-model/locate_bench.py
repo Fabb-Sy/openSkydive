@@ -12,7 +12,7 @@ Five parts:
    2x, one lit cell, instruction "click the blue square" as in PR #6). Judged: p50 time per frame
    <= 716 ms and hits >= 98 % (perf-roadmap-v4.md T1).
 2b. absent (no desktop): ``--absent`` grid pictures with no lit cell, same instruction. The model
-   still points somewhere; its score is what tells. Judged with locate's threshold (MIN_SCORE): at
+   still points somewhere; on this grid its score tells. Judged with locate's floor (MIN_SCORE): at
    least 95 % of absent pictures below it, and at least 98 % of part 2's hits at or above it.
    Recorded: both score distributions and the threshold that separates them best (to calibrate).
 2c. small (no desktop): ``--small`` pictures of a 1440x900 pt window as delivered on Retina

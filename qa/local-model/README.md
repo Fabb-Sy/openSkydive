@@ -41,7 +41,7 @@ Runs the backend the machine has: MLX on Apple silicon, else PyTorch (`OPENSKYDI
 | first call | in two fresh processes in turn: default (load on first call) and `OPENSKYDIVE_LOCATE_PRELOAD=1`, each 5 s after building the backend | recorded, no threshold |
 | grid | 300 synthetic 16×16 grid pictures, "click the blue square" | p50 ≤ 716 ms per picture and ≥ 98% inside the lit cell (perf-roadmap-v4 T1) |
 | star | 50 rounds of the star on a page in its own Chrome window, read through the driver | the same thresholds; a picture where the star cannot be found by its colour is not judged and is counted |
-| absent | 100 grid pictures with no lit cell: the model still points somewhere, its score must tell | ≥ 95% score below locate's threshold (0.5, provisional; the probability inside the region pointed at) and ≥ 98% of the grid hits at or above it; the best separating threshold is recorded, to calibrate it |
+| absent | 100 grid pictures with no lit cell: the model still points somewhere, its score must tell | ≥ 95% score below locate's floor (0.1; the probability inside the region pointed at) and ≥ 98% of the grid hits at or above it; every score is kept (`raw_scores`) and the best separating threshold recorded |
 | small | 100 pictures of a 1440×900 pt window as delivered on Retina (1944×1215 px) with a 22 px target, located in the whole picture and with a 420×300 px `region` | ≥ 98% hits with the region; whole-picture hits recorded |
 
 `--no-desktop` skips the star part (no driver, no window).

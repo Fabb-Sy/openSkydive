@@ -80,7 +80,15 @@ description even when it is not there, and its score does not tell (on two machi
 that were not there scored 0.65 to 0.92, as high as those that were). So the answer also says what
 text the picture shows under the point (the driver's text recognition: macOS Vision, Windows
 OCR), for the agent's model to judge, or that it could not check (no text there, or no text
-recognition, as on Linux).
+recognition, as on Linux). With no text right under the point, the nearest line within 24 px is
+given with its distance: the model's point often lands on a button's edge.
+
+Only a score below 0.1 (`OPENSKYDIVE_LOCATE_MIN_SCORE`) is answered "not found": that is a picture
+where nothing stands out. Any other point is a candidate. Near a given floor, devices answer
+differently: the same absent target scored 0.48 on a Linux GPU and 0.57 on a Windows CPU. For a
+small target in a large window, give `region` around where it should be: in a 1944x1215 picture a
+22 px target was hit 16 times in 100 in the whole picture, 100 in 100 with a region. Below 0.5 and
+without a region, the answer suggests looking again with one around the candidate.
 
 ## Memory
 

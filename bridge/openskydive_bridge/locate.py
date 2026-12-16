@@ -14,8 +14,13 @@ enough confidence", with the best guess named as a guess and no point to click: 
 spread with nothing standing out, not an absent target. The score is the
 model's probability inside the region it points at (``gui_actor.point_from_logits``), so it does
 not change with the picture's or the target's size; an even spread scores 0. It is not
-calibrated: 0.5 is a provisional threshold until it is measured on a real machine with targets
-that are there and targets that are not (``qa/local-model/locate_bench.py``).
+calibrated, and it cannot tell a target that is there from one that is not: on a Mac's GPU hits on
+a synthetic grid scored 0.3 to 0.9 and a grid with nothing lit 0.00; on real windows (Linux GPU,
+Windows CPU) absent targets scored 0.42 to 0.92, among the hits. So ``MIN_SCORE`` is 0.1, a floor
+for "nothing stands out" only; any point above it is a candidate, checked by the text under it.
+Below ``LOW_SCORE`` without a region, the answer suggests looking again with ``region`` around
+the candidate: in a large window a small target was hit 16 times in 100 in the whole picture and
+100 in 100 with a region around it (``qa/local-model/locate_bench.py``).
 
 The model sees the picture with its longer side at most 448 px, so in a large window a small
 target is a few pixels. ``region`` narrows the picture to a part of the window first. The part is
@@ -69,12 +74,14 @@ TOOL_SCHEMA = {
             "items": {"type": "number"},
             "minItems": 4,
             "maxItems": 4,
-            "description": "Optional [x0, y0, x1, y1] in the picture's pixels: look only there. For a small "
-                           "target in a large window.",
+            "description": "Optional [x0, y0, x1, y1] in the picture's pixels: look only there. Give it first "
+                           "for a small target in a large window, around where it should be (at least 112 px "
+                           "each way).",
         },
     },
 }
-MIN_SCORE = 0.5  # provisional: below it the answer is a guess, not a point
+MIN_SCORE = 0.1  # a floor for "nothing stands out" (an even spread scores 0), not a test that the target is there
+LOW_SCORE = 0.5  # below it, without a region, the answer suggests a region around the candidate
 SCORE_SETTING = "OPENSKYDIVE_LOCATE_MIN_SCORE"
 MIN_REGION = 112  # px: 4 image tokens, so a target can be less than half of what the model sees
 TOOL_DESCRIPTION = (
@@ -84,7 +91,9 @@ TOOL_DESCRIPTION = (
     "as they are, or 'not found' when nothing stands out. The point is a candidate: what looks most like the "
     "description, given even when it is not there. The answer says what text the picture shows under it, or that "
     "it could not check. Use it for "
-    "things the app's tree does not name well (icons, stars, canvas items). It clicks nothing."
+    "things the app's tree does not name well (icons, stars, canvas items). For a small target in a large "
+    "window, give `region` around where it should be from the start: in the whole picture it is often missed. "
+    "It clicks nothing."
 )
 PROMPT_SECTION = """
 
@@ -95,8 +104,9 @@ picture's pixels, and a name that keeps that point (`osd_locate_N`): click it as
 says "not found", do not click its guess. Its point is a candidate: what looks most like the target, given
 even when it is not there. The answer says what text the picture shows under the point (or that it could not
 check): if that is not your target, do not click it.
-For a small target in a large window, pass `region=[x0, y0, x1, y1]` around where it should be, a few times
-the target's size each way (at least 112 px; it is seen at its own pixels, up to 448). Prefer an
+For a small target in a large window, pass `region=[x0, y0, x1, y1]` around where it should be from the first
+call, a few times the target's size each way (at least 112 px; it is seen at its own pixels, up to 448): in the
+whole picture a small target is often missed. Prefer an
 element number from the tree when the tree names the target; use locate when it does not.
 """
 
@@ -191,6 +201,9 @@ class Locate:
             checked = await self._check(app, frame, x, y)
             record["checked"] = checked.result
             text += checked.note + " "
+        if region is None and point.confidence < LOW_SCORE:
+            text += ("The score is low: if the target is small, look again with `region` around this candidate "
+                     f"(at least {MIN_REGION} px each way) before clicking. ")
         if name is not None:
             text += (f"If it is the target, click it with {app_handle(app)}.click(at={name}): {name} keeps the point "
                      f"in this picture even if the app is read again. (x, y) as numbers, as in a run_plan step's "
