@@ -1,0 +1,193 @@
+"""Offline self-test of the suite's reset and success checks and of smoke.py's failure reporting (no input, no cloud).
+
+Runs with any python 3.11+ (standard library only): python3 qa/live/selftest.py. The checks of the fast
+agent's smoke steps need agent/ importable; without it they print SKIP with the reason and do not fail.
+- form: a real form page server (form_page.py); operations are POSTed over HTTP like the page's own clicks; the reset state
+  must be {} and only the full goal state passes; a double star toggle (a failure seen before) must fail.
+- calc: the display rule on tree text shaped like a real read: only the display line counts, exactly 84.
+"""
+import json, sys, urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from bridge_task import FORM_GOAL, calc_display  # noqa: E402
+from form_page import DryPage  # noqa: E402
+
+
+def post(page, op):
+    req = urllib.request.Request(page.url + "act", data=json.dumps(op).encode(), method="POST",
+                                 headers={"Content-Type": "application/json"})
+    urllib.request.urlopen(req).read()
+
+
+def form_case(ops):
+    page = DryPage().start()
+    try:
+        assert page.state == {}, page.state
+        for op in ops:
+            post(page, op)
+        return json.loads(urllib.request.urlopen(page.url + "state").read()) == FORM_GOAL
+    finally:
+        page.close()
+
+
+TREE = """Window 0: "Calculator", computer.app('instance:A84B-1:51').read(window=0).
+\t\tRegion: 3 scroll area
+\t\t\t\t4 text \u200e12\u200e\u00d7\u200e7
+\t\t\tRegion: 5 scroll area
+\t\t\t\t6 text \u200e{}
+\t\t\t7 button Delete | 8 button AC
+\t\t\t11 button 7 | 12 button 8 | 13 button 9     | 14 button 84x
+"""
+
+full = [{"op": "name", "value": "Ada"}, {"op": "fruit", "value": "Banana"}, {"op": "star"}, {"op": "submit"}]
+checks = {
+    "form: full goal passes": form_case(full) is True,
+    "form: star clicked twice fails": form_case(full[:3] + [{"op": "star"}, {"op": "submit"}]) is False,
+    "form: not submitted fails": form_case(full[:3]) is False,
+    "form: wrong fruit fails": form_case([full[0], {"op": "fruit", "value": "Apple"}, *full[2:]]) is False,
+    "calc: display 84 passes": calc_display(TREE.format("84")) == "84",
+    "calc: 0, 184, 8.4, 840 are not 84; 84 elsewhere in the tree is ignored": all(
+        calc_display(TREE.format(v)) != "84" for v in ("0", "184", "8.4", "840")),
+    "calc: reset reads 0": calc_display(TREE.format("0")) == "0",
+}
+
+# smoke.py: the agent table, and that each check fails with the right fix when its piece is missing
+import os, smoke  # noqa: E402
+
+skips = {}
+checks_, notes_ = smoke.plan(["default", "fast", "jiuwen:plan", "default"], fast_available=True)
+checks["smoke: plan dedupes and an unknown agent gets the shared checks with a note"] = (
+    checks_ == ["driver@mcp-env", "driver", "capture", "input-tap", "click-model"]
+    and len(notes_) == 1 and "jiuwen:plan" in notes_[0])
+checks_, notes_ = smoke.plan(["default", "fast"], fast_available=False)
+checks["smoke: without agent/ the fast agent's checks are skipped with a note, the default agent's kept"] = (
+    checks_ == ["driver@mcp-env"] and len(notes_) == 1 and "no agent/" in notes_[0])
+fake = lambda ax, sc, click=None: (lambda env, c: {"driver_root": "/x", "driver": ["/x/Jiuwen CUA.app"], "ax_ok": ax,
+                                                   "screen_ok": sc, **({"click": click} if click else {})})
+r = smoke.driver_results("driver@mcp-env", {}, False, fake(True, False))
+checks["smoke: driver without Screen Recording fails and names the setting and app"] = (
+    not r[0].ok and "Screen & System Audio Recording" in r[0].fix and "/x/Jiuwen CUA.app" in r[0].fix
+    and "Accessibility" not in r[0].fix)
+r = smoke.driver_results("driver", {}, True, fake(True, True, {"ok": False, "detail": "display '84'"}))
+checks["smoke: a click that does not take effect fails calc-click"] = r[0].ok and r[1].check == "calc-click" and not r[1].ok
+try:
+    import openskydive.streams.screen as screen  # noqa: E402 - the fast agent (agent/)
+except ImportError:
+    screen = None
+if screen is None:
+    for name in ("smoke: a missing input helper fails input-tap with the build command",
+                 "smoke: a missing capture helper fails capture with the build command"):
+        skips[name] = "openskydive (agent/) is not importable here"
+else:
+    os.environ["OPENSKYDIVE_INPUT_HELPER"] = "/nonexistent/SkydiveInput.app/Contents/MacOS/skydive-input"
+    r = smoke.check_input_tap()
+    checks["smoke: a missing input helper fails input-tap with the build command"] = not r.ok and "native/build.sh" in r.fix
+    del os.environ["OPENSKYDIVE_INPUT_HELPER"]
+    real_helper = screen.helper_path
+    screen.helper_path = lambda: Path("/nonexistent/SkydiveCapture.app/Contents/MacOS/skydive-capture")
+    r = smoke.check_capture()
+    checks["smoke: a missing capture helper fails capture with the build command"] = not r.ok and "native/build.sh" in r.fix
+    screen.helper_path = real_helper
+
+
+# verdict.py: the rules on synthetic summaries, baseline writing only on request
+import subprocess, tempfile, verdict  # noqa: E402
+
+
+def cfg(key, ok, valid, wall=10.0, calls=5):
+    task, agent = key.split("/", 1)
+    return {"key": key, "task": task, "agent": agent, "warm_ok": ok, "warm_valid": valid, "wall_s_med": wall, "calls_med": calls}
+
+
+def summ(*cs, model="m1", commit="c1", dirty=False):
+    return {"commit": commit, "model": model, "dirty": dirty, "configs": list(cs)}
+
+
+base = {"configs": {"form/default": {**verdict.config_numbers(cfg("form/default", 3, 3)), "commit": "c0", "model": "m1", "source": "x"},
+                    "click/fast": {"success": 1.0, "warm_ok": 3, "warm_valid": 3, "clicks_per_min": 147,
+                                   "reaction_mean_ms": 397.0, "accuracy_pct": 98.7, "model": "m1"}}}
+J = lambda *cs, **kw: verdict.judge(summ(*cs, **kw), base, 3)
+row = lambda v, k: next(r for r in v["rows"] if r["key"] == k)
+checks["verdict: same numbers pass, exit 0 (a config missing from the run is NOT_RUN, not a failure)"] = (
+    J(cfg("form/default", 3, 3))["exit_code"] == 0 and row(J(cfg("form/default", 3, 3)), "click/fast")["verdict"] == "NOT_RUN")
+checks["verdict: success 2/3 below 3/3 fails, exit 1"] = J(cfg("form/default", 2, 3))["overall"] == "FAIL" and J(cfg("form/default", 2, 3))["exit_code"] == 1
+checks["verdict: 31 % slower is SLOWER, 29 % is not"] = (
+    row(J(cfg("form/default", 3, 3, wall=13.1)), "form/default")["verdict"] == "SLOWER"
+    and row(J(cfg("form/default", 3, 3, wall=12.9)), "form/default")["verdict"] == "PASS")
+checks["verdict: 3 more cloud calls is SLOWER, 2 more is not"] = (
+    row(J(cfg("form/default", 3, 3, calls=8)), "form/default")["verdict"] == "SLOWER"
+    and row(J(cfg("form/default", 3, 3, calls=7)), "form/default")["verdict"] == "PASS")
+checks["verdict: 1 of 3 warm runs valid is UNTRUSTED, exit 2"] = J(cfg("form/default", 1, 1))["exit_code"] == 2
+checks["verdict: another model is UNTRUSTED"] = row(J(cfg("form/default", 3, 3), model="m2"), "form/default")["verdict"] == "UNTRUSTED"
+clk = {"key": "click/fast", "task": "click", "agent": "fast", "warm_ok": 3, "warm_valid": 3,
+       "clicks_per_min_med": 147, "reaction_mean_ms_med": 397.0, "accuracy_pct_med": 92.0}
+checks["verdict: click accuracy 6.7 points lower fails"] = row(J(clk), "click/fast")["verdict"] == "FAIL"
+checks["verdict: the click benchmark (no cloud model) ignores the model"] = (
+    row(J({**clk, "accuracy_pct_med": 98.7}, model="m2"), "click/fast")["verdict"] == "PASS")
+checks["verdict: an unknown agent value gets NO_BASELINE; nothing compared is exit 2"] = (
+    row(J(cfg("form/jiuwen:plan", 3, 3)), "form/jiuwen:plan")["verdict"] == "NO_BASELINE"
+    and verdict.judge(summ(cfg("form/jiuwen:plan", 3, 3)), {"configs": {}}, 3)["exit_code"] == 2)
+with tempfile.TemporaryDirectory() as td:
+    bp = Path(td) / "baseline.json"
+    verdict.write_baseline(bp, [("a", summ(cfg("form/default", 3, 3), cfg("calc/fast", 0, 3)))])
+    verdict.write_baseline(bp, [("b", summ(cfg("calc/default", 2, 2, wall=17.0), commit="c2"))])
+    b = json.loads(bp.read_text())["configs"]
+    checks["baseline: later writes keep other keys, skip 0-success configs, bind commit and model"] = (
+        set(b) == {"form/default", "calc/default"} and b["calc/default"]["commit"] == "c2" and b["form/default"]["model"] == "m1")
+    out = Path(td) / "run"; (out / "tasks").mkdir(parents=True)
+    (out / "meta.json").write_text(json.dumps({"preflight": {"repo": {"commit": "c3", "dirty": True}}, "model": "m1",
+                                               "engine": "e", "warm": 3}))
+    before = bp.read_text()
+    r1 = subprocess.run([sys.executable, str(Path(__file__).parent / "summarize.py"), str(out), "--baseline", str(bp),
+                         "--qally", "/nonexistent"], capture_output=True, text=True)
+    r2 = subprocess.run([sys.executable, str(Path(__file__).parent / "summarize.py"), str(out), "--baseline", str(bp),
+                         "--qally", "/nonexistent", "--write-baseline"], capture_output=True, text=True)
+    checks["baseline: unchanged without --write-baseline, and refused for a dirty run"] = (
+        bp.read_text() == before and r1.returncode == 2 and r2.returncode == 2 and "uncommitted" in r2.stderr)
+
+
+# e2e.py: reading the app's window and judging a case, on synthetic driver trees and timelines
+import e2e  # noqa: E402
+
+HEAD = 'App: "openskydive".\nReported AX focus in window 1 at capture: element 7.\n0 standard window openSkydive\n'
+T_IDLE = HEAD + "\t\t7 text field Ask openSkydive, Activate: perform_action(\"AXPress\")\n\t\t8 button Run"
+T_RUN = HEAD + "\t\t3 text Working | 4 button Expand | 5 button Pause | 6 button Stop"
+T_PAUSED = HEAD + "\t\t3 text Paused: you used the mouse or keyboard\n\t\t4 button Resume | 6 button Stop"
+T_DONE = HEAD + "\t\t3 text 84 | 4 button Follow up | 5 button Dismiss"
+T_FAIL = HEAD + "\t\t3 text Stopped | 4 按钮 Retry | 5 按钮 Expand | 6 按钮 Dismiss"
+checks["e2e: the app's phase is read from its buttons (also with localized roles)"] = (
+    [e2e.ui_state(t) for t in (T_IDLE, T_RUN, T_PAUSED, T_DONE, T_FAIL)] == ["idle", "running", "paused", "done", "failed"])
+checks["e2e: the input is found by role, else by the reported focus; Resume by label"] = (
+    e2e.input_field(T_IDLE) == 7 and e2e.input_field(HEAD + "\t\t7 group") == 7 and e2e.button(T_PAUSED, "Resume") == 4
+    and e2e.button(T_RUN, "Resume") is None)
+tl = lambda *st: [{"t": t, "state": x, "paused_by_input": x == "paused"} for t, x in st]
+ok_run = tl((0.4, "running"), (1.2, "running"), (2.0, "paused"), (2.8, "running"), (6.0, "done"))
+checks["e2e: ui-text passes on done + 84, fails on 83 or on a failed end"] = (
+    e2e.judge("ui-text", tl((1, "running"), (5, "done")), [], "84")["verdict"] == "PASS"
+    and e2e.judge("ui-text", tl((1, "running"), (5, "done")), [], "83")["verdict"] == "FAIL"
+    and e2e.judge("ui-text", tl((1, "running"), (5, "failed")), [], "84")["verdict"] == "FAIL")
+checks["e2e: pause-resume passes when a pause follows the Shift press within 2 s, then done + 84"] = (
+    e2e.judge("pause-resume", ok_run, [1.3], "84")["verdict"] == "PASS")
+checks["e2e: pause-resume fails with no pause after the press, or no press at all"] = (
+    e2e.judge("pause-resume", tl((1, "running"), (6, "done")), [1.3, 3.5], "84")["verdict"] == "FAIL"
+    and e2e.judge("pause-resume", tl((6, "done")), [], "84")["verdict"] == "FAIL")
+checks["e2e: a pause nobody caused makes a passing case UNTRUSTED"] = (
+    e2e.judge("ui-text", tl((1, "running"), (2, "paused"), (3, "running"), (6, "done")), [], "84")["verdict"] == "UNTRUSTED")
+checks["e2e: Shift is pressed while running, 2 s apart, at most 3, and not after a pause it caused"] = (
+    e2e.should_inject("running", 1.0, [], []) and not e2e.should_inject("running", 2.0, [], [1.0])
+    and e2e.should_inject("running", 3.1, [], [1.0]) and not e2e.should_inject("running", 9, [], [1, 4, 7])
+    and not e2e.should_inject("running", 4.0, tl((1.5, "paused")), [1.0])
+    and e2e.should_inject("running", 1.0, tl((0.5, "paused")), [])
+    and not e2e.should_inject("paused", 1.0, [], []))
+env = e2e.app_env(Path("/h"), 9, "k")
+checks["e2e: the app gets a throwaway home, the proxy and only the custom key"] = (
+    env["OPENSKYDIVE_HOME"] == "/h" and env["OPENSKYDIVE_API_BASE"] == "http://127.0.0.1:9/v1/"
+    and env["OPENSKYDIVE_API_KEY"] == "k" and "ANTHROPIC_API_KEY" not in env
+    and e2e.settings("m")["model"] == {"provider": "custom", "model": "m"} and e2e.settings("m")["micOn"] is False)
+
+for k, v in checks.items():
+    print(("PASS " if v else "FAIL ") + k)
+for k, why in skips.items():
+    print(f"SKIP {k} ({why})")
+sys.exit(0 if all(checks.values()) else 1)

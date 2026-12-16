@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""Live QA suite for openSkydive: click benchmark, Calculator task, form page task.
+
+  python3 qa/live/run.py                         # preflight, then every task, then the summary
+  python3 qa/live/run.py --preflight-only        # only check the preconditions
+  python3 qa/live/run.py --tasks calc --agents fast --warm 3 --model claude-sonnet-5-5
+
+Uses the real screen, mouse and keyboard. See qa/live/README.md for preconditions and outputs.
+Standard library only; it drives the repository's bridge venv (bridge/.venv) as a subprocess.
+"""
+import argparse, json, os, signal, socket, subprocess, sys, time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent.parent
+CHROME = Path("/Applications/Google Chrome.app")
+MODEL_CACHE = Path.home() / ".cache/huggingface/hub/models--microsoft--GUI-Actor-2B-Qwen2-VL"
+NO_AX = "accessibility permission unavailable"
+# The fast agent and the click benchmark live in agent/ (PR #6). On a checkout without it they are skipped,
+# with this reason, and only the default agent's calc and form tasks run.
+FAST = (REPO / "agent" / "openskydive").is_dir()
+NO_FAST = "this checkout has no agent/ (the fast agent and the click benchmark are not part of it)"
+
+PROBE = r"""
+import json, os, subprocess
+from computer_use import Computer
+out = {}
+with Computer() as c:
+    t = c.app("Finder").read(view="tree").text
+    out["ax_ok"] = %r not in t
+    v = c.app("Finder").read(view="both", visual="always").text
+    out["screen_ok"] = "screen recording permission denied" not in v
+    ps = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True).stdout
+    out["driver"] = sorted({l.split(".app/")[0] + ".app" for l in ps.splitlines() if l.startswith("/") and "python" not in l and "Jiuwen CUA.app/Contents/" in l})
+try:
+    import openskydive as source  # the fast agent, where agent/ is installed
+except ImportError:
+    import openskydive_bridge as source
+out["source_file"] = source.__file__
+print("PROBE " + json.dumps(out))
+""" % NO_AX
+
+
+def git(*args, cwd=REPO):
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True).stdout.strip()
+
+
+def binding(path):
+    """Commit and dirtiness of the git tree that contains path."""
+    d = Path(path).parent
+    return {"tree": git("rev-parse", "--show-toplevel", cwd=d), "commit": git("rev-parse", "HEAD", cwd=d),
+            "dirty": bool(git("status", "--porcelain", "--untracked-files=no", "--", "agent", "bridge",
+                              cwd=git("rev-parse", "--show-toplevel", cwd=d)))}  # product code only, not qa/live
+
+
+def driver_env(extra=None):
+    env = os.environ.copy()
+    env.update({"BENCH_GRANTED_DRIVER": "0", "COMPUTER_USE_POINTER": "0"})  # the driver as installed, no borrowed copy
+    env.update(extra or {})
+    return env
+
+
+def probe(python):
+    r = subprocess.run([python, "-c", PROBE], capture_output=True, text=True, env=driver_env(), timeout=120)
+    for line in r.stdout.splitlines():
+        if line.startswith("PROBE "):
+            return json.loads(line[6:])
+    return {"error": (r.stderr or r.stdout)[-500:]}
+
+
+def preflight(a, need_cloud, need_click, need_fast=False):
+    rep, problems = {"repo": binding(REPO / "README.md")}, []
+    if need_cloud:
+        rep["anthropic_api_key"] = bool(os.environ.get("ANTHROPIC_API_KEY"))  # presence only, never the value
+        if not rep["anthropic_api_key"]:
+            problems.append("ANTHROPIC_API_KEY is not set in the environment (needed for the calc and form tasks)")
+    for name, py, needed in (("bridge", a.bridge_python, need_cloud), ("agent", a.agent_python, need_click)):
+        if not needed:
+            continue
+        if not Path(py).exists():
+            problems.append(f"{name} python not found: {py}")
+            continue
+        p = probe(py)
+        rep[f"{name}_probe"] = p
+        if "error" in p:
+            problems.append(f"{name}: driver probe failed: {p['error']}")
+            continue
+        # The default agent runs its driver in an MCP child that gets only a minimal environment; it must
+        # resolve the same driver as this probe (a venv hook that ignores BENCH_GRANTED_DRIVER would not).
+        q = "import computer_use.paths as p; print(p.repository_root())"
+        roots = {n: subprocess.run([py, "-c", q], capture_output=True, text=True, env=e).stdout.strip()
+                 for n, e in (("full_env", driver_env()), ("minimal_env", {"HOME": str(Path.home()), "PATH": "/usr/bin:/bin"}))}
+        p["driver_root"] = roots
+        if len(set(roots.values())) != 1:
+            problems.append(f"{name}: a child process with a minimal environment resolves another driver ({roots}); "
+                            "use a venv without a driver-redirect .pth")
+        src = binding(p["source_file"])
+        rep[f"{name}_source"] = src
+        same = src["commit"] == rep["repo"]["commit"] or subprocess.run(
+            ["git", "diff", "--quiet", src["commit"], rep["repo"]["commit"], "--", "agent", "bridge"], cwd=REPO).returncode == 0
+        src["same_product_code"] = same  # the suite's own commits only touch qa/live
+        if not same or src["dirty"]:
+            problems.append(f"{name} venv imports {src['tree']} at {src['commit'][:7]} (dirty={src['dirty']}), "
+                            f"not this repo at {rep['repo']['commit'][:7]}")
+        if not p["ax_ok"]:
+            problems.append(f"{name}: the desktop driver has no Accessibility permission; grant it in System Settings > "
+                            f"Privacy & Security > Accessibility to: {', '.join(p['driver']) or 'the Jiuwen CUA.app under ~/.computer-use/runtime/'}")
+        if not p.get("screen_ok"):
+            problems.append(f"{name}: the desktop driver has no Screen Recording permission (the default agent then works "
+                            f"blind from the tree); grant Screen Recording to: {', '.join(p['driver'])}")
+    if need_fast or need_click:
+        for app, perm in (("SkydiveCapture.app", "Screen Recording"), ("SkydiveInput.app", "Input Monitoring")):
+            path = REPO / "agent/native/dist" / app
+            if not path.exists():
+                problems.append(f"{path} is not built (cd agent && native/build.sh); the fast agent needs it")
+            else:
+                rep.setdefault("helpers", {})[app] = f"{path} (needs {perm}; not checkable here, a missing grant fails the fast agent's runs)"
+    if not CHROME.exists():
+        problems.append(f"Google Chrome not found at {CHROME}")
+    if need_click and not MODEL_CACHE.exists():
+        problems.append("GUI-Actor-2B model not downloaded (cd agent && uv run hf download microsoft/GUI-Actor-2B-Qwen2-VL)")
+    rep["problems"] = problems
+    return rep
+
+
+def free_port():
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
+
+
+def agent_env(agent, model, port):
+    key = os.environ["ANTHROPIC_API_KEY"]
+    env = driver_env({"OPENSKYDIVE_MODEL": model})
+    for k in ("OPENSKYDIVE_AGENT", "OPENSKYDIVE_API_BASE", "OPENSKYDIVE_API_KEY", "ANTHROPIC_BASE_URL", "OPENROUTER_API_KEY"):
+        env.pop(k, None)
+    if agent == "default":  # openJiuwen computer-use, OpenAI-compatible endpoint, through the recording proxy
+        env.update(OPENSKYDIVE_PROVIDER="custom", OPENSKYDIVE_API_BASE=f"http://127.0.0.1:{port}/v1/", OPENSKYDIVE_API_KEY=key)
+    else:  # the PR #6 fast agent, Anthropic SDK, through the recording proxy
+        env.update(OPENSKYDIVE_AGENT="fast", OPENSKYDIVE_PROVIDER="anthropic", ANTHROPIC_BASE_URL=f"http://127.0.0.1:{port}")
+    return env
+
+
+def run_click(a, out):
+    d = out / "click"; d.mkdir(parents=True, exist_ok=True)
+    seeds = [1] + [1 + i % 3 for i in range(a.warm)]  # run 0 (cold, seed 1), then seeds 1, 2, 3, ...
+    for i, seed in enumerate(seeds):
+        label = f"qa-click-r{i}-s{seed}"
+        print(f"### click run {i} seed {seed} {time.strftime('%FT%TZ', time.gmtime())}", flush=True)
+        cmd = [str(Path(a.agent_python).parent / "openskydive"), "run", "click", "--engine", a.engine, "--grid", "16",
+               "--duration", str(a.click_duration), "--seed", str(seed), "--label", label, "--out", str(d)]
+        with open(d / f"{label}.log", "w") as log:
+            subprocess.run(cmd, cwd=REPO / "agent", env=driver_env(), stdout=log, stderr=subprocess.STDOUT)
+        time.sleep(3)
+
+
+def run_cloud(a, out, task, agent, port):
+    print(f"### {agent} {task} {a.model} {time.strftime('%FT%TZ', time.gmtime())}", flush=True)
+    subprocess.run([a.bridge_python, str(HERE / "bridge_task.py"), "--task", task, "--agent", agent,
+                    "--runs", str(a.warm), "--out", str(out / "tasks"), *(["--diag"] if a.diag else [])],
+                   cwd=REPO / "bridge", env=agent_env(agent, a.model, port))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--tasks", default="click,calc,form" if FAST else "calc,form")
+    ap.add_argument("--agents", default="default,fast" if FAST else "default", help="for calc and form")
+    ap.add_argument("--model", default="claude-sonnet-5-5", help="the same cloud model for both agents")
+    ap.add_argument("--warm", type=int, default=3, help="warm runs after the one cold run, per config")
+    ap.add_argument("--engine", default="gui-actor-mlx", help="local click engine for the click benchmark")
+    ap.add_argument("--click-duration", type=int, default=60)
+    ap.add_argument("--bridge-python", default=str(REPO / "bridge/.venv/bin/python"))
+    ap.add_argument("--agent-python", help="python for the click benchmark (default: the bridge python, so one "
+                    "driver serves all tasks: macOS keeps one Accessibility entry per driver bundle id)")
+    ap.add_argument("--out", default=str(REPO / "qa/live/results" / time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())))
+    ap.add_argument("--preflight-only", action="store_true")
+    ap.add_argument("--write-baseline", action="store_true",
+                    help="store this run's numbers as the baseline for its configs (only on a clean agent/ and bridge/)")
+    ap.add_argument("--smoke-only", action="store_true", help="preflight and smoke check, then stop")
+    ap.add_argument("--no-smoke", action="store_true", help="skip the smoke check (it clicks Calculator's AC once)")
+    ap.add_argument("--diag", action="store_true", help="calc/form: log the pause check's decisions and every input "
+                    "event (agent/native/dist/SkydiveInput.app) next to each run; product code is unchanged")
+    a = ap.parse_args()
+    tasks = a.tasks.split(","); agents = a.agents.split(",")
+    skipped = []
+    if not FAST:
+        skipped = [f"task {t}" for t in tasks if t == "click"] + [f"agent {x}" for x in agents if x == "fast"]
+        tasks = [t for t in tasks if t != "click"]; agents = [x for x in agents if x != "fast"]
+        for s in skipped:
+            print(f"SKIP {s}: {NO_FAST}", flush=True)
+        if not tasks or not agents:
+            print("nothing left to run", file=sys.stderr)
+            return 2
+    a.agent_python = a.agent_python or a.bridge_python
+    cloud_tasks = [t for t in tasks if t in ("calc", "form")]
+
+    pf = preflight(a, bool(cloud_tasks), "click" in tasks, bool(cloud_tasks) and "fast" in agents)
+    pf["skipped"] = [f"{s}: {NO_FAST}" for s in skipped]
+    print(json.dumps(pf, indent=1), flush=True)
+    n_cloud = len(cloud_tasks) * len(agents) * (a.warm + 1)
+    est_min = ("click" in tasks) * (a.warm + 1) * (a.click_duration + 40) / 60 + n_cloud * 35 / 60
+    print(f"estimated screen time: about {est_min:.0f} min; do not touch the mouse or keyboard meanwhile", flush=True)
+    if pf["problems"]:
+        print("PREFLIGHT FAILED:\n- " + "\n- ".join(pf["problems"]), file=sys.stderr)
+        return 2
+    if a.preflight_only:
+        return 0
+    if not a.no_smoke:  # each agent's own path, ~20 s, no cloud; stops before the long run
+        smoke_agents = list(dict.fromkeys((agents if cloud_tasks else []) + (["fast"] if "click" in tasks else [])))
+        r = subprocess.run([a.bridge_python, str(HERE / "smoke.py"), "--agents", ",".join(smoke_agents), "--json"],
+                           cwd=REPO / "bridge", env=driver_env(), capture_output=True, text=True)
+        line = (r.stdout.strip().splitlines() or ["{}"])[-1]
+        try:
+            smoke = json.loads(line)
+        except ValueError:
+            smoke = {"ok": False, "results": [], "error": (r.stderr or r.stdout)[-500:]}
+        pf["smoke"] = smoke
+        for x in smoke.get("results", []):
+            print(f"smoke {'PASS' if x['ok'] else 'FAIL'} {x['check']}: {x['detail']}" + (f"  -> {x['fix']}" if x.get("fix") else ""), flush=True)
+        for n in smoke.get("notes", []):
+            print(f"smoke NOTE {n}", flush=True)
+        if not smoke.get("ok"):
+            print("SMOKE FAILED" + (f": {smoke['error']}" if smoke.get("error") else ""), file=sys.stderr)
+            return 2
+        if a.smoke_only:
+            return 0
+
+    out = Path(a.out).resolve(); out.mkdir(parents=True, exist_ok=True)  # click runs use cwd agent/
+    meta = {"started": time.time(), "argv": sys.argv, "model": a.model, "warm": a.warm, "engine": a.engine,
+            "tasks": tasks, "agents": agents, "preflight": pf}
+    (out / "meta.json").write_text(json.dumps(meta, indent=1))
+    proxy = None
+    try:
+        if "click" in tasks:
+            run_click(a, out)
+        if cloud_tasks:
+            port = free_port()
+            proxy = subprocess.Popen([sys.executable, str(HERE / "rec_proxy.py"), str(port), str(out / "proxy.jsonl")])
+            time.sleep(1.0)
+            for task in cloud_tasks:
+                for agent in agents:
+                    run_cloud(a, out, task, agent, port)
+    finally:
+        if proxy:
+            proxy.send_signal(signal.SIGTERM); proxy.wait()
+    meta["ended"] = time.time()
+    (out / "meta.json").write_text(json.dumps(meta, indent=1))
+    rc = subprocess.run([sys.executable, str(HERE / "summarize.py"), str(out)]
+                        + (["--write-baseline"] if a.write_baseline else [])).returncode
+    print(f"results: {out}")
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,32 @@
+{
+ "written": "2026-12-16T11:28:26Z",
+ "rules": {
+  "slower_pct": 30.0,
+  "more_calls": 2,
+  "accuracy_drop_points": 5.0,
+  "valid_share": 0.5
+ },
+ "configs": {
+  "calc/default": {
+   "success": 1.0,
+   "warm_ok": 2,
+   "warm_valid": 2,
+   "wall_s": 17.34,
+   "calls": 5.0,
+   "commit": "840b00091f7fb92e9260726ed04015e0716f1bd3",
+   "model": "claude-sonnet-5-5",
+   "source": "qa/live/results/run3"
+  },
+  "form/default": {
+   "success": 1.0,
+   "warm_ok": 2,
+   "warm_valid": 2,
+   "wall_s": 10.92,
+   "calls": 6.5,
+   "commit": "2b3874dce023c831129870b5a28d3d90e90b2cd6",
+   "model": "claude-sonnet-5-5",
+   "source": "qa/live/results/run6-pausecheck"
+  }
+ },
+ "previous_written": "2026-12-16T11:28:26Z"
+}
