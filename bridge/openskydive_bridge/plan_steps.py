@@ -361,8 +361,22 @@ def window_state(tree: str) -> WindowState:
     return WindowState(target, blocked.get(target), modal_for.get(target))
 
 
+_APP_NAME = re.compile(r'(?m)(?:^|, )App: "([^"\n]+)"')
+
+
+def app_name(tree: str | None) -> str | None:
+    """The app's display name, from the tree's header ('App: "计算器"')."""
+    match = _APP_NAME.search(tree or "")
+    return match.group(1) if match else None
+
+
 def on_screen_code(app: str) -> str:
-    """The app's windows that are on screen now (macOS lists only those; elsewhere the call fails)."""
+    """The app's windows that are on screen now (macOS lists only those; elsewhere the call fails).
+
+    ``app`` is the app's display name: list_windows matches that or a name of its bundle, never a
+    selector such as instance:A:107 or a bundle id, for which it lists no windows (computer-use 8f79c0b,
+    interaction/agent/pipeline.py _window_catalogue, ApplicationCatalog.swift).
+    """
     return f"computer.list_windows(app_name={json.dumps(app, ensure_ascii=False)})"
 
 

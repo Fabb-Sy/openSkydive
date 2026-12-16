@@ -45,6 +45,7 @@ from typing import Awaitable, Callable, Protocol
 
 from .plan_steps import (
     InvalidStep,
+    app_name,
     goes_to_focus,
     has_secret_field,
     Plan,
@@ -195,7 +196,7 @@ class PlanRun:
         why = unusable(state)
         if why is not None:
             raise _Stop(f"{plan.app}'s window {why}. Answer or close it with computer_use first")
-        self._before["on_screen"] = await self._on_screen(plan.app)
+        self._before["on_screen"] = await self._on_screen(app_name(self._tree) or plan.app)
         if self._before["on_screen"] == "no":
             raise _Stop(
                 f"no window of {plan.app} is on screen: it is minimized, hidden or on another desktop space, "

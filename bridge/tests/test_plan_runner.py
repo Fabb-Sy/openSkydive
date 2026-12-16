@@ -62,6 +62,11 @@ class Calculator:
     async def read(self, code: str):
         if code.startswith("computer.list_windows("):
             self.log.append(("list", code))
+            # As the driver: the app's exact display name, or one of its bundle's names (interaction/agent/
+            # pipeline.py _window_catalogue; ApplicationCatalog.swift aliases), never a selector or bundle id.
+            named = code.split("app_name=", 1)[1].rstrip(")")
+            if isinstance(self.listing, str) and named not in ('"计算器"', '"Calculator"'):
+                return Reply(True, f"No visible windows observed for {named!r}.")
             return Reply(True, self.listing) if isinstance(self.listing, str) and not self.listing.startswith(
                 "Not run") else self.listing
         self.log.append(("read", code))
@@ -692,3 +697,12 @@ async def test_a_second_pause_during_the_read_after_a_pause_is_looked_at_too():
     outcome = await runner(desktop, watch=watch)(plan(press(93, "7", "7"), press(94, "8", "78")))
     assert [kind for kind, _ in desktop.log].count("act") == 1, outcome.text
     assert "2. Press 8 -> not run: the run was paused, and since then the app is not as it was" in outcome.text
+
+
+async def test_a_plan_for_an_app_named_by_its_instance_is_looked_for_on_screen_by_its_name():
+    """(review 1, item 17) list_windows takes the app's name; the model may have named it as the tree's
+    header does, computer.app('instance:A:107')."""
+    desktop = Calculator()
+    outcome = await runner(desktop)({**plan(press(93, "7", "7")), "app": "instance:A:107"})
+    assert outcome.complete, outcome.text
+    assert ("list", 'computer.list_windows(app_name="计算器")') in desktop.log
