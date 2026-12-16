@@ -48,6 +48,29 @@ describe("prompt", () => {
     expect(root.querySelector("input")?.placeholder).toBe("Type what to do (mic is off)");
   });
 
+  describe("names the shortcut that turns the mic back on", () => {
+    const micOff = (labels: KeyLabels): string | undefined => {
+      createView(root, () => {}, () => labels)(state([{ type: "ui/open" }, { type: "ui/toggleMic" }]));
+      return root.querySelector("input")?.placeholder;
+    };
+
+    it("on Windows", () => {
+      expect(micOff(keyLabels(defaultBindings("windows"), "windows"))).toBe(
+        "Type what to do (mic is off, Ctrl+D turns it on)",
+      );
+    });
+
+    it("on a Mac", () => {
+      expect(micOff(keyLabels(defaultBindings("mac"), "mac"))).toBe("Type what to do (mic is off, ⌘D turns it on)");
+    });
+
+    it("after the user rebinds it", () => {
+      expect(micOff(keyLabels({ ...defaultBindings("windows"), mic: "Ctrl+Shift+M" }, "windows"))).toBe(
+        "Type what to do (mic is off, Ctrl+Shift+M turns it on)",
+      );
+    });
+  });
+
   it("submits the typed text on Enter", () => {
     const input = root.querySelector("input") as HTMLInputElement;
     input.value = "Export this report";

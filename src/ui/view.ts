@@ -252,10 +252,11 @@ class Pill {
 
 const TAKES_REQUEST: readonly Phase[] = ["prompt", "done", "failed"];
 
-function placeholder(state: OverlayState): string {
+function placeholder(state: OverlayState, micKeys: string): string {
   if (isRunning(state.phase)) return "Working… Stop it to change course";
   if (state.phase !== "prompt") return "Follow up";
-  return state.micOn ? "Say or type what to do" : "Type what to do (mic is off)";
+  if (state.micOn) return "Say or type what to do";
+  return micKeys === "" ? "Type what to do (mic is off)" : `Type what to do (mic is off, ${micKeys} turns it on)`;
 }
 
 /** The whole task: the input on top, then the conversation so far, the steps and the answer. */
@@ -361,7 +362,7 @@ class Panel {
     setAttr(this.dot, "data-tone", TONES[state.phase]);
     setText(this.status, STATUS[state.phase]);
     for (const [button, key] of this.hinted) setHint(button, labels[key]);
-    this.updateInput(state);
+    this.updateInput(state, labels.mic);
     this.updateTurns(state);
     this.updateNow(state, labels);
     this.phase = state.phase;
@@ -371,11 +372,11 @@ class Panel {
     this.input.focus();
   }
 
-  private updateInput(state: OverlayState): void {
+  private updateInput(state: OverlayState, micKeys: string): void {
     const takes = TAKES_REQUEST.includes(state.phase);
     // What was typed went out as the request: clear it once the task runs.
     if (TAKES_REQUEST.includes(this.phase) && !takes) this.input.value = "";
-    setAttr(this.input, "placeholder", placeholder(state));
+    setAttr(this.input, "placeholder", placeholder(state, micKeys));
     if (this.input.disabled === takes) this.input.disabled = !takes;
     if (this.run.disabled === takes) this.run.disabled = !takes;
     setAttr(this.mic, "aria-pressed", String(state.micOn));
