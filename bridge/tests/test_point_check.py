@@ -113,6 +113,27 @@ def test_a_point_on_the_ruler_is_not_checked():
     assert found.result == "unchecked" and "ruler" in found.note
 
 
+# Line 4, Windows desktop at 0aeb2d3: a Tk window delivered as 1346x870 (1282x832 of window, rulers of 64 and 38), whose
+# capture came in the delivered picture's proportions; the window's lines mapped one to one.
+WINDOWS = Frame(b"", 1346, 870, 0.0, on_screen=True, margins=RULERS)
+WINDOWS_CAPTURE = SimpleNamespace(screenshot=bytearray(png_header(1346, 870)), visual=SimpleNamespace(
+    elements=(element("Delete", 660, 720, 52, 18), element("Cancel", 980, 742, 56, 18)), detail=""))
+
+
+def test_a_point_on_the_right_ruler_is_seen_even_when_the_capture_has_the_pictures_proportions():
+    found = checked(WINDOWS_CAPTURE, WINDOWS, 1336, 50)  # line 4's point: on the right ruler, answered no_text
+    assert found.result == "unchecked" and "ruler" in found.note
+    assert checked(WINDOWS_CAPTURE, WINDOWS, 1000, 752).text == "Cancel"  # inside the window, as before
+
+
+def test_a_point_on_a_buttons_edge_gives_the_nearest_text_and_how_far():
+    found = checked(WINDOWS_CAPTURE, WINDOWS, 684, 748)  # 10 px under "Delete", as the model pointed on Windows
+    assert found.result == "near" and found.text == "Delete"
+    assert "the nearest text, 10 px away in the picture, is \"Delete\"" in found.note
+    far = checked(WINDOWS_CAPTURE, WINDOWS, 684, 790)  # 52 px away: nothing near
+    assert far.result == "no_text" and far.text is None and "within 24 px" in far.note
+
+
 def test_no_text_under_the_point_is_said_and_not_taken_as_a_match():
     found = checked(CAPTURE, RETINA, 200, 200)
     assert found.result == "no_text" and found.text is None and "Not checked against a name" in found.note

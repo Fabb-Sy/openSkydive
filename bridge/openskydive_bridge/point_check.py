@@ -36,6 +36,9 @@ log = logging.getLogger(__name__)
 
 MARK = "OSD_POINT_CHECK_"  # followed by a new random token for every check
 MARGIN = 6  # px of the picture around a text line that still count as on it
+# A model's point often falls on a button's edge, 8 to 10 px off its text line (Windows, line 4, 0aeb2d3): the
+# nearest line within NEAR px of the picture is given with its distance, so the model still reads what is there.
+NEAR = 24
 LABEL = 80  # characters of a recognised line given to the model
 _PNG = [137, 80, 78, 71, 13, 10, 26, 10]
 
@@ -120,12 +123,14 @@ def text_at(found: dict, frame: Frame, x: float, y: float) -> Checked:
     content = content_of(frame, (source[0], source[1]))
     if content is None:
         return Checked("Not checked: the window changed size since its picture was read.", "unchecked")
-    if not (0 <= x < content[0] and 0 <= y < content[1]):
+    # The rulers are known from the delivered picture itself (window_frames), whatever the capture holds: on
+    # Windows the capture came out in the delivered picture's proportions, so ``content`` alone missed them.
+    if not (0 <= x < min(content[0], frame.content[0]) and 0 <= y < min(content[1], frame.content[1])):
         return Checked("Not checked: the point is on the picture's ruler, not on the window.", "unchecked")
     # As the driver maps a delivered point to its capture (ImageCoordinates.source_point).
     scale_x, scale_y = source[0] / content[0], source[1] / content[1]
     sx, sy, margin = x * scale_x, y * scale_y, MARGIN * scale_x
-    under = []
+    under, near = [], []
     for item in elements:
         if not (isinstance(item, list) and len(item) == 5 and isinstance(item[0], str)
                 and all(isinstance(v, (int, float)) for v in item[1:])):
@@ -133,9 +138,22 @@ def text_at(found: dict, frame: Frame, x: float, y: float) -> Checked:
         label, left, top, width, height = item
         if left - margin <= sx <= left + width + margin and top - margin <= sy <= top + height + margin:
             under.append((width * height, label))
+        else:  # how far, in the picture's pixels, from the point to the line's box
+            dx = max(left - sx, 0, sx - (left + width)) / scale_x
+            dy = max(top - sy, 0, sy - (top + height)) / scale_y
+            near.append(((dx * dx + dy * dy) ** 0.5, label))
     if not under:
-        return Checked("Not checked against a name: the picture shows no text under the point (an icon, a "
-                       "picture or empty space); look at the picture before relying on it.", "no_text")
+        close = min((item for item in near if item[0] <= NEAR), default=None)
+        if close is not None:
+            label = " ".join(close[1].split())[:LABEL]
+            return Checked(f"No text right under the point; the nearest text, {round(close[0])} px away in the "
+                           f"picture, is {json.dumps(label, ensure_ascii=False)} (text recognition, which says "
+                           "nothing of what kind of element it is). The point may be on that text's button or row, "
+                           "or beside it: judge from it, and from the picture, whether this is the target before "
+                           "clicking.", "near", label)
+        return Checked("Not checked against a name: the picture shows no text under the point or within "
+                       f"{NEAR} px of it (an icon, a picture or empty space); look at the picture before relying "
+                       "on it.", "no_text")
     label = " ".join(min(under)[1].split())[:LABEL]
     return Checked(f"Under the point the picture shows the text {json.dumps(label, ensure_ascii=False)} (text "
                    "recognition, which says nothing of what kind of element it is). Judge from it whether this is "
