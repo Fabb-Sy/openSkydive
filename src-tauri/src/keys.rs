@@ -28,10 +28,27 @@ const KNOWN: [&str; 5] = [
     "OPENSKYDIVE_API_KEY",
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeySource {
+    /// This process's environment or the login shell's.
+    Environment,
+    Keychain,
+}
+
+/// The key and where it was found: the environment first, then the keychain.
+pub fn locate_key(
+    variable: &str,
+    shell: &dyn Fn(&str) -> Option<String>,
+    vault: &dyn KeyVault,
+) -> Option<(String, KeySource)> {
+    let from_shell = shell(variable).map(|key| (key, KeySource::Environment));
+    from_shell
+        .or_else(|| vault.get(variable).map(|key| (key, KeySource::Keychain)))
+        .filter(|(key, _)| !key.is_empty())
+}
+
 pub fn find_key(variable: &str, shell: &dyn Fn(&str) -> Option<String>, vault: &dyn KeyVault) -> Option<String> {
-    shell(variable)
-        .or_else(|| vault.get(variable))
-        .filter(|key| !key.is_empty())
+    locate_key(variable, shell, vault).map(|(key, _)| key)
 }
 
 pub fn store_key(vault: &dyn KeyVault, variable: &str, key: &str) -> Result<(), String> {
@@ -108,6 +125,21 @@ mod tests {
         assert_eq!(
             find_key("OPENROUTER_API_KEY", &none, &vault),
             Some("from-keychain".into())
+        );
+    }
+
+    #[test]
+    fn where_the_key_was_found_is_named() {
+        let vault = MemoryVault::default();
+        vault.set("OPENROUTER_API_KEY", "from-keychain").unwrap();
+        let shell = |_: &str| Some("from-shell".to_string());
+        assert_eq!(
+            locate_key("OPENROUTER_API_KEY", &shell, &vault),
+            Some(("from-shell".into(), KeySource::Environment))
+        );
+        assert_eq!(
+            locate_key("OPENROUTER_API_KEY", &none, &vault),
+            Some(("from-keychain".into(), KeySource::Keychain))
         );
     }
 

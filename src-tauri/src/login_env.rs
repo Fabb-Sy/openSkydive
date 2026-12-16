@@ -56,8 +56,14 @@ pub fn lookup(name: &str) -> Option<String> {
 
 /// Runs a program and returns what it printed, or `None` if it fails or outlives the timeout.
 pub fn run_with_timeout(program: &str, args: &[&str], timeout: Duration) -> Option<String> {
-    let mut child = Command::new(program)
-        .args(args)
+    let mut command = Command::new(program);
+    command.args(args);
+    output_within(command, timeout)
+}
+
+/// Runs `command` and returns what it printed, or `None` if it fails or outlives the timeout.
+pub fn output_within(mut command: Command, timeout: Duration) -> Option<String> {
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

@@ -43,6 +43,16 @@ impl ModelRef {
     }
 }
 
+impl ModelRef {
+    /// The variables that tell the bridge which model to use.
+    pub fn env(&self) -> [(String, String); 2] {
+        [
+            ("OPENSKYDIVE_PROVIDER".into(), self.provider.clone()),
+            ("OPENSKYDIVE_MODEL".into(), self.model.clone()),
+        ]
+    }
+}
+
 impl std::fmt::Display for ModelRef {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}/{}", self.provider, self.model)
@@ -77,6 +87,18 @@ mod tests {
         assert_eq!(
             ModelRef::parse("acme/model"),
             Err(ModelRefError::UnknownProvider("acme".into()))
+        );
+    }
+
+    #[test]
+    fn tells_the_bridge_the_provider_and_the_model() {
+        let parsed = ModelRef::parse("ollama/llama3").unwrap();
+        assert_eq!(
+            parsed.env(),
+            [
+                ("OPENSKYDIVE_PROVIDER".to_string(), "ollama".to_string()),
+                ("OPENSKYDIVE_MODEL".to_string(), "llama3".to_string())
+            ]
         );
     }
 

@@ -95,12 +95,7 @@ fn bridge_invocation(app: &AppHandle) -> Invocation {
     let dir = bridge_dir(app.path().resource_dir().ok());
     let fake = demo();
     let mut invocation = Invocation::bridge(&dir, fake, cfg!(windows));
-    invocation
-        .env
-        .push(("OPENSKYDIVE_PROVIDER".into(), settings.model.provider.clone()));
-    invocation
-        .env
-        .push(("OPENSKYDIVE_MODEL".into(), settings.model.model.clone()));
+    invocation.env.extend(settings.model.env());
     if !settings.confirm_risky {
         invocation.args.push("--no-confirm".into());
     }

@@ -11,8 +11,13 @@ const FLAG: &str = "--mcp";
 
 /// The arguments meant for the MCP server when the command line starts with `--mcp`, or the first one that is not Unicode.
 pub fn arguments(command_line: &[OsString]) -> Option<Result<Vec<String>, OsString>> {
+    after_flag(FLAG, command_line)
+}
+
+/// The arguments after `flag` when the command line starts with it, or the first one that is not Unicode.
+pub fn after_flag(flag: &str, command_line: &[OsString]) -> Option<Result<Vec<String>, OsString>> {
     match command_line {
-        [flag, rest @ ..] if flag == FLAG => Some(rest.iter().map(|argument| argument.clone().into_string()).collect()),
+        [first, rest @ ..] if first == flag => Some(rest.iter().map(|argument| argument.clone().into_string()).collect()),
         _ => None,
     }
 }

@@ -50,25 +50,25 @@ pub fn python(bridge_dir: &Path, windows: bool) -> Python {
 impl Invocation {
     /// How to start the Python bridge that lives in `bridge_dir`.
     pub fn bridge(bridge_dir: &Path, fake: bool, windows: bool) -> Self {
-        let mut invocation = Self::python_module(bridge_dir, "openskydive_bridge", windows);
-        if fake {
-            invocation.args.push("--fake".to_string());
-        }
-        invocation
+        Self::python_module(bridge_dir, "openskydive_bridge", fake.then(|| "--fake".into()), windows)
     }
 
     /// How to start the MCP server that lives in `bridge_dir`, passing it `arguments`.
     pub fn mcp_server(bridge_dir: &Path, arguments: &[String], windows: bool) -> Self {
-        let mut invocation = Self::python_module(bridge_dir, "openskydive_bridge.mcp_server", windows);
-        invocation.args.extend_from_slice(arguments);
-        invocation
+        Self::python_module(bridge_dir, "openskydive_bridge.mcp_server", arguments.iter().cloned(), windows)
     }
 
     // `-m` puts the working directory on the import path: that is how the bundled runtime finds the bridge.
-    fn python_module(bridge_dir: &Path, module: &str, windows: bool) -> Self {
+    fn python_module(
+        bridge_dir: &Path,
+        module: &str,
+        arguments: impl IntoIterator<Item = String>,
+        windows: bool,
+    ) -> Self {
         let Python { program, flags } = python(bridge_dir, windows);
         let mut args: Vec<String> = flags.iter().map(|flag| flag.to_string()).collect();
         args.extend(["-m".to_string(), module.to_string()]);
+        args.extend(arguments);
         Self {
             program,
             args,
