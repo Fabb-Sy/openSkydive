@@ -165,3 +165,27 @@ def test_the_module_prints_a_failed_ping_without_the_key_it_echoes() -> None:
     line = run_module(endpoint, "--ping").stdout
     assert key not in line
     assert json.loads(line)["ping"]["reason"].startswith("Couldn't reach http://127.0.0.1:9/[redacted]/v1")
+
+
+ANTHROPIC = {"OPENSKYDIVE_PROVIDER": "anthropic", "OPENSKYDIVE_MODEL": "claude-opus-5-5", "ANTHROPIC_API_KEY": "sk-ant"}
+MESSAGE = json.dumps({"type": "message", "role": "assistant", "content": [{"type": "text", "text": "OK"}]}).encode()
+
+
+def test_provider_anthropic_is_pinged_on_its_messages_api_with_its_own_key_header() -> None:
+    # Its address is the Anthropic client's base (model_config), which has no /chat/completions.
+    sent, send = answers(MESSAGE)
+    result = probe(True, ANTHROPIC, READY, send)
+    assert result.ping == Ping(ok=True, reason="")
+    [request] = sent
+    assert request.full_url == "https://api.anthropic.com/v1/messages"
+    assert request.get_header("X-api-key") == "sk-ant"
+    assert request.get_header("Anthropic-version")
+    assert request.get_header("Authorization") is None
+    body = json.loads(request.data)
+    assert body["model"] == "claude-opus-5-5" and body["max_tokens"] <= 32
+
+
+def test_a_chat_completions_answer_from_provider_anthropic_fails_the_ping() -> None:
+    _, send = answers(ANSWER)
+    result = probe(True, ANTHROPIC, READY, send)
+    assert result.ping is not None and not result.ping.ok

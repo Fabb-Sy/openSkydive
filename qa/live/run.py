@@ -201,6 +201,12 @@ def main():
                     "event (agent/native/dist/SkydiveInput.app) next to each run; product code is unchanged")
     a = ap.parse_args()
     tasks = a.tasks.split(","); agents = a.agents.split(",")
+    unknown = [t for t in tasks if t not in ("click", "calc", "form")] + [x for x in agents if x not in ("default", "default:anthropic", "fast")]
+    if unknown:
+        ap.error(f"unknown task or agent: {', '.join(unknown)} (tasks: click, calc, form; agents: default, default:anthropic, fast)")
+    out = Path(a.out)
+    if (out / "meta.json").exists() or (out / "tasks" / "runs.jsonl").exists() or any(out.glob("click/*")):
+        ap.error(f"{out} already holds a run's results, which would be counted with this one; name a new --out")
     skipped = []
     if not FAST:
         skipped = [f"task {t}" for t in tasks if t == "click"] + [f"agent {x}" for x in agents if x == "fast"]

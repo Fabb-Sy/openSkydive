@@ -126,6 +126,17 @@ class Bridge:
             self.tap.stdin.close(); self.tap.wait(timeout=5); self.tap_out.close()
 
 
+def outcome(ending: str, oracle_ok: bool, reset_ok: bool, paused) -> tuple[bool, bool]:
+    """(ok, valid) of one run: ok needs the app in the goal state and the agent to have ended with done;
+    an ending of failed, stopped or timeout is a failure even when the app looks right."""
+    return oracle_ok and reset_ok and ending == "done", paused is None and reset_ok
+
+
+def belongs(ev: dict, tag: str) -> bool:
+    """Whether a bridge event is about this run; a late event of an earlier run (its stopped) is not."""
+    return ev.get("task") in (None, tag)
+
+
 def run_once(bridge, task, n, out, label, scratch, timeout, confirm="allow"):
     pre, page, chrome = prepare(task, scratch)
     while not bridge.q.empty():
@@ -150,6 +161,8 @@ def run_once(bridge, task, n, out, label, scratch, timeout, confirm="allow"):
         try:
             ev = json.loads(line)
         except ValueError:
+            continue
+        if not isinstance(ev, dict) or not belongs(ev, tag):
             continue
         events.append({"t": t, "ev": ev})
         reply = answer_for(ev, confirm, tag)
@@ -182,8 +195,8 @@ def run_once(bridge, task, n, out, label, scratch, timeout, confirm="allow"):
         ok = state == FORM_GOAL
         page.close()
         chrome.terminate()
-    rec["ok"] = ok and pre["reset_ok"]
-    rec["valid"] = paused is None and pre["reset_ok"]
+    rec["oracle_ok"] = ok
+    rec["ok"], rec["valid"] = outcome(rec["ending"], ok, pre["reset_ok"], paused)
     rec["agent_claimed_done"] = rec["ending"] == "done"
     with open(f"{base}.events.jsonl", "w") as f:
         for e in events:

@@ -13,9 +13,13 @@ directory it came from. Rules, per config present in both:
              run crashed, no warm runs planned, or a planned config with no result (NO_RESULT)
   PASS       none of these
 
+A config with no baseline (NO_BASELINE, such as default:anthropic before its first baseline) is judged on
+its own runs: FAIL if any valid warm run failed (the bar a baseline of n/n sets), UNTRUSTED by the rules
+above that need no baseline; else NO_BASELINE, with its times not judged. In every config a cold run that
+was valid and failed is FAIL.
+
 30 %: warm runs of one config spread by about +-20 % (form, fast agent: 14.8-18.0 s), so a tighter
-threshold would flag noise. Configs only in the run are reported as "no baseline"; configs only in the
-baseline as "not run". Overall: FAIL or SLOWER anywhere -> exit 1; else UNTRUSTED anywhere, or no config
+threshold would flag noise. Configs only in the baseline are reported as "not run". Overall: FAIL or SLOWER anywhere -> exit 1; else UNTRUSTED anywhere, or no config
 compared at all -> exit 2; else 0. A baseline changes only through write_baseline (summarize.py --write-baseline).
 """
 from __future__ import annotations
@@ -51,18 +55,17 @@ def judge(summary: dict, baseline: dict, planned_warm: int, planned=(), exits=No
     for c in summary["configs"]:
         key, now = c["key"], config_numbers(c)
         b = base.get(key)
-        if b is None:
-            rows.append({"key": key, "verdict": "NO_BASELINE", "reasons": ["NO_BASELINE: no baseline for this config"], "now": now})
-            continue
-        reasons, verdict = [], "PASS"
+        reasons, verdict = [], "PASS" if b is not None else "NO_BASELINE"
 
         def flag(level, text):
             nonlocal verdict
             reasons.append(f"{level}: {text}")
-            order = ["PASS", "UNTRUSTED", "SLOWER", "FAIL"]
+            order = ["NO_BASELINE", "PASS", "UNTRUSTED", "SLOWER", "FAIL"]
             verdict = max(verdict, level, key=order.index)
 
-        if c["task"] != "click" and b.get("model") and summary.get("model") and b["model"] != summary["model"]:
+        if b is None:
+            reasons.append("NO_BASELINE: no baseline for this config, so only its own successes are judged")
+        elif c["task"] != "click" and b.get("model") and summary.get("model") and b["model"] != summary["model"]:
             flag("UNTRUSTED", f"model {summary['model']} differs from the baseline's {b['model']}")
         if exits.get(key):
             flag("UNTRUSTED", f"its task run exited {exits[key]}, so runs may be missing")
@@ -71,6 +74,14 @@ def judge(summary: dict, baseline: dict, planned_warm: int, planned=(), exits=No
         valid = now["warm_valid"] or 0
         if planned_warm and valid < VALID_SHARE * planned_warm:
             flag("UNTRUSTED", f"only {valid} of {planned_warm} warm runs valid")
+        failed_cold = [r for r in c.get("cold") or [] if r.get("valid") and not r.get("ok")]
+        if failed_cold:
+            flag("FAIL", "the cold run failed")
+        if b is None:
+            if now["success"] is not None and now["warm_ok"] < now["warm_valid"]:
+                flag("FAIL", f"success {now['warm_ok']}/{now['warm_valid']}: with no baseline, every valid warm run must succeed")
+            rows.append({"key": key, "verdict": verdict, "reasons": reasons, "now": now})
+            continue
         if now["success"] is not None and b.get("success") is not None and now["success"] < b["success"] - 1e-9:
             flag("FAIL", f"success {now['warm_ok']}/{now['warm_valid']} below the baseline's {b['warm_ok']}/{b['warm_valid']}")
         if not b.get("warm_ok"):

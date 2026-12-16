@@ -13,7 +13,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from openskydive_bridge.failure import reason_for
-from openskydive_bridge.model_config import CUSTOM_BASE_VARIABLE, ConfigError, MissingKey, ModelSettings, from_env
+from openskydive_bridge.model_config import ANTHROPIC_CLIENT, CUSTOM_BASE_VARIABLE, ConfigError, MissingKey, ModelSettings, from_env
 from openskydive_bridge.redact import Redactor, scrub_tree
 
 Importer = Callable[[str], ModuleType]
@@ -52,31 +52,51 @@ def runtime_problem(load: Importer) -> str | None:
     return f"The agent's native helper is not usable: {reason}" if reason else None
 
 
-def _ping(settings: ModelSettings, env: Mapping[str, str], send: Sender) -> Ping:
+# Provider anthropic goes through the Anthropic client (model_config.ANTHROPIC_CLIENT), whose address is the
+# API's root: the ping asks its Messages API, as the agent will, not an OpenAI-style /chat/completions.
+ANTHROPIC_VERSION = "2023-06-01"
+
+
+def _request(settings: ModelSettings, env: Mapping[str, str]) -> Request:
     headers = {"Content-Type": "application/json"}
-    if settings.api_key_env is not None:
-        headers["Authorization"] = f"Bearer {env[settings.api_key_env].strip()}"
+    key = env[settings.api_key_env].strip() if settings.api_key_env is not None else None
     body = {"model": settings.model, "messages": [{"role": "user", "content": "Reply with OK."}],
             "max_tokens": PING_MAX_TOKENS}
-    request = Request(f"{settings.api_base.rstrip('/')}/chat/completions", json.dumps(body).encode(), headers)
+    base = settings.api_base.rstrip("/")
+    if settings.client_provider == ANTHROPIC_CLIENT:
+        headers["anthropic-version"] = ANTHROPIC_VERSION
+        if key is not None:
+            headers["x-api-key"] = key
+        return Request(f"{base}/v1/messages", json.dumps(body).encode(), headers)
+    if key is not None:
+        headers["Authorization"] = f"Bearer {key}"
+    return Request(f"{base}/chat/completions", json.dumps(body).encode(), headers)
+
+
+def _ping(settings: ModelSettings, env: Mapping[str, str], send: Sender) -> Ping:
+    request = _request(settings, env)
     try:
         answer = send(request, PING_TIMEOUT)
     except OSError as error:
         return Ping(ok=False, reason=f"Couldn't reach {settings.api_base}: {reason_for(error)}")
     except PingError as error:
         return Ping(ok=False, reason=reason_for(error))
-    if not _is_chat_answer(answer):
+    if not _is_chat_answer(answer, settings.client_provider == ANTHROPIC_CLIENT):
         unexpected = PingError(f"{settings.api_base} did not send a chat answer: {answer[:200].decode(errors='replace')}")
         return Ping(ok=False, reason=reason_for(unexpected))
     return Ping(ok=True, reason="")
 
 
-def _is_chat_answer(answer: bytes) -> bool:
+def _is_chat_answer(answer: bytes, messages_api: bool = False) -> bool:
     try:
         reply = json.loads(answer)
     except ValueError:
         return False
-    return isinstance(reply, dict) and bool(reply.get("choices"))
+    if not isinstance(reply, dict):
+        return False
+    if messages_api:
+        return reply.get("type") == "message" and isinstance(reply.get("content"), list)
+    return bool(reply.get("choices"))
 
 
 def probe(ping: bool, env: Mapping[str, str], load: Importer, send: Sender) -> Probe:

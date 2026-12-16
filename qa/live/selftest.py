@@ -286,6 +286,36 @@ with tempfile.TemporaryDirectory() as td:
     checks["summarize: a planned task that left no result is named, and the run does not pass"] = (
         r.returncode != 0 and "NO_RESULT" in r.stdout and "exited 1" in r.stdout)
 
+# Second review of PR #18.
+checks["verdict: a config with no baseline that fails every warm run is not a PASS, though another passes"] = (
+    overall(summ(cfg("form/default", 3, 3), cfg("form/default:anthropic", 0, 3)), base, 3) == "FAIL")
+checks["verdict: a config with no baseline is held to every valid warm run succeeding"] = (
+    overall(summ(cfg("form/default:anthropic", 2, 3)), {"configs": {}}, 3) == "FAIL"
+    and overall(summ(cfg("form/default:anthropic", 3, 3)), {"configs": {}}, 3) == "NO_BASELINE")
+checks["verdict: a config with no baseline and too few valid runs is UNTRUSTED"] = (
+    overall(summ(cfg("form/default:anthropic", 1, 1)), {"configs": {}}, 3) == "UNTRUSTED")
+checks["verdict: a cold run that failed is not a PASS"] = (
+    overall(summ({**cfg("form/default", 3, 3), "cold": [{"ok": False, "valid": True, "wall_s": 9, "calls": 4}]}), base, 3) == "FAIL")
+try:
+    from bridge_task import outcome  # noqa: E402
+except ImportError:
+    outcome = None
+checks["bridge_task: a run that ends failed or timed out is not a success, though the app looks right"] = (
+    outcome is not None and outcome("failed", True, True, None) == (False, True)
+    and outcome("timeout", True, True, None) == (False, True) and outcome("done", True, True, None) == (True, True))
+try:
+    from bridge_task import belongs  # noqa: E402
+except ImportError:
+    belongs = None
+checks["bridge_task: an event of an earlier run does not end this one"] = (
+    belongs is not None and not belongs({"type": "stopped", "task": "qa1"}, "qa2") and belongs({"type": "done", "task": "qa2"}, "qa2"))
+checks["run: a task or agent name it does not know is refused before anything runs"] = (
+    refused_before_preflight("--tasks", "calc,fomr") and refused_before_preflight("--agents", "defualt"))
+with tempfile.TemporaryDirectory() as td:
+    (Path(td) / "tasks").mkdir(); (Path(td) / "tasks" / "runs.jsonl").write_text("{}\n")
+    checks["run: an --out that holds an earlier run's results is refused before anything runs"] = (
+        refused_before_preflight("--out", td))
+
 for k, v in checks.items():
     print(("PASS " if v else "FAIL ") + k)
 for k, why in skips.items():

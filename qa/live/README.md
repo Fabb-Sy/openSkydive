@@ -84,7 +84,7 @@ as the first line of `summary.md` and into `summary.json`; `run.py` exits with i
 
 | Verdict | When (per config `<task>/<agent>`) |
 | --- | --- |
-| FAIL (exit 1) | warm success rate below the baseline's; click: accuracy more than 5 points lower |
+| FAIL (exit 1) | warm success rate below the baseline's, or with no baseline any valid warm run failed; a valid cold run failed; click: accuracy more than 5 points lower |
 | SLOWER (exit 1) | warm median time more than 30 % above the baseline's or more than 2 extra median cloud calls; click: hits/min 30 % lower or mean reaction 30 % higher |
 | UNTRUSTED (exit 2) | fewer than half the planned warm runs valid, a different model, a baseline that never succeeded, a config's task run that crashed (exit code not 0), or a planned config with no result (NO_RESULT) |
 | PASS (exit 0) | none of these |
@@ -96,7 +96,8 @@ measured on the PR #6 branch, where `form/default` took 10.92 s against 14.65 s 
 The baseline changes only on request, and only from a run with clean `bridge/` (and `agent/` where present):
 `run.py ... --write-baseline`, or `summarize.py RESULTS_DIR --write-baseline` for a finished run. It replaces the
 run's configs and keeps the others; configs without a successful warm run are skipped. Configs of a new agent
-value are reported as `NO_BASELINE` until one is written.
+value are reported as `NO_BASELINE` until one is written: their successes are judged (every valid warm run must
+succeed), their times are not.
 
 ## End-to-end checks
 
@@ -123,6 +124,9 @@ the app until the case times out (`--timeout`, 120 s). Results: `results/e2e-*/e
 | click (fast agent only) | a fresh benchmark window from `agent/benchmarks/click/` | `openskydive run click` | the page's own result JSON | hits/min, mean reaction ms, accuracy % |
 
 Each calc/form config runs in one bridge process: run 0 is cold, runs 1..N warm. Medians use warm, valid runs.
+A run succeeds only if the app reaches the goal and the agent ends with `done`; ending `failed`, `stopped` or at
+the timeout is a failure even when the app looks right. Events of another run (a late `stopped`) are ignored.
+`run.py` refuses task or agent names it does not know, and an `--out` that already holds results.
 A run in which the bridge reports `paused` (it saw mouse or keyboard input) is stopped and counted as invalid,
 not as a failure. Model calls go through `rec_proxy.py`, a local recording proxy to api.anthropic.com that logs
 timing and token usage, never request bodies or headers.
