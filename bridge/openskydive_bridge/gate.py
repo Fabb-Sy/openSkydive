@@ -41,9 +41,13 @@ _COMPUTER_WORD = re.compile(r"\b(?:computer|Computer)\b")
 _LOOK_AFTER = re.compile(r"\s*\.\s*(?:" + "|".join(sorted(COMPUTER_LOOKS)) + r")\b")
 # Ways to reach an object without naming it.
 _INDIRECT = re.compile(
-    r"\b(?:globals|locals|vars|eval|exec|compile|__import__|__getattribute__)\s*\(|__dict__|__builtins__|\bsys\.modules\b"
+    r"\b(?:globals|locals|vars|eval|exec|compile|__import__|__getattribute__|import_module)\s*\(|__dict__|__builtins__|\bsys\.modules\b"
 )
 _METHOD_NAME = re.compile("|".join(sorted(GLOBAL_INPUT_METHODS)))
+# The computer-use SDK's packages. Code that imports them can build its own Computer.
+_SDK_PACKAGES = frozenset(
+    ("computer_use", "computer_use_engine", "computer_use_agent", "computer_use_mcp", "interface_adapter", "os_adapter")
+)
 
 
 class Decision(Enum):
@@ -70,9 +74,11 @@ def takes_over_input(code: str) -> bool:
     It errs towards yes, because a page the agent reads may try to talk it into a way around
     the question. ``computer`` or ``Computer`` counts unless it is only used for one of
     COMPUTER_LOOKS, or given a plain name (``c = computer``, ``with Computer() as c``) that is
-    held to the same rule. So a global input method counts however it is reached, and so does
-    passing the object on, storing it, or ``getattr`` on it. Reaching objects without naming
-    them (``globals()``, ``eval``, ...) counts when a global input method's name is in the code.
+    held to the same rule. An attribute called ``computer`` or ``Computer`` on anything
+    (``computer_use.Computer``) and a name an import gives them are held to it too. So a global
+    input method counts however it is reached, and so does passing the object on, storing it,
+    or ``getattr`` on it. Reaching objects without naming them (``globals()``, ``eval``, ...) or
+    importing the SDK counts when a global input method's name is in the code.
     Code that does not parse is read as text.
 
     Best effort, not a security boundary: input it cannot see, such as a drag held over from an
@@ -84,36 +90,69 @@ def takes_over_input(code: str) -> bool:
         tree = ast.parse(code)
     except (SyntaxError, ValueError):
         return any(not _LOOK_AFTER.match(code, word.end()) for word in _COMPUTER_WORD.finditer(code))
+    imported, objects, classes = _sdk_imports(tree)
+    if imported and _METHOD_NAME.search(code):
+        return True
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
-    names = _computer_names(tree, parents)
+    names = _computer_names(tree, parents, objects | classes, classes)
     return any(
-        isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in names
-        and not _harmless(node, parents)
+        _reference(node, names) is not None and not _harmless(node, parents, classes)
         for node in ast.walk(tree)
     )
 
 
-def _computer_names(tree: ast.AST, parents: dict) -> set[str]:
-    """``computer``, ``Computer`` and every plain name the code gives the object."""
-    names = set(_COMPUTER_NAMES)
+def _sdk_imports(tree: ast.AST) -> tuple[bool, set[str], set[str]]:
+    """Whether the code imports the SDK, and the names that import gives ``computer`` and ``Computer``."""
+    imported, objects, classes = False, set(), set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported = imported or any(alias.name.split(".")[0] in _SDK_PACKAGES for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] in _SDK_PACKAGES:
+            imported = True
+            for alias in node.names:
+                if alias.name == "Computer":
+                    classes.add(alias.asname or alias.name)
+                elif alias.name == "computer":
+                    objects.add(alias.asname or alias.name)
+    return imported, objects, classes
+
+
+def _reference(node: ast.AST, names: set[str]) -> str | None:
+    """The name by which this node is the Computer object or class: ``computer``, an alias of it,
+    or an attribute called ``computer`` or ``Computer`` on anything (``computer_use.Computer``)."""
+    if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in names:
+        return node.id
+    if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load) and node.attr in _COMPUTER_NAMES:
+        return node.attr
+    return None
+
+
+def _computer_names(tree: ast.AST, parents: dict, imported: set[str], classes: set[str]) -> set[str]:
+    """``computer``, ``Computer``, the names an import gives them, and every plain name the code gives the object."""
+    names = set(_COMPUTER_NAMES) | imported
     grew = True
     while grew:
         grew = False
         for node in ast.walk(tree):
-            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in names:
-                alias = _alias_bound(_object(node, parents), parents)
+            if _reference(node, names) is not None:
+                alias = _alias_bound(_object(node, parents, classes), parents)
                 if alias is not None and alias not in names:
                     names.add(alias)
                     grew = True
     return names
 
 
-def _object(name: ast.Name, parents: dict) -> ast.AST:
-    """The expression that is the Computer object: the name, or ``Computer(...)``."""
-    parent = parents.get(name)
-    if name.id == "Computer" and isinstance(parent, ast.Call) and parent.func is name:
-        return parent
-    return name
+def _object(node: ast.AST, parents: dict, classes: set[str]) -> ast.AST:
+    """The expression that is the Computer object: the reference, or a call of the class (``Computer(...)``)."""
+    parent = parents.get(node)
+    called = isinstance(parent, ast.Call) and parent.func is node
+    return parent if called and _is_class(node, classes) else node
+
+
+def _is_class(node: ast.AST, classes: set[str]) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id == "Computer" or node.id in classes
+    return isinstance(node, ast.Attribute) and node.attr == "Computer"
 
 
 def _alias_bound(expression: ast.AST, parents: dict) -> str | None:
@@ -128,8 +167,8 @@ def _alias_bound(expression: ast.AST, parents: dict) -> str | None:
     return None
 
 
-def _harmless(name: ast.Name, parents: dict) -> bool:
-    expression = _object(name, parents)
+def _harmless(node: ast.AST, parents: dict, classes: set[str]) -> bool:
+    expression = _object(node, parents, classes)
     parent = parents.get(expression)
     if isinstance(parent, ast.Attribute) and parent.value is expression:
         return parent.attr in COMPUTER_LOOKS

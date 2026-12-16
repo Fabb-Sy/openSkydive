@@ -165,6 +165,20 @@ def test_a_click_outside_the_shared_app_is_kept_from_running_when_acting():
         "exec('computer.press_key(\"return\")')",
         "__import__('builtins').getattr(g, 'click')",
         "vars()['computer'].paste('x')",
+        "import importlib\nimportlib.import_module('computer_use').Computer().click(at=(1, 2))",
+        # Through an attribute called Computer or computer, on anything.
+        "import computer_use\ncomputer_use.Computer().click(at=(1, 2))",
+        "x.Computer(allow_global_input=True).press_key('a')",
+        "x.computer.click(at=(1, 2))",
+        "run(x.computer)",
+        "import computer_use as cu\nk = cu.Computer()\nrun(k)",
+        # Names an import gives them.
+        "from computer_use import Computer as C\nc = C()\nrun(c)",
+        "from computer_use import Computer as C\nrun(C)",
+        "from computer_use import computer as k\nrun(k)",
+        # Importing the SDK in code that names a global input method.
+        "from computer_use import Computer as C\nC().type_text('x')",
+        "import computer_use_engine\nprint('click')",
     ],
 )
 def test_global_input_is_recognised_however_it_is_written(code):
@@ -193,6 +207,10 @@ def test_global_input_is_recognised_however_it_is_written(code):
         "computer.app('Notes').read(view='tree')",
         "f = computer.app\nf('Notes').click(at=(1, 2))",
         "computer = None",
+        "x.computer.app('Notes').read()",
+        "import computer_use as cu\nprint(cu.Computer.document('compile'))",
+        "from computer_use import Computer as C\nwith C() as c:\n    print(c.list_apps())",
+        "import re\nprint(re.findall('click', t))",
     ],
 )
 def test_one_app_input_and_looking_are_not_global(code):
