@@ -10,6 +10,7 @@ from .app_notes import with_app_notes
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
 from .driver import NO_TASK, Driver, Driving
+from .foreground import Foreground
 from .gate import Gate
 from .preamble import with_preamble
 from .keys import READY_TIMEOUT
@@ -67,6 +68,7 @@ class Session:
         driving: Driving | None = None,
         *,
         scope: Scope,
+        foreground: Foreground | None = None,
     ):
         self._agent = agent
         self._scope = scope
@@ -78,6 +80,7 @@ class Session:
         self._watch_every = watch_every
         self._screen = screen
         self._driving = driving
+        self._foreground = foreground
         self._driver: Driver | None = None
         self._mode = DEFAULT_MODE
         self._conversations: dict[str, str] = {}
@@ -210,6 +213,7 @@ class Session:
             on_refused=_shown_when_refused(self._mode, run),
             on_allowed=run.pointed if self._mode == "guide" else lambda title, code: None,
             hands_off=self._hands_off,
+            foreground=self._foreground,
         )
         if self._hands_off is not None:
             self._hands_off.started()
@@ -235,6 +239,8 @@ class Session:
             self._note_own_input(kind, data)
             was_live = not run.ended
             run.heard(kind, data)
+            if kind in CALL_ENDED:
+                authorize.step_ended(kind, data)
             if was_live and run.ended:
                 worker.cancel()
 
@@ -247,5 +253,6 @@ class Session:
         else:
             run.done(summary)
         finally:
+            authorize.give_back()
             if watcher is not None:
                 watcher.cancel()

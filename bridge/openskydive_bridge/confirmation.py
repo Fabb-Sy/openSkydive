@@ -5,6 +5,8 @@ from itertools import count
 
 PLAIN_QUESTION = "Continue?"
 PLAIN_ALLOW = "Allow"
+TAKE_OVER = "Take over your mouse and keyboard"
+TAKE_OVER_ALLOW = "Take over"
 
 # Risky verbs as step titles often carry them, and as a question should.
 _INSTRUCTIONS = {
@@ -35,6 +37,14 @@ def question_for(title: str) -> str:
     """The step title turned into a question, such as "Send the reply?"."""
     text = " ".join(_verb_and_rest(title)).rstrip(".!?… ").strip()
     return f"{text}?" if text else PLAIN_QUESTION
+
+
+def take_over_question(title: str) -> str:
+    """Asking for your mouse and keyboard for this step, such as "Take over your mouse and keyboard to click Save?"."""
+    text = " ".join(_verb_and_rest(title)).rstrip(".!?… ").strip()
+    if not text:
+        return f"{TAKE_OVER}?"
+    return f"{TAKE_OVER} to {text[0].lower()}{text[1:]}?"
 
 
 def allow_label(title: str) -> str:

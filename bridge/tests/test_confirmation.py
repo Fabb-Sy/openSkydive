@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from openskydive_bridge.confirmation import Confirmations, allow_label, question_for
+from openskydive_bridge.confirmation import Confirmations, allow_label, question_for, take_over_question
 
 
 def test_the_question_is_the_title_asked():
@@ -76,3 +76,13 @@ def test_an_ing_word_that_is_not_in_the_table_is_left_alone():
     assert (question_for("Bring the invoice forward"), allow_label("Clicking Send")) == (
         "Bring the invoice forward?", "Clicking",
     )
+
+
+@pytest.mark.parametrize(
+    ("title", "question"),
+    [("Click Save", "Take over your mouse and keyboard to click Save?"),
+     ("Sending the reply.", "Take over your mouse and keyboard to send the reply?"),
+     ("", "Take over your mouse and keyboard?")],
+)
+def test_a_step_that_takes_over_asks_for_the_mouse_and_keyboard(title, question):
+    assert take_over_question(title) == question

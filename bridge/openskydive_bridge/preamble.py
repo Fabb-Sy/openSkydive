@@ -22,7 +22,11 @@ _ACT = (
     "Give each computer_use call a short imperative title that says what it does. "
     "If a step sends, deletes, removes, empties, pays, buys, purchases, submits, posts, publishes "
     "or transfers something, or types a password or passcode, start its title with that word, "
-    'such as "Send the reply to Mara" or "Delete the old drafts".'
+    'such as "Send the reply to Mara" or "Delete the old drafts". '
+    # The gate asks before any step that takes over the mouse and keyboard (gate.takes_over_input).
+    "Use App and Element calls, such as app.element(...).click() or app.type_text(...), wherever they work: "
+    "they act on one app in the background. Input through computer itself, such as computer.click or "
+    "computer.type_text, takes over the user's mouse and keyboard, so the user is asked first."
 )
 # The agent's own instructions are in English; this keeps a non-English request answered in its language.
 _LANGUAGE = (

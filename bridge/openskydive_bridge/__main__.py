@@ -7,6 +7,7 @@ import sys
 
 from .driver import Desktop, Driving
 from .fake_agent import DEMO_SCRIPT, DemoDesktop, FakeAgent
+from .foreground import desktop_foreground
 from .hands_off import HandsOff, desktop_idle
 from .pointer import screen_size
 from .protocol import Event, StepAnswer, encode_event, encode_reply
@@ -81,6 +82,7 @@ async def _run(args, redactor: Redactor) -> None:
         screen=screen_size(),
         driving=Driving(desktop, answer),
         scope=_scope(args),
+        foreground=None if args.fake else desktop_foreground(),
     )
     try:
         await serve(_read_line, session)

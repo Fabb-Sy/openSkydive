@@ -1,6 +1,15 @@
 import pytest
 
-from openskydive_bridge.gate import Decision, Gate, OutOfScope, is_input, needs_confirmation, presses_keys
+from openskydive_bridge.gate import (
+    Decision,
+    Gate,
+    OutOfScope,
+    is_input,
+    needs_confirmation,
+    presses_keys,
+    takes_over_input,
+    used_global_input,
+)
 from openskydive_bridge.scope import EveryApp, OneApp
 
 
@@ -112,3 +121,94 @@ def test_a_click_outside_the_shared_app_is_still_shown_in_a_mode_that_never_clic
 
 def test_a_click_outside_the_shared_app_is_kept_from_running_when_acting():
     assert isinstance(Gate("act", OneApp("Mail")).check("Click Export", "computer.point((120, 40)).click()"), OutOfScope)
+# Taking over the mouse and keyboard: Computer's own input methods, however the code reaches them.
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "computer.click(target=p)",
+        "computer.click(at=(10, 20))",
+        "computer.scroll('down', at=(1, 2))",
+        "computer.drag((1, 2), (3, 4))",
+        "g = await computer.begin_drag((1, 2))",
+        "computer.type_text('hello')",
+        "computer.press_key('cmd+v')",
+        "computer.paste('hello')",
+        "computer . click ( target = p )",
+        "c = computer\nc.click(target=p)",
+        "c = computer\nd = c\nd.type_text('x')",
+        "with Computer() as c:\n    c.press_key('return')",
+        "Computer().click(at=(1, 2))",
+        "Computer.click(computer, at=(1, 2))",
+        "click = computer.click\nclick(at=(1, 2))",
+        "getattr(computer, 'type_text')('x')",
+        "getattr(computer, name)('x')",
+        "for key in keys:\n    computer.press_key(key)",
+        "def go():\n    computer.click(target=p)\ngo()",
+        "computer.click(target=p",  # does not parse: matched by text
+    ],
+)
+def test_global_input_is_recognised_however_it_is_written(code):
+    assert takes_over_input(code)
+    assert is_input(code)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "app.element(3).click()",
+        "app = computer.app('Calculator')\napp.click(at=(1, 2))",
+        "computer.app('Notes').type_text('hi')",
+        "computer.app('Notes').press_key('return')",
+        "w = computer.app('Notes').window(1)\nw.scroll('down', at=(1, 2))",
+        "app.element('Save').click()",
+        "g = await app.begin_drag((1, 2))\nawait g.move_to((3, 4))\nawait g.release()",
+        "computer.read()",
+        "computer.point((10, 20))",
+        "computer.list_apps()",
+        "getattr(computer, 'read')()",
+        "print('computer.click')",
+    ],
+)
+def test_one_app_input_and_looking_are_not_global(code):
+    assert not takes_over_input(code)
+
+
+def test_global_input_asks_whatever_its_title():
+    assert needs_confirmation("Click Save", "computer.click(target=p)")
+    assert Gate("act", EveryApp()).check("Click Save", "computer.click(target=p)") == Decision.CONFIRM
+
+
+def test_global_input_follows_the_confirmations_setting():
+    assert Gate("act", EveryApp(), confirm=False).check("Click Save", "computer.click(target=p)") == Decision.ALLOW
+    assert Gate("act", EveryApp(), confirm_all=True).check("Click Save", "computer.click(target=p)") == Decision.CONFIRM
+
+
+@pytest.mark.parametrize("mode", ["dry", "guide"])
+def test_global_input_written_unusually_is_still_refused_in_dry_run_and_guide(mode):
+    assert Gate(mode, EveryApp()).check("Type it", "getattr(computer, 'type_text')('x')") == Decision.REFUSE
+
+
+def test_the_existing_risk_check_is_unchanged_for_one_app_input():
+    assert Gate("act", EveryApp()).check("Clicking Export", "app.element(3).click()") == Decision.ALLOW
+    assert Gate("act", EveryApp()).check("Send the reply", "app.element(3).click()") == Decision.CONFIRM
+
+
+def _receipt(transport, state="invoked"):
+    return {"_meta": {"computer-use": {"receipts": [{"impact": {"attempts": [
+        {"actual": {"effects": [{"stage": "input", "transport": transport, "state": state}]}}
+    ]}}]}}}
+
+
+def test_a_receipt_that_used_the_shared_mouse_and_keyboard_is_recognised():
+    assert used_global_input(_receipt("globalHID"))
+    assert used_global_input(_receipt("globalHID", state="possible"))
+    assert used_global_input({"content": [{"type": "text", "text": "Failed. A desktop input event was sent."}]})
+
+
+def test_a_receipt_of_background_input_is_not():
+    assert not used_global_input(_receipt("process"))
+    assert not used_global_input(_receipt("accessibility"))
+    assert not used_global_input(_receipt("globalHID", state="notInvoked"))
+    assert not used_global_input({})
+    assert not used_global_input(None)
