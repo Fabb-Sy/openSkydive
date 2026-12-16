@@ -48,6 +48,8 @@ def with_calls(runs, calls):
             continue
         inside = [c for c in calls if r["start"] - 0.05 <= c["start"] <= r["end"] + 0.05]
         r["calls"] = len(inside)
+        r["call_ms"] = [c["ms"] for c in inside if c.get("ms") is not None]
+        r["models_seen"] = sorted({c["model"] for c in inside if c.get("model")})
         ready = ((r.get("page") or {}).get("metrics") or {}).get("ready_at")
         r["calls_waiting"] = len([c for c in inside if ready and c["start"] <= ready / 1000]) if ready else None
         if not calls and r["agent"].startswith("fake"):
@@ -101,20 +103,44 @@ NARRATION = {
 }
 
 
-def summarize(out: Path) -> dict:
-    runs = [json.loads(l) for l in open(out / "runs.jsonl") if l.strip()]
-    proxy = out / "proxy.jsonl"
+def load(d: Path) -> tuple[list[dict], dict]:
+    """One results directory: its runs (with their cloud calls) and its meta, each run tagged with the session."""
+    meta = json.loads((d / "meta.json").read_text()) if (d / "meta.json").exists() else {}
+    runs = [json.loads(l) for l in open(d / "runs.jsonl") if l.strip()]
+    proxy = d / "proxy.jsonl"
     calls = [json.loads(l) for l in open(proxy) if l.strip()] if proxy.exists() else []
     runs = with_calls(runs, calls)
+    for r in runs:
+        r["session"] = meta.get("started") or d.name
+    return runs, meta
+
+
+def summarize(out: Path, dirs: list[Path] | None = None) -> dict:
+    """Summarize one results directory, or merge several (separate sessions) into out: one table, every
+    configuration with the session it ran in, its bridge commit and its model."""
+    dirs = dirs or [out]
+    runs, metas = [], {}
+    for d in dirs:
+        rs, meta = load(d)
+        runs += rs
+        metas[meta.get("started") or d.name] = meta
     groups = defaultdict(list)
     for r in runs:
-        groups[(r["item"], r["agent"])].append(r)
+        groups[(r["item"], r["agent"], r["session"])].append(r)
     configs = []
-    for (item, agent), rs in groups.items():
+    for (item, agent, session), rs in groups.items():
         skipped = [r for r in rs if r.get("skipped")]
         valid = [r for r in rs if r.get("valid") and not r.get("skipped")]
         warm = [r for r in valid if not r.get("cold")] or valid
-        c = {"item": item, "agent": agent, "role": rs[0].get("role"), "planned": len(rs), "valid": len(valid),
+        meta = metas.get(session, {})
+        src = (meta.get("bridge_src") or {}).get(agent) or {}
+        model = (meta.get("models") or {}).get(agent) or {}
+        c = {"item": item, "agent": agent, "session": session, "bridge_commit": (src.get("commit") or "")[:9] or None,
+             "bridge_ref": src.get("ref"), "model": model.get("model") or meta.get("model"),
+             "bridge_default_model": model.get("bridge_default"),
+             "models_seen": sorted({m for r in valid for m in r.get("models_seen") or []}),
+             "call_ms_median": med([ms for r in valid for ms in r.get("call_ms") or []]),
+             "role": rs[0].get("role"), "planned": len(rs), "valid": len(valid),
              "skipped": skipped[0]["skipped"] if skipped else None,
              "ok": sum(1 for r in valid if r.get("ok")),
              "success_rate": round(sum(1 for r in valid if r.get("ok")) / len(valid), 2) if valid else None,
@@ -128,31 +154,84 @@ def summarize(out: Path) -> dict:
         c.update(extra(item_kind(item), warm))
         configs.append(c)
     order = {a: i for i, a in enumerate(dict.fromkeys(r["agent"] for r in runs))}
+    sessions = sorted(metas)
     items = list(dict.fromkeys(r["item"] for r in runs))
-    configs.sort(key=lambda c: (items.index(c["item"]), order[c["agent"]]))
-    summary = {"dir": str(out), "runs": len(runs), "configs": configs,
-               "meta": json.loads((out / "meta.json").read_text()) if (out / "meta.json").exists() else {}}
+    configs.sort(key=lambda c: (items.index(c["item"]), sessions.index(c["session"]) if c["session"] in sessions else 0,
+                                order[c["agent"]]))
+    merged = len(dirs) > 1
+    meta = metas[sessions[-1]] if sessions else {}
+    if merged:
+        meta = {"agents": list(order), "merged": [str(d) for d in dirs], "sessions": metas,
+                "informal": "；".join(sorted({m.get("informal") for m in metas.values() if m.get("informal")}))}
+    out.mkdir(parents=True, exist_ok=True)
+    summary = {"dir": str(out), "dirs": [str(d) for d in dirs], "runs": len(runs), "configs": configs, "meta": meta,
+               "anchors": anchors(configs)}
     (out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1))
     (out / "summary.md").write_text(markdown(summary, items))
     return summary
 
 
+def anchors(configs) -> list[dict]:
+    """The calibration anchor: a configuration run on the same item in more than one session. The model API's own
+    speed is compared through its per-call time (median ms), the task's through its wall time."""
+    by = defaultdict(list)
+    for c in configs:
+        if not c.get("skipped") and c["valid"]:
+            by[(c["item"], c["agent"])].append(c)
+    out = []
+    for (item, agent), cs in by.items():
+        if len({c["session"] for c in cs}) < 2:
+            continue
+        first = cs[0]
+        for c in cs[1:]:
+            ratio = (round(c["call_ms_median"] / first["call_ms_median"], 2)
+                     if c.get("call_ms_median") and first.get("call_ms_median") else None)
+            out.append({"item": item, "agent": agent, "from": first["session"], "to": c["session"],
+                        "call_ms": [first.get("call_ms_median"), c.get("call_ms_median")],
+                        "wall_s": [first.get("wall_s_median"), c.get("wall_s_median")], "call_ms_ratio": ratio})
+    return out
+
+
+def config_lines(s) -> list[str]:
+    """Each configuration: when it ran, its bridge's commit and its model (as asked, and as the proxy saw it)."""
+    seen = {}
+    for c in s["configs"]:
+        if c.get("skipped"):
+            continue
+        key = (c["agent"], c["session"])
+        if key not in seen:
+            seen[key] = c
+        else:
+            seen[key]["models_seen"] = sorted(set(seen[key]["models_seen"]) | set(c["models_seen"]))
+    if not seen:
+        return []
+    lines = ["| 配置 | 运行时刻 (UTC) | 桥接提交 | 模型（指定） | 代理实际看到的模型 | 桥接自身默认 |", "|---|---|---|---|---|---|"]
+    for (agent, session), c in seen.items():
+        lines.append(f"| {agent} | {session} | {c.get('bridge_ref') or '本检出'} @ `{c.get('bridge_commit') or '–'}` | "
+                     f"{c.get('model') or '未指定（用桥接默认）'} | {', '.join(c['models_seen']) or '–'} | "
+                     f"{c.get('bridge_default_model') or '–'} |")
+    return lines + [""]
+
+
 def markdown(s, items) -> str:
     meta = s["meta"]
     lines = [f"# 演示对比：{', '.join(meta.get('agents', []))}", "",
-             f"提交 `{(meta.get('commit') or '')[:9]}`{'（有未提交改动）' if meta.get('dirty') else ''}，"
-             f"模型 {meta.get('model') or '无（假 agent）'}，种子 {meta.get('seeds')}，每项 1 冷 + {meta.get('runs')} 热。"
+             (f"合并了 {len(s['dirs'])} 次运行。" if len(s["dirs"]) > 1 else
+              f"提交 `{(meta.get('commit') or '')[:9]}`{'（有未提交改动）' if meta.get('dirty') else ''}，"
+              f"种子 {meta.get('seeds')}，每项 1 冷 + {meta.get('runs')} 热。")
+             + (f"提供方：{meta['provider']}。" if meta.get("provider") else "") +
              "成功率按有效轮；耗时、调用、专有指标按热的有效轮（只有冷启动一轮时就用它）（中位 / 最差）。"
              "模型调用只算云端大模型，本地模型不算。超时的轮照实记为失败，完成比例说明做到了哪一步。", ""]
     if meta.get("informal"):
         lines[0:0] = [f"> **{meta['informal']}**", ""]
-    for log in sorted(Path(s["dir"]).glob("*.bridge.stderr.log")):
+    lines += config_lines(s)
+    for log in sorted(p for d in s["dirs"] for p in Path(d).glob("*.bridge.stderr.log")):
         text = log.read_text(errors="replace")
         if "locate is not offered" in text:  # the bridge's own words when the local model could not be offered
             line = next(l for l in text.splitlines() if "locate is not offered" in l)
             lines += [f"**注意：{log.name} 里桥接报告本地定位没有上线**：`{line.strip()[:200]}`。这一档的结果不代表本地模型。", ""]
     src = {a: v for a, v in (meta.get("bridge_src") or {}).items() if v}
-    if src:
+    if src and len(s["dirs"]) == 1:
         base = meta.get("bridge_base") or {}
         lines += ["各配置的桥接代码：" + "；".join(f"{a} = {v.get('ref')} @ `{(v.get('commit') or '')[:9]}`"
                                             + (f"（{base[a]}）" if a in base else "") for a, v in src.items()), ""]
@@ -171,11 +250,13 @@ def markdown(s, items) -> str:
             if item_kind(item) in NARRATION:
                 lines += [f"> 解说：{NARRATION[item_kind(item)]}", ""]
             lines += ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+            multi = len({c["session"] for c in by_item[item]}) > 1
             for c in by_item[item]:
+                name = c["agent"] + (f"（{c['session']}）" if multi else "")
                 if c["skipped"]:
-                    lines.append(f"| {c['agent']} | 跳过：{c['skipped']} |" + " |" * (len(head) - 2))
+                    lines.append(f"| {name} | 跳过：{c['skipped']} |" + " |" * (len(head) - 2))
                     continue
-                row = [c["agent"], f"{c['valid']}/{c['planned']}",
+                row = [name, f"{c['valid']}/{c['planned']}",
                        "–" if c["success_rate"] is None else f"{round(c['success_rate'] * 100)}%",
                        fmt(c["wall_s_median"], " s"), fmt(c["wall_s_worst"], " s"), fmt(c["calls_median"]),
                        fmt(c["asked_total"])] + [fmt(c.get(k), u and " " + u) for k, _, u in cols]
@@ -185,9 +266,26 @@ def markdown(s, items) -> str:
                 lines += ["", "失败的轮：" + "；".join(f"{a} 第 {f['run']} 轮（种子 {f['seed']}，结束 {f['ending']}）：{f['reason']}"
                                                 for a, f in fails)]
             lines.append("")
+    if s["anchors"]:
+        lines += ["## 校准锚点（同一配置、同一任务在不同时刻各跑一次）", "",
+                  "用来看两次运行之间模型接口本身快慢差了多少：比较每次模型调用的耗时中位；比值大于 1 表示后一次更慢。", "",
+                  "| 任务 | 配置 | 前 → 后 | 每次调用中位 (ms) | 任务耗时中位 (s) | 调用耗时比 |", "|---|---|---|---|---|---|"]
+        for a in s["anchors"]:
+            lines.append(f"| {a['item']} | {a['agent']} | {a['from']} → {a['to']} | {fmt(a['call_ms'][0])} → {fmt(a['call_ms'][1])} | "
+                         f"{fmt(a['wall_s'][0])} → {fmt(a['wall_s'][1])} | {fmt(a['call_ms_ratio'])} |")
+        lines.append("")
     return "\n".join(lines) + "\n"
 
 
 if __name__ == "__main__":
-    s = summarize(Path(sys.argv[1]))
-    print((Path(sys.argv[1]) / "summary.md").read_text())
+    import argparse
+
+    ap = argparse.ArgumentParser(description="Summarize one results directory, or merge several into --out.")
+    ap.add_argument("dirs", nargs="+", type=Path)
+    ap.add_argument("--out", type=Path, help="where the merged summary goes (default: the only directory given)")
+    a = ap.parse_args()
+    if len(a.dirs) > 1 and not a.out:
+        ap.error("merging several directories needs --out")
+    out = a.out or a.dirs[0]
+    summarize(out, a.dirs)
+    print((out / "summary.md").read_text())

@@ -88,6 +88,13 @@ FAKE = {
 }
 FAKE_TIMESCALE = {"export": 10, "export-hard": 10, "export-fail": 10}  # the self-test's waits in seconds, not minutes
 AGENTS_REAL = ("default", "jiuwen", "jiuwen+local")
+PROVIDER = "custom: Anthropic's OpenAI-compatible endpoint through qa/live/rec_proxy.py"
+BRIDGE_DEFAULT = "bridge-default"  # --model value: leave OPENSKYDIVE_MODEL unset, so each bridge uses its own default
+
+
+def base_agent(agent: str) -> str:
+    """default@pre18 is the default agent under its own label (another commit with --src); the part before @ decides."""
+    return agent.split("@", 1)[0]
 
 
 def stamp(t=None) -> str:
@@ -298,6 +305,9 @@ def agent_env(agent: str, model: str, port: int, src: Path | None = None) -> dic
     import run as live_run  # qa/live/run.py
 
     env = live_run.agent_env("default", model, port)
+    if model == BRIDGE_DEFAULT:
+        env.pop("OPENSKYDIVE_MODEL", None)
+    agent = base_agent(agent)
     if agent.startswith("jiuwen"):
         env["OPENSKYDIVE_AGENT"] = "jiuwen"
         env["OPENSKYDIVE_LOCATE"] = "off" if agent == "jiuwen" else ""
@@ -363,9 +373,14 @@ def preflight(a, agents) -> list[str]:
     probes = {"jiuwen": "import openskydive_bridge.jiuwen_agent, openskydive_bridge.plan_steps",
               "jiuwen+local": "import openskydive_bridge.jiuwen_agent, openskydive_bridge.locate, openskydive_bridge.locate_model"}
     for agent in agents:
-        if agent in probes and Path(a.bridge_python).exists():
-            src = Path(a.src_checkouts[agent]["path"]) if agent in a.src_checkouts else REPO
-            r = subprocess.run([a.bridge_python, "-c", probes[agent]], capture_output=True, text=True, cwd=src / "bridge")
+        src = Path(a.src_checkouts[agent]["path"]) if agent in a.src_checkouts else REPO
+        if Path(a.bridge_python).exists():  # the model this checkout's bridge uses when OPENSKYDIVE_MODEL is unset
+            r = subprocess.run([a.bridge_python, "-c", "import openskydive_bridge.model_config as c; "
+                                "print(c.DEFAULT_PROVIDER, c.DEFAULT_MODEL)"], capture_output=True, text=True, cwd=src / "bridge")
+            a.bridge_defaults[agent] = r.stdout.strip() or "unknown: " + r.stderr.strip()[-120:]
+        if base_agent(agent) in probes and Path(a.bridge_python).exists():
+            r = subprocess.run([a.bridge_python, "-c", probes[base_agent(agent)]], capture_output=True, text=True,
+                               cwd=src / "bridge")
             if r.returncode:
                 problems.append(f"{agent}: the bridge at {src.name} lacks it ({r.stderr.strip().splitlines()[-1:]}); "
                                 "give --src with the branch that has it")
@@ -439,6 +454,11 @@ def run_real(a, agents, items, out: Path) -> int:
         for p in problems:
             print("PREFLIGHT  " + p, file=sys.stderr)
         return 2
+    meta_path = out / "meta.json"
+    meta = json.loads(meta_path.read_text())
+    meta["models"] = {ag: {"provider": PROVIDER, "model": a.model if a.model != BRIDGE_DEFAULT else None,
+                           "bridge_default": a.bridge_defaults.get(ag)} for ag in agents}
+    meta_path.write_text(json.dumps(meta, indent=1, ensure_ascii=False))
     problems = [] if a.no_desk_checks else desk_checks()
     if problems:
         for p in problems:
@@ -505,7 +525,10 @@ def main() -> int:
     ap.add_argument("--no-desk-checks", action="store_true", help="skip the checks before taking the desktop (Chrome "
                                                                     "quit, nothing else running, you idle)")
     ap.add_argument("--informal", help="a label printed on top of the report (the tonight preset sets one)")
-    ap.add_argument("--model", default="claude-sonnet-5-5")
+    ap.add_argument("--model", help="the cloud model for every real configuration, given explicitly: a model id for "
+                                     "Anthropic's API (qa/live uses claude-sonnet-5-5), or bridge-default to leave "
+                                     "OPENSKYDIVE_MODEL unset (each bridge's own default, which is written for its "
+                                     "default provider openrouter and may not work through the recording proxy)")
     ap.add_argument("--confirm", choices=("allow", "skip", "off"), default="allow",
                     help="how questions are answered (qa/live's --confirm); every question is counted either way")
     ap.add_argument("--bridge-python", default=str(REPO / "bridge/.venv/bin/python"))
@@ -521,14 +544,17 @@ def main() -> int:
         return 0
     agents = a.agents.split(",")
     items = a.items.split(",")
-    unknown = [i for i in items if i not in ITEMS] + [x for x in agents if x not in AGENTS_REAL and not x.startswith("fake")]
+    unknown = [i for i in items if i not in ITEMS] + [x for x in agents if base_agent(x) not in AGENTS_REAL and not x.startswith("fake")]
     if unknown:
         ap.error("unknown: " + ", ".join(unknown))
+    if any(not x.startswith("fake") for x in agents) and not a.model:
+        ap.error("--model is required for real runs: a model id (qa/live uses claude-sonnet-5-5) or bridge-default")
     out = Path(a.out) if a.out else HERE / "results" / stamp()
     if (out / "runs.jsonl").exists():
         ap.error(f"{out} already holds results")
     out.mkdir(parents=True, exist_ok=True)
     real = [x for x in agents if not x.startswith("fake")]
+    a.bridge_defaults = {}
     a.src_checkouts = checkouts(a.src) if real and a.src else {}
     meta = {"commit": git("rev-parse", "HEAD"), "dirty": bool(git("status", "--porcelain", "--", "qa", "bridge")),
             "agents": agents, "items": items, "runs": a.runs, "seeds": a.seeds, "model": a.model if real else None,
@@ -537,6 +563,7 @@ def main() -> int:
                                 else ({"ref": "this checkout", "commit": git("rev-parse", "HEAD")} if ag in real else None))
                            for ag in agents}}
     meta["bridge_base"] = bases(meta["bridge_src"], agents)
+    meta["provider"] = PROVIDER if real else None
     (out / "meta.json").write_text(json.dumps(meta, indent=1, ensure_ascii=False))
     rc = 0
     for agent in agents:

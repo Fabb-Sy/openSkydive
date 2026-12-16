@@ -84,8 +84,23 @@ Preconditions are qa/live's (run `python3 qa/live/run.py --preflight-only` first
 `run_plan` and `locate`/`watch_and_click`; it stops otherwise.
 
 ```sh
-python3 qa/demo/run_demo.py --preset full        # every item, 1 cold + 2 warm, seeds 1,2,3
+python3 qa/demo/run_demo.py --preset full --model claude-sonnet-5-5   # every item, 1 cold + 2 warm, seeds 1,2,3
 ```
+
+### The model, other commits, several sessions
+
+- `--model` is required for a real run and is the same for every configuration: a model id for Anthropic's API
+  (qa/live uses `claude-sonnet-5-5`), or `bridge-default` to leave `OPENSKYDIVE_MODEL` unset. Each bridge's own default
+  is written for its default provider (openrouter, `anthropic/claude-haiku-5.5` on these commits) and may not be
+  accepted through the recording proxy. The report lists, per configuration, the model asked for, the model names
+  the proxy saw, and the bridge's own default.
+- A label after `@` runs the same agent under another name, for another commit: `--agents default@pre18 --src
+  default@pre18=2fcaf06` is the default agent before #18 (its bridge takes the same commands and events; it was
+  set up with an unpinned computer-use checkout, and runs here with the one installed now).
+- Separate sessions merge into one table: `python3 qa/demo/summarize_demo.py DIR1 DIR2 --out MERGED`. Every row
+  names its session (UTC start), bridge commit and model. A configuration run on the same item in two sessions
+  (e.g. `default@pre18` on `calc`, run again in the later session) is the calibration anchor: the report compares
+  its median time per cloud call between the sessions, to tell a slower model API from a slower agent.
 
 ### One informal pass before the pull requests are merged (`--preset tonight`)
 
@@ -98,7 +113,7 @@ imports it before the venv's editable install. Use one venv for all three (the o
 only the bridge code differs:
 
 ```sh
-python3 qa/demo/run_demo.py --preset tonight --bridge-python <venv with mlx-vlm>/bin/python \
+python3 qa/demo/run_demo.py --preset tonight --model claude-sonnet-5-5 --bridge-python <venv with mlx-vlm>/bin/python \
   --src default=<fast-path commit>,jiuwen=<fast-path commit>,jiuwen+local=<locate commit>
 ```
 

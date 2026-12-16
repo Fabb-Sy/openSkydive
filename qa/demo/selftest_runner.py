@@ -71,17 +71,52 @@ def unit():
         check("| default | 3/3 | 67% |" in md and "失败的轮" in md, "summary.md: row and failures listed")
 
 
+def merged():
+    """Two sessions merged into one table; the calc control run in both is the calibration anchor."""
+    with tempfile.TemporaryDirectory() as d:
+        d1, d2, out = Path(d) / "s1", Path(d) / "s2", Path(d) / "m"
+        for i, (dd, started, agents, ms) in enumerate(((d1, "20261216T200000Z", ["default@pre18"], 2000),
+                                                       (d2, "20261220T200000Z", ["default@pre18", "jiuwen"], 3000))):
+            dd.mkdir()
+            meta = {"started": started, "agents": agents, "provider": run_demo.PROVIDER,
+                    "bridge_src": {a: {"ref": "2fcaf06" if "pre18" in a else "023e926", "commit": "abc" if "pre18" in a else "def"}
+                                   for a in agents},
+                    "models": {a: {"model": "claude-sonnet-5-5", "bridge_default": "openrouter anthropic/claude-haiku-5.5"}
+                               for a in agents}}
+            (dd / "meta.json").write_text(json.dumps(meta))
+            runs, calls = [], []
+            for j, a in enumerate(agents):
+                t = 1000 * (i + 1) + 100 * j
+                runs.append(dict(item="calc", agent=a, role="control", run=0, cold=True, seed=1, valid=True, ok=True, asked=0,
+                                 start=t, end=t + 20, wall_s=20.0 + i, page={}))
+                calls += [{"start": t + 1, "ms": ms, "model": "claude-sonnet-5-5"}, {"start": t + 5, "ms": ms, "model": "claude-sonnet-5-5"}]
+            (dd / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in runs))
+            (dd / "proxy.jsonl").write_text("".join(json.dumps(c) + "\n" for c in calls))
+        s = summarize_demo.summarize(out, [d1, d2])
+        rows = [(c["agent"], c["session"]) for c in s["configs"]]
+        check(len(rows) == 3 and ("default@pre18", "20261216T200000Z") in rows, "merge: one row per configuration and session")
+        check(len(s["anchors"]) == 1 and s["anchors"][0]["call_ms_ratio"] == 1.5,
+              "merge: the anchor compares the same configuration across sessions (3000/2000 ms)", str(s["anchors"]))
+        md = (out / "summary.md").read_text()
+        check("校准锚点" in md and "2fcaf06 @ `abc`" in md and "claude-sonnet-5-5" in md and "openrouter" in md,
+              "merge: the table names each configuration's session, commit, model and its bridge's own default")
+
+
 def switches():
     saved = os.environ.get("ANTHROPIC_API_KEY")
     os.environ["ANTHROPIC_API_KEY"] = "placeholder-not-a-key"
     try:
         envs = {a: run_demo.agent_env(a, "m", 4000) for a in run_demo.AGENTS_REAL}
+        pre18 = run_demo.agent_env("default@pre18", "m", 4000)
+        unset = run_demo.agent_env("default", run_demo.BRIDGE_DEFAULT, 4000)
     finally:
         if saved is None:
             del os.environ["ANTHROPIC_API_KEY"]
         else:
             os.environ["ANTHROPIC_API_KEY"] = saved
     check("OPENSKYDIVE_AGENT" not in envs["default"], "env: default has no OPENSKYDIVE_AGENT")
+    check("OPENSKYDIVE_AGENT" not in pre18 and pre18.get("OPENSKYDIVE_MODEL") == "m", "env: default@pre18 is the default agent")
+    check("OPENSKYDIVE_MODEL" not in unset, "env: --model bridge-default leaves OPENSKYDIVE_MODEL unset")
     check(envs["jiuwen"].get("OPENSKYDIVE_AGENT") == "jiuwen" and envs["jiuwen"].get("OPENSKYDIVE_LOCATE") == "off",
           "env: jiuwen = fast path with the local model off")
     check(envs["jiuwen+local"].get("OPENSKYDIVE_AGENT") == "jiuwen" and "OPENSKYDIVE_LOCATE" not in envs["jiuwen+local"],
@@ -136,6 +171,7 @@ def end_to_end():
 
 if __name__ == "__main__":
     unit()
+    merged()
     switches()
     presets()
     if "--no-e2e" not in sys.argv:
