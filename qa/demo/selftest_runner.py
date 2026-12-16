@@ -148,10 +148,11 @@ def desk_rule():
         (107, 1, "/usr/bin/grep computer-use-driver"),
         (108, 1, "/opt/bin/openskydive run click --grid 16"),
         (109, 1, "/Applications/Visual Studio Code.app/Contents/MacOS/Electron qa/live/run.py"),
+        (110, 1, "/venv/bin/python qa/local-model/click_bench.py --dry-run --area-only --out a1.json"),
     ]
     found = {int(x.split(" ", 1)[0]) for x in run_demo.busy_in(table, me)}
     check(found == {102, 103, 104, 105, 108}, "desk rule: a bridge and its children, the driver, desk scripts and "
-          "`openskydive run` count; shells, pytest, offline runs, an editor and this suite's own processes do not",
+          "`openskydive run` count; shells, pytest, offline and dry runs, an editor and this suite's own processes do not",
           str(sorted(found)))
     load = run_demo.system_load()
     check(load.get("loadavg") and load.get("top_cpu") and load.get("cpus"), "system load: load average and top CPU names",

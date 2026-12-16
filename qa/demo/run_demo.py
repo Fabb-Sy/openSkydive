@@ -462,6 +462,8 @@ def desk_user(cmd: str) -> str | None:
         if t.startswith("-"):
             continue
         script = next((d for d in DESK_SCRIPTS if t == d or t.endswith("/" + d)), None)
+        if script and "--dry-run" in rest:  # qa/local-model's benches: a stand-in desk and model, the screen untouched
+            return None
         if script == "qa/demo/run_demo.py":  # offline (fake agents only) or a worker of this very suite: not the desktop
             agents = rest[rest.index("--agents") + 1] if "--agents" in rest[:-1] else ""
             if agents and all(x.startswith("fake") for x in agents.split(",")):

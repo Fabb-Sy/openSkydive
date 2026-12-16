@@ -133,7 +133,7 @@ reported with how far it got (完成比例). Estimated desk time: 15–25 minute
 
 Before it takes the desktop it checks, and stops otherwise: Google Chrome has quit, no other check or bridge is
 running (judged by what a process runs, not by what its command line mentions: a running bridge
-`python -m openskydive_bridge` and the processes under it, a desk script in `DESK_SCRIPTS` run by python, `openskydive run`,
+`python -m openskydive_bridge` and the processes under it, a desk script in `DESK_SCRIPTS` run by python (not with `--dry-run`), `openskydive run`,
 or the computer-use driver itself; a shell or a pytest that only names the bridge does not count), and nobody has used the
 mouse or keyboard for 8 s (it waits up to 60 s for that). It records the load average and the busiest processes before
 and after, and the report prints them: background work makes the times longer.
