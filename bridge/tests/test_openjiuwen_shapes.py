@@ -1,21 +1,39 @@
 import pytest
 
-from openskydive_bridge.openjiuwen_shapes import AgentFailed, answer_text, call_arguments
+import json
+
+from openskydive_bridge.openjiuwen_shapes import AgentFailed, answer_text, as_sent, read_call
 
 
 def test_a_tool_call_gives_its_title_and_code():
-    assert call_arguments({"title": "Clicking Export", "code": "app.element(3).click()"}) == (
-        "Clicking Export", "app.element(3).click()",
-    )
+    call = read_call({"title": "Clicking Export", "code": "app.element(3).click()"})
+    assert call is not None and (call.title, call.code) == ("Clicking Export", "app.element(3).click()")
 
 
 def test_arguments_may_arrive_as_json_text():
-    assert call_arguments('{"title": "Reading", "code": "app.read()"}') == ("Reading", "app.read()")
+    call = read_call('{"title": "Reading", "code": "app.read()"}')
+    assert call is not None and call.arguments == {"title": "Reading", "code": "app.read()"}
 
 
-@pytest.mark.parametrize("arguments", [None, "", "not json", "[]", {"code": 3}, {"title": None}])
-def test_missing_or_broken_arguments_become_empty_text(arguments):
-    assert call_arguments(arguments) == ("", "")
+def test_a_call_without_a_title_reads_as_an_untitled_call():
+    call = read_call({"code": "app.read()"})
+    assert call is not None and call.title == ""
+
+
+def test_checked_arguments_go_back_in_the_form_they_came():
+    text = '{"title": "Reading", "code": "app.read()"}'
+    call = read_call(text)
+    assert call is not None
+    assert json.loads(as_sent(call, text)) == {"title": "Reading", "code": "app.read()"}
+    assert as_sent(call, dict(call.arguments)) == {"title": "Reading", "code": "app.read()"}
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [None, "", "not json", "[]", {"code": 3}, {"title": None}, '{"title": "Read", "code": "computer.read()"'],
+)
+def test_arguments_that_cannot_be_read_are_no_call(arguments):
+    assert read_call(arguments) is None
 
 
 def test_the_answer_is_the_output_of_the_result():

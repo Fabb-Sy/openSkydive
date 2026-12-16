@@ -8,7 +8,7 @@ from typing import Any, Mapping
 
 from .agent_port import Authorize, OnEvent
 from .model_config import ModelSettings, from_env
-from .openjiuwen_shapes import AgentFailed, answer_text, call_arguments
+from .openjiuwen_shapes import AgentFailed, Call, answer_text, as_sent, read_call
 
 GATED_TOOL = "computer_use"
 KEYLESS = "not-needed"
@@ -16,6 +16,7 @@ NOT_INSTALLED = "The computer-use agent is not installed"
 # With no outputs of its own, openJiuwen's records reach only the root logger and the scrubbed stderr.
 OPENJIUWEN_LOGS = {"output": [], "interface_output": [], "performance_output": []}
 NO_RUN = "Not run: no task is running."
+UNREADABLE = "Not run: the arguments were not one JSON object with a code string. Send the call again."
 
 
 def _ignore(kind: str, data: dict[str, Any]) -> None:
@@ -98,6 +99,15 @@ def send_openjiuwen_logs_to_root() -> None:
     configure_log_config(OPENJIUWEN_LOGS)
 
 
+async def screen(arguments: object, authorize: Authorize) -> Call | str:
+    """The call to run, as it was checked, or the note the model is told in its place."""
+    call = read_call(arguments)
+    if call is None:
+        return UNREADABLE
+    note = await authorize(call.title, call.code)
+    return call if note is None else note
+
+
 def _authorize_rail(authorize: Authorize):
     """A rail that asks before each computer_use call and skips a refused one."""
     from openjiuwen.core.foundation.llm import ToolMessage
@@ -108,9 +118,12 @@ def _authorize_rail(authorize: Authorize):
             inputs = ctx.inputs
             if not isinstance(inputs, ToolCallInputs) or inputs.tool_name != GATED_TOOL:
                 return
-            note = await authorize(*call_arguments(inputs.tool_args))
-            if note is None:
+            outcome = await screen(inputs.tool_args, authorize)
+            if isinstance(outcome, Call):
+                # openJiuwen runs these in place of the arguments it was sent, which it would repair if broken.
+                inputs.tool_args = as_sent(outcome, inputs.tool_args)
                 return
+            note = outcome
             # The shared rail contract for rejecting a call: the tool body is
             # skipped and the model is given this result in its place.
             call_id = str(getattr(inputs.tool_call, "id", "") or "")

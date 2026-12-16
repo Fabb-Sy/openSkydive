@@ -1,7 +1,8 @@
 """Reads the shapes openJiuwen hands back: tool arguments and invoke results."""
 
 import json
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Mapping
 
 PLAIN_ANSWER = "Done"
 PLAIN_FAILURE = "The agent could not finish"
@@ -11,17 +12,31 @@ class AgentFailed(RuntimeError):
     """The agent returned an error instead of an answer."""
 
 
-def call_arguments(arguments: Any) -> tuple[str, str]:
-    """The (title, code) of a computer_use call, whatever form its arguments took."""
+@dataclass(frozen=True)
+class Call:
+    """A computer_use call read from its arguments, which are what runs if it is allowed."""
+
+    title: str
+    code: str
+    arguments: Mapping[str, object]
+
+
+def read_call(arguments: object) -> Call | None:
+    """The computer_use call these arguments make, or None when they cannot be read as one."""
     if isinstance(arguments, str):
         try:
             arguments = json.loads(arguments)
         except ValueError:
-            return "", ""
-    if not isinstance(arguments, dict):
-        return "", ""
-    title, code = arguments.get("title"), arguments.get("code")
-    return (title if isinstance(title, str) else "", code if isinstance(code, str) else "")
+            return None
+    if not isinstance(arguments, dict) or not isinstance(arguments.get("code"), str):
+        return None
+    title = arguments.get("title")
+    return Call(title if isinstance(title, str) else "", arguments["code"], arguments)
+
+
+def as_sent(call: Call, sent: object) -> object:
+    """The call's checked arguments in the form they were sent: JSON text or a mapping."""
+    return json.dumps(dict(call.arguments)) if isinstance(sent, str) else dict(call.arguments)
 
 
 def answer_text(result: Any) -> str:

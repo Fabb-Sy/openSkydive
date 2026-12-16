@@ -101,12 +101,17 @@ def _reaches_out(node: ast.AST, bound: set[int]) -> bool:
         case ast.Import() | ast.ImportFrom() | ast.ClassDef() | ast.MatchClass():
             return True
         case ast.Name(id=name):
-            return name.startswith("_") or name in _OPAQUE or (name == COMPUTER and id(node) not in bound)
+            return _hidden(name) or name in _OPAQUE or (name == COMPUTER and id(node) not in bound)
         case ast.Attribute(attr=attr):
             return attr.startswith(("_", *_FRAME_PREFIXES)) or attr in _FORMATTERS
         case ast.FunctionDef(name=name) | ast.AsyncFunctionDef(name=name) | ast.arg(arg=name) | ast.keyword(arg=str(name)):
-            return name.startswith("_")
+            return _hidden(name)
     return False
+
+
+def _hidden(name: str) -> bool:
+    # A bare _ is the usual throwaway name and holds nothing the code did not put there.
+    return name.startswith("_") and name != "_"
 
 
 Scope = EveryApp | OneApp

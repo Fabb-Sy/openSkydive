@@ -12,6 +12,7 @@ KEPT_TO_MAIL = [
     "for row in mail.read().splitlines()[:3]:\n    print(row)",
     "mail.click(ClickOption(button='left', count=2), at=(10, 20))",
     'print("_".join(["a", "b"]))',
+    "for _ in range(3):\n    print(mail.read())",
     "def first(rows):\n    return rows[0]\nprint(first(mail.read().splitlines()))",
     "try:\n    mail.element(9).click()\nexcept ComputerUseError as error:\n    print(error)",
     "print(len(sorted({1: 2})), isinstance(mail, str), [n for n in range(3)])",
