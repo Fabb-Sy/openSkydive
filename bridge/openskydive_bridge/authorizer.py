@@ -36,6 +36,8 @@ class Authorizer:
     async def __call__(self, title: str, code: str) -> bool:
         await self._unpaused.wait()
         decision = self._gate.check(title, code)
+        if decision is Decision.OUT_OF_SCOPE:
+            return False
         if decision is Decision.REFUSE:
             self._on_refused(title, code)
             return False

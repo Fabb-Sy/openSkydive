@@ -109,6 +109,9 @@ fn bridge_invocation(app: &AppHandle) -> Invocation {
     if settings.confirm_all {
         invocation.args.push("--confirm-all".into());
     }
+    if let Some(app) = settings.shared_app() {
+        invocation.args.extend(["--private-app".into(), app.into()]);
+    }
     let pause = if settings.pause_on_input { "1" } else { "0" };
     invocation.env.push(("OPENSKYDIVE_PAUSE_ON_INPUT".into(), pause.into()));
     invocation.env.push(("PYTHONUNBUFFERED".into(), "1".into()));
@@ -402,11 +405,7 @@ fn save_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
     }
     let before = core.store.load();
     core.store.save(&settings).map_err(|e| e.to_string())?;
-    if before.model != settings.model
-        || before.confirm_risky != settings.confirm_risky
-        || before.confirm_all != settings.confirm_all
-        || before.pause_on_input != settings.pause_on_input
-    {
+    if before.restarts_bridge(&settings) {
         core.agent.restart();
     }
     if before.appearance != settings.appearance {
@@ -903,8 +902,9 @@ fn set_remote(app: &AppHandle, on: bool) {
             return;
         }
         if action.starts_task() {
-            if core.agent.is_busy() {
-                return reply.send(r#"{"type":"rejected","reason":"busy"}"#);
+            let settings = core.store.load();
+            if let Some(line) = remote::rejection(core.agent.is_busy(), settings.shared_app()) {
+                return reply.send(&line);
             }
             *core.pending_remote.lock().unwrap() = Some(reply);
         }

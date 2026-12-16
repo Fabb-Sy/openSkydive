@@ -20,6 +20,7 @@ import pytest
 from openskydive_bridge.gate import is_input
 from openskydive_bridge.protocol import parse_command
 from openskydive_bridge.real_agent import RealAgent
+from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.session import Session
 
 LIVE = os.environ.get("OPENSKYDIVE_LIVE") == "1"
@@ -82,7 +83,7 @@ async def test_a_live_dry_run_plans_on_the_real_screen_and_runs_only_looks():
         return await real_run(query, conversation_id, heard, authorize)
 
     agent.run = watched
-    session = Session(agent, events.append)
+    session = Session(agent, events.append, scope=EveryApp())
     start = {"dir": "command", "type": "start", "task": "live", "mode": "dry",
              "text": "Look at the screen and tell me which app is in front. Do not click or type anything."}
     try:

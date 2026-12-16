@@ -6,7 +6,9 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Protocol
 
 from .agent_port import Authorize, OnEvent
+from .gate import is_input
 from .protocol import Outcome, StepAnswer
+from .scope import Scope
 
 TOOL = "computer_use"
 NOT_RUN = {
@@ -65,6 +67,7 @@ class Driver:
 
     driving: Driving
     mode: str
+    scope: Scope
     _queue: asyncio.Queue = field(default_factory=asyncio.Queue)
     _current: _Step | None = None
 
@@ -102,6 +105,10 @@ class Driver:
                     self.driving.answer(answer)
 
     async def _carry_out(self, step: _Step, on_event: OnEvent, authorize: Authorize) -> StepAnswer:
+        # Input outside act mode never runs, so the gate shows it to the user wherever it reaches.
+        outside = self.scope.refusal(step.code) if self.mode == "act" or not is_input(step.code) else None
+        if outside is not None:
+            return StepAnswer(step.id, "not_run", note=outside)
         if not await authorize(step.title, step.code):
             return StepAnswer(step.id, "not_run", note=NOT_RUN[self.mode])
         on_event("tool_call", {"name": TOOL, "arguments": {"code": step.code, "title": step.title}})

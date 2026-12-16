@@ -131,6 +131,18 @@ fn finish(value: &Value) -> Option<RemoteAction> {
 }
 
 /// 32 random bytes as hex.
+const NO_SHARED_APP: &str = "Private mode is on and no app is picked. Pick one in Settings → Privacy and safety.";
+
+/// The reply that turns a task from another agent down before the overlay sees it; none when it may start.
+pub fn rejection(busy: bool, shared_app: Option<&str>) -> Option<String> {
+    let reason = match (shared_app, busy) {
+        (Some(""), _) => NO_SHARED_APP,
+        (_, true) => "busy",
+        _ => return None,
+    };
+    Some(serde_json::json!({ "type": "rejected", "reason": reason }).to_string())
+}
+
 pub fn new_token() -> String {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).expect("the system has no source of randomness");
@@ -607,6 +619,23 @@ mod tests {
         assert_eq!(
             (value["port"].as_u64(), value["token"].as_str()),
             (Some(4242), Some("secret"))
+        );
+    }
+
+    #[test]
+    fn a_task_from_another_agent_is_turned_down_when_busy_or_when_private_mode_has_no_app() {
+        let reason = |busy, shared| {
+            rejection(busy, shared)
+                .map(|line| serde_json::from_str::<serde_json::Value>(&line).unwrap()["reason"].clone())
+        };
+        assert_eq!(reason(true, None), Some("busy".into()));
+        assert_eq!(reason(false, Some("")), Some(NO_SHARED_APP.into()));
+        assert_eq!(reason(true, Some("")), Some(NO_SHARED_APP.into()));
+        assert_eq!(rejection(false, None), None);
+        assert_eq!(rejection(false, Some("Mail")), None);
+        assert_eq!(
+            rejection(true, Some("Mail")).unwrap(),
+            r#"{"reason":"busy","type":"rejected"}"#
         );
     }
 }

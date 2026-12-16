@@ -14,6 +14,7 @@ from .gate import Gate
 from .preamble import with_preamble
 from .keys import READY_TIMEOUT
 from .protocol import Command, Event, StepAnswer
+from .scope import Scope
 from .hands_off import HandsOff
 from .run import CALL_ENDED, Run, sends_input
 
@@ -64,8 +65,11 @@ class Session:
         watch_every: float = WATCH_EVERY,
         screen: tuple[float, float] | None = None,
         driving: Driving | None = None,
+        *,
+        scope: Scope,
     ):
         self._agent = agent
+        self._scope = scope
         self._emit = emit
         self._confirm = confirm
         self._confirm_all = confirm_all
@@ -106,7 +110,7 @@ class Session:
     async def _start(self, command: Command) -> None:
         self._mode = command.mode
         self._conversations[command.task] = uuid4().hex
-        await self._begin(command.task, with_preamble(self._mode, _with_notes(command, command.text)), self._agent)
+        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, command.text))), self._agent)
 
     async def _follow_up(self, command: Command) -> None:
         text = command.text
@@ -115,7 +119,7 @@ class Session:
             # has no memory of it, so the app says what came before.
             self._conversations[command.task] = uuid4().hex
             text = _with_recap(command, text)
-        await self._begin(command.task, with_preamble(self._mode, _with_notes(command, text)), self._agent)
+        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, text))), self._agent)
 
     async def _drive_task(self, command: Command) -> None:
         """Start a task whose steps come from another agent, one step command at a time."""
@@ -124,7 +128,7 @@ class Session:
             return
         self._mode = command.mode
         self._conversations[command.task] = uuid4().hex
-        await self._begin(command.task, command.text, Driver(self._driving, command.mode))
+        await self._begin(command.task, command.text, Driver(self._driving, command.mode, self._scope))
 
     async def _step(self, command: Command) -> None:
         driver = self._driver_of(command.task)
@@ -200,7 +204,7 @@ class Session:
         run = Run(task, self._emit, self._keys_timeout, screen=self._screen)
         authorize = Authorizer(
             run,
-            Gate(self._mode, self._confirm, self._confirm_all),
+            Gate(self._mode, self._scope, self._confirm, self._confirm_all),
             self._confirmations,
             self._unpaused,
             on_refused=_shown_when_refused(self._mode, run),

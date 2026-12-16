@@ -6,6 +6,7 @@ import pytest
 from openskydive_bridge.fake_agent import FakeAgent
 from openskydive_bridge.preamble import mode_preamble
 from openskydive_bridge.protocol import Event, parse_command
+from openskydive_bridge.scope import EveryApp, OneApp
 from openskydive_bridge.session import Session
 
 READ = ("Reading the window", "app.read()")
@@ -38,11 +39,14 @@ def event(kind, **fields):
 class Overlay:
     """Stands where the app does: sends commands and collects the events."""
 
-    def __init__(self, agent, confirm=True, confirm_all=False, keys_timeout=1.0, hands_off=None, watch_every=0.005):
+    def __init__(
+        self, agent, confirm=True, confirm_all=False, keys_timeout=1.0, hands_off=None, watch_every=0.005, scope=EveryApp()
+    ):
         self.events = []
         self.session = Session(
             agent,
             self.events.append,
+            scope=scope,
             confirm=confirm,
             confirm_all=confirm_all,
             keys_timeout=keys_timeout,
@@ -757,3 +761,33 @@ async def test_only_guide_mode_offers_an_allowed_call_as_a_spot_to_circle(mode, 
     finally:
         session_module.Run.pointed = real
     assert offered == shown
+
+
+MAIL = OneApp("Mail")
+PRIVATE_SCRIPT = [
+    ("Read Mail", 'computer.app("Mail").read()'),
+    ("Look at the screen", "computer.read()"),
+    ("Read Safari", 'computer.app("Safari").read()'),
+]
+
+
+@pytest.mark.parametrize("mode", ["act", "dry", "guide"])
+async def test_private_mode_runs_and_shows_only_the_steps_that_keep_to_the_shared_app(mode):
+    overlay = Overlay(FakeAgent(PRIVATE_SCRIPT), scope=MAIL)
+    await overlay.start(mode=mode)
+    await overlay.until("done")
+    assert [e.fields["title"] for e in overlay.of("step")] == ["Read Mail"]
+    assert not overlay.of("guide")
+    assert overlay.of("done")[0].fields["summary"] == "Finished 1 of 3 steps"
+
+
+async def test_private_mode_tells_the_model_which_app_it_may_use_on_every_turn():
+    agent = Scripted(plays(), plays())
+    overlay = Overlay(agent, scope=MAIL)
+    await overlay.start()
+    await overlay.until("done")
+    await overlay.send("follow_up", task="t1", text="Now reply")
+    await overlay.until("done", 2)
+    assert [query for query, _ in agent.conversations] == [
+        MAIL.instructions(acting("Export this report")), MAIL.instructions(acting("Now reply")),
+    ]

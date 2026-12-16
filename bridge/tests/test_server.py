@@ -3,6 +3,7 @@ import json
 
 from openskydive_bridge.fake_agent import FakeAgent
 from openskydive_bridge.server import serve
+from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.session import Session
 
 START = '{"dir":"command","type":"start","task":"t1","text":"Export this report as a PDF","mode":"act"}\n'
@@ -24,7 +25,7 @@ class Pipe:
 
 async def serving(agent):
     pipe, events = Pipe(), []
-    session = Session(agent, events.append)
+    session = Session(agent, events.append, scope=EveryApp())
     return pipe, events, asyncio.create_task(serve(pipe.read_line, session))
 
 

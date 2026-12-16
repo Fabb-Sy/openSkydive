@@ -5,6 +5,7 @@ import json
 
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.protocol import Event, StepAnswer, encode_reply, parse_command
+from openskydive_bridge.scope import EveryApp, OneApp
 from openskydive_bridge.session import Session
 
 READ = ("Looking at Mail", "computer.app('Mail').read()")
@@ -72,13 +73,14 @@ class NoModel:
 class Driven:
     """Stands where the app does for a driven task: sends its commands, collects events and step answers."""
 
-    def __init__(self, desk=None, confirm=True, confirm_all=False):
+    def __init__(self, desk=None, confirm=True, confirm_all=False, scope=EveryApp()):
         self.desk = desk or Desk()
         self.events = []
         self.answers = []
         self.session = Session(
             NoModel(),
             self.events.append,
+            scope=scope,
             confirm=confirm,
             confirm_all=confirm_all,
             keys_timeout=1.0,
@@ -276,7 +278,7 @@ def test_drive_step_and_finish_commands_are_checked():
 
 async def test_a_bridge_that_cannot_be_driven_fails_the_task_at_once():
     events = []
-    session = Session(NoModel(), events.append)
+    session = Session(NoModel(), events.append, scope=EveryApp())
     await session.handle(command("drive", task="t1", text="Mail it", mode="act"))
     assert [e.type for e in events] == ["failed"] and events[0].fields["detail"] == "nothing changed"
     await session.handle(command("step", task="t1", id="s1", title="Look", code="computer.read()"))
@@ -288,3 +290,25 @@ async def test_a_desktop_failure_without_words_is_named_by_its_kind():
     await driven.step(CLICK)
     await driven.until(lambda: driven.of("failed"))
     assert driven.of("failed")[0].fields["reason"] == "TimeoutError"
+
+
+async def test_in_private_mode_a_driven_step_outside_the_shared_app_never_reaches_the_desktop():
+    driven = Driven(scope=OneApp("Mail"))
+    await driven.begin()
+    await driven.step(("Look at the screen", "computer.read()"), 1)
+    await driven.step(CLICK, 2)
+    await driven.step(READ, 3)
+    refused = [await driven.answered(1), await driven.answered(2)]
+    assert [a.outcome for a in refused] == ["not_run", "not_run"]
+    assert all('Private mode shares only "Mail"' in a.note for a in refused)
+    assert (await driven.answered(3)).outcome == "ran"
+    assert driven.desk.calls == [READ]
+
+
+async def test_in_private_mode_a_guide_step_outside_the_shared_app_is_still_shown_to_the_user():
+    driven = Driven(scope=OneApp("Mail"))
+    await driven.begin(mode="guide")
+    await driven.step(POINTED)
+    answer = await driven.answered(1)
+    assert answer.outcome == "not_run" and "being guided" in answer.note
+    assert [e.fields["title"] for e in driven.of("guide")] == ["Click Export, top right"]

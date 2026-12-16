@@ -11,6 +11,7 @@ from .hands_off import HandsOff, desktop_idle
 from .pointer import screen_size
 from .protocol import Event, StepAnswer, encode_event, encode_reply
 from .redact import Redactor, scrub_stderr
+from .scope import EveryApp, OneApp, Scope
 from .server import serve
 from .session import Session
 from .stdio import claim_stdout
@@ -24,7 +25,13 @@ def _arguments(argv):
     parser.add_argument("--step-delay", type=float, default=1.0, help="Seconds each demo step takes.")
     parser.add_argument("--no-confirm", action="store_true", help="Never ask before risky steps.")
     parser.add_argument("--confirm-all", action="store_true", help="Ask before every step that clicks or types.")
+    parser.add_argument("--private-app", metavar="APP", help="Private mode: see and use only this app.")
     return parser.parse_args(argv)
+
+
+def _scope(args) -> Scope:
+    """Private mode with no app picked shares nothing: an empty name matches no app."""
+    return EveryApp() if args.private_app is None else OneApp(args.private_app)
 
 
 def _agent(args):
@@ -73,6 +80,7 @@ async def _run(args, redactor: Redactor) -> None:
         hands_off=_hands_off(args),
         screen=screen_size(),
         driving=Driving(desktop, answer),
+        scope=_scope(args),
     )
     try:
         await serve(_read_line, session)

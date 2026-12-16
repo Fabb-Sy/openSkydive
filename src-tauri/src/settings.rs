@@ -39,7 +39,10 @@ pub struct Settings {
     pub confirm_all: bool,
     /// Pause before a click or keystroke when you have just used the mouse or keyboard.
     pub pause_on_input: bool,
+    /// Private mode: the agent sees and uses only `private_app`, and nothing is written to History.
     pub private_mode: bool,
+    /// The app Private mode shares, as computer-use names it; none until the person picks one.
+    pub private_app: Option<String>,
     pub keep_history: bool,
     pub mcp_enabled: bool,
     /// Only the shortcuts a person changed; the rest come from the platform defaults.
@@ -79,12 +82,29 @@ impl Default for Settings {
             confirm_all: false,
             pause_on_input: true,
             private_mode: false,
+            private_app: None,
             keep_history: true,
             mcp_enabled: false,
             shortcuts: BTreeMap::new(),
             show_shortcut_hints: true,
             check_updates: true,
         }
+    }
+}
+
+impl Settings {
+    /// The one app the agent may see, while Private mode is on; empty when none is picked, which shares nothing.
+    pub fn shared_app(&self) -> Option<&str> {
+        self.private_mode.then(|| self.private_app.as_deref().unwrap_or(""))
+    }
+
+    /// Whether going to `after` needs a new bridge, which reads these settings only when it starts.
+    pub fn restarts_bridge(&self, after: &Settings) -> bool {
+        self.model != after.model
+            || self.confirm_risky != after.confirm_risky
+            || self.confirm_all != after.confirm_all
+            || self.pause_on_input != after.pause_on_input
+            || self.shared_app() != after.shared_app()
     }
 }
 
@@ -204,6 +224,106 @@ mod tests {
         store.save(&off).unwrap();
         assert!(!store.load().check_updates);
         assert_eq!(serde_json::to_value(&off).unwrap()["checkUpdates"], false);
+    }
+
+    #[test]
+    fn a_private_mode_file_from_before_the_shared_app_loads_into_private_mode_with_no_app_picked() {
+        let (_dir, store) = store();
+        store.save(&Settings::default()).unwrap();
+        let older = r#"{
+            "model": {"provider": "openrouter", "model": "anthropic/claude-haiku-5.5"},
+            "appearance": "pill", "defaultView": "pill", "micOn": true, "confirmRisky": true,
+            "confirmAll": false, "pauseOnInput": true, "privateMode": true, "keepHistory": true,
+            "mcpEnabled": false, "shortcuts": {}, "showShortcutHints": true
+        }"#;
+        fs::write(&store.path, older).unwrap();
+        let loaded = store.load();
+        assert!(loaded.private_mode);
+        assert_eq!(loaded.private_app, None);
+        assert_eq!(loaded.shared_app(), Some(""));
+    }
+
+    #[test]
+    fn only_private_mode_limits_the_agent_to_the_picked_app() {
+        let picked = Settings {
+            private_app: Some("Mail".into()),
+            ..Settings::default()
+        };
+        assert_eq!(picked.shared_app(), None);
+        let private = Settings {
+            private_mode: true,
+            ..picked
+        };
+        assert_eq!(private.shared_app(), Some("Mail"));
+    }
+
+    #[test]
+    fn a_change_the_bridge_reads_at_start_restarts_it_and_others_do_not() {
+        let before = Settings::default();
+        let changed = [
+            Settings {
+                confirm_risky: false,
+                ..before.clone()
+            },
+            Settings {
+                confirm_all: true,
+                ..before.clone()
+            },
+            Settings {
+                pause_on_input: false,
+                ..before.clone()
+            },
+            Settings {
+                private_mode: true,
+                ..before.clone()
+            },
+            Settings {
+                model: ModelRef {
+                    provider: "ollama".into(),
+                    model: "qwen3-vl".into(),
+                },
+                ..before.clone()
+            },
+        ];
+        for after in &changed {
+            assert!(before.restarts_bridge(after), "{after:?}");
+        }
+        let unpicked = Settings {
+            private_mode: true,
+            ..before.clone()
+        };
+        let picked = Settings {
+            private_app: Some("Mail".into()),
+            ..unpicked.clone()
+        };
+        assert!(unpicked.restarts_bridge(&picked));
+        let unread = [
+            Settings {
+                appearance: Appearance::Mascot,
+                ..before.clone()
+            },
+            Settings {
+                private_app: Some("Mail".into()),
+                ..before.clone()
+            },
+        ];
+        for after in &unread {
+            assert!(!before.restarts_bridge(after), "{after:?}");
+        }
+    }
+
+    #[test]
+    fn the_picked_app_is_saved_and_loaded_back() {
+        let (_dir, store) = store();
+        let settings = Settings {
+            private_mode: true,
+            private_app: Some("Mail".into()),
+            ..Settings::default()
+        };
+        store.save(&settings).unwrap();
+        assert_eq!(store.load(), settings);
+        let json = serde_json::to_value(Settings::default()).unwrap();
+        assert_eq!(json["privateApp"], serde_json::Value::Null);
     }
 
     #[test]

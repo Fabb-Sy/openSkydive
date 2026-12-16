@@ -1,0 +1,75 @@
+import pytest
+
+from openskydive_bridge.scope import EveryApp, OneApp
+
+MAIL = OneApp("Mail")
+
+KEPT_TO_MAIL = [
+    'mail = computer.app("Mail")\nprint(mail.read())',
+    "computer.app('Mail').element(3).click()",
+    'mail = computer.app("Mail")\nmail.read(view="image")',
+    "mail.element(2).click()\nprint(mail.read())",
+    "for row in mail.read().splitlines()[:3]:\n    print(row)",
+    "mail.click(ClickOption(button='left', count=2), at=(10, 20))",
+]
+
+REFUSED_BY_MAIL = {
+    "whole-desktop read": "print(computer.read())",
+    "whole-desktop image": 'computer.read(view="image")',
+    "another app": 'computer.app("Safari").read()',
+    "another app by bundle id": 'computer.app("com.apple.Safari").read()',
+    "an app by reference": "computer.app(3).read()",
+    "a window by title": 'computer.app(window_title="Inbox").read()',
+    "an app chosen at run time": 'name = "Mail"\ncomputer.app(name).read()',
+    "the app list": "print(computer.list_apps())",
+    "window titles": 'computer.list_windows(app_name="Safari")',
+    "a click anywhere on screen": "computer.click(at=(100, 200))",
+    "typing into whatever has focus": 'computer.type_text("hello")',
+    "a desktop point": "computer.point((10, 20))",
+    "the computer under another name": "c = computer\nc.read()",
+    "the computer passed along": "print(computer)",
+    "an import": "import computer_use\ncomputer_use.Computer().read()",
+    "a from-import": "from computer_use import Computer\nComputer().read()",
+    "a hidden attribute": "mail._controller.run(None)",
+    "a hidden name": "__builtins__['__import__']('os')",
+    "getattr": 'getattr(computer, "read")()',
+    "eval": 'eval("computer.read()")',
+    "exec": 'exec("computer.read()")',
+    "globals": 'globals()["computer"].read()',
+    "a pattern that reads a hidden attribute": "match mail:\n    case object(_controller=c):\n        c.run(None)",
+    "code that does not parse": "computer.app('Mail'",
+}
+
+
+@pytest.mark.parametrize("code", KEPT_TO_MAIL)
+def test_code_that_keeps_to_the_shared_app_may_run(code):
+    assert MAIL.refusal(code) is None
+
+
+@pytest.mark.parametrize("code", REFUSED_BY_MAIL.values(), ids=REFUSED_BY_MAIL.keys())
+def test_code_that_could_reach_beyond_the_shared_app_is_refused(code):
+    assert MAIL.refusal(code) is not None
+
+
+def test_with_no_app_picked_nothing_that_touches_the_desktop_may_run():
+    assert OneApp("").refusal('computer.app("").read()') is not None
+    assert OneApp("").refusal('computer.app("Mail").read()') is not None
+
+
+@pytest.mark.parametrize("code", ["print(computer.read())", 'computer.app("Safari").read()', "import os"])
+def test_every_app_refuses_nothing(code):
+    assert EveryApp().refusal(code) is None
+
+
+def test_the_model_is_told_which_app_it_may_use_before_the_request():
+    told = MAIL.instructions("Reply to Dana")
+    assert told.endswith("\n\nReply to Dana")
+    assert 'computer.app("Mail")' in told
+
+
+def test_every_app_passes_the_request_on_unchanged():
+    assert EveryApp().instructions("Reply to Dana") == "Reply to Dana"
+
+
+def test_a_refusal_names_the_shared_app():
+    assert '"Mail"' in MAIL.refusal("computer.read()")

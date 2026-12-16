@@ -4,6 +4,7 @@ import re
 from enum import Enum
 
 from .protocol import MODES
+from .scope import Scope
 
 # Methods of the computer-use SDK that send input or change an application.
 _INPUT_CALL = re.compile(
@@ -28,6 +29,8 @@ class Decision(Enum):
     ALLOW = "allow"
     CONFIRM = "confirm"
     REFUSE = "refuse"
+    # Private mode: the code could reach beyond the shared app, so it neither runs nor is shown.
+    OUT_OF_SCOPE = "out_of_scope"
 
 
 def is_input(code: str) -> bool:
@@ -52,20 +55,25 @@ class Gate:
     """The rule for one mode: act runs input, dry run and guide only look.
 
     ``confirm`` asks before steps that look risky; ``confirm_all`` asks before every input step.
+    ``scope`` keeps every call, reads included, to the apps the user shares.
     """
 
-    def __init__(self, mode: str, confirm: bool = True, confirm_all: bool = False):
+    def __init__(self, mode: str, scope: Scope, confirm: bool = True, confirm_all: bool = False):
         if mode not in MODES:
             raise ValueError(f"Unknown mode: {mode}")
         self._mode = mode
+        self._scope = scope
         self._confirm = confirm
         self._confirm_all = confirm_all
 
     def check(self, title: str, code: str) -> Decision:
+        # Input never runs outside act mode, so it is shown as the plan or the guide whatever it reaches.
+        if is_input(code) and self._mode != "act":
+            return Decision.REFUSE
+        if self._scope.refusal(code) is not None:
+            return Decision.OUT_OF_SCOPE
         if not is_input(code):
             return Decision.ALLOW
-        if self._mode != "act":
-            return Decision.REFUSE
         if self._confirm_all or (self._confirm and needs_confirmation(title, code)):
             return Decision.CONFIRM
         return Decision.ALLOW
