@@ -41,6 +41,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Protocol
 
+from .authorizer import Agreement
 from .hands_off import HandsOff
 from .locate import MIN_SCORE, locate_with
 from .locate_model import Backend
@@ -50,6 +51,7 @@ from .app_selector import ambiguous, explain, selector
 from .plan_steps import app_handle
 from .point_check import check_code, new_mark, parse
 from .same_control import Control, control, differs, quoted, seen
+from .watch_area import AreaClicker
 from .window_frames import Frame, frame_from_result, unusable
 
 TOOL = "watch_and_click"
@@ -64,6 +66,7 @@ OWN_SLACK = 0.1
 MAX_AGE = 1.0  # s: a picture older than this when the model answers is not clicked on
 MIN_GAP = 0.2  # s between the starts of two clicks
 CALL_TIMEOUT = 30.0  # s for one read or one click
+AREA_SLACK = 8  # px around the control's box that its clicks may land in (the bridge holds them to it)
 
 TOOL_SCHEMA = {
     "type": "object",
@@ -77,6 +80,10 @@ TOOL_SCHEMA = {
                                                           f"at most {MAX_SECONDS:g}."},
         "max_clicks": {"type": "integer", "description": f"At most this many clicks; default {DEFAULT_CLICKS}, "
                                                          f"at most {MAX_CLICKS}."},
+        "region": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4,
+                   "description": "Only for a target with no text that shows somewhere new each time (a game's lit "
+                                  "cell): [x0, y0, x1, y1] in the window picture's pixels, the part where it shows "
+                                  "(at least 112 px each way, at most 60% of the window). Every click stays inside."},
     },
 }
 
@@ -88,7 +95,9 @@ TOOL_DESCRIPTION = (
     "not follow a target that moves (a game's moving cell). It uses the real mouse, so the user is "
     "asked once, every time, with the control found. It stops at its limits and when the user uses "
     "the mouse or keyboard or pauses. Answers how many clicks it made and why it stopped. Not for "
-    "one click: use computer_use or run_plan."
+    "one click: use computer_use or run_plan. With `region`, for a target with no text that shows "
+    "somewhere new each time (a game's lit cell): it clicks blocks like the first one found, only "
+    "inside that part of the window, and the user is shown the part when asked."
 )
 
 PROMPT_SECTION = f"""
@@ -101,6 +110,10 @@ Not for one click, and not for a target that moves. The user is asked once, with
 found. It stops at `max_seconds` (default {DEFAULT_SECONDS:g}, at most {MAX_SECONDS:g}) or `max_clicks` (default
 {DEFAULT_CLICKS}, at most {MAX_CLICKS}), when the user uses the mouse or keyboard, and when the control
 changes or moves: read the app then, rather than starting it again.
+For a target with no text that shows somewhere new each time (a game's lit cell), give `region=[x0, y0, x1, y1]`:
+the part of the window it shows in (at least 112 px each way, at most 60% of the window). It then clicks blocks of
+the same colour and size as the first one found, only inside that part, and stops when the window around it
+changes, something comes over it, or the target stops showing.
 """
 
 
@@ -125,7 +138,7 @@ class InputWatch(Protocol):
     ``acted`` around each click.
     """
 
-    def started(self) -> None: ...
+    def started(self, grace: float | None = None) -> None: ...
 
     def acting(self) -> None: ...
 
@@ -138,6 +151,12 @@ class InputWatch(Protocol):
 
 
 class LoopInput(HandsOff):
+    def started(self, grace: float | None = None) -> None:
+        """The loop began: input within ``grace`` s (the bridge's own by default) is the answer's own."""
+        super().started()
+        if grace is not None:
+            self._grace_until = self._clock() + grace  # and the chain from the start ends with it
+
     def readable(self) -> bool:
         return self._read() is not None
 
@@ -168,9 +187,11 @@ class TextFrames:
         self._authorize = authorize
         self._clock = clock
 
-    async def __call__(self, app: str) -> tuple[Frame, dict] | str:
+    async def __call__(self, app: str | int, window: int | None = None) -> tuple[Frame, dict] | str:
+        """The look, its time being when it was asked for (what is clicked is at most that old plus the wait)."""
         mark = new_mark()
-        code = check_code(app, mark)
+        code = check_code(app, mark, window)
+        asked = self._clock()
         note = await self._authorize(self.TITLE, code)
         if note is not None:
             return note
@@ -181,7 +202,7 @@ class TextFrames:
             return f"the driver did not answer within {CALL_TIMEOUT:g} s"
         if getattr(result, "isError", False) and ambiguous(_text(result)):
             return await explain(self._call, self._authorize, app)
-        frame = frame_from_result(result, self._clock())
+        frame = frame_from_result(result, asked)
         if isinstance(frame, str):
             return frame
         found = parse(result, mark)
@@ -204,6 +225,10 @@ class WatchAndClick:
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         min_score: float = MIN_SCORE,
+        front: Callable[[], int | None] | None = None,
+        revoke: Callable[[Agreement], None] = lambda agreement: None,
+        user_moved: Callable[[], None] | None = None,
+        preview: Callable[..., str | None] | None = None,
     ):
         self._read = read
         self._backend = backend
@@ -215,16 +240,25 @@ class WatchAndClick:
         self._clock = clock
         self._sleep = sleep
         self._min_score = min_score
+        self._revoke = revoke
+        self._user_moved = user_moved
         self._last_click: float | None = None
+        self._area = AreaClicker(read, backend, step, authorize, watch=watch, holds=holds, front=front,
+                                 revoke=revoke, user_moved=user_moved, run=run, clock=clock, sleep=sleep,
+                                 preview=preview)
 
     async def __call__(self, arguments: object) -> Clicked:
         read = _arguments(arguments)
         if isinstance(read, str):
             return Clicked(f"Not run: {read}.", ended="invalid")
-        app, target, seconds, most = read
+        app, target, seconds, most, region = read
         if self._watch is None or not self._watch.readable():
             return Clicked("Not run: watch_and_click cannot read when you last used the mouse or keyboard here, so "
                            "it could not stop for them.", ended="unsafe", record={"result": "unsafe"})
+        if region is not None:
+            done = await self._area(app, target, region, seconds, most, click_code,
+                                    f"Click {quoted(target)} in {app} repeatedly, inside an area")
+            return Clicked(done.text, done.clicks, done.ended, done.record)
         record: dict = {"target_len": len(target), "max_seconds": seconds, "max_clicks": most, "cycles": []}
         title = f"Click {quoted(target)} in {app} repeatedly"
         note = await self._authorize(title, click_code(app, 0, 0), probe=True)
@@ -241,7 +275,11 @@ class WatchAndClick:
         if isinstance(asked, str):
             return self._ended(("edge", asked), record)
         first["text"] = bool(asked.text)
-        token = object()  # the agreement: the bridge keeps it until a pause, a stop or the task's end
+        # The agreement: the bridge holds every click to this control's box (with AREA_SLACK), this app, the count and
+        # the time, and keeps it until a pause, a stop, a new instruction, the loop's end or the task's.
+        box = asked.box
+        token = Agreement(app, (box[0] - AREA_SLACK, box[1] - AREA_SLACK, box[2] + AREA_SLACK, box[3] + AREA_SLACK),
+                          most, float("inf"), self._clock)
         question = (f"Click {quoted(target)} in {app} at ({x}, {y}), where the picture shows {asked.describe()}, "
                     f"up to {most} times within {seconds:g} s. This is the local model's best candidate (it "
                     "gives one even when the target is not there). It clicks only this control, in this place, "
@@ -254,6 +292,13 @@ class WatchAndClick:
         self._watch.started()
         self._last_click = None
         started = self._clock()
+        token.until = started + seconds
+        try:
+            return await self._control(app, target, asked, token, holds, started, seconds, most, record)
+        finally:
+            self._revoke(token)
+
+    async def _control(self, app, target, asked, token, holds, started, seconds, most, record) -> Clicked:
         clicks, ended, detail, stale = 0, "", "", 0
         kept: Control | None = None
         try:
@@ -307,6 +352,8 @@ class WatchAndClick:
         except asyncio.CancelledError:
             record.update(clicks=clicks, ended="stopped", seconds=round(self._clock() - started, 3))
             raise
+        if ended == "user_input" and self._user_moved is not None:
+            self._user_moved()  # as the bridge does for any step: the run pauses for you
         elapsed = self._clock() - started
         record.update(clicks=clicks, ended=ended, seconds=round(elapsed, 3))
         text = f"Clicked {quoted(target)} {clicks} times in {elapsed:.1f} s; stopped: {_WHY[ended]}"
@@ -348,7 +395,7 @@ class WatchAndClick:
         return view, round(point.x), round(point.y)
 
     async def _click(self, app: str, target: str, frame: Frame, x: int, y: int, cycle: dict, holds: int,
-                     until: float, token: object) -> tuple[str, str]:
+                     until: float, token: Agreement) -> tuple[str, str]:
         """One click, through the bridge with the agreement; an end reason and its detail when it must stop instead."""
         if self._last_click is not None:
             wait = self._last_click + MIN_GAP - self._clock()
@@ -405,7 +452,7 @@ _WHY = {
 }
 
 
-def _arguments(arguments: object) -> tuple[str | int, str, float, int] | str:
+def _arguments(arguments: object) -> tuple[str | int, str, float, int, object] | str:
     if isinstance(arguments, str):
         try:
             arguments = json.loads(arguments)
@@ -424,7 +471,7 @@ def _arguments(arguments: object) -> tuple[str | int, str, float, int] | str:
         return "max_clicks must be a whole number from 1"
     if len(target.strip()) > TARGET_LIMIT:
         return f"`target` must be at most {TARGET_LIMIT} characters"
-    return app, target.strip(), min(float(seconds), MAX_SECONDS), min(most, MAX_CLICKS)
+    return app, target.strip(), min(float(seconds), MAX_SECONDS), min(most, MAX_CLICKS), arguments.get("region")
 
 
 def _text(result: Any) -> str:

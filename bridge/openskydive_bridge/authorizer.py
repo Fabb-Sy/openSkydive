@@ -2,10 +2,11 @@
 
 YOU_MOVED = "Paused: you used the mouse or keyboard"
 
+import ast
 import asyncio
 import logging
-import re
 import time
+from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping
 
 from .arbiter import Arbiter, user_input
@@ -45,13 +46,56 @@ NOT_RUN = {
 }
 
 
-REPEAT_ENDED = ("Not run: the repeated clicking the user agreed to has ended (a pause, a stop, or a step of "
-                "another kind); it is not asked about again here.")
+REPEAT_ENDED = ("Not run: the repeated clicking the user agreed to has ended (a pause, a stop, a new "
+                "instruction, its limits, or a click it does not cover); it is not asked about again here.")
 
 
-def click_form(code: str) -> str:
-    """The code with its numbers left out: the shape a repeated click keeps from one point to the next."""
-    return re.sub(r"-?\d+(?:\.\d+)?", "#", code)
+@dataclass
+class Agreement:
+    """What the user agreed to for repeated clicking, held by the Authorizer, not by the loop.
+
+    Each click it covers is ``computer.click(target=computer.app(<app>).point((x, y)))`` with exactly
+    this ``app`` and (x, y) inside ``area`` (the window picture's pixels, edges included), at most
+    ``clicks`` of them after the question (whose code names the first point, and is not a click),
+    before ``until`` on ``clock``. The Authorizer
+    reads the click's app and point from the code itself, so a loop that goes wrong still clicks
+    nowhere else. It ends with any pause or stop, a new instruction, ``revoke``, or the task.
+    """
+
+    app: str | int
+    area: tuple[float, float, float, float]  # x0, y0, x1, y1
+    clicks: int
+    until: float
+    clock: Callable[[], float] = time.monotonic
+    used: int = field(default=0, init=False)
+
+    def covers(self, code: str) -> bool:
+        clicked = agreed_click(code)
+        if clicked is None or clicked[0] != self.app:
+            return False
+        x0, y0, x1, y1 = self.area
+        x, y = clicked[1], clicked[2]
+        return x0 <= x <= x1 and y0 <= y <= y1 and self.used < self.clicks and self.clock() < self.until
+
+
+def agreed_click(code: str) -> tuple[str | int, float, float] | None:
+    """(app, x, y) of code that is exactly ``computer.click(target=computer.app(<app>).point((x, y)))``, else None."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return None
+    match tree.body:
+        case [ast.Expr(value=ast.Call(
+                func=ast.Attribute(value=ast.Name(id="computer"), attr="click"), args=[],
+                keywords=[ast.keyword(arg="target", value=ast.Call(
+                    func=ast.Attribute(value=ast.Call(
+                        func=ast.Attribute(value=ast.Name(id="computer"), attr="app"),
+                        args=[ast.Constant(value=app)], keywords=[]), attr="point"),
+                    args=[ast.Tuple(elts=[ast.Constant(value=x), ast.Constant(value=y)])], keywords=[]))]))]:
+            if (isinstance(app, (str, int)) and not isinstance(app, bool)
+                    and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (x, y))):
+                return app, float(x), float(y)
+    return None
 
 
 class Authorizer:
@@ -104,8 +148,8 @@ class Authorizer:
         self._drags: set[str] = set()  # names of drags begun through computer in a step that took over
         self._may_still_send = False  # a step that took over was cancelled: its input may still be going
         self._give_back_after_step = False  # paused with Pause while a step that took over ran
-        # Repeated clicking the user agreed to: token -> (the run's hold count then, the click's form).
-        self._repeats: dict[int, tuple[object, int, str]] = {}
+        # Repeated clicking the user agreed to: id -> (the agreement, the run's hold count then).
+        self._repeats: dict[int, tuple[Agreement, int]] = {}
 
     async def __call__(
         self,
@@ -114,7 +158,7 @@ class Authorizer:
         *,
         risky: bool = False,
         always_ask: bool = False,
-        repeat: object | None = None,
+        repeat: Agreement | None = None,
         probe: bool = False,
     ) -> str | None:
         """Why this call may not run, told to the model, or None once it may.
@@ -123,12 +167,13 @@ class Authorizer:
         steps); the gate then asks as it does for a risky title. ``always_ask`` asks even with
         confirmations off: repeated clicking holds your mouse and keyboard for a while, once agreed.
 
-        ``repeat`` is a caller's token for repeated clicking. With ``always_ask``, a yes records it;
-        later clicks of the same form (only the numbers differ) with that token are not asked about
-        again, and everything else applies as to any step: the gate's mode and scope, a pause, your
-        hands, and the note of the step that takes over, so its input is not taken for input nobody
-        asked about. The agreement ends with any pause or stop, even one waited out inside this
-        call, and with the task. ``probe`` only asks the gate whether the code could run at all
+        ``repeat`` is the ``Agreement`` for repeated clicking. Asked about with ``always_ask``, a yes
+        records it; later clicks it covers (its app, inside its area, within its count and time) are
+        not asked about again, and everything else applies as to any step: the gate's mode and scope,
+        a pause, your hands, and the note of the step that takes over, so its input is not taken for
+        input nobody asked about. A click it does not cover is not run, the one asked about included.
+        The agreement ends with any pause or stop, even one waited out inside this call, a new
+        instruction (``revoke_all``), the caller's ``revoke``, and the task. ``probe`` only asks the gate whether the code could run at all
         (mode and scope), without asking you, waiting, or noting anything.
         """
         taking_over = takes_over_input(code) or (self._missed and is_input(code))
@@ -141,7 +186,9 @@ class Authorizer:
             return None
         await self._arbiter.admit()
         agreed = repeat is not None and not always_ask
-        if agreed and not self._agreed(repeat, code):
+        if repeat is not None and not repeat.covers(code):
+            return REPEAT_ENDED
+        if agreed and not self._agreed(repeat):
             return REPEAT_ENDED
         continuing = continues_drag(code, self._drags)  # the same drag, asked about when it began
         taking_over = takes_over_input(code) or (self._missed and is_input(code) and not continuing)
@@ -167,8 +214,8 @@ class Authorizer:
         await self._arbiter.admit()
         if is_input(code):
             await self._hands_off_first()
-        if agreed and not self._agreed(repeat, code):
-            return REPEAT_ENDED  # paused or stopped while it waited: the agreement does not outlast that
+        if agreed and not (self._agreed(repeat) and repeat.covers(code)):
+            return REPEAT_ENDED  # paused, stopped or revoked while it waited: the agreement does not outlast that
         if keys and not aimed_here and not await self._in_front(self._keys_go_to, settle=asked):
             return self._keys_not_run(self._front(), moved=True)
         # A click, scroll or drag at a point lands on whatever is there: after a question, the bar may have
@@ -181,8 +228,11 @@ class Authorizer:
         self._step = code if taking_over or continuing else None
         self._drags |= drags_held(code) if taking_over else set()
         self._on_allowed(title, code)
-        if repeat is not None and always_ask:
-            self._repeats[id(repeat)] = (repeat, self.holds, click_form(code))
+        if repeat is not None:
+            if always_ask:
+                self._repeats[id(repeat)] = (repeat, self.holds)
+            else:
+                repeat.used += 1
         return None
 
     def saw(self, result) -> None:
@@ -202,9 +252,22 @@ class Authorizer:
             return decision.note
         return None if decision is Decision.ALLOW else NOT_RUN[self._gate.mode]
 
-    def _agreed(self, repeat: object, code: str) -> bool:
+    def _agreed(self, repeat: Agreement) -> bool:
         kept = self._repeats.get(id(repeat))
-        return kept is not None and kept[0] is repeat and kept[1] == self.holds and kept[2] == click_form(code)
+        return kept is not None and kept[0] is repeat and kept[1] == self.holds
+
+    def revoke(self, repeat: Agreement) -> None:
+        """The repeated clicking is over: its agreement covers nothing more."""
+        self._repeats.pop(id(repeat), None)
+
+    def user_moved(self) -> None:
+        """A loop of the agent's stopped because you used the mouse or keyboard: the run pauses, as for any step."""
+        if self._arbiter.signal(user_input(YOU_MOVED)):
+            self.paused(by_your_input=True)
+
+    def revoke_all(self) -> None:
+        """A new instruction came: every agreement for repeated clicking ends."""
+        self._repeats.clear()
 
     @property
     def holds(self) -> int:

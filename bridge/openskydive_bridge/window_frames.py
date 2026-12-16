@@ -194,6 +194,15 @@ def _on_screen(caption: str) -> bool | None:
     return False
 
 
+_WINDOW_LINE = re.compile(r'^Window (\d+)(?:: "(.*)")?(?:,| \(|$)', re.MULTILINE)
+
+
+def window_of(caption: str) -> tuple[int, str] | None:
+    """The window a picture is of, as its caption names it (``Window 0: "Title", App: X``): number and title."""
+    found = _WINDOW_LINE.search(caption or "")
+    return None if found is None else (int(found.group(1)), found.group(2) or "")
+
+
 def _image_id(block: Any) -> str | None:
     meta = _field(block, "_meta") or _field(block, "meta") or {}
     found = meta.get("computer-use", {}).get("imageId") if isinstance(meta, dict) else None

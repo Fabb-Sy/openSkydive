@@ -1,0 +1,133 @@
+"""When watch_and_click's area mode must stop for what happens around and over the area.
+
+Pictures are compared in blocks of ``BLOCK`` px of the picture, greyscale, by their mean
+difference; a block differs above ``DIFFERS``. A changed block's neighbours are joined into patches.
+
+* **Outside the area** (with ``MARGIN`` px around it left out), against the reference: a dialog or
+  another page shows as many changed blocks (more than ``OUTSIDE_SHARE`` of them) or one patch
+  wider or taller than ``OUTSIDE_SPAN`` of the window. A score or a timer changing is neither.
+* **Over the area**, against the picture before (cells that stay lit after a click do not add up):
+  a patch of more than ``INSIDE_SHARE`` of the area is something that came over it.
+* **Text in the area** that the reference had not (numbers aside): a message over the area.
+
+What these cannot see is said to the user when asked: a dimming overlay on a dark page, a small
+pop-up inside the area (the colour check of every click is what holds there), anything under
+``BLOCK`` px.
+"""
+
+import re
+from dataclasses import dataclass
+
+from PIL import ImageChops
+
+BLOCK = 32  # px of the picture
+DIFFERS = 26.0  # mean greyscale difference of a block (0-255)
+MARGIN = 8  # px around the area left out of the outside comparison
+OUTSIDE_SHARE = 0.10
+OUTSIDE_SPAN = 0.25
+INSIDE_SHARE = 0.30
+
+Box = tuple[int, int, int, int]  # left, top, right, bottom in picture px; right and bottom excluded
+
+
+@dataclass(frozen=True)
+class Grid:
+    """A picture's window part as greyscale block means."""
+
+    columns: int
+    rows: int
+    means: tuple[float, ...]  # row by row
+
+
+def grid(image, content: tuple[int, int]) -> Grid:
+    width, height = content
+    columns, rows = max(1, width // BLOCK), max(1, height // BLOCK)
+    grey = image.crop((0, 0, columns * BLOCK, rows * BLOCK)).convert("L")
+    small = grey.resize((columns, rows), resample=4)  # Image.Resampling.BOX: each block's mean
+    return Grid(columns, rows, tuple(float(v) for v in small.getdata()))
+
+
+def _changed(before: Grid, after: Grid) -> set[tuple[int, int]] | None:
+    if (before.columns, before.rows) != (after.columns, after.rows):
+        return None
+    return {(i % before.columns, i // before.columns) for i, (a, b) in enumerate(zip(before.means, after.means))
+            if abs(a - b) > DIFFERS}
+
+
+def _blocks(area: Box, columns: int, rows: int, margin: int = 0) -> set[tuple[int, int]]:
+    """The blocks that touch ``area`` (grown by ``margin``)."""
+    left, top = max(0, (area[0] - margin) // BLOCK), max(0, (area[1] - margin) // BLOCK)
+    right, bottom = min(columns, (area[2] + margin - 1) // BLOCK + 1), min(rows, (area[3] + margin - 1) // BLOCK + 1)
+    return {(c, r) for c in range(left, right) for r in range(top, bottom)}
+
+
+def _patches(cells: set[tuple[int, int]]) -> list[set[tuple[int, int]]]:
+    left, found = set(cells), []
+    while left:
+        start = left.pop()
+        patch, todo = {start}, [start]
+        while todo:
+            c, r = todo.pop()
+            for n in ((c + 1, r), (c - 1, r), (c, r + 1), (c, r - 1)):
+                if n in left:
+                    left.discard(n)
+                    patch.add(n)
+                    todo.append(n)
+        found.append(patch)
+    return found
+
+
+def outside(reference: Grid, now: Grid, area: Box) -> str | None:
+    """Why the window around the area is no longer the one agreed to, or None."""
+    changed = _changed(reference, now)
+    if changed is None:
+        return "the window changed size"
+    inner = _blocks(area, now.columns, now.rows, MARGIN)
+    out = {(c, r) for c in range(now.columns) for r in range(now.rows)} - inner
+    moved = changed & out
+    if not out:
+        return None
+    if len(moved) > OUTSIDE_SHARE * len(out):
+        return f"{len(moved)} of {len(out)} parts of the window around the area changed (a dialog or another page)"
+    for patch in _patches(moved):
+        span_x = max(c for c, _ in patch) - min(c for c, _ in patch) + 1
+        span_y = max(r for _, r in patch) - min(r for _, r in patch) + 1
+        if span_x > OUTSIDE_SPAN * now.columns or span_y > OUTSIDE_SPAN * now.rows:
+            return "something wide or tall appeared around the area (a dialog, a bar or another page)"
+    return None
+
+
+def over(before: Grid, now: Grid, area: Box) -> str | None:
+    """Why something seems to have come over the area since the picture before, or None."""
+    changed = _changed(before, now)
+    if changed is None:
+        return "the window changed size"
+    inner = _blocks(area, now.columns, now.rows)
+    for patch in _patches(changed & inner):
+        if len(patch) > INSIDE_SHARE * len(inner):
+            return f"something covering {len(patch)} of the area's {len(inner)} parts appeared over it"
+    return None
+
+
+def _words(text: str) -> str:
+    return re.sub(r"\d+", "#", " ".join(text.split()).casefold())
+
+
+def lines_in(lines, area: Box) -> list[str]:
+    """The text lines inside the area (their middle in it), as recognised."""
+    found = []
+    for text, box in lines:
+        mx, my = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+        if area[0] <= mx < area[2] and area[1] <= my < area[3]:
+            found.append(text)
+    return found
+
+
+def new_text(reference: list[str], now: list[str]) -> str | None:
+    """A line in the area the reference did not have, numbers aside (a score may count), or None."""
+    known = {_words(text) for text in reference}
+    for text in now:
+        words = _words(text)
+        if words.strip("# ") and words not in known:
+            return f"new text appeared in the area ({text[:40]!r})"
+    return None

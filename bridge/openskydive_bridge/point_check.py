@@ -64,13 +64,15 @@ def new_mark() -> str:
     return MARK + secrets.token_hex(16)
 
 
-def check_code(app: str, mark: str) -> str:
+def check_code(app: str | int, mark: str, window: int | None = None) -> str:
     """One driver call: read the window with text recognition and print the lines' boxes after ``mark``.
 
     No imports and no hidden names, so Private mode lets it through as it does the picture read.
+    ``window`` reads that window of the app (its number in the driver's caption) rather than its own pick.
     """
+    which = "" if window is None else f", window={int(window)}"
     return (
-        f"osd_check = {app_handle(app)}.read(view=\"image\", visual=\"always\")\n"
+        f"osd_check = {app_handle(app)}.read(view=\"image\", visual=\"always\"{which})\n"
         "osd_check_v = osd_check.visual\n"
         f"print({mark!r}, repr([list((osd_check.screenshot or b\"\")[:24]), "
         "None if osd_check_v is None else [[e.label, *e.rect] for e in osd_check_v.elements], "

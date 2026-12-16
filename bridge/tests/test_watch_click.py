@@ -264,7 +264,7 @@ async def test_bad_arguments_ask_nothing_and_click_nothing(arguments):
 
 
 async def test_a_point_outside_the_window_or_a_guess_is_never_asked_about():
-    for model in (lambda d: Model(d, points=[(399 + 20, 100)]), lambda d: Model(d, score=0.05)):  # under locate.MIN_SCORE (0.1)
+    for model in (lambda d: Model(d, points=[(399 + 20, 100)]), lambda d: Model(d, score=0.05)):
         desk = Desk()
         done = await loop(desk, model(desk))({"app": "Wizard", "target": "Next"})
         assert done.ended in ("outside", "not_found") and "ask" not in desk.log and clicks(desk) == []

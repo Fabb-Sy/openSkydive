@@ -83,10 +83,13 @@ def _kind(text: str) -> str:
     return re.sub(r"\d+", "#", text)
 
 
-def seen(frame: Frame, image, found: dict) -> Seen | str:
-    """The picture with its text lines, or why it cannot be held to: no text recognition, or sizes that disagree."""
+def seen(frame: Frame, image, found: dict, *, need_text: bool = True) -> Seen | str:
+    """The picture with its text lines, or why it cannot be held to: no text recognition, or sizes that disagree.
+
+    ``need_text=False`` (the area mode, where a game board may show no text at all): no lines is no lines.
+    """
     elements, source = found.get("elements"), found.get("source")
-    if not elements:
+    if not elements and need_text:
         why = " ".join(str(found.get("detail") or "").split())[:200]
         return ("the driver gave no text recognition for this window" + (f" ({why})" if why else "")
                 + ", and without it the same control cannot be told from another")
@@ -97,7 +100,7 @@ def seen(frame: Frame, image, found: dict) -> Seen | str:
         return "the window changed size while it was read"
     scale = source[0] / content[0]
     lines = []
-    for item in elements:
+    for item in elements or []:
         if not (isinstance(item, list) and len(item) == 5 and isinstance(item[0], str)
                 and all(isinstance(v, (int, float)) for v in item[1:])):
             continue

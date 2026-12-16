@@ -80,6 +80,9 @@ class JiuwenAgent(RealAgent):
         taken = self._steering.push(text)
         if taken:
             self._run_log.mark("steered", text_len=len(text))
+            revoke = getattr(self._authorize, "revoke_all", None)
+            if revoke is not None:  # repeated clicking agreed to before ends now, not at the loop's next check
+                revoke()
         return taken
 
     def steered(self) -> bool:
@@ -153,8 +156,14 @@ class JiuwenAgent(RealAgent):
         # A watch_and_click click goes through the toolkit, as a run_plan step does: it reports the call, so
         # the bridge takes its input as the agent's own and does not pause the run for it.
         step = lambda name, arguments: toolkit.call(name, arguments)  # noqa: E731
-        local, local_prompt = local_tools(self._env, call, self._gated, self._record_local, step=step,
-                                          holds=self.holds)
+        from .foreground import desktop_foreground
+
+        foreground = desktop_foreground()
+        local, local_prompt = local_tools(
+            self._env, call, self._gated, self._record_local, step=step, holds=self.holds,
+            front=foreground.front if foreground is not None else None,
+            revoke=lambda agreement: getattr(self._authorize, "revoke", lambda _: None)(agreement),
+            user_moved=lambda: getattr(self._authorize, "user_moved", lambda: None)())
         options = {
             "card": card,
             "tools": [*toolkit.tools,

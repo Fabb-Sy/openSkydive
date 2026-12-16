@@ -86,15 +86,25 @@ def authorizer_for(confirm=False):
     return authorizer, arbiter, questions
 
 
+def agreement(clicks=10, until=1e9, clock=lambda: 0.0, app="Wizard", area=(150, 180, 250, 260)):
+    from openskydive_bridge.authorizer import Agreement
+
+    return Agreement(app, area, clicks, until, clock)
+
+
+def click(x, y, app='"Wizard"'):
+    return f"computer.click(target=computer.app({app}).point(({x}, {y})))"
+
+
 async def test_later_clicks_of_the_agreement_are_not_asked_about_even_with_confirmations_on():
     authorizer, _, questions = authorizer_for(confirm=True)
-    token = object()
+    token = agreement()
     assert await authorizer("Click Next repeatedly", CLICK, always_ask=True, repeat=token) is None
     for _ in range(3):
         assert await authorizer("Click Next", CLICK, repeat=token) is None
         assert authorizer._step == CLICK  # noqa: SLF001 - noted as the step that takes over, as any asked one
         authorizer.step_ended("tool_result", {"result": "A desktop input event was sent."})
-    assert len(questions) == 1 and not authorizer._missed  # noqa: SLF001
+    assert len(questions) == 1 and not authorizer._missed and token.used == 3  # noqa: SLF001
 
 
 async def test_a_pause_ends_the_agreement_even_one_already_resumed():
@@ -102,7 +112,7 @@ async def test_a_pause_ends_the_agreement_even_one_already_resumed():
     from openskydive_bridge.authorizer import REPEAT_ENDED
 
     authorizer, arbiter, questions = authorizer_for()
-    token = object()
+    token = agreement()
     assert await authorizer("Click Next repeatedly", CLICK, always_ask=True, repeat=token) is None
     assert await authorizer("Click Next", CLICK, repeat=token) is None
     arbiter.signal(pause_button("Paused"))
@@ -111,17 +121,84 @@ async def test_a_pause_ends_the_agreement_even_one_already_resumed():
     assert len(questions) == 1
 
 
-async def test_the_agreement_is_for_that_click_only_and_ends_with_the_task():
+async def test_the_agreement_covers_its_app_inside_its_area_edges_included_and_nothing_else():
     from openskydive_bridge.authorizer import REPEAT_ENDED
 
     authorizer, _, _ = authorizer_for()
-    token = object()
+    token = agreement()
     assert await authorizer("Click Next repeatedly", CLICK, always_ask=True, repeat=token) is None
-    elsewhere = 'computer.click(target=computer.app("Wizard").point((12, 34)))'
-    assert await authorizer("Click", elsewhere, repeat=token) is None  # another point: the same form
-    assert await authorizer("Type", 'computer.type_text("x")', repeat=token) == REPEAT_ENDED
-    assert await authorizer("Click", CLICK, repeat=object()) == REPEAT_ENDED
+    assert await authorizer("Click", click(150, 180), repeat=token) is None  # a corner of the area
+    assert await authorizer("Click", click(250.0, 260.0), repeat=token) is None  # the other
+    assert await authorizer("Click", click(251, 200), repeat=token) == REPEAT_ENDED  # 1 px outside
+    assert await authorizer("Click", click(200, 179.5), repeat=token) == REPEAT_ENDED
+    assert await authorizer("Click", click(200, 200, app='"Other"'), repeat=token) == REPEAT_ENDED
+    assert await authorizer("Click", click(200, 200, app="7"), repeat=token) == REPEAT_ENDED  # an app id, not the name
+    for code in ('computer.type_text("x")', 'computer.click(target=computer.app("Wizard").point((200, 200)), count=2)',
+                 'computer.click(target=computer.app("Wizard").point((200, 200))); computer.type_text("x")',
+                 'computer.click(at=(200, 200))', 'computer.app("Wizard").click(at=(200, 200))'):
+        assert await authorizer("Other", code, repeat=token) == REPEAT_ENDED, code
+    assert await authorizer("Click", CLICK, repeat=agreement()) == REPEAT_ENDED  # another agreement never asked about
     authorizer.ended(stopped=False)
+    assert await authorizer("Click", CLICK, repeat=token) == REPEAT_ENDED
+
+
+async def test_the_one_asked_about_must_be_covered_too_and_is_not_asked_otherwise():
+    from openskydive_bridge.authorizer import REPEAT_ENDED
+
+    authorizer, _, questions = authorizer_for()
+    token = agreement()
+    assert await authorizer("Click repeatedly", click(10, 10), always_ask=True, repeat=token) == REPEAT_ENDED
+    assert questions == [] and token.used == 0
+
+
+async def test_an_app_id_agreement_covers_that_id_only():
+    authorizer, _, _ = authorizer_for()
+    token = agreement(app=9)
+    assert await authorizer("Click repeatedly", click(200, 200, app="9"), always_ask=True, repeat=token) is None
+    assert await authorizer("Click", click(200, 200, app='"9"'), repeat=token) is not None  # a name "9" is not app 9
+
+
+async def test_the_agreement_counts_its_clicks_and_ends_at_its_time():
+    from openskydive_bridge.authorizer import REPEAT_ENDED
+
+    now = [0.0]
+    authorizer, _, _ = authorizer_for()
+    token = agreement(clicks=3, until=5.0, clock=lambda: now[0])
+    assert await authorizer("Click repeatedly", CLICK, always_ask=True, repeat=token) is None
+    for _ in range(3):
+        assert await authorizer("Click", CLICK, repeat=token) is None
+    assert await authorizer("Click", CLICK, repeat=token) == REPEAT_ENDED  # the fourth: three were agreed to
+    timed = agreement(until=5.0, clock=lambda: now[0])
+    assert await authorizer("Click repeatedly", CLICK, always_ask=True, repeat=timed) is None
+    now[0] = 5.0
+    assert await authorizer("Click", CLICK, repeat=timed) == REPEAT_ENDED
+
+
+async def test_revoke_and_a_new_instruction_end_the_agreement_at_once():
+    from openskydive_bridge.authorizer import REPEAT_ENDED
+
+    authorizer, _, _ = authorizer_for()
+    one, two = agreement(), agreement()
+    assert await authorizer("Click repeatedly", CLICK, always_ask=True, repeat=one) is None
+    assert await authorizer("Click repeatedly", CLICK, always_ask=True, repeat=two) is None
+    authorizer.revoke(one)
+    assert await authorizer("Click", CLICK, repeat=one) == REPEAT_ENDED
+    assert await authorizer("Click", CLICK, repeat=two) is None
+    authorizer.revoke_all()
+    assert await authorizer("Click", CLICK, repeat=two) == REPEAT_ENDED
+
+
+async def test_a_new_instruction_to_the_jiuwen_agent_revokes_the_agreements():
+    from openskydive_bridge.authorizer import REPEAT_ENDED
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+
+    authorizer, _, _ = authorizer_for()
+    token = agreement()
+    assert await authorizer("Click repeatedly", CLICK, always_ask=True, repeat=token) is None
+    agent = JiuwenAgent({})
+    agent._authorize = authorizer  # noqa: SLF001 - the bridge's Authorizer, as a run binds it
+    agent._steering.started()  # noqa: SLF001 - a run is going on
+    assert agent.steer("stop clicking")
     assert await authorizer("Click", CLICK, repeat=token) == REPEAT_ENDED
 
 
