@@ -19,6 +19,8 @@ h1 { position: absolute; left: 40px; top: 20px; margin: 0; font-size: 28px; }
 <div id="line">Count <span id="count">0</span></div>
 <button id="add">Add one</button>
 <script>
+// The window's exact title, unique to this run, so the driver's list_windows finds this window alone.
+const osdTitle = new URLSearchParams(location.search).get("title"); if (osdTitle) document.title = osdTitle;
 const query = new URLSearchParams(location.search);
 const changeAfter = parseInt(query.get("change_after") || "0", 10);
 const moveAfter = parseInt(query.get("move_after") || "0", 10);

@@ -292,12 +292,13 @@ class RealDesk:
         return self.foreground.front()
 
     async def open(self, name, change_after=0, move_after=0):
-        before = await common.chrome_instances(self.connection.call)
+        title = f"OSD counter {name} {secrets.token_hex(3)}"
+        await common.none_titled(self.connection.call, title)
         self.server = common.PageServer()
         url = f"{self.server.url}counter.html?change_after={change_after}&move_after={move_after}&label=osd-{name}"
-        self.windows = [common.ChromeWindow(url, f"osd {name}", **LEFT)]
+        self.windows = [common.ChromeWindow(url, title, **LEFT)]
         time.sleep(3)
-        app = await common.our_chrome(self.connection.call, before)
+        app = await common.our_window(self.connection.call, title)
         self.windows.append(common.ChromeWindow(self.server.url + "animate.html", "osd yours", **RIGHT))
         time.sleep(3)  # the small one is in front now: it stands for your app
         return app, self.connection.call

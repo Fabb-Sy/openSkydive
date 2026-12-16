@@ -128,3 +128,13 @@ def test_private_mode_does_not_let_an_app_id_through(app):
     code = app_handle(app) + '.read(view="image")'
     assert OneApp(NAME).refusal(code) is not None
     assert EveryApp().refusal(code) is None
+
+
+async def test_watch_and_clicks_read_lists_the_candidates_for_a_shared_name_and_reads_an_app_id():
+    from openskydive_bridge.watch_click import TextFrames, _arguments, click_code
+
+    driver, bridge = TwoChromes(), Bridge()
+    said = await TextFrames(driver.call, bridge)(NAME)
+    assert isinstance(said, str) and "app_id 9: \"'OSD test page'" in said and driver.read == []
+    assert _arguments({"app": "9", "target": "the Add one button"})[0] == OURS
+    assert click_code(OURS, 10, 20) == "computer.click(target=computer.app(9).point((10, 20)))"

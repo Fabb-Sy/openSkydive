@@ -45,6 +45,8 @@ from .hands_off import HandsOff
 from .locate import MIN_SCORE, locate_with
 from .locate_model import Backend
 from .pixels import Unreadable, decode
+from .app_selector import DESCRIPTION as APP_DESCRIPTION
+from .app_selector import ambiguous, explain, selector
 from .plan_steps import app_handle
 from .point_check import check_code, new_mark, parse
 from .same_control import Control, control, differs, quoted, seen
@@ -68,7 +70,7 @@ TOOL_SCHEMA = {
     "additionalProperties": False,
     "required": ["app", "target"],
     "properties": {
-        "app": {"type": "string", "description": "The selector you pass to computer.app(...) for this app."},
+        "app": {"type": "string", "description": APP_DESCRIPTION},
         "target": {"type": "string", "description": f"The control to click each time, e.g. 'the + button' "
                                                     f"(at most {TARGET_LIMIT} characters)."},
         "max_seconds": {"type": "number", "description": f"At most this long; default {DEFAULT_SECONDS:g}, "
@@ -145,7 +147,7 @@ def input_watch(idle) -> LoopInput:
     return LoopInput(idle, own_slack=OWN_SLACK)
 
 
-def click_code(app: str, x: float, y: float) -> str:
+def click_code(app: str | int, x: float, y: float) -> str:
     return f"computer.click(target={app_handle(app)}.point(({x:g}, {y:g})))"
 
 
@@ -177,6 +179,8 @@ class TextFrames:
                                             CALL_TIMEOUT)
         except TimeoutError:
             return f"the driver did not answer within {CALL_TIMEOUT:g} s"
+        if getattr(result, "isError", False) and ambiguous(_text(result)):
+            return await explain(self._call, self._authorize, app)
         frame = frame_from_result(result, self._clock())
         if isinstance(frame, str):
             return frame
@@ -401,7 +405,7 @@ _WHY = {
 }
 
 
-def _arguments(arguments: object) -> tuple[str, str, float, int] | str:
+def _arguments(arguments: object) -> tuple[str | int, str, float, int] | str:
     if isinstance(arguments, str):
         try:
             arguments = json.loads(arguments)
@@ -409,9 +413,9 @@ def _arguments(arguments: object) -> tuple[str, str, float, int] | str:
             return "the arguments must be one JSON object"
     if not isinstance(arguments, dict):
         return "the arguments must be one object"
-    app, target = arguments.get("app"), arguments.get("target")
-    if not isinstance(app, str) or not app.strip() or not isinstance(target, str) or not target.strip():
-        return "watch_and_click needs `app` and `target`, both non-empty text"
+    app, target = selector(arguments.get("app")), arguments.get("target")
+    if app is None or not isinstance(target, str) or not target.strip():
+        return "watch_and_click needs `app` (a name, or an app_id number) and a non-empty `target`"
     seconds = arguments.get("max_seconds", DEFAULT_SECONDS)
     most = arguments.get("max_clicks", DEFAULT_CLICKS)
     if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 < seconds:
@@ -420,7 +424,7 @@ def _arguments(arguments: object) -> tuple[str, str, float, int] | str:
         return "max_clicks must be a whole number from 1"
     if len(target.strip()) > TARGET_LIMIT:
         return f"`target` must be at most {TARGET_LIMIT} characters"
-    return app.strip(), target.strip(), min(float(seconds), MAX_SECONDS), min(most, MAX_CLICKS)
+    return app, target.strip(), min(float(seconds), MAX_SECONDS), min(most, MAX_CLICKS)
 
 
 def _text(result: Any) -> str:
