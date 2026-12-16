@@ -278,7 +278,8 @@ class PlanRun:
         self._ran.append(step)
         if not reply.ok:
             record["result"] = "failed"
-            raise _Stop(f"failed: {_short(reply.text)}")
+            hint = RESTARTED_HINT if _RESTARTED.search(reply.text) else ""
+            raise _Stop(f"failed: {_short(reply.text)}{hint}")
         started = self._clock()
         try:
             held, detail = await self._check(app, step, reply)
@@ -388,17 +389,37 @@ class PlanRun:
             return False, "there was no earlier tree to compare with"
         return False, f"{expect.describe()} did not hold within {self._timeouts[expect.kind]:g} s"
 
-    async def _read(self, app: str) -> str:
+    async def _list_apps(self) -> None:
+        """Let the driver see that an app's process ended; what it lists is not used. Refused (Private
+        mode lets nothing reach past the shared app) or failed, the read after it says so."""
         try:
-            reply = await self._within_budget(self._desktop.read(read_code(app)))
+            await self._within_budget(self._desktop.read(LIST_APPS))
+        except Exception:  # noqa: BLE001 - the read again tells
+            pass
+
+    async def _read_once(self, app: str):
+        try:
+            return await self._within_budget(self._desktop.read(read_code(app)))
         except _DriverTimeout:
             raise _Stop(f"could not read {app}: the driver did not answer in time") from None
         except TimeoutError:
             raise _Stop(f"could not read {app}: the plan ran out of its time ({self._budget:g} s)") from None
         except Exception as error:  # noqa: BLE001 - as a failed read
             raise _Stop(f"could not read {app}: {type(error).__name__}: {_short(str(error))}") from None
+
+    async def _read(self, app: str) -> str:
+        reply = await self._read_once(app)
         if isinstance(reply, str):
             raise _Stop(reply)
+        if not reply.ok and _RESTARTED.search(reply.text):
+            # The connection keeps the app's old process until the driver lists the apps (desktop, 12-16).
+            await self._list_apps()
+            reply = await self._read_once(app)
+            if isinstance(reply, str):
+                raise _Stop(reply)
+            if not reply.ok:
+                raise _Stop(f"could not read {app}, which seems to have restarted, even after computer.list_apps(): "
+                            f"{_short(reply.text)}")
         if not reply.ok:
             raise _Stop(f"could not read {app}: {_short(reply.text)}")
         if _PARTIAL.search(reply.text):
@@ -424,6 +445,13 @@ class PlanRun:
         cut = f"\n... (cut; for the rest read the whole tree: {read_code(app)})"
         shown = tree if len(tree) <= SHOWN_TREE else tree[:SHOWN_TREE] + cut
         return f"{text}\n\nThe app now:\n{shown}"
+
+
+# What the driver says when the app's process it knew on this connection is gone.
+_RESTARTED = re.compile(r"target process exited or changed|instance selector expired|stale_target")
+LIST_APPS = "print(computer.list_apps())"
+RESTARTED_HINT = (" (the app seems to have restarted: this step did not run; call computer.list_apps() once, "
+                  "then read the app before you do it again)")
 
 
 class _DriverTimeout(Exception):

@@ -936,3 +936,71 @@ def test_a_short_text_is_not_found_in_a_renumbered_element_at_the_start_of_a_lin
     assert not _shows_new("5", before, after)
     in_line, at_start = renumbered(before, 8, 59), renumbered(before, 4, 59)
     assert _shows_new("59", before, in_line) == _shows_new("59", before, at_start) is False
+
+
+# ---- an app that restarted: a connection keeps the instance it read first (desktop, 12-16) -------------
+
+STALE = ("ComputerUseError: inspect [native request]: target process exited or changed "
+         "Effect: none. Nothing was done.")
+
+
+class Restarted(Calculator):
+    """As the driver on the desktop: after Calculator restarts, reads on this connection fail until
+    computer.list_apps() has listed the new instance (the restart case of qa/live/plan_check.py)."""
+
+    def __init__(self, recovers: bool = True, **kwargs):
+        super().__init__(**kwargs)
+        self.stale, self.recovers, self.listed = True, recovers, 0
+
+    async def read(self, code: str):
+        if code == "print(computer.list_apps())":
+            self.listed += 1
+            self.log.append(("list_apps", code))
+            self.stale = self.stale and not self.recovers
+            return Reply(True, "app=0 '计算器' (background app)")
+        if self.stale and not code.startswith("computer.list_windows("):
+            self.log.append(("read", code))
+            return Reply(False, STALE)
+        return await super().read(code)
+
+    async def act(self, title: str, code: str, *, risky: bool = False):
+        if self.stale:
+            self.log.append(("act", code))
+            return Reply(False, STALE)
+        return await super().act(title, code, risky=risky)
+
+
+async def test_a_read_of_an_app_that_restarted_lists_the_apps_once_and_reads_again():
+    desktop = Restarted()
+    outcome = await runner(desktop)(plan(press(9, "7", "7")))
+    assert outcome.complete, outcome.text
+    assert desktop.listed == 1
+    assert [kind for kind, _ in desktop.log][:3] == ["read", "list_apps", "read"]
+
+
+async def test_an_app_still_unreadable_after_listing_the_apps_ends_the_plan_and_says_so():
+    desktop = Restarted(recovers=False)
+    outcome = await runner(desktop)(plan(press(9, "7", "7")))
+    assert not any(kind == "act" for kind, _ in desktop.log), outcome.text
+    assert desktop.listed == 1
+    assert "restarted" in outcome.text and "computer.list_apps()" in outcome.text
+
+
+async def test_a_step_that_fails_on_an_app_that_restarted_is_not_run_again():
+    desktop = Restarted()
+    desktop.stale = False
+    act = desktop.act
+
+    async def restarts_on_the_click(title, code, *, risky=False):
+        desktop.stale = True
+        return await act(title, code, risky=risky)
+
+    desktop.act = restarts_on_the_click
+    outcome = await runner(desktop)(plan(press(9, "7", "7"), press(10, "8")))
+    assert sum(1 for kind, _ in desktop.log if kind == "act") == 1, outcome.text
+    assert "1. Press 7 -> failed:" in outcome.text and "computer.list_apps()" in outcome.text
+
+
+def test_the_prompt_says_what_to_do_when_an_app_restarted():
+    from openskydive_bridge.plan_steps import PROMPT_SECTION
+    assert "target process exited or changed" in PROMPT_SECTION and "computer.list_apps()" in PROMPT_SECTION

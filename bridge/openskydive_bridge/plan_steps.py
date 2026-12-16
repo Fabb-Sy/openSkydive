@@ -106,6 +106,9 @@ screen will change in a way you cannot predict (a page loads, a menu or dialog o
   about without the mark.
 - Set `done` (and `summary`) when the last step's `tree_text` check proves the task is complete:
   the task then ends without another turn.
+- If reading an app says `target process exited or changed` or that its instance selector expired,
+  the app restarted: call `computer.list_apps()` once, then read it again (run_plan does this for its
+  own reads). A step that failed that way did not run: read the app before you do it again.
 """
 
 # Key chords that do something hard to take back, recognised from the chord alone, on any of the three
