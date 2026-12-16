@@ -1,3 +1,28 @@
+# Parts of this file are adapted from GUI-Actor (https://github.com/microsoft/GUI-Actor),
+# used under its licence, reproduced here verbatim from its LICENSE file:
+#
+# MIT License
+#
+# Copyright (c) 2025 Microsoft
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
 """GUI-Actor-2B on PyTorch (CUDA, MPS or CPU): Qwen2-VL from transformers plus GUI-Actor's pointer head.
 
 GUI-Actor itself is PyTorch (github.com/microsoft/GUI-Actor, ``Qwen2VLForConditionalGenerationWithPointer``),
@@ -22,7 +47,8 @@ only that is offered (``locate_model.TRANSFORMERS``); the 4.x paths passed the t
 random model on 4.57.6 only.
 
 Adapted from GUI-Actor (https://github.com/microsoft/GUI-Actor), Copyright (c) 2025 Microsoft, under the
-MIT License; listed in scripts/adapted-code.json and the app's THIRD_PARTY_LICENSES.txt.
+MIT License (its full text is at the top of this file); listed in scripts/adapted-code.json and the app's
+THIRD_PARTY_LICENSES.txt.
 """
 
 import math

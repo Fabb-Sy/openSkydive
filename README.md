@@ -566,6 +566,10 @@ To change the logo or the menu bar glyph, edit `brand/app-icon.svg` or `brand/tr
   native drivers. Its harness mechanisms are described in Yu et al.,
   [arXiv:2611.36988](https://arxiv.org/abs/2611.36988).
 - [Tauri](https://tauri.app), the desktop shell.
+- [GUI-Actor](https://github.com/microsoft/GUI-Actor) (MIT, Copyright (c) 2025 Microsoft), the pointer head
+  that `locate`'s local model code adapts (`bridge/openskydive_bridge/gui_actor*.py`), and the
+  [GUI-Actor-2B-Qwen2-VL](https://huggingface.co/microsoft/GUI-Actor-2B-Qwen2-VL) weights it runs (MIT; built on
+  [Qwen2-VL-2B-Instruct](https://huggingface.co/Qwen/Qwen2-VL-2B-Instruct), Apache-2.0), which are not shipped.
 
 ## Citation
 

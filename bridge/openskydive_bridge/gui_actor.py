@@ -1,3 +1,28 @@
+# Parts of this file are adapted from GUI-Actor (https://github.com/microsoft/GUI-Actor),
+# used under its licence, reproduced here verbatim from its LICENSE file:
+#
+# MIT License
+#
+# Copyright (c) 2025 Microsoft
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
 """GUI-Actor-2B: what every backend shares (the prompt, the input size, reading the pointer's scores).
 
 GUI-Actor (github.com/microsoft/GUI-Actor, ``src/gui_actor/{modeling.py, inference.py}``) is
@@ -7,7 +32,8 @@ a score per image patch. These parts come from PR #6 (``engines/base.py``,
 of a BGRA array. They need numpy, which every model backend brings; nothing imports this module
 unless a backend loads.
 Adapted from GUI-Actor (https://github.com/microsoft/GUI-Actor), Copyright (c) 2025 Microsoft, under the
-MIT License; listed in scripts/adapted-code.json and the app's THIRD_PARTY_LICENSES.txt.
+MIT License (its full text is at the top of this file); listed in scripts/adapted-code.json and the app's
+THIRD_PARTY_LICENSES.txt.
 """
 
 import numpy as np

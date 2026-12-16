@@ -453,6 +453,19 @@ class AdaptedTest(unittest.TestCase):
         self.assertEqual(self.module.adapted_problems(adapted, root, root / "scripts" / "license-texts"), [])
         self.assertIn("GUI-Actor", [entry["name"] for entry in adapted])
 
+    def test_each_adapted_file_carries_its_licence_text(self) -> None:
+        """The source tree and the wheel carry these files without THIRD_PARTY_LICENSES.txt: the MIT text
+        has to travel inside them."""
+        root = SCRIPT.parents[1]
+        for entry in json.loads((root / "scripts" / "adapted-code.json").read_text(encoding="utf-8")):
+            if entry["license"] != "MIT":
+                continue
+            for name in entry["files"]:
+                head = (root / name).read_text(encoding="utf-8")[:3000]
+                self.assertIn(f"# {entry['copyright']}", head, name)
+                self.assertIn("# Permission is hereby granted, free of charge", head, name)
+                self.assertIn("# THE SOFTWARE IS PROVIDED \"AS IS\"", head, name)
+
 
 if __name__ == "__main__":
     unittest.main()
