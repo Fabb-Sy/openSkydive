@@ -5,8 +5,14 @@ import time
 
 from openskydive_bridge.plan_runner import Outcome, PlanRun, PlanState, Reply
 
-TREE = 'Window 1: "Calculator"; computer.app(\'Calculator\').read(window=1).\nTree: full\n\t88 text "{display}"\n' \
-       "\t93 7 | 94 8 | 95 9 | 96 multiply\n\t104 add | 108 equals\n"
+# The window lines as the driver at 8f79c0b wrote them on a real desktop (macOS, 2026-12-16): Calculator
+# read in the background, its window listed, and a TextEdit window minimized (its listing, below).
+# Only the instance id is replaced. The tree body is made up.
+HEADER = 'Window 0: "计算器", App: "计算器"; computer.app(\'instance:A:107\').read(window=0).\n'
+BODY = '\t88 text "{display}"\n\t93 7 | 94 8 | 95 9 | 96 multiply\n\t104 add | 108 equals\n'
+TREE = HEADER + "Tree: full\n\n" + BODY
+LISTED = "app=0 window=0 '计算器' (background app)"
+NONE_LISTED = "No visible windows observed for 'Calculator'."
 
 
 class Calculator:
@@ -18,9 +24,14 @@ class Calculator:
         self.refuse = refuse or {}
         self.fail = fail or set()
         self.stuck = stuck  # presses do nothing on screen
+        self.head = HEADER  # the lines before "Tree: full"
+        self.part = ""  # the heading of the window part read, when the driver writes one (several windows)
+        self.blocked = ""  # the "Blocked by:" line of the window's part, if any
+        self.listing: object = LISTED  # what list_windows answers: text, a refusal, or a failed Reply
+        self.after_press = None  # what a press does to the windows, if anything
 
     def tree(self) -> str:
-        return TREE.format(display=self.display)
+        return self.head + "Tree: full\n" + self.part + "\n" + self.blocked + BODY.format(display=self.display)
 
     async def act(self, title: str, code: str):
         self.log.append(("act", code))
@@ -32,9 +43,15 @@ class Calculator:
             for number, key in ((93, "7"), (94, "8"), (95, "9")):
                 if f".element({number})." in code:
                     self.display = key if self.display == "0" else self.display + key
+                    if self.after_press:
+                        self.after_press(self)
         return Reply(True, "Action #1 dispatched.")
 
     async def read(self, code: str):
+        if code.startswith("computer.list_windows("):
+            self.log.append(("list", code))
+            return Reply(True, self.listing) if isinstance(self.listing, str) and not self.listing.startswith(
+                "Not run") else self.listing
         self.log.append(("read", code))
         return Reply(True, self.tree())
 
@@ -61,8 +78,8 @@ async def test_the_steps_run_in_order_and_each_check_holds():
     desktop = Calculator()
     outcome = await runner(desktop)(plan(press(93, "7", "7"), press(94, "8", "78")))
     assert outcome.complete and not outcome.finished
-    assert [kind for kind, _ in desktop.log] == ["read", "act", "read", "act", "read"]
-    assert 'computer.app("Calculator").element(93).click()' in desktop.log[1][1]
+    assert [kind for kind, _ in desktop.log] == ["read", "list", "act", "read", "act", "read"]
+    assert 'computer.app("Calculator").element(93).click()' in desktop.log[2][1]
     assert "1. Press 7 -> ok: the app shows 'text \"7\"'" in outcome.text
     assert "The app now:" in outcome.text and '"78"' in outcome.text
     assert [r["result"] for r in outcome.records] == ["ok", "ok"]
@@ -134,8 +151,9 @@ async def test_an_invalid_step_runs_nothing_after_it():
 async def test_a_plan_with_nothing_valid_does_nothing():
     desktop = Calculator()
     outcome = await runner(desktop)(plan(press(94, "7")))
-    assert outcome == Outcome(outcome.text) and outcome.text.startswith("Not run: step 1 was invalid")
-    assert [kind for kind, _ in desktop.log] == ["read"]
+    assert not outcome.complete and not outcome.finished and not outcome.records
+    assert outcome.text.startswith("Not run: step 1 was invalid")
+    assert [kind for kind, _ in desktop.log] == ["read", "list"]
 
 
 async def test_a_check_waits_for_a_slow_app_and_reads_again():
@@ -187,7 +205,7 @@ async def test_a_stop_during_a_step_sends_no_later_step():
     await asyncio.gather(run, return_exceptions=True)
     assert time.monotonic() - started < 1.0
     assert run.cancelled()
-    assert [kind for kind, _ in desktop.log] == ["read", "act"]
+    assert [kind for kind, _ in desktop.log] == ["read", "list", "act"]
 
 
 async def test_a_wait_step_waits_and_a_stop_ends_it():
@@ -210,3 +228,158 @@ def test_the_plan_state_blocks_the_rest_of_a_reply_and_everything_after_done():
     state.halted = None
     state.ran(Outcome("done", finished=True, summary="Done: 78", complete=True))
     assert state.finished == "Done: 78" and state.blocked() == "Not run: the task is already done."
+
+
+
+# ---- the app's window: checked before any step, and watched by every read after ----
+
+SEVERAL = 'App: "计算器".\n'
+MAIN = 'Window 1: "Calculator" (main, current); window=1\n'
+# Real, from TextEdit with its Save sheet open: the sheet becomes the current window.
+SHEET_HEAD = 'App: "计算器".\nWindow 0: "计算器" (not expanded); window=0\n'
+SHEET_PART = 'Window 1: "" (current, reports input, modal, parent=0); window=1\n'
+# Real, from TextEdit minimized: no window line at all.
+MINIMIZED_HEAD = 'App: "计算器".\nReported input window: unknown\n'
+
+
+def acts(desktop: Calculator) -> int:
+    return sum(1 for kind, _ in desktop.log if kind == "act")
+
+
+async def test_no_window_on_screen_runs_nothing_and_says_why():
+    desktop = Calculator()
+    desktop.listing = NONE_LISTED
+    outcome = await runner(desktop)(plan(press(93, "7", "7")))
+    assert [kind for kind, _ in desktop.log] == ["read", "list"]
+    assert "minimized, hidden or on another desktop space" in outcome.text and "Nothing was done" in outcome.text
+    assert outcome.before["on_screen"] == "no"
+
+
+async def test_a_listing_that_cannot_be_had_is_unknown_and_the_plan_runs():
+    for listing in ("Not run: Private mode shares only Calculator.", Reply(False, "ComputerUseError: unsupported")):
+        desktop = Calculator()
+        desktop.listing = listing
+        outcome = await runner(desktop)(plan(press(93, "7", "7")))
+        assert outcome.complete and outcome.before["on_screen"] == "unknown"
+
+
+async def test_a_listing_with_a_stop_reason_is_not_taken_as_none_on_screen():
+    desktop = Calculator()
+    desktop.listing = NONE_LISTED + "\nWindowServer catalogue unavailable"
+    outcome = await runner(desktop)(plan(press(93, "7", "7")))
+    assert outcome.complete
+
+
+async def test_a_window_its_dialog_blocks_runs_nothing():
+    desktop = Calculator()
+    desktop.blocked = "Blocked by: 2\n"
+    outcome = await runner(desktop)(plan(press(93, "7", "7")))
+    assert [kind for kind, _ in desktop.log] == ["read"]
+    assert "is blocked by window 2 of the same app" in outcome.text
+
+
+async def test_another_window_blocked_is_no_reason_to_stop():
+    desktop = Calculator()
+    desktop.head = SEVERAL + MAIN + 'Window 3: "Tape" (parent=1); window=3\n\nBlocked by: 4\n'
+    outcome = await runner(desktop)(plan(press(93, "7", "7")))
+    assert outcome.complete and desktop.display == "7"
+
+
+async def test_a_tree_not_recognised_is_unknown_logged_and_the_plan_runs(caplog):
+    desktop = Calculator()
+    desktop.head = "Something else entirely\n"
+    with caplog.at_level("INFO", logger="openskydive_bridge.plan_runner"):
+        outcome = await runner(desktop)(plan(press(93, "7", "7")))
+    assert outcome.complete and outcome.before["window"] == "unknown"
+    assert "not in a form recognised (tree of" in caplog.text and "Something else" not in caplog.text
+
+
+def opens_a_sheet(desktop: Calculator) -> None:
+    desktop.head, desktop.part = SHEET_HEAD, SHEET_PART
+
+
+OPENED = "a dialog or sheet (window 1) opened and is now the app's current window"
+
+
+async def test_a_dialog_a_step_did_not_expect_stops_the_plan_even_if_its_check_holds():
+    desktop = Calculator()
+    desktop.after_press = opens_a_sheet
+    outcome = await runner(desktop)(plan(press(93, "7", "7"), press(94, "8", "78")))
+    assert acts(desktop) == 1 and not outcome.complete
+    assert f"ran, but the check failed: {OPENED}, which this step did not expect" in outcome.text
+
+
+async def test_a_dialog_after_unchecked_steps_is_seen_at_the_next_read():
+    desktop = Calculator()
+    desktop.after_press = opens_a_sheet
+    outcome = await runner(desktop)(plan(press(93, "7"), press(94, "8"), press(95, "9", "789")))
+    # The base is the last tree actually read: the one before the first step.
+    assert acts(desktop) == 3
+    assert f"3. Press 9 -> ran, but the check failed: {OPENED}" in outcome.text
+
+
+async def test_the_read_that_ends_a_plan_says_a_dialog_came():
+    desktop = Calculator()
+    desktop.after_press = opens_a_sheet
+    outcome = await runner(desktop)(plan(press(93, "7"), press(94, "8")))
+    assert outcome.complete
+    assert f"Since the last read, {OPENED}." in outcome.text
+
+
+async def test_a_screen_change_step_may_open_a_dialog():
+    desktop = Calculator()
+    desktop.after_press = opens_a_sheet
+    step = press(93, "7")
+    step["expect"] = {"kind": "screen_change"}
+    outcome = await runner(desktop)(plan(step))
+    assert outcome.complete and "1. Press 7 -> ok: the app changed" in outcome.text
+
+
+async def test_a_window_title_that_changes_is_no_reason_to_stop():
+    desktop = Calculator()
+
+    def retitle(d: Calculator) -> None:
+        d.head = HEADER.replace('"计算器", App', '"计算器 - 7", App')
+
+    desktop.after_press = retitle
+    outcome = await runner(desktop)(plan(press(93, "7", "7"), press(94, "8", "78")))
+    assert outcome.complete and desktop.display == "78"
+
+
+async def test_the_current_window_changing_stops_the_plan():
+    desktop = Calculator()
+    desktop.head = SEVERAL + MAIN
+
+    def switch(d: Calculator) -> None:
+        d.head = SEVERAL + 'Window 1: "Calculator" (main); window=1\nWindow 3: "Tape" (current); window=3\n'
+
+    desktop.after_press = switch
+    outcome = await runner(desktop)(plan(press(93, "7", "7"), press(94, "8", "78")))
+    assert "the app's current window changed (window 1 -> 3)" in outcome.text and acts(desktop) == 1
+
+
+async def test_the_checks_before_the_first_step_are_timed():
+    outcome = await runner(Calculator())(plan(press(93, "7", "7")))
+    assert set(outcome.before) == {"tree_ms", "window", "on_screen", "on_screen_ms"}
+    assert outcome.before["window"] == "ok" and outcome.before["on_screen"] == "listed"
+
+
+async def test_a_minimized_window_is_unknown_in_the_tree_and_stopped_by_the_listing():
+    desktop = Calculator()
+    desktop.head = MINIMIZED_HEAD
+    desktop.listing = "No visible windows observed for 'TextEdit'."
+    outcome = await runner(desktop)(plan(press(93, "7", "7")))
+    assert outcome.before == {**outcome.before, "window": "unknown", "on_screen": "no"}
+    assert acts(desktop) == 0
+
+
+async def test_a_dialog_that_comes_to_block_the_window_stops_the_plan():
+    # "Blocked by:" is from the driver's source; the desktop showed the sheet as the current window instead.
+    desktop = Calculator()
+
+    def blocks(d: Calculator) -> None:
+        d.blocked = "Blocked by: 2\n"
+
+    desktop.after_press = blocks
+    outcome = await runner(desktop)(plan(press(93, "7", "7"), press(94, "8", "78")))
+    assert "a dialog or sheet (window 2) now blocks the app's window" in outcome.text and acts(desktop) == 1

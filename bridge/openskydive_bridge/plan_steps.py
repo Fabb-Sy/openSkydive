@@ -89,7 +89,12 @@ screen will change in a way you cannot predict (a page loads, a menu or dialog o
   exactly this text: a display value, a field's new value, a checkbox's new state; write enough of the
   line that it cannot match something already there, e.g. `text "84"`, not `84`), `screen_change`
   (the app's tree changes) or `none`. A click on a checkbox, switch or radio button needs `tree_text`.
-- A step whose check fails ends the plan; you get the tree and what ran.
+- A step whose check fails ends the plan; you get the tree and what ran. So does a dialog of the app
+  coming to block its window, or its current window changing, after a step whose `expect` is not
+  `screen_change`. Nothing runs while the app's window is minimized, on another desktop space or
+  blocked by one of its dialogs.
+- Typing or a key with no `element` goes to whatever has the focus: it may not come straight after a
+  click whose `expect` is `none`.
 - Risky steps (send, submit, delete, pay, typing into a password field) are not run by run_plan:
   do them with computer_use, where the user is asked first.
 - Set `done` (and `summary`) when the last step's `tree_text` check proves the task is complete:
@@ -242,6 +247,117 @@ def is_toggle(tree: str, number: int | None) -> bool:
     if not line:
         return False
     return bool(_TOGGLE.search(line.split(f"{number} ", 1)[-1].split(",", 1)[0]))
+
+
+# ---- the app's window ----------------------------------------------------------------------------
+#
+# What `computer.app(X).read(view="tree")` says about the app's windows, as the driver at 8f79c0b
+# wrote it on a real desktop (macOS, 2026-12-16; read/presentation/headers.py, views/window_delivery.py):
+#
+#   one window read:    Window 0: "Title", App: "X"; computer.app('...').read(window=0).
+#                       Window 0, App: "X"; ...         (the title is left out when the tree names it)
+#   a sheet opened:     App: "X".
+#                       Window 0: "Title" (not expanded); window=0
+#                       Tree: full
+#                       Window 1: "" (current, reports input, modal, parent=0); window=1
+#   minimized:          App: "X".
+#                       Reported input window: unknown          (no window line at all)
+#
+# and, from the source only (not seen on the desktop), "Blocked by: N" in a window's part when one
+# of its modal children is not the window read. This is text written for the model, not an
+# interface: what is not recognised is unknown and the plan runs as before. Whether the window is on
+# screen is not in the tree; that comes from `computer.list_windows` (see on_screen_code).
+
+_SINGLE = re.compile(r"^Window (\S+?)(?::.*)?, App: ")
+_DETAILED = re.compile(r"(?m)^Detailed observation: Window (\S+?);")
+_MEMBER = re.compile(r"^Window (\S+?):(?: .*?)?(?: \(([^()]*)\))?; window=\S+")
+_BLOCKED = re.compile(r"^Blocked by: (.+)$")
+
+
+@dataclass(frozen=True)
+class WindowState:
+    """What a tree says about the window steps go to; ``target`` None means it could not be told."""
+
+    target: str | None
+    blocked_by: str | None = None  # the modal windows of the same app that block it
+    modal_for: str | None = None  # when the target is itself a dialog or sheet: the window it is modal for
+
+
+def window_state(tree: str) -> WindowState:
+    lines = tree.splitlines()
+    if not lines:
+        return WindowState(None)
+    single = _SINGLE.match(lines[0])
+    section = single.group(1) if single else None
+    current = None
+    blocked: dict[str, str] = {}
+    modal_for: dict[str, str] = {}
+    for line in lines[1:]:
+        if line.startswith("Tree:") and single:
+            # With one window read, the windows named above are outside the read; the parts are its own.
+            section = single.group(1)
+            continue
+        member = _MEMBER.match(line)
+        if member:
+            section = member.group(1)
+            flags = [flag.strip() for flag in (member.group(2) or "").split(",")]
+            if "current" in flags:
+                current = section
+            parent = next((flag[len("parent="):] for flag in flags if flag.startswith("parent=")), None)
+            if "modal" in flags and parent is not None:
+                modal_for[section] = parent
+            continue
+        by = _BLOCKED.match(line)
+        if by and section is not None:
+            blocked[section] = by.group(1).strip()
+    detailed = _DETAILED.search(tree)
+    if single:
+        target = detailed.group(1) if detailed else single.group(1)
+    else:
+        target = current
+    if target is None:
+        return WindowState(None)
+    return WindowState(target, blocked.get(target), modal_for.get(target))
+
+
+def on_screen_code(app: str) -> str:
+    """The app's windows that are on screen now (macOS lists only those; elsewhere the call fails)."""
+    return f"computer.list_windows(app_name={json.dumps(app, ensure_ascii=False)})"
+
+
+def none_on_screen(listing: str) -> bool:
+    """Whether a window listing says, with nothing held back, that none of the app's windows is on screen.
+
+    The driver (client/computer.py list_windows, interaction/agent/pipeline.py) lists only windows
+    on screen: a minimized one, or one on another desktop space, is not in it. Only an empty list
+    with no stop reason is taken as certain; anything else is not.
+    """
+    rows = [line.strip() for line in listing.splitlines() if line.strip()]
+    return len(rows) == 1 and rows[0].startswith("No visible windows observed for ")
+
+
+def unusable(state: WindowState) -> str | None:
+    """Why steps cannot go to the app's window as the tree shows it, or None (also when unknown)."""
+    if state.blocked_by is None:
+        return None
+    return (f"is blocked by window {state.blocked_by} of the same app, a dialog or sheet that waits for an "
+            "answer")
+
+
+def surprise(before: WindowState, after: WindowState) -> str | None:
+    """A change between two reads that a step expecting no new window does not explain, or None.
+
+    Only the target window counts: which window it is (a sheet that opens becomes the current window),
+    and whether a dialog of the app now blocks it.
+    Titles are not compared (they change in ordinary use), nor other windows of the app.
+    """
+    if before.target is not None and after.target is not None and before.target != after.target:
+        if after.modal_for is not None:
+            return f"a dialog or sheet (window {after.target}) opened and is now the app's current window"
+        return f"the app's current window changed (window {before.target} -> {after.target})"
+    if after.blocked_by is not None and before.blocked_by != after.blocked_by:
+        return f"a dialog or sheet (window {after.blocked_by}) now blocks the app's window"
+    return None
 
 
 # ---- labels (PR #6, fixes/keepers 5108172) --------------------------------------------------------
@@ -415,6 +531,20 @@ def names_elements(data: object) -> bool:
     return isinstance(steps, list) and any(isinstance(s, dict) and s.get("element") is not None for s in steps)
 
 
+def goes_to_focus(step: Step) -> bool:
+    """Typing and keys with no element go to whatever has the focus, a dialog that just opened included."""
+    return step.kind in ("type", "key") and step.element is None
+
+
+def unchecked_click_then_focus(before: Step, step: Step) -> bool:
+    """A focus step straight after a click nothing checked.
+
+    An element number keeps naming the one element it was read as (the driver's numbers are session
+    identities, never reused), so a numbered step cannot land on a dialog; a focus step can.
+    """
+    return goes_to_focus(step) and before.kind in ("click", "double_click") and before.expect.kind == "none"
+
+
 def read_plan(data: object, tree: str | None) -> Plan:
     """The plan in a tool input: every step is checked; the valid ones before the first invalid one run."""
     if isinstance(data, str):
@@ -435,7 +565,12 @@ def read_plan(data: object, tree: str | None) -> Plan:
     steps, cut = [], ""
     for number, item in enumerate(raw, 1):
         try:
-            steps.append(read_step(item, tree))
+            step = read_step(item, tree)
+            if steps and unchecked_click_then_focus(steps[-1], step):
+                raise InvalidStep(
+                    f"it {step.kind}s into whatever has the focus right after a click with no check, and that click "
+                    "may have opened a dialog: give the click an expect")
+            steps.append(step)
         except InvalidStep as error:
             cut = f"step {number} was invalid ({error}); it and the steps after it were not run"
             break

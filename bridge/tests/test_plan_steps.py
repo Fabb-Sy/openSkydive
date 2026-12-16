@@ -12,7 +12,12 @@ from openskydive_bridge.plan_steps import (
     read_plan,
     risky_chord,
     step_code,
+    none_on_screen,
+    on_screen_code,
+    surprise,
     tree_elements,
+    unusable,
+    window_state,
 )
 from openskydive_bridge.scope import EveryApp, OneApp
 
@@ -180,3 +185,101 @@ def test_the_code_says_what_the_step_does():
     assert step_code("Calculator", read.steps[1]) == 'computer.app("Calculator").click(at=(10, 20.5))'
     wait = read_plan(plan({"kind": "wait", "title": "Wait", "seconds": 1, "expect": {"kind": "none"}}), None)
     assert step_code("Calculator", wait.steps[0]) is None
+
+
+
+# ---- the app's window, as the driver at 8f79c0b wrote it on a real desktop (macOS, 2026-12-16) ----
+# Window structure only: TextEdit with a new blank document, its Save sheet open, then minimized; the
+# instance id is replaced. "Blocked by:" and "Detailed observation:" are from the driver's source only.
+
+TITLED = 'Window 1: "未命名", App: "文本编辑"; computer.app(\'instance:B:109\').read(window=1).\nTree: diff\n'
+UNTITLED = 'Window 0, App: "文本编辑"; computer.app(\'instance:B:109\').read(window=0).\nTree: full\n'
+SHEET = ('App: "文本编辑".\nWindow 0: "未命名" (not expanded); window=0\nTree: diff\n'
+         'Window 1: "" (current, reports input, modal, parent=0); window=1\nAX: collected; Image: not requested.\n')
+MINIMIZED = 'App: "文本编辑".\nReported input window: unknown\nTree: diff\nAX: collected; Image: not requested.\n'
+LISTED = "app=0 window=1 '保存' (background app)\napp=0 window=0 '未命名' (background app)"
+NONE_LISTED = "No visible windows observed for 'TextEdit'."
+
+
+def test_one_window_read_is_the_target_with_or_without_its_title():
+    assert window_state(TITLED + "\t5 button Save\n") == window_state(TITLED)
+    assert window_state(TITLED).target == "1" and window_state(UNTITLED).target == "0"
+    state = window_state(TITLED)
+    assert state.blocked_by is None and state.modal_for is None and unusable(state) is None
+
+
+def test_an_open_sheet_is_the_current_window_and_modal_for_the_one_below():
+    state = window_state(SHEET)
+    assert state.target == "1" and state.modal_for == "0" and state.blocked_by is None
+    # Steps written for the sheet go to it; only a change of window between reads stops a plan.
+    assert unusable(state) is None
+
+
+def test_a_minimized_window_is_not_in_the_tree():
+    assert window_state(MINIMIZED).target is None
+
+
+def test_a_detailed_observation_names_the_current_window():
+    tree = UNTITLED.replace("Tree: full", "Detailed observation: Window 3; window=3\nTree: full")
+    assert window_state(tree).target == "3"
+
+
+def test_blocked_by_goes_to_the_window_whose_part_it_is_in():
+    state = window_state(UNTITLED + "Blocked by: 2\n\t5 button Save\n")
+    assert state.blocked_by == "2" and "blocked by window 2 of the same app" in unusable(state)
+    several = SHEET.replace("(current, reports input, modal, parent=0)", "(modal, parent=0)") + \
+        'Window 3: "未命名 2" (current); window=3\n\nBlocked by: 4\n'
+    assert window_state(several).target == "3" and window_state(several).blocked_by == "4"
+    other = SHEET + 'Window 5: "Tape"; window=5\n\nBlocked by: 6\n'
+    assert window_state(other).target == "1" and window_state(other).blocked_by is None
+
+
+def test_several_windows_with_no_current_and_text_not_recognised_are_unknown():
+    assert window_state(SHEET.replace("current, ", "")).target is None
+    for tree in ("", "Something else\n", "Tree: full\n"):
+        state = window_state(tree)
+        assert state.target is None and unusable(state) is None
+
+
+def test_surprise_names_a_sheet_a_block_and_a_new_window_but_not_a_new_title():
+    before = window_state(UNTITLED)
+    assert surprise(before, window_state(SHEET)) == \
+        "a dialog or sheet (window 1) opened and is now the app's current window"
+    assert surprise(window_state(TITLED), window_state(TITLED.replace('"未命名"', '"Note.txt"'))) is None
+    assert surprise(before, window_state(UNTITLED + "Blocked by: 2\n")) == \
+        "a dialog or sheet (window 2) now blocks the app's window"
+    assert "window 0 -> 1" in surprise(before, window_state(TITLED))
+    assert surprise(before, window_state(MINIMIZED)) is None  # unknown: the listing tells
+    assert surprise(before, before) is None
+
+
+def test_only_an_empty_listing_with_nothing_held_back_means_none_on_screen():
+    assert on_screen_code("TextEdit") == 'computer.list_windows(app_name="TextEdit")'
+    assert none_on_screen(NONE_LISTED)
+    assert not none_on_screen(LISTED)
+    assert not none_on_screen(NONE_LISTED + "\nWindowServer catalogue unavailable")
+    assert not none_on_screen("")
+
+
+def focus_after(click_expect: dict, focus: dict) -> dict:
+    click = {"kind": "click", "title": "Open the field", "element": 5, "label": "Name", "expect": click_expect}
+    return {"app": "Notes", "steps": [click, focus]}
+
+
+def test_typing_to_the_focus_right_after_an_unchecked_click_is_cut():
+    plan = read_plan(focus_after({"kind": "none"}, {"kind": "type", "title": "Type", "text": "hi",
+                                                    "expect": {"kind": "none"}}), None)
+    assert len(plan.steps) == 1 and "give the click an expect" in plan.cut
+    plan = read_plan(focus_after({"kind": "none"}, {"kind": "key", "title": "Enter", "text": "tab",
+                                                    "expect": {"kind": "tree_text", "text": "x"}}), None)
+    assert len(plan.steps) == 1
+
+
+def test_typing_after_a_checked_click_or_into_an_element_or_keys_in_a_row_stay():
+    checked = {"kind": "tree_text", "text": "focused"}
+    assert len(read_plan(focus_after(checked, {"kind": "type", "title": "Type", "text": "hi",
+                                               "expect": {"kind": "none"}}), None).steps) == 2
+    into = {"kind": "type", "title": "Type", "text": "hi", "element": 5, "label": "Name", "expect": {"kind": "none"}}
+    assert len(read_plan(focus_after({"kind": "none"}, into), None).steps) == 2
+    keys = [{"kind": "key", "title": f"Press {d}", "text": d, "expect": {"kind": "none"}} for d in "789"]
+    assert len(read_plan({"app": "Calculator", "steps": keys}, None).steps) == 3

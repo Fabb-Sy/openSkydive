@@ -168,7 +168,8 @@ async def test_a_run_after_a_stop_still_works(needs_computer_use):
 
 from openskydive_bridge.run import sends_input  # noqa: E402
 
-CALC_TREE = ('Window 1: "Calculator"; computer.app(\'Calculator\').read(window=1).\nTree: full\n'
+# Header as the driver at 8f79c0b wrote it on a real desktop (macOS, 2026-12-16), instance id replaced.
+CALC_TREE = ('Window 0: "计算器", App: "计算器"; computer.app(\'instance:A:107\').read(window=0).\nTree: full\n\n'
              '\t88 text "{display}"\n\t93 7 | 94 8 | 95 9 | 96 multiply\n\t108 equals\n')
 
 
@@ -186,6 +187,8 @@ class CalculatorDriver:
                 return "Action #1 dispatched."
         if ".read(" in code:
             return CALC_TREE.format(display=self.display)
+        if code.startswith("computer.list_windows("):
+            return "app=0 window=0 '计算器' (background app)"
         return "ok"
 
 
@@ -195,7 +198,8 @@ def _press(number: int, label: str, shows: str | None = None, **extra) -> dict:
 
 
 def _acts(connection: Connection) -> list[str]:
-    return [inputs["code"] for _, inputs in connection.calls if ".read(" not in inputs["code"]]
+    return [inputs["code"] for _, inputs in connection.calls
+            if ".read(" not in inputs["code"] and not inputs["code"].startswith("computer.list_windows(")]
 
 
 async def test_a_plan_that_proves_the_task_done_ends_it_without_another_model_call(needs_computer_use):
@@ -221,7 +225,8 @@ async def test_a_plan_that_proves_the_task_done_ends_it_without_another_model_ca
     assert _acts(connection) == ['computer.app("Calculator").element(93).click()',
                                  'computer.app("Calculator").element(94).click()']
     # Every step and every read was put to the bridge first; the steps reached it as computer_use calls.
-    assert asked == ["Check the app", "Press 7", "Check the app", "Press 8", "Check the app"]
+    # The tree, then the app's windows on screen, before the first step.
+    assert asked == ["Check the app", "Check the app", "Press 7", "Check the app", "Press 8", "Check the app"]
     steps = [data for kind, data in events if kind == "tool_call"]
     assert [d["arguments"]["title"] for d in steps] == ["Press 7", "Press 8"]
     assert all(sends_input(d) for d in steps)

@@ -9,17 +9,43 @@ The desktop it is given does two things, both through the one driver connection:
 
 Each answers with a ``Reply`` or, when the bridge says no, the note the model is told.
 
+Before the first step the app is read once, and its windows on screen are listed once. Nothing
+runs when that shows for certain that its window is not on screen (minimized, on another desktop
+space) or that one of its dialogs blocks it; a read that fails hands the plan back; a state the
+driver's text does not show (other platforms, Private mode, a format not recognised) is unknown and
+the plan runs. Element numbers are checked against that tree.
+
 The plan stops at the first step that is refused, fails, does not pass its check, or needs the
-user's yes. It runs on the bridge's event loop, so a stop (the run's task cancelled) ends it at
-whatever it awaits: a step already sent to the driver finishes there, no later step is sent.
+user's yes. Every later read is compared with the last one actually read: a dialog that came to
+block the window, or the current window changing, stops the plan even when the check held, unless
+the step expected ``screen_change``; the read that ends the plan says so too. Steps with no check
+read nothing, so a dialog after them is seen at the next read.
+
+It runs on the bridge's event loop, so a stop (the run's task cancelled) ends it at whatever it
+awaits: a step already sent to the driver finishes there, no later step is sent.
 """
 
 import asyncio
+import logging
 import time
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Protocol
 
-from .plan_steps import InvalidStep, Plan, Step, read_code, read_plan, step_code
+from .plan_steps import (
+    InvalidStep,
+    Plan,
+    Step,
+    none_on_screen,
+    on_screen_code,
+    read_code,
+    read_plan,
+    step_code,
+    surprise,
+    unusable,
+    window_state,
+)
+
+log = logging.getLogger(__name__)
 
 # How long a check may take to hold, by kind; the tree is read again every POLL seconds until then.
 TIMEOUTS = {"tree_text": 2.5, "screen_change": 2.0, "none": 0.0}
@@ -48,6 +74,7 @@ class Outcome:
     summary: str = ""
     complete: bool = False  # every step ran and its check held
     records: list[dict] = field(default_factory=list)
+    before: dict = field(default_factory=dict)  # the checks before the first step: what they found, how long
 
 
 class _Stop(Exception):
@@ -69,36 +96,66 @@ class PlanRun:
         self._timeouts = timeouts or TIMEOUTS
         self._tree: str | None = None  # the app's tree as last read, the base a screen_change is seen against
         self._fresh = False  # whether that tree was read after the last step
+        self._before: dict = {}
 
     async def __call__(self, arguments: object) -> Outcome:
         try:
             plan = await self._plan(arguments)
         except InvalidStep as error:
-            return Outcome(f"Not run: {error}. Nothing was done.")
+            return Outcome(f"Not run: {error}. Nothing was done.", before=self._before)
         except _Stop as stop:
-            return Outcome(f"Not run: {stop}. Nothing was done.")
+            return Outcome(f"Not run: {stop}. Nothing was done.", before=self._before)
         records: list[dict] = []
         lines: list[str] = []
-        end = ""
+        end, stopped = "", False
         for number, step in enumerate(plan.steps, 1):
             try:
                 lines.append(f"{number}. {step.title} -> " + await self._step(plan.app, step, records))
             except _Stop as stop:
                 lines.append(f"{number}. {step.title} -> {stop}")
                 end = f"Steps after {number} were not run." if number < len(plan.steps) else ""
+                stopped = True
                 break
+        if stopped:
+            outcome = Outcome(await self._report(plan.app, lines, end or plan.cut), records=records)
         else:
-            return await self._ran_all(plan, lines, records)
-        return Outcome(await self._report(plan.app, lines, end or plan.cut), records=records)
+            outcome = await self._ran_all(plan, lines, records)
+        outcome.before = self._before
+        return outcome
 
     async def _plan(self, arguments: object) -> Plan:
         plan = read_plan(arguments, None)
-        if any(s.element is not None or s.expect.kind == "screen_change" for s in plan.steps):
-            # Element numbers and labels are checked against the app's tree as it is now.
-            self._tree = await self._read(plan.app)
-            self._fresh = True
-            plan = read_plan(arguments, self._tree)
-        return plan
+        # One read before any step: the window's state, and the tree element numbers are checked against.
+        started = self._clock()
+        self._tree = await self._read(plan.app)
+        self._fresh = True
+        self._before["tree_ms"] = round((self._clock() - started) * 1000, 1)
+        state = window_state(self._tree)
+        if state.target is None:
+            # Only the size: a tree holds what the user has on screen.
+            log.info("run_plan: the window state is not in a form recognised (tree of %d characters)", len(self._tree))
+        self._before["window"] = "unknown" if state.target is None else "blocked" if state.blocked_by else "ok"
+        why = unusable(state)
+        if why is not None:
+            raise _Stop(f"{plan.app}'s window {why}. Answer or close it with computer_use first")
+        self._before["on_screen"] = await self._on_screen(plan.app)
+        if self._before["on_screen"] == "no":
+            raise _Stop(
+                f"no window of {plan.app} is on screen: it is minimized, hidden or on another desktop space, "
+                "where the app's tree and background input are not to be trusted. Bringing it back changes what "
+                "the user has in front; do that with computer_use if the task needs it")
+        return read_plan(arguments, self._tree)
+
+    async def _on_screen(self, app: str) -> str:
+        """"no" only when the driver lists, with nothing held back, no window of the app on screen."""
+        started = self._clock()
+        reply = await self._desktop.read(on_screen_code(app))
+        self._before["on_screen_ms"] = round((self._clock() - started) * 1000, 1)
+        if isinstance(reply, str) or not reply.ok:
+            # Refused (Private mode shares only computer.app), or the platform has no such list.
+            log.info("run_plan: whether the app's window is on screen is unknown")
+            return "unknown"
+        return "no" if none_on_screen(reply.text) else "listed"
 
     async def _ran_all(self, plan: Plan, lines: list[str], records: list[dict]) -> Outcome:
         last = plan.steps[-1]
@@ -149,7 +206,10 @@ class PlanRun:
         deadline = self._clock() + self._timeouts[expect.kind]
         while True:
             tree = await self._read(app)
+            odd = None if before is None else surprise(window_state(before), window_state(tree))
             self._tree, self._fresh = tree, True
+            if odd is not None and expect.kind != "screen_change":
+                return False, f"{odd}, which this step did not expect"
             if expect.kind == "tree_text" and expect.text in tree:
                 return True, f"the app shows {expect.text!r}"
             if expect.kind == "screen_change" and before is not None and _body(tree) != _body(before):
@@ -173,7 +233,14 @@ class PlanRun:
         """What ran, why it ended, and the app's tree now, so the model can go on without a turn of its own."""
         text = "\n".join([*lines, end] if end else lines)
         try:
-            tree = self._tree if self._fresh and self._tree is not None else await self._read(app)
+            if self._fresh and self._tree is not None:
+                tree = self._tree
+            else:
+                tree = await self._read(app)
+                odd = None if self._tree is None else surprise(window_state(self._tree), window_state(tree))
+                self._tree, self._fresh = tree, True
+                if odd is not None:
+                    text += f"\nSince the last read, {odd}."
         except _Stop as stop:
             return f"{text}\n\n(The app could not be read again: {stop}.)"
         shown = tree if len(tree) <= SHOWN_TREE else tree[:SHOWN_TREE] + "\n... (cut; read the app for the rest)"
