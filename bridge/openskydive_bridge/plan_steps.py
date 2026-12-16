@@ -312,6 +312,34 @@ def count_shown(text: str, tree: str) -> int:
     return len(re.findall(head + re.escape(text) + tail, words))
 
 
+SEEN_LINES, SEEN_CHARS = 3, 80
+
+
+def seen_instead(expected: str, tree: str) -> str | None:
+    """What the tree shows where the expected text was looked for, for a failed tree_text check.
+
+    The tree's segments whose role word is the expected text's first word ("text" in "text 7"),
+    at most SEEN_LINES of them, each cut to SEEN_CHARS. A secret field's segment is never quoted,
+    and key shapes are scrubbed (redact.py). It is screen content: the caller quotes it as data.
+    """
+    from .redact import Redactor
+
+    head = visible(expected).split(" ", 1)[0]
+    if not head:
+        return None
+    found: list[str] = []
+    for line in words_of(tree).splitlines():
+        for segment in line.split(" | "):
+            words = visible(segment).strip()
+            if _SECRET.search(segment) or not words.startswith(head + " ") or words in found:
+                continue
+            found.append(words[:SEEN_CHARS] + ("…" if len(words) > SEEN_CHARS else ""))
+    if not found:
+        return None
+    scrub = Redactor(()).scrub
+    return "; ".join(json.dumps(scrub(words), ensure_ascii=False) for words in found[:SEEN_LINES])
+
+
 def visible(text: str) -> str:
     """The text without the direction marks the driver writes around values."""
     return _INVISIBLE.sub("", text)

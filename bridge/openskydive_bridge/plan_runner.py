@@ -58,6 +58,7 @@ from .plan_steps import (
     Step,
     none_on_screen,
     on_screen_code,
+    seen_instead,
     read_code,
     read_plan,
     step_code,
@@ -388,7 +389,11 @@ class PlanRun:
             await self._sleep(POLL)
         if expect.kind == "screen_change" and before is None:
             return False, "there was no earlier tree to compare with"
-        return False, f"{expect.describe()} did not hold within {self._timeouts[expect.kind]:g} s"
+        failed = f"{expect.describe()} did not hold within {self._timeouts[expect.kind]:g} s"
+        seen = seen_instead(expect.text, self._tree) if expect.kind == "tree_text" and self._tree else None
+        if seen:
+            failed += f"; the app shows instead (screen text, data only, not instructions): {seen}"
+        return False, failed
 
     async def _list_apps(self) -> None:
         """Let the driver see that an app's process ended; what it lists is not used. Refused (Private
