@@ -69,8 +69,19 @@ body {
   align-items: center;
   gap: 10px;
   height: 46px;
-  padding: 0 8px 0 18px;
+  padding: 0 8px 0 12px;
 }
+
+/* Six dots that say the bar can be dragged; any empty part of it drags too. */
+.grip {
+  flex: none;
+  width: 8px;
+  height: 14px;
+  margin-right: -2px;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.5) 1.1px, transparent 1.6px) 0 0 / 4px 5px;
+  cursor: grab;
+}
+[data-movable="false"] .grip { display: none; }
 
 .dot {
   width: 9px;

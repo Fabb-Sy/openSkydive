@@ -1,6 +1,7 @@
 pub mod agent;
 mod app;
 pub mod backend;
+pub mod bar_spot;
 pub mod dev_home;
 pub mod esc_esc;
 pub mod focus;
