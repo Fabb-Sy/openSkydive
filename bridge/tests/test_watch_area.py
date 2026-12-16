@@ -564,3 +564,39 @@ def test_your_input_pauses_the_bridges_run_through_the_real_authorizer():
     done = go(clicker)
     assert done.ended == "user_input" and done.clicks == 1
     assert arbiter.paused and arbiter.epoch == before + 1 and not arbiter.free
+
+
+# --- the review of 009f150 ------------------------------------------------------------------------------------------
+
+
+def _strings(value):
+    """Every string in a run log line, keys included, however deep."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from _strings(key)
+            yield from _strings(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _strings(item)
+
+
+def test_text_on_screen_never_reaches_the_run_log_only_the_reason_code_does(tmp_path):
+    import json
+
+    from openskydive_bridge.run_log import RunLog
+
+    # The words are in the area from the question on (so they are not new), and come to lie on the lit block: each
+    # such look is a miss whose reason quotes them. Words outside the area are read too.
+    lines = [("Bonus round", *cell_middle(4, 4)), ("Player Zebulon", 300, 60)]
+    desk = Desk([{"lit": (2, 3), "lines": lines}, {"lit": (6, 6), "lines": lines}] + [{"lit": (4, 4), "lines": lines}])
+    done = go(loop(desk))
+    assert done.ended == "absent" and done.clicks == 1 and "bonus round" in done.text  # the answer may say it
+    log = RunLog.start(tmp_path)
+    log.mark("watch_and_click", **done.record)  # as jiuwen_local_tools records it
+    written = [json.loads(line) for line in log.path.read_text(encoding="utf-8").splitlines()]
+    words = {"bonus", "round", "player", "zebulon"}
+    leaked = [text for text in _strings(written) if any(word in text.lower() for word in words)]
+    assert leaked == []
+    assert {c.get("miss") for c in written[0]["cycles"]} >= {"text_on_block"}

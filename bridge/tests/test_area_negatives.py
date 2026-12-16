@@ -233,8 +233,7 @@ async def test_a_buy_a_life_button_of_the_lit_colour_with_words_on_it_is_never_c
         assert "There is text" not in played.questions[0] and "no text" not in played.questions[0]
     misses = {c["miss"] for c in done.record["cycles"] if "miss" in c}
     # The wide button's fill outgrows what a 40x40 target may be; the cell-sized one is not even under its words.
-    assert misses == {"the block of the point's colour is larger than a target can be here" if wide
-                      else "the block is not of one even colour (words or an icon may be on it)"}
+    assert misses == {"too_large" if wide else "uneven"}
 
 
 @pytest.mark.parametrize("side", [28, 56], ids=["smaller", "larger"])

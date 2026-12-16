@@ -30,6 +30,18 @@ MAX_SHARE = 0.25  # of the area: a larger block is not a target
 Box = tuple[int, int, int, int]  # left, top, right, bottom in picture px; right and bottom excluded
 
 
+class Why(str):
+    """Why a point is not a block of the agreed kind: the text says it (it may quote the window's text), ``code``
+    names it without any of the window's text, for the run log."""
+
+    code: str
+
+    def __new__(cls, text: str, code: str) -> "Why":
+        why = super().__new__(cls, text)
+        why.code = code
+        return why
+
+
 @dataclass(frozen=True)
 class Block:
     box: Box
@@ -46,11 +58,11 @@ class Block:
         return f"a block of about {width}x{height} px of colour #{r:02x}{g:02x}{b:02x}"
 
 
-def grow(image, x: int, y: int, bound: Box) -> Block | str:
+def grow(image, x: int, y: int, bound: Box) -> Block | Why:
     """The block of the point's colour around (x, y), not outgrowing ``bound``; or why there is none."""
     left, top, right, bottom = bound
     if not (left <= x < right and top <= y < bottom):
-        return "the point is outside the area"
+        return Why("the point is outside the area", "outside_area")
     pixels = image.load()
     seed = pixels[x, y][:3]
     seen = {(x, y)}
@@ -64,7 +76,7 @@ def grow(image, x: int, y: int, bound: Box) -> Block | str:
                 continue
             if not (left <= nx < right and top <= ny < bottom):
                 if _near(pixels[nx, ny][:3] if 0 <= nx < image.width and 0 <= ny < image.height else None, seed):
-                    return "the block of the point's colour is larger than a target can be here"
+                    return Why("the block of the point's colour is larger than a target can be here", "too_large")
                 continue
             if _near(pixels[nx, ny][:3], seed):
                 seen.add((nx, ny))
@@ -72,7 +84,7 @@ def grow(image, x: int, y: int, bound: Box) -> Block | str:
                 x0, x1, y0, y1 = min(x0, nx), max(x1, nx), min(y0, ny), max(y1, ny)
     box = (x0, y0, x1 + 1, y1 + 1)
     if box[2] - box[0] < MIN_SIDE or box[3] - box[1] < MIN_SIDE:
-        return "the point is on something too small to be told by its colour"
+        return Why("the point is on something too small to be told by its colour", "too_small")
     crop = image.crop(box).convert("RGB")
     stat = ImageStat.Stat(crop)
     return Block(box, tuple(int(v) for v in stat.median), max(stat.stddev))
@@ -82,7 +94,7 @@ def _near(colour, seed) -> bool:
     return colour is not None and all(abs(a - b) <= TOLERANCE for a, b in zip(colour, seed))
 
 
-def agreed(image, x: int, y: int, area: Box, lines) -> Block | str:
+def agreed(image, x: int, y: int, area: Box, lines) -> Block | Why:
     """The first candidate's block, to show the user and hold every click to; or why it is not one."""
     width, height = area[2] - area[0], area[3] - area[1]
     block = grow(image, x, y, area)
@@ -90,7 +102,7 @@ def agreed(image, x: int, y: int, area: Box, lines) -> Block | str:
         return block
     w, h = block.size
     if w * h > MAX_SHARE * width * height:
-        return "the block at the point fills too much of the area to be a target"
+        return Why("the block at the point fills too much of the area to be a target", "too_large")
     why = _not_solid(block, lines)
     return why if why is not None else block
 
@@ -109,27 +121,28 @@ def _other_size(block: Block, kept: Block) -> bool:
     return abs(bw - w) > max(SIZE * w, SIZE_PX) or abs(bh - h) > max(SIZE * h, SIZE_PX)
 
 
-def matches(image, x: int, y: int, area: Box, kept: Block, lines) -> Block | str:
+def matches(image, x: int, y: int, area: Box, kept: Block, lines) -> Block | Why:
     """The block at (x, y) when it is the agreed kind (even, same colour, same size, no text), else what differs."""
     w, h = kept.size
     block = grow(image, x, y, _reach(kept, x, y, area))
     if isinstance(block, str):
         return block
     if any(abs(a - b) > COLOUR for a, b in zip(block.colour, kept.colour)):
-        return f"the colour there (#{bytes(block.colour).hex()}) is not the agreed one (#{bytes(kept.colour).hex()})"
+        return Why(f"the colour there (#{bytes(block.colour).hex()}) is not the agreed one (#{bytes(kept.colour).hex()})",
+                   "other_colour")
     bw, bh = block.size
     if _other_size(block, kept):
-        return f"the block there is {bw}x{bh} px, not about {w}x{h} px as agreed"
+        return Why(f"the block there is {bw}x{bh} px, not about {w}x{h} px as agreed", "other_size")
     why = _not_solid(block, lines)
     return why if why is not None else block
 
 
-def _not_solid(block: Block, lines) -> str | None:
+def _not_solid(block: Block, lines) -> Why | None:
     if block.spread > SPREAD:
-        return "the block is not of one even colour (words or an icon may be on it)"
+        return Why("the block is not of one even colour (words or an icon may be on it)", "uneven")
     for text, box in lines:
         if box[0] < block.box[2] and block.box[0] < box[2] and box[1] < block.box[3] and block.box[1] < box[3]:
-            return f"there is text on the block ({text[:40]!r})"
+            return Why(f"there is text on the block ({text[:40]!r})", "text_on_block")
     return None
 
 

@@ -57,7 +57,7 @@ from typing import Any, Awaitable, Callable
 from PIL import Image, ImageDraw
 
 from .authorizer import MORE_TEXT, PREVIEW_LIMIT, Agreement, fit_screen_text, fit_target, sent_scrub
-from .color_block import Block, agreed, changed, find, matches
+from .color_block import Block, Why, agreed, changed, find, matches
 from .desk_input import AreaInput
 from .locate import MIN_REGION, locate_with
 from .locate_model import Backend
@@ -457,22 +457,24 @@ class AreaClicker:
                     ended, detail = stop
                     break
                 found = await self._point(looked, area, target, cycle)
-                hit = None
+                hit = miss = None
                 if isinstance(found, tuple) and isinstance(found[0], str):
                     if found[0] != "absent":
                         ended, detail = found
                         break
-                    cycle["miss"] = found[1]
+                    miss = found[1]
                 else:
                     x, y = found
                     hit = matches(looked.image, x, y, area, block, looked.lines)
                     if isinstance(hit, str):
-                        cycle["miss"] = hit
-                        hit = None
+                        miss, hit = hit, None
                 if hit is None:
+                    # The run log gets the reason's code alone: its text may quote the window's (run_log: no window
+                    # text). The text goes to the answer only.
+                    cycle["miss"] = getattr(miss, "code", "other")
                     misses += 1
                     if misses >= ABSENT_FRAMES or self._clock() - last_seen >= ABSENT_SECONDS:
-                        ended, detail = "absent", cycle.get("miss", "")
+                        ended, detail = "absent", miss or ""
                         break
                     continue
                 misses, last_seen = 0, self._clock()
@@ -591,10 +593,10 @@ class AreaClicker:
             return "model", point
         cycle["confidence"] = round(point.confidence, 3)
         if point.confidence < MIN_SCORE:
-            return "absent", f"nothing stood out (score {point.confidence:.2f})"
+            return "absent", Why(f"nothing stood out (score {point.confidence:.2f})", "low_score")
         x, y = round(point.x) + area[0], round(point.y) + area[1]
         if not (area[0] <= x < area[2] and area[1] <= y < area[3]):
-            return "absent", "the model pointed outside the area"
+            return "absent", Why("the model pointed outside the area", "model_outside_area")
         return x, y
 
 
