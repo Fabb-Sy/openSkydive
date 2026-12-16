@@ -69,6 +69,13 @@ describe("prompt", () => {
         "Type what to do (mic is off, Ctrl+Shift+M turns it on)",
       );
     });
+
+    it("but not while the mic is on", () => {
+      createView(root, () => {}, () => keyLabels(defaultBindings("windows"), "windows"))(
+        state([{ type: "ui/open" }]),
+      );
+      expect(root.querySelector("input")?.placeholder).toBe("Say or type what to do");
+    });
   });
 
   it("submits the typed text on Enter", () => {
