@@ -402,7 +402,8 @@ and on `python3-gi`, `gir1.2-atspi-2.0`, `at-spi2-core`, `libx11-6` and `libxkbc
 it.
 
 When Actions is turned on, `.github/workflows/build.yml` builds the installers for all three systems on GitHub
-and attaches them to the run as artifacts. Pushing a `v*` tag also publishes them as a GitHub Release, named
+every night from `main`, and on demand with `gh workflow run build.yml --ref <branch>`. It attaches them to the
+run as artifacts. Pushing a `v*` tag also publishes them as a GitHub Release, named
 `openSkydive-macOS.dmg`, `openSkydive-Windows-setup.exe` and `openSkydive-Linux.deb`. The download buttons
 above link to these names. The released Linux package needs
 Python 3.12. The build machine, Ubuntu 22.04, has python3 3.10. The build therefore prepares the driver for the

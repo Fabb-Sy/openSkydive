@@ -3,23 +3,10 @@
 # names the README's download buttons use.
 name: Build installers
 
-# Pull requests build only when they touch the native shell or the build scripts: macOS minutes cost 10x Linux.
+# Runs nightly on main, on v* tags, and by hand. To build a PR branch: gh workflow run build.yml --ref <branch>
 on:
-  pull_request:
-    paths:
-      - "src-tauri/**"
-      - "bridge/**"
-      - "scripts/build-*"
-      - "scripts/bundle-runtime.*"
-      - "scripts/check_runtime.py"
-      - "scripts/patch-computer-use.sh"
-      - "scripts/linux-packages.txt"
-      - "scripts/third_party_licenses.py"
-      - "scripts/license-texts/**"
-      - "scripts/license-overrides.json"
-      - "package.json"
-      - "package-lock.json"
-      - ".github/workflows/build.yml"
+  schedule:
+    - cron: "0 3 * * *"
   workflow_dispatch:
   push:
     tags: ["v*"]
@@ -29,7 +16,6 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
