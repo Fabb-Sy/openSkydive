@@ -3,6 +3,7 @@
 Keys are never read here: settings name the variable that holds the key.
 """
 
+import re
 from dataclasses import dataclass, replace
 from typing import Mapping
 
@@ -16,14 +17,28 @@ MAX_TOKENS_VARIABLE = "OPENSKYDIVE_MAX_TOKENS"
 # Each call's output limit. Unset, OpenRouter reserves the model's maximum against the balance,
 # so a small balance fails every call; one step of computer use needs far less.
 MAX_OUTPUT_TOKENS = 8192
-# Every provider here is reached through its OpenAI-compatible endpoint.
+# Most providers are reached through their OpenAI-compatible endpoint, which has no prompt caching.
 CLIENT_PROVIDER = "OpenAI"
+# Provider anthropic is reached through openJiuwen's Anthropic client (the Messages API), which marks the
+# tools, the system prompt and the conversation for prompt caching: each step's call then reads the long
+# unchanged prefix from the cache.
+ANTHROPIC_CLIENT = "Anthropic"
+# That client sends each signed thinking block back. A block stays valid only while everything before it
+# is unchanged, and computer-use rewrites earlier tool replies before each call (it drops older
+# screenshots and cuts older trees short), so on the models that check this the next call is refused.
+# With this setting the API drops the outdated blocks instead and the call goes on; the model thinks
+# again where they were. It needs adaptive thinking, which these models use anyway.
+THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01"
+DROP_OUTDATED_THINKING = {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}}
+# Claude models from 5.1 on (Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.1 and later) check it.
+_CHECKS_THINKING_FROM = (5, 1)
+_CLAUDE_VERSION = re.compile(r"^claude-[a-z]+-(\d+)(?:-(\d{1,2}))?(?:$|[-@])")
 
 # provider -> (address, variable that holds its key or None when it needs none)
 _PROVIDERS: Mapping[str, tuple[str, str | None]] = {
     "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
     "openai": ("https://api.openai.com/v1", "OPENAI_API_KEY"),
-    "anthropic": ("https://api.anthropic.com/v1/", "ANTHROPIC_API_KEY"),
+    "anthropic": ("https://api.anthropic.com", "ANTHROPIC_API_KEY"),
     "google": ("https://generativelanguage.googleapis.com/v1beta/openai/", "GEMINI_API_KEY"),
     "ollama": ("http://localhost:11434/v1", None),
     "lmstudio": ("http://localhost:1234/v1", None),
@@ -60,6 +75,12 @@ class ModelSettings:
     max_tokens: int = MAX_OUTPUT_TOKENS
 
 
+def checks_thinking_history(model: str) -> bool:
+    """Whether this Anthropic model refuses a thinking block sent back after earlier messages changed."""
+    found = _CLAUDE_VERSION.match(model.strip().lower())
+    return bool(found) and (int(found[1]), int(found[2] or 0)) >= _CHECKS_THINKING_FROM
+
+
 def _is_set(env: Mapping[str, str], variable: str) -> bool:
     return bool((env.get(variable) or "").strip())
 
@@ -80,6 +101,8 @@ def resolve(provider: str, model: str, env: Mapping[str, str]) -> ModelSettings:
     api_base, key_env = _PROVIDERS[name]
     if key_env is not None and not _is_set(env, key_env):
         raise MissingKey(key_env, name)
+    if name == "anthropic":
+        return ModelSettings(api_base=api_base, api_key_env=key_env, model=model, client_provider=ANTHROPIC_CLIENT)
     return ModelSettings(api_base=api_base, api_key_env=key_env, model=model)
 
 

@@ -1,7 +1,8 @@
 import pytest
 
 from openskydive_bridge.model_config import (
-    MAX_OUTPUT_TOKENS, MissingKey, ModelSettings, UnknownProvider, from_env, resolve,
+    DROP_OUTDATED_THINKING, MAX_OUTPUT_TOKENS, THINKING_BINDING_BETA, MissingKey, ModelSettings, UnknownProvider,
+    checks_thinking_history, from_env, resolve,
 )
 
 KEYS = {
@@ -14,7 +15,6 @@ KEYS = {
     [
         ("openrouter", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
         ("openai", "https://api.openai.com/v1", "OPENAI_API_KEY"),
-        ("anthropic", "https://api.anthropic.com/v1/", "ANTHROPIC_API_KEY"),
         ("google", "https://generativelanguage.googleapis.com/v1beta/openai/", "GEMINI_API_KEY"),
     ],
 )
@@ -22,6 +22,25 @@ def test_hosted_providers_have_a_fixed_address_and_name_their_key_variable(provi
     assert resolve(provider, "some-model", KEYS) == ModelSettings(
         api_base=api_base, api_key_env=key_env, model="some-model", client_provider="OpenAI"
     )
+
+
+def test_anthropic_goes_through_the_anthropic_client_which_caches_the_prompt():
+    assert resolve("anthropic", "claude-sonnet-5-5", KEYS) == ModelSettings(
+        api_base="https://api.anthropic.com", api_key_env="ANTHROPIC_API_KEY", model="claude-sonnet-5-5",
+        client_provider="Anthropic"
+    )
+
+
+@pytest.mark.parametrize("model", ["anthropic/claude-haiku-5.5", "openai/gpt-5.6", "moonshotai/kimi-k3"])
+def test_openrouter_stays_on_the_openai_compatible_endpoint(model):
+    assert resolve("openrouter", model, KEYS) == ModelSettings(
+        api_base="https://openrouter.ai/api/v1", api_key_env="OPENROUTER_API_KEY", model=model, client_provider="OpenAI"
+    )
+
+
+def test_custom_stays_openai_compatible_even_for_claude_models():
+    env = {"OPENSKYDIVE_API_BASE": "https://llm.example/v1"}
+    assert resolve("custom", "claude-sonnet-5-5", env).client_provider == "OpenAI"
 
 
 @pytest.mark.parametrize(
@@ -118,3 +137,42 @@ def test_the_agents_own_input_wait_stays_off_because_openskydive_pauses_instead(
 
     assert RealAgent({})._config().pause_on_user_input is False
     assert RealAgent({"OPENSKYDIVE_PAUSE_ON_INPUT": "1"})._config().pause_on_user_input is False
+
+
+@pytest.mark.parametrize(
+    ("provider", "model", "client"),
+    [("anthropic", "claude-sonnet-5-5", "AnthropicModelClient"),
+     ("openrouter", "anthropic/claude-haiku-5.5", "OpenAIModelClient"),
+     ("openrouter", "openai/gpt-5.6", "OpenAIModelClient"),
+     ("openai", "gpt-5.6", "OpenAIModelClient")],
+)
+def test_the_real_model_uses_the_client_the_settings_name(provider, model, client):
+    pytest.importorskip("openjiuwen")
+    from openskydive_bridge.real_agent import RealAgent
+
+    model_obj = RealAgent(KEYS)._model(resolve(provider, model, KEYS))
+    assert type(model_obj._client).__name__ == client
+
+
+@pytest.mark.parametrize(("model", "checks"), [
+    ("claude-sonnet-5-5", True), ("claude-opus-5-5", True), ("claude-haiku-5-5", True), ("claude-fable-5-1", True),
+    ("claude-fable-5-2", True), ("claude-sonnet-6", True), ("Claude-Opus-5-5", True),
+    ("claude-opus-5", False), ("claude-sonnet-5", False), ("claude-opus-4-8", False), ("claude-haiku-4-5", False),
+    ("claude-sonnet-4-20250514", False), ("claude-opus-4-1-20250805", False), ("claude-3-5-sonnet-20241022", False),
+    ("gpt-5.6", False), ("", False),
+])
+def test_which_models_refuse_thinking_sent_back_after_history_changed(model, checks):
+    assert checks_thinking_history(model) is checks
+
+
+@pytest.mark.parametrize(("model", "drops"), [("claude-sonnet-5-5", True), ("claude-haiku-4-5", False)])
+def test_the_anthropic_client_drops_outdated_thinking_on_the_models_that_check_it(model, drops):
+    pytest.importorskip("openjiuwen")
+    from openskydive_bridge.real_agent import RealAgent
+
+    model_obj = RealAgent(KEYS)._model(resolve("anthropic", model, KEYS))
+    request = model_obj.model_config.model_dump()
+    client = model_obj.model_client_config
+    assert (request.get("thinking") == DROP_OUTDATED_THINKING) is drops
+    assert ((client.custom_headers or {}).get("anthropic-beta") == THINKING_BINDING_BETA) is drops
+

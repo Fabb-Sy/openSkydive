@@ -8,7 +8,14 @@ import logging
 from typing import Any, Mapping
 
 from .agent_port import Authorize, OnEvent
-from .model_config import ModelSettings, from_env
+from .model_config import (
+    ANTHROPIC_CLIENT,
+    DROP_OUTDATED_THINKING,
+    THINKING_BINDING_BETA,
+    ModelSettings,
+    checks_thinking_history,
+    from_env,
+)
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, as_sent, read_call
 
 GATED_TOOL = "computer_use"
@@ -86,11 +93,15 @@ class RealAgent:
         from openjiuwen.core.foundation.llm import Model, ModelClientConfig, ModelRequestConfig
 
         key = self._env[settings.api_key_env] if settings.api_key_env else KEYLESS
+        headers, thinking = None, {}
+        if settings.client_provider == ANTHROPIC_CLIENT and checks_thinking_history(settings.model):
+            headers, thinking = {"anthropic-beta": THINKING_BINDING_BETA}, {"thinking": DROP_OUTDATED_THINKING}
         model = Model(
             model_client_config=ModelClientConfig(
-                client_provider=settings.client_provider, api_base=settings.api_base, api_key=key
+                client_provider=settings.client_provider, api_base=settings.api_base, api_key=key,
+                custom_headers=headers,
             ),
-            model_config=ModelRequestConfig(model=settings.model, max_tokens=settings.max_tokens),
+            model_config=ModelRequestConfig(model=settings.model, max_tokens=settings.max_tokens, **thinking),
         )
         install_stream_retry(model)
         return model
