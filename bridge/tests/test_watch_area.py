@@ -600,3 +600,34 @@ def test_text_on_screen_never_reaches_the_run_log_only_the_reason_code_does(tmp_
     leaked = [text for text in _strings(written) if any(word in text.lower() for word in words)]
     assert leaked == []
     assert {c.get("miss") for c in written[0]["cycles"]} >= {"text_on_block"}
+
+
+def test_your_move_while_the_bridge_answers_about_a_click_stops_it_before_that_click_is_sent():
+    """WORST_EXTRA_CLICKS rests on the check just before sending: a move made while the Authorizer is still answering
+    is after every earlier check, and once a click returns the pointer's place is taken for the loop's own, so a click
+    sent after that move would hide it and the loop would go on clicking."""
+    from openskydive_bridge.watch_area import WORST_EXTRA_CLICKS
+
+    from .desk_fakes import StillDesk
+
+    still = StillDesk()
+    desk = Desk(moving(20))
+    answered = desk.authorize
+    moved_at: list[int] = []
+
+    async def authorize(title, code, **keywords):
+        answer = await answered(title, code, **keywords)
+        if keywords.get("repeat") is not None and not keywords.get("always_ask") and len(clicked(desk)) == 2:
+            await asyncio.sleep(0)  # the bridge takes a moment to answer, and you move the mouse meanwhile
+            if not moved_at:
+                still.at = (still.at[0] + 40, still.at[1])
+                moved_at.append(len(clicked(desk)))
+        return answer
+
+    desk.authorize = authorize
+    clicker = loop(desk)
+    clicker._area._desk = still  # noqa: SLF001 - the desk whose pointer you move
+    done = go(clicker, most=10)
+    extra = done.clicks - moved_at[0]
+    assert done.ended == "user_input" and "pointer moved" in done.text
+    assert extra <= WORST_EXTRA_CLICKS and done.clicks == 2
