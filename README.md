@@ -402,6 +402,37 @@ what `locate` answers and its known limits: [docs/local-model.md](docs/local-mod
 weights are MIT, built on Qwen2-VL-2B-Instruct (Apache 2.0); the code adapted from GUI-Actor is MIT (see
 Acknowledgements).
 
+#### Repeated clicking: `watch_and_click` (off by default)
+
+With `locate` on, the jiuwen agent can also click the same kind of target again and again with the real
+mouse, using the same model and files (nothing more to download). There is no switch of its own: it is
+offered with `locate` on macOS and Windows (the driver's text recognition), where the desktop's idle time
+can be read, and not with `OPENSKYDIVE_LOCATE_DEVICE=cpu`. `OPENSKYDIVE_LOCATE=off` turns it off too. Not on
+Linux. The bridge's log says when it is not offered, and why.
+
+- **Control mode**: one control in one place (a counter's button, a Next button that stays put). Before each
+  click it checks that the control is still the same: place, text, the text beside it, the window's text,
+  its look. It stops when any of them changes.
+- **Area mode** (`region`): a target with no text that shows somewhere new each time (a game's lit cell),
+  inside an area of the window you agree to. Also needs the app in front and the pointer to be readable,
+  and this app's overlay to show the question's picture.
+
+It asks you every time it starts, even with confirmations off (the area mode with a picture of the area).
+Default limits 30 s and 200 clicks, at most 120 s and 1000.
+
+**To stop it**: in the area mode, press **Esc** once or move the mouse (the pill says so; while it clicks,
+the bar lets clicks through and cannot be clicked). In the control mode, Esc Esc, Stop, or using the mouse or
+keyboard. Both stop when another app comes to the front, at their limits, and with a pause, a stop or a new
+instruction.
+
+**Guaranteed**, whatever the model answers, because the bridge checks each click itself: every click lands
+inside the control or the area you agreed to, in that window; it is asked every time it starts; in the area
+mode nothing is clicked until the overlay has said it stepped aside and holds Esc, and at most one click is
+sent after your input begins (with the exceptions in the docs). **Best effort**: whether what it clicks is
+the thing you mean. Details, the known limits (among them: the pointer tolerance is not yet measured on the
+desktop, and nothing is verified on a real Windows machine yet):
+[docs/local-model.md](docs/local-model.md#watch_and_click-repeated-clicking-off-by-default).
+
 ## Appearance
 
 Settings → Appearance: **Top pill** (default), **Menu bar popover** (opens under the tray icon), or **Mascot**
