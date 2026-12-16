@@ -244,8 +244,8 @@ What was measured, on one Apple silicon Mac, with few runs:
 The two agents used different models: Claude Sonnet 5.5 as this agent's planner, Claude Haiku 5.5 for the
 default agent. In the click test, this agent's local model decided every click. On a second run the default
 agent wrote its own loop that finds the square by its colour, and reached 80 clicks a minute with no model call
-per click. That is a different method, so it is not in the table. The form test had one browser window. With five
-browser windows open, this agent finished 1 run of 5. In the other four it stopped and asked which window has
+per click. That is a different method, so it is not in the table. The form test had the form's window and an
+empty new-tab window. With five browser windows open, this agent finished 1 run of 5. In the other four it stopped and asked which window has
 the form.
 
 Keep in mind:
