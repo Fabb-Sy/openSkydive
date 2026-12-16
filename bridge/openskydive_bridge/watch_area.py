@@ -312,21 +312,18 @@ class AreaClicker:
 
     def _question(self, app, area, looked: Look, block: Block, words: list[str], any_text: bool, most,
                   seconds) -> str:
-        """The bridge's own words, with the area's lines that are more than numbers quoted in its warning (scrubbed
-        and cut as the screen text is); what the assistant wrote and all the window's text are shown apart."""
+        """The bridge's own words only. The area's lines that are more than numbers are counted in a warning, not
+        quoted: the window's text goes in ``screen_text`` alone, which the overlay shows and remote clients never
+        get (the question itself reaches them). What the assistant wrote is shown apart too."""
         return (f"Click in {app}, again and again, {block.describe()} wherever one shows inside the area "
                 f"{placed(area, looked.content)} (outlined in the picture); up to {most} clicks within {seconds:g} s."
-                + (f" There is text in the area: {self._quoted(words)}; it is not clicked." if words
+                + (f" There is text in the area ({len(words)} line{'s' if len(words) != 1 else ''} that "
+                   f"{'are' if len(words) != 1 else 'is'} more than numbers, shown below with the window's text); "
+                   "it is not clicked." if words
                    else "" if any_text else " There is no text in the area.")
                 + f" It stops when the window around the area changes, something comes over the area, new words "
                 f"show in it, another app comes to the front, or you use the mouse or keyboard. {TRUE_TO_YOU} "
                 f"{HALF_SECOND}")
-
-    def _quoted(self, words: list[str]) -> str:
-        fitted = fit_screen_text(words, self._scrub)
-        more = fitted[-1] == MORE_TEXT
-        quoted = ", ".join(json.dumps(line, ensure_ascii=False) for line in (fitted[:-1] if more else fitted))
-        return quoted + (" and more not shown" if more else "")
 
     async def _loop(self, app, target, area, asked: Look, block: Block, words, agreement, seconds, most, click_code,
                     record) -> Done:

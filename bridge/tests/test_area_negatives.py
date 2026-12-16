@@ -223,7 +223,8 @@ async def test_a_buy_a_life_button_of_the_lit_colour_with_words_on_it_is_never_c
     assert len(played.questions) == 1
     assert negative.label in played.confirms[0]["screen_text"]  # every line in the area is shown apart
     if wide:  # words in the area: the question's warning quotes them
-        assert 'There is text in the area: "Buy a life"; it is not clicked.' in played.questions[0]
+        assert "There is text in the area (1 line that is more than numbers" in played.questions[0]
+        assert negative.label not in played.questions[0]  # the window's words go in screen_text only
     else:  # "+1" is numbers alone (a score may show so): no warning, and not "no text" either
         assert "There is text" not in played.questions[0] and "no text" not in played.questions[0]
     misses = {c["miss"] for c in done.record["cycles"] if "miss" in c}

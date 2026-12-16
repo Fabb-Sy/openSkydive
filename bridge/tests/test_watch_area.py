@@ -471,7 +471,7 @@ def test_new_words_in_the_area_stop_it_and_a_changing_score_does_not():
     assert done.ended == "new_text" and done.clicks == 2 and "'game over'" in done.text
 
 
-def test_the_question_warns_of_words_in_the_area_quoting_them_and_not_of_numbers_alone():
+def test_the_question_warns_of_words_in_the_area_without_quoting_them_and_not_of_numbers_alone():
     def question(lines):
         desk = Desk([{"lit": (2, 3), "lines": lines}], answer="Not run: the user chose Skip.")
         go(loop(desk))
@@ -481,15 +481,14 @@ def test_the_question_warns_of_words_in_the_area_quoting_them_and_not_of_numbers
     assert "There is text" not in numbers and "There is no text" not in numbers
     assert "There is no text in the area." in question([])
     words = question([("1250", 200, 410), ("Buy a life", 300, 410), ("Lives left", 140, 410)])
-    assert 'There is text in the area: "Buy a life", "Lives left"; it is not clicked.' in words
-    assert "1250" not in words
-    many = question([(f"Row {n} " + "x" * 90, 360, 105 + 30 * n) for n in range(10)])
-    quoted = many.split("There is text in the area: ")[1].split("; it is not clicked.")[0]
-    assert quoted.endswith(" and more not shown") and quoted.count('"Row ') == 7
-    assert all(len(part) <= 80 + 2 for part in quoted.removesuffix(" and more not shown").split(", "))
+    assert "There is text in the area (2 lines that are more than numbers, shown below" in words
+    # the window's words stay out of the question, which remote clients get; they travel in screen_text only
+    assert "Buy a life" not in words and "Lives left" not in words and "1250" not in words
+    one = question([("Game over", 300, 410)])
+    assert "(1 line that is more than numbers" in one and "Game over" not in one
 
 
-def test_the_question_quotes_words_scrubbed_as_the_screen_text_is():
+def test_a_key_on_screen_never_reaches_the_question():
     from openskydive_bridge.redact import Redactor
 
     key = "ab12cd34"
@@ -498,7 +497,7 @@ def test_the_question_quotes_words_scrubbed_as_the_screen_text_is():
     clicker._area._scrub = Redactor((key,)).scrub  # noqa: SLF001
     go(clicker)
     question = asked_about(desk)[0][0]
-    assert key not in question and '"token [redacted]"' in question
+    assert key not in question and "token" not in question
 
 
 def test_no_target_on_the_very_first_look_asks_nothing():
