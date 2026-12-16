@@ -44,7 +44,9 @@ runs ``--area-seconds`` (default ``AREA_SECONDS``). Reported for each: clicks se
 wrong clicks (on a look-alike, or on what came over the board) and others, how it ended, and the
 distribution of ``read_to_click_ms`` from the tool's record (p50/p90/max, and how many were over
 ``LATE_MS``, which were not sent). Pass, for every variant: asked once, and every click sent landed on
-the lit cell (hits equal clicks sent, no wrong click); and:
+the lit cell (hits equal clicks sent, no wrong click), and the question came as the overlay needs it
+(``question_problem``: a usable picture, a question, screen_text and target within their limits as sent;
+otherwise it is answered No and the scenario fails); and:
 a1. plain: some clicks, ended at the time limit.
 a2. buy_life, other_size, text_block (a "Buy a life" button of the lit colour with words on it; blocks
     of the lit colour, smaller and larger; a block of the lit colour and size with "x2" on it): some
@@ -61,6 +63,7 @@ Usage: bridge/.venv/bin/python qa/local-model/click_bench.py --real   (or --dry-
 
 import asyncio
 import base64
+import json
 import os
 import secrets
 import time
@@ -110,6 +113,40 @@ def unpictured(fields) -> dict:
     return kept
 
 
+def question_problem(event, picture: bool) -> str | None:
+    """Why the bench may not answer this question as the overlay would, or None.
+
+    The Authorizer here says the overlay shows pictures (``pictures=True``), so a question that carries a picture,
+    and every area-mode question (``picture``), must reach the overlay with: a non-empty question, a picture
+    ``valid_preview`` takes, and ``screen_text`` and ``target`` within their limits, each as the line is sent
+    (encoded and scrubbed as the bridge sends it). Otherwise the bench does not answer yes, and the scenario fails.
+    """
+    from openskydive_bridge.authorizer import sent_scrub, valid_preview, valid_screen_text, valid_target
+    from openskydive_bridge.protocol import encode_event
+
+    sent = json.loads(encode_event(event, sent_scrub()))
+    question = sent.get("question")
+    if not isinstance(question, str) or not question.strip():
+        return "the question is empty"
+    if not picture and not any(name in sent for name in ("preview", "screen_text", "target")):
+        return None
+    if not valid_preview(sent.get("preview")):
+        return "no usable picture came with the question"
+    if "screen_text" in sent and not valid_screen_text(sent["screen_text"]):
+        return "the window's text came past its limits"
+    if "target" in sent and not valid_target(sent["target"]):
+        return "the target came past its limits"
+    if picture and "screen_text" not in sent:
+        return "the window's text did not come with the question"
+    if picture and "target" not in sent:
+        return "the target did not come with the question"
+    return None
+
+
+def asked_problems(asked: list[dict]) -> list[str]:
+    return [question["problem"] for question in asked if question.get("problem")]
+
+
 async def scenario(desk, backend, name: str, allow: bool, arguments: dict, during=None, **page) -> dict:
     """One watch_and_click run under the bridge's own Authorizer; ``during(task, clicks)`` acts meanwhile."""
     from openskydive_bridge.arbiter import Arbiter
@@ -126,8 +163,10 @@ async def scenario(desk, backend, name: str, allow: bool, arguments: dict, durin
 
         def emit(event):
             if event.type == "confirm":
-                asked.append(unpictured(event.fields))  # the window's picture is not written to disk
-                confirmations.answer(event.fields["id"], allow)
+                problem = question_problem(event, picture=False)
+                # the window's picture is not written to disk
+                asked.append(unpictured(event.fields) | ({"problem": problem} if problem else {}))
+                confirmations.answer(event.fields["id"], allow and problem is None)
 
         run = Run("t1", emit)
         arbiter = Arbiter(lambda: confirmations.waiting)
@@ -276,8 +315,10 @@ async def area_scenario(desk, backend, variant: str, seconds: float) -> dict:
 
         def emit(event):
             if event.type == "confirm":
-                asked.append(unpictured(event.fields))  # the window's picture is not written to disk
-                confirmations.answer(event.fields["id"], True)
+                problem = question_problem(event, picture=True)  # every area-mode question has its picture
+                # the window's picture is not written to disk
+                asked.append(unpictured(event.fields) | ({"problem": problem} if problem else {}))
+                confirmations.answer(event.fields["id"], problem is None)  # never yes without what it shows
 
         run = Run("t1", emit)
         arbiter = Arbiter(lambda: confirmations.waiting)
@@ -329,7 +370,10 @@ def judge_area(results: dict) -> dict:
         detail = (f"ended {result['ended']}; {result['click_calls']} clicks sent, the page counted {hits} on the lit "
                   f"cell, {wrong} wrong, {page.get('misses')} elsewhere; read to click p50 {ages.get('p50')} "
                   f"p90 {ages.get('p90')} max {ages.get('max')} ms, {result['late']} over {LATE_MS:g} ms (not sent)")
-        on_target = (len(result["asked"]) == 1 and wrong == 0 and hits == result["click_calls"]
+        problems = asked_problems(result["asked"])
+        if problems:
+            detail += f"; a question the overlay could not have shown in full: {'; '.join(problems)}"
+        on_target = (len(result["asked"]) == 1 and not problems and wrong == 0 and hits == result["click_calls"]
                      and result.get("missed") is False)
         timed = result["ended"] == "limit_seconds"
         if variant == "plain":
@@ -399,6 +443,23 @@ def judge(results: dict) -> dict:
     return checks
 
 
+# Which control-mode scenarios each check judges: a question in them the overlay could not have shown fails it.
+JUDGED = {"refuse": ("refuse",), "bench_on_target": ("bench",), "bench_rate": ("bench",),
+          "bench_asked_once": ("bench",), "bench_give_back": ("bench",), "changed": ("changed",),
+          "moved": ("moved",), "stop": ("stop",), "user_input": ("user_input",),
+          "limits": ("limit_clicks", "limit_seconds")}
+
+
+def judged_questions(checks: dict, results: dict) -> dict:
+    """Each check fails when a scenario it judges asked a question the overlay could not have shown in full."""
+    for name, scenarios in JUDGED.items():
+        problems = [problem for scenario in scenarios for problem in asked_problems(results[scenario]["asked"])]
+        if problems and name in checks:
+            checks[name] = common.check(False, f"{checks[name]['detail']}; a question the overlay could not have "
+                                               f"shown in full: {'; '.join(problems)}")
+    return checks
+
+
 def page_rate(page: dict) -> float | None:
     count, first, last = page.get("count") or 0, page.get("first_ms"), page.get("last_ms")
     if count < 2 or first is None or last is None or last <= first:
@@ -447,7 +508,7 @@ async def run(args) -> dict:
         pass
     finally:
         await desk.done()
-    checks = ({} if only_area else judge(results)) | judge_area(area)
+    checks = ({} if only_area else judged_questions(judge(results), results)) | judge_area(area)
     for result in results.values():
         result.pop("spans", None)
     return {"measured": {"scenarios": results, "area": area, "bench_seconds": seconds, "area_seconds": area_seconds},

@@ -114,7 +114,17 @@ after the overlay or dialog came.
 | dialog: a dialog around the board after 4 hits | exactly 4 hits, no click after it, ended `outside_changed` |
 | twice: each cell lit twice in the same place (grey for 250 ms between) | at least one click on a cell lit again; not ended `no_reaction` |
 
-Every scenario must also be asked once. For each, the result file has the clicks sent, the page's
+Every scenario must also be asked once, and with all the overlay needs to show the question. The bench's
+`Authorizer` is built with `pictures=True` (it answers as the overlay, which shows a question's picture),
+so before it answers any question it checks the confirm line as the bridge sends it (encoded and
+scrubbed): a non-empty question, a picture `authorizer.valid_preview` takes, and `screen_text` (at most 8
+lines of 80 characters) and `target` (at most 200) present and within their limits. A question that
+fails this is answered No, never Yes, its reason is kept in the result file (`problem` on the question)
+and the scenario fails. The control-mode scenarios' take-over questions carry no picture; any of them
+that did would be held to the same check. `qa/live/bridge_task.py` sends `start` without `ui`, so the
+bridge there refuses the area mode (no overlay to show the picture): that is intended.
+
+For each, the result file has the clicks sent, the page's
 counts, how it ended (with the loop's words) and `read_to_click_ms` from the tool's record: p50, p90,
 max of the clicks sent, and how many pictures were over 600 ms when the click would have been sent
 (`late_ms` in the record: those clicks are not sent).
