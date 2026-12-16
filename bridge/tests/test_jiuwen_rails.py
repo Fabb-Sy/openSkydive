@@ -1,0 +1,81 @@
+"""The jiuwen agent's hint rail: computer-use's hints after each call, history compacted only between turns."""
+
+from types import SimpleNamespace
+
+import pytest
+
+pytest.importorskip("computer_use_agent")
+
+from computer_use_agent.rails import ComputerUseRail  # noqa: E402
+from openjiuwen.core.foundation.llm import AssistantMessage, ToolMessage, UserMessage  # noqa: E402
+
+from openskydive_bridge.jiuwen_rails import HintRail  # noqa: E402
+
+LONG = "x" * 60_000  # three of these pass computer-use's 150k-character budget for tool replies
+
+
+class Context:
+    def __init__(self, messages):
+        self.messages = list(messages)
+        self.writes = 0
+
+    def get_messages(self):
+        return list(self.messages)
+
+    def set_messages(self, messages):
+        self.messages = list(messages)
+        self.writes += 1
+
+
+def _history():
+    messages = [UserMessage(content="task")]
+    for i in range(4):
+        messages.append(AssistantMessage(content="", tool_calls=[]))
+        messages.append(ToolMessage(content=LONG, tool_call_id=f"t{i}"))
+    return messages
+
+
+def _ctx(context):
+    return SimpleNamespace(context=context, inputs=None, extra={})
+
+
+async def test_computer_uses_own_rail_would_rewrite_this_history_mid_turn():
+    """The counterfactual: the rail the default agent cannot remove rewrites earlier replies."""
+    context = Context(_history())
+    await ComputerUseRail(toolkit=SimpleNamespace(check_desktop=None)).before_model_call(_ctx(context))
+    assert context.writes == 1
+    assert context.messages[1:] != _history()[1:]
+
+
+async def test_inside_a_turn_the_history_is_never_rewritten():
+    rail = HintRail(toolkit=SimpleNamespace())
+    rail._turn_begins = False  # a model call after the turn's first
+    context = Context(_history())
+    for _ in range(3):
+        await rail.before_model_call(_ctx(context))
+    assert context.writes == 0
+    assert [m.content for m in context.messages] == [m.content for m in _history()]
+
+
+async def test_a_turn_compacts_once_before_its_first_model_call():
+    async def no_check():
+        return None
+
+    rail = HintRail(toolkit=SimpleNamespace(check_desktop=no_check))
+    await rail.before_invoke(_ctx(None))
+    context = Context(_history())
+    await rail.before_model_call(_ctx(context))
+    await rail.before_model_call(_ctx(context))
+    assert context.writes == 1 and rail.compacted_turns == 1
+    assert context.messages[-1].content == LONG  # the newest reply stays whole
+
+
+async def test_a_turn_with_nothing_to_compact_leaves_the_history_alone():
+    async def no_check():
+        return None
+
+    rail = HintRail(toolkit=SimpleNamespace(check_desktop=no_check))
+    await rail.before_invoke(_ctx(None))
+    context = Context([UserMessage(content="task"), ToolMessage(content="short", tool_call_id="t")])
+    await rail.before_model_call(_ctx(context))
+    assert context.writes == 0 and rail.compacted_turns == 0

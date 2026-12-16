@@ -38,6 +38,10 @@ def _scope(args) -> Scope:
 def _agent(args):
     if args.fake:
         return FakeAgent(DEMO_SCRIPT, step_delay=args.step_delay)
+    from .jiuwen_agent import JiuwenAgent, chosen
+
+    if chosen(os.environ):
+        return JiuwenAgent(os.environ)
     from .real_agent import RealAgent
 
     return RealAgent(os.environ)
