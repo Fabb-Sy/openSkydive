@@ -1477,3 +1477,17 @@ async def test_after_a_step_the_gate_missed_your_app_is_not_brought_back_over_th
     await overlay.start()
     await overlay.until("done")
     assert foreground.brought_back == []
+
+
+# Real desktop, after review 3: a press held by begin_drag does not bring its app forward on macOS
+# (the release does), so the app in front when it ends may still be yours. It must not aim keys.
+
+async def test_keys_after_a_held_drag_are_not_aimed_at_the_app_that_was_in_front_while_it_was_held():
+    begin = ("Start dragging", "g = computer.begin_drag(p)", None, GLOBAL_RECEIPT)  # your app stays in front
+    release = ("Drop it", "g.release()", OTHER_APP, GLOBAL_RECEIPT)
+    foreground, fronts = FakeForeground(), []
+    overlay = Overlay(Scripted(acts(foreground, fronts, begin, release, TYPED)), foreground=foreground, confirm=False)
+    await overlay.start()
+    await overlay.until("done")
+    assert fronts[2][0] == "not run"
+    assert foreground.brought_back == [USER_APP]  # only at the end

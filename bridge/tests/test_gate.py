@@ -1,6 +1,7 @@
 import pytest
 
 from openskydive_bridge.gate import (
+    points_globally,
     continues_drag,
     drags_held,
     points_at_screen,
@@ -343,3 +344,8 @@ def test_a_drag_begun_in_one_step_is_continued_by_its_methods_in_the_next():
     assert held == {"g"}
     assert continues_drag("g.release()", held) and continues_drag("g.move_and_observe(q)", held)
     assert not continues_drag("h.release()", held) and not continues_drag("g.release()", set())
+
+
+def test_a_held_press_does_not_say_where_keys_go():
+    assert not points_globally("g = computer.begin_drag(p)")
+    assert not aims_its_keys("g = computer.begin_drag(p)\ncomputer.type_text('x')")

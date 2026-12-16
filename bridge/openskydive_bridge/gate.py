@@ -52,6 +52,9 @@ _LOOKING_BUILTINS = frozenset(("print", "repr", "str", "dir", "type", "isinstanc
 # Global input that goes to the app in front, and global input that says where it goes.
 KEYS_TO_FRONT = frozenset(("type_text", "press_key", "paste"))
 POINTER_METHODS = frozenset(("click", "drag", "begin_drag"))
+# Global input that leaves the app it reached in front, so keys may follow it. Not begin_drag: on macOS a
+# held press does not bring its app forward (measured: the release does), so the app in front is unknown.
+AIMING_METHODS = frozenset(("click", "drag"))
 # The computer-use SDK's packages. Code that imports them can build its own Computer.
 _SDK_PACKAGES = frozenset(
     ("computer_use", "computer_use_engine", "computer_use_agent", "computer_use_mcp", "interface_adapter", "os_adapter")
@@ -349,13 +352,13 @@ def aims_its_keys(code: str) -> bool:
     Best effort: the order written is not the order run in loops and branches.
     """
     keys = _computer_calls(code, KEYS_TO_FRONT)
-    pointer = _computer_calls(code, POINTER_METHODS)
+    pointer = _computer_calls(code, AIMING_METHODS)
     return bool(keys) and bool(pointer) and pointer[0] < keys[0]
 
 
 def points_globally(code: str) -> bool:
-    """Whether the code clicks or drags through ``computer``, which brings the app it reaches to the front."""
-    return bool(_computer_calls(code, POINTER_METHODS))
+    """Whether the code clicks or drags (a whole drag, not begin_drag) through ``computer``, which brings the app it reaches to the front."""
+    return bool(_computer_calls(code, AIMING_METHODS))
 
 
 def presses_keys(code: str) -> bool:
