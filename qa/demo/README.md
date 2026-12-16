@@ -106,6 +106,11 @@ On `feat/local-model-locate`, `jiuwen+local` has `locate` but not `watch_and_cli
 limit (export 150 s, whiteboard 300 s, inbox 360 s, calc 180 s); a run that reaches it is a failure,
 reported with how far it got (完成比例). Estimated desk time: 15–25 minutes.
 
+Before it takes the desktop it checks, and stops otherwise: Google Chrome has quit, no other check or bridge is
+running (`BUSY` in `run_demo.py`), and nobody has used the mouse or keyboard for 8 s (it waits up to 60 s for that).
+After the last run it brings back the app that was in front and prints `DESKTOP RETURNED`. The report also says how
+each configuration's bridge commit relates to the first one's (the same, or it plus N commits).
+
 It moves the mouse and types: do not touch them while it runs (a run you interrupt is invalid, not
 failed). Each run opens its own Chrome window (own throwaway profile) titled `osd-demo …`; your Chrome is
 not touched. Before each run it reads that window's tree through the driver and records whether any

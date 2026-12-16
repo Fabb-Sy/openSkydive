@@ -153,7 +153,9 @@ def markdown(s, items) -> str:
             lines += [f"**注意：{log.name} 里桥接报告本地定位没有上线**：`{line.strip()[:200]}`。这一档的结果不代表本地模型。", ""]
     src = {a: v for a, v in (meta.get("bridge_src") or {}).items() if v}
     if src:
-        lines += ["各配置的桥接代码：" + "；".join(f"{a} = {v.get('ref')} @ `{(v.get('commit') or '')[:9]}`" for a, v in src.items()), ""]
+        base = meta.get("bridge_base") or {}
+        lines += ["各配置的桥接代码：" + "；".join(f"{a} = {v.get('ref')} @ `{(v.get('commit') or '')[:9]}`"
+                                            + (f"（{base[a]}）" if a in base else "") for a, v in src.items()), ""]
     by_item = defaultdict(list)
     for c in s["configs"]:
         by_item[c["item"]].append(c)

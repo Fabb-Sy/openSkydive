@@ -330,6 +330,23 @@ def checkouts(spec: str) -> dict[str, dict]:
     return found
 
 
+def bases(src: dict, agents: list[str]) -> dict:
+    """How each configuration's bridge commit relates to the first one's: the same, or it plus N commits on top."""
+    first = next((src[a]["commit"] for a in agents if src.get(a)), None)
+    rel = {}
+    for agent in agents:
+        c = (src.get(agent) or {}).get("commit")
+        if not c or not first:
+            continue
+        if c == first:
+            rel[agent] = "same commit"
+        elif subprocess.run(["git", "merge-base", "--is-ancestor", first, c], cwd=REPO).returncode == 0:
+            rel[agent] = f"{first[:9]} + {git('rev-list', '--count', f'{first}..{c}')} commits"
+        else:
+            rel[agent] = f"NOT on top of {first[:9]}"
+    return rel
+
+
 def drop_checkouts(found: dict) -> None:
     for path in {v["path"] for v in found.values()}:
         subprocess.run(["git", "worktree", "remove", "--force", path], cwd=REPO, capture_output=True)
@@ -355,13 +372,82 @@ def preflight(a, agents) -> list[str]:
     return problems
 
 
+# Processes that mean someone else is using the desktop right now (another check, another bridge).
+BUSY = r"openskydive_bridge|bridge_task\.py|click_bench\.py|locate_bench\.py|window_read\.py|qa/live/run\.py|qa/live/e2e\.py"
+IDLE_NEEDED = 8.0  # s without mouse or keyboard before the first run
+SETTLE_MAX = 60.0  # s to wait for that before giving up
+
+
+def idle_seconds() -> float | None:
+    """The desktop's idle time (no mouse or keyboard), from IOKit's HIDIdleTime; no permission needed."""
+    try:
+        out = subprocess.run(["ioreg", "-c", "IOHIDSystem"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for line in out.splitlines():
+        if "HIDIdleTime" in line:
+            return int(line.rsplit("=", 1)[1].strip()) / 1e9
+    return None
+
+
+def busy_processes() -> list[str]:
+    r = subprocess.run(["pgrep", "-lf", BUSY], capture_output=True, text=True)
+    me = {str(os.getpid()), str(os.getppid())}
+    return [l for l in r.stdout.splitlines() if l.split(" ", 1)[0] not in me and "pgrep" not in l]
+
+
+def chrome_running() -> bool:
+    return subprocess.run(["pgrep", "-x", "Google Chrome"], capture_output=True).returncode == 0
+
+
+def desk_checks() -> list[str]:
+    """Before taking the desktop: your Chrome has quit, nothing else is using the desktop, and you have let go
+    of the mouse and keyboard (a countdown, then IDLE_NEEDED s of idle time, waiting up to SETTLE_MAX s)."""
+    problems = []
+    if chrome_running():
+        problems.append("Google Chrome is running: quit it first (the task says 'in Google Chrome', and another "
+                        "Chrome window could be taken for the page)")
+    busy = busy_processes()
+    if busy:
+        problems.append("someone else is using the desktop: " + "; ".join(b[:120] for b in busy))
+    if problems:
+        return problems
+    print(f"Taking the desktop: let go of the mouse and keyboard; starting after {IDLE_NEEDED:g} s without input.",
+          flush=True)
+    end = time.time() + SETTLE_MAX
+    while True:
+        idle = idle_seconds()
+        if idle is None:
+            return ["cannot read the desktop's idle time"]
+        if idle >= IDLE_NEEDED:
+            return []
+        if time.time() > end:
+            return [f"the mouse or keyboard was still in use after {SETTLE_MAX:g} s"]
+        time.sleep(0.5)
+
+
+def give_back(front: str | None) -> None:
+    """After the last run: the app that was in front before the suite started is brought back in front."""
+    if front:
+        subprocess.run(["open", "-b", front], capture_output=True)
+    print(f"DESKTOP RETURNED (桌面已归还): front app {front or 'unknown'} brought back", flush=True)
+
+
 def run_real(a, agents, items, out: Path) -> int:
     problems = preflight(a, agents)
     if problems:
         for p in problems:
             print("PREFLIGHT  " + p, file=sys.stderr)
         return 2
+    problems = [] if a.no_desk_checks else desk_checks()
+    if problems:
+        for p in problems:
+            print("DESK  " + p, file=sys.stderr)
+        return 2
+    import bridge_task as bt
     import run as live_run
+
+    front = bt.front_app()
 
     port = live_run.free_port()
     proxy = subprocess.Popen([sys.executable, str(LIVE / "rec_proxy.py"), str(port), str(out / "proxy.jsonl")])
@@ -378,6 +464,7 @@ def run_real(a, agents, items, out: Path) -> int:
     finally:
         proxy.send_signal(signal.SIGTERM)
         proxy.wait()
+        give_back(front)
     return 0
 
 
@@ -415,6 +502,8 @@ def main() -> int:
     ap.add_argument("--seeds")
     ap.add_argument("--src", default="", help="agent=REF,...: run that configuration's bridge from this branch or commit "
                                               "(a detached worktree, removed afterwards), e.g. default=feat/jiuwen-fast-path")
+    ap.add_argument("--no-desk-checks", action="store_true", help="skip the checks before taking the desktop (Chrome "
+                                                                    "quit, nothing else running, you idle)")
     ap.add_argument("--informal", help="a label printed on top of the report (the tonight preset sets one)")
     ap.add_argument("--model", default="claude-sonnet-5-5")
     ap.add_argument("--confirm", choices=("allow", "skip", "off"), default="allow",
@@ -447,6 +536,7 @@ def main() -> int:
             "bridge_src": {ag: ({k: v for k, v in a.src_checkouts[ag].items() if k != "path"} if ag in a.src_checkouts
                                 else ({"ref": "this checkout", "commit": git("rev-parse", "HEAD")} if ag in real else None))
                            for ag in agents}}
+    meta["bridge_base"] = bases(meta["bridge_src"], agents)
     (out / "meta.json").write_text(json.dumps(meta, indent=1, ensure_ascii=False))
     rc = 0
     for agent in agents:
