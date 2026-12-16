@@ -238,15 +238,15 @@ What was measured, on one Apple silicon Mac, with few runs:
 | Test | This agent | Default agent |
 | --- | --- | --- |
 | Click a blue square that moves on a 16×16 grid, 60 seconds | 147 correct clicks a minute, 396 ms mean reaction, 98.7% correct | 23 a minute, 2552 ms, no miss |
-| "Compute 12 times 7 in Calculator", through the bridge | 8 of 8, 7.5 s median | 3 of 3, 12.5 s median |
+| "Compute 12 times 7 in Calculator", through the bridge | 3 of 3, 7.9 s median | 3 of 3, 12.5 s median |
 | Fill and submit a test web form, through the bridge | 5 of 5, 21.8 s median | 3 of 3, 13.6 s median |
 
 The two agents used different models: Claude Sonnet 5.5 as this agent's planner, Claude Haiku 5.5 for the
 default agent. In the click test, this agent's local model decided every click. On a second run the default
 agent wrote its own loop that finds the square by its colour, and reached 80 clicks a minute with no model call
 per click. That is a different method, so it is not in the table. The form test had the form's window and an
-empty new-tab window. With five browser windows open, this agent finished 1 run of 5. In the other four it stopped and asked which window has
-the form.
+empty new-tab window. With five browser windows open, this agent finished 1 run of 5. In the other four it
+stopped and asked which window has the form.
 
 Keep in mind:
 
