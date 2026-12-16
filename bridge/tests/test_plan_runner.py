@@ -903,3 +903,16 @@ def test_a_short_text_the_display_now_shows_is_found():
     before = calculator("0")
     assert _shows_new("5", before, renumbered(calculator("5"), 8, 59))
     assert _shows_new("text 5", before, calculator("5"))
+
+
+# ---- review 2, item 8: the rest of a tree cut short ------------------------------------------------------
+
+async def test_a_tree_cut_short_says_to_read_it_whole_since_a_plain_read_now_gives_only_unchanged():
+    from openskydive_bridge.plan_runner import SHOWN_TREE
+    desktop = Calculator()
+    desktop.extra = "".join(f"\t{n} text row {n}\n" for n in range(500, 500 + SHOWN_TREE // 10))
+    outcome = await runner(desktop)(plan(press(9, "7")))
+    cut = outcome.text.splitlines()[-1]
+    assert "cut" in cut and 'computer.app("Calculator").read(view="tree", full=True)' in cut, cut
+    # What the note says to run gives the rest: a plain read on this connection is only "unchanged".
+    assert "Tree: unchanged" in (await desktop.read('computer.app("Calculator").read(view="tree")')).text

@@ -420,7 +420,9 @@ class PlanRun:
                     text += f"\nSince the last read, {odd}."
         except _Stop as stop:
             return f"{text}\n\n(The app could not be read again: {stop}.)"
-        shown = tree if len(tree) <= SHOWN_TREE else tree[:SHOWN_TREE] + "\n... (cut; read the app for the rest)"
+        # The driver's base is now this whole tree: a plain read would give only "Tree: unchanged".
+        cut = f"\n... (cut; for the rest read the whole tree: {read_code(app)})"
+        shown = tree if len(tree) <= SHOWN_TREE else tree[:SHOWN_TREE] + cut
         return f"{text}\n\nThe app now:\n{shown}"
 
 
