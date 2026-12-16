@@ -1,0 +1,122 @@
+"""The one place that decides whether the agent may go on: pause, resume and stop, whoever asks.
+
+Every source of "hold on" (the pause button, your hands on the mouse or keyboard, a stop, and later
+others such as noticing that you started to speak) sends the same kind of ``Signal``: where it comes
+from, what it asks for, and how strong it is. The arbiter keeps the state, says ``paused`` and
+``resumed`` to the app, and lets the next step through (``admit``) only while nothing holds the run.
+
+It is outside the agent's loop on purpose: the loop asks it before each step (the Authorizer awaits
+``admit``), and it does not wait for the loop to notice anything.
+
+Rules, as the bridge had them before the arbiter (each has a test in test_session.py / test_hands_off.py):
+
+* A pause applies only to a running, unpaused run; a second pause says nothing.
+* Your input while a confirmation is open does not pause: you are answering it.
+* Resume applies only to a paused run, and clears holds no stronger than itself.
+* A stop ends the run for good; nothing is admitted after it.
+* A new run starts unpaused.
+"""
+
+from dataclasses import dataclass
+from enum import Enum
+from typing import Callable
+
+import asyncio
+
+
+class Action(Enum):
+    PAUSE = "pause"
+    RESUME = "resume"
+    STOP = "stop"
+
+
+# How strong each kind of signal is; a hold is cleared only by a resume at least as strong.
+STOP_PRIORITY = 100
+USER_INPUT_PRIORITY = 50  # your mouse or keyboard
+BUTTON_PRIORITY = 40  # the pause and resume buttons
+
+
+@dataclass(frozen=True)
+class Signal:
+    """One request to the arbiter: who sends it, what it asks for, how strong it is, and why (said to the app)."""
+
+    source: str
+    action: Action
+    priority: int
+    reason: str = ""
+
+
+def pause_button(reason: str) -> Signal:
+    return Signal("pause_button", Action.PAUSE, BUTTON_PRIORITY, reason)
+
+
+def resume_button() -> Signal:
+    # As strong as your own hands: Resume is how you hand control back after using them.
+    return Signal("resume_button", Action.RESUME, USER_INPUT_PRIORITY)
+
+
+def user_input(reason: str) -> Signal:
+    return Signal("user_input", Action.PAUSE, USER_INPUT_PRIORITY, reason)
+
+
+def stop() -> Signal:
+    return Signal("stop", Action.STOP, STOP_PRIORITY)
+
+
+class Arbiter:
+    def __init__(self, confirming: Callable[[], bool] = lambda: False):
+        self._confirming = confirming  # whether a question to you is open now
+        self._free = asyncio.Event()
+        self._free.set()
+        self._hold: Signal | None = None
+        self._stopped = False
+        self._say: Callable[..., None] = lambda kind, **fields: None
+        self._on_resume: Callable[[], None] = lambda: None
+        self.epoch = 0  # counts the times the run was held: work begun before a hold can tell it was
+
+    def begin(self, say: Callable[..., None], on_resume: Callable[[], None] = lambda: None) -> None:
+        """A new run: unpaused, its events said through ``say``."""
+        self._say, self._on_resume = say, on_resume
+        self._hold, self._stopped = None, False
+        self._free.set()
+
+    @property
+    def paused(self) -> bool:
+        return self._hold is not None
+
+    @property
+    def free(self) -> bool:
+        """Whether a step would be let through now."""
+        return self._hold is None and not self._stopped
+
+    def signal(self, signal: Signal, *, running: bool = True) -> bool:
+        """Apply one signal; True when it changed the state. ``running`` is False once the run has ended."""
+        match signal.action:
+            case Action.STOP:
+                self._stopped = True
+                self._free.clear()
+                self.epoch += 1
+                return True
+            case Action.PAUSE:
+                if not running or self._stopped or self._hold is not None:
+                    return False
+                if signal.source == "user_input" and self._confirming():
+                    return False
+                self._hold = signal
+                self._free.clear()
+                self.epoch += 1
+                self._say("paused", reason=signal.reason, resumable=True)
+                return True
+            case Action.RESUME:
+                if not running or self._stopped or self._hold is None or signal.priority < self._hold.priority:
+                    return False
+                self._say("resumed")
+                self._on_resume()
+                self._hold = None
+                self._free.set()
+                return True
+        return False
+
+    async def admit(self) -> None:
+        """Wait until nothing holds the run."""
+        await self._free.wait()

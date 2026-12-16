@@ -1542,3 +1542,14 @@ async def test_a_step_marked_risky_runs_unasked_when_confirmations_are_off():
     await overlay.start()
     await overlay.until("done")
     assert answers == [None] and not overlay.of("confirm")
+
+
+async def test_using_the_mouse_while_a_question_is_open_does_not_pause():
+    hands = Hands()
+    overlay = Overlay(FakeAgent([SEND]), hands_off=hands, watch_every=0.001)
+    await overlay.start()
+    await overlay.until("confirm")
+    hands.active = True
+    await overlay.quiet()
+    assert overlay.of("paused") == []
+    await overlay.session.close()

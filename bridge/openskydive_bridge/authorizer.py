@@ -7,6 +7,7 @@ import logging
 import time
 from typing import Any, Callable, Mapping
 
+from .arbiter import Arbiter, user_input
 from .confirmation import TAKE_OVER_ALLOW, Confirmations, allow_label, question_for, take_over_question
 from .foreground import Foreground
 from .gate import (
@@ -67,7 +68,7 @@ class Authorizer:
         run: Run,
         gate: Gate,
         confirmations: Confirmations,
-        unpaused: asyncio.Event,
+        arbiter: Arbiter,
         *,
         on_refused: Callable[[str, str], None],
         on_allowed: Callable[[str, str], None] = lambda title, code: None,
@@ -77,7 +78,7 @@ class Authorizer:
         self._run = run
         self._gate = gate
         self._confirmations = confirmations
-        self._unpaused = unpaused
+        self._arbiter = arbiter
         self._on_refused = on_refused
         self._on_allowed = on_allowed
         self._hands_off = hands_off
@@ -98,7 +99,7 @@ class Authorizer:
         ``risky`` is the caller's own word that the step is hard to take back (run_plan marks such
         steps); the gate then asks as it does for a risky title.
         """
-        await self._unpaused.wait()
+        await self._arbiter.admit()
         continuing = continues_drag(code, self._drags)  # the same drag, asked about when it began
         taking_over = takes_over_input(code) or (self._missed and is_input(code) and not continuing)
         decision = self._gate.check(title, code, taking_over, risky=risky)
@@ -117,7 +118,7 @@ class Authorizer:
         asked = decision is Decision.CONFIRM
         if asked and not await self._ask(title, taking_over, keys and not aimed_here):
             return NOT_RUN[self._gate.mode]
-        await self._unpaused.wait()
+        await self._arbiter.admit()
         if is_input(code):
             await self._hands_off_first()
         if keys and not aimed_here and not await self._in_front(self._keys_go_to, settle=asked):
@@ -266,9 +267,8 @@ class Authorizer:
         """If you are using the mouse or keyboard, wait for Resume before the agent takes them."""
         if self._hands_off is None or not self._hands_off.user_active():
             return
-        self._unpaused.clear()
-        self._run.say("paused", reason=YOU_MOVED, resumable=True)
-        await self._unpaused.wait()
+        self._arbiter.signal(user_input(YOU_MOVED))
+        await self._arbiter.admit()
 
     async def _ask(self, title: str, taking_over: bool, keys: bool) -> bool:
         request_id, answer = self._confirmations.open()

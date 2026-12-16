@@ -6,6 +6,7 @@ from typing import Callable
 from uuid import uuid4
 
 from .agent_port import AgentPort
+from .arbiter import Arbiter, pause_button, resume_button, stop, user_input
 from .app_notes import with_app_notes
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
@@ -85,8 +86,7 @@ class Session:
         self._mode = DEFAULT_MODE
         self._conversations: dict[str, str] = {}
         self._confirmations = Confirmations()
-        self._unpaused = asyncio.Event()
-        self._unpaused.set()
+        self._arbiter = Arbiter(confirming=lambda: self._confirmations.waiting)
         self._run: Run | None = None
         self._authorize: Authorizer | None = None
         self._worker: asyncio.Task | None = None
@@ -157,20 +157,12 @@ class Session:
         await self._halt()
 
     async def _pause(self, command: Command) -> None:
-        if self._running() and self._unpaused.is_set():
-            self._unpaused.clear()
-            if self._authorize is not None:
-                self._authorize.paused(by_your_input=False)
-            self._run.say("paused", reason=PAUSED_BY_USER, resumable=True)
+        if self._arbiter.signal(pause_button(PAUSED_BY_USER), running=self._running()) and self._authorize is not None:
+            self._authorize.paused(by_your_input=False)
 
     async def _resume(self, command: Command) -> None:
-        if self._running() and not self._unpaused.is_set():
-            self._run.say("resumed")
-            if self._hands_off is not None:
-                self._hands_off.started()
-            if self._authorize is not None:
-                self._authorize.resumed()
-            self._unpaused.set()
+        if self._arbiter.signal(resume_button(), running=self._running()) and self._authorize is not None:
+            self._authorize.resumed()
 
     async def _answer(self, command: Command) -> None:
         if self._hands_off is not None:
@@ -197,12 +189,10 @@ class Session:
         """Pause the moment you use the mouse or keyboard, not only just before a step."""
         while not run.ended:
             await asyncio.sleep(self._watch_every)
-            free = self._unpaused.is_set() and not self._confirmations.waiting and not run.ended
+            free = self._arbiter.free and not self._confirmations.waiting and not run.ended
             if free and self._hands_off.user_active():
-                self._unpaused.clear()
-                if self._authorize is not None:
+                if self._arbiter.signal(user_input(YOU_MOVED)) and self._authorize is not None:
                     self._authorize.paused(by_your_input=True)
-                run.say("paused", reason=YOU_MOVED, resumable=True)
 
     def _running(self) -> bool:
         return self._run is not None and not self._run.ended
@@ -210,13 +200,13 @@ class Session:
     async def _begin(self, task: str, request: str, agent: AgentPort) -> None:
         await self._halt()
         self._driver = agent if isinstance(agent, Driver) else None
-        self._unpaused.set()
         run = Run(task, self._emit, self._keys_timeout, screen=self._screen)
+        self._arbiter.begin(run.say, on_resume=self._resumed)
         authorize = Authorizer(
             run,
             Gate(self._mode, self._scope, self._confirm, self._confirm_all),
             self._confirmations,
-            self._unpaused,
+            self._arbiter,
             on_refused=_shown_when_refused(self._mode, run),
             on_allowed=run.pointed if self._mode == "guide" else lambda title, code: None,
             hands_off=self._hands_off,
@@ -229,9 +219,14 @@ class Session:
         run.say("thinking")
         self._worker = asyncio.create_task(self._drive(agent, run, request, self._conversations[task], authorize))
 
+    def _resumed(self) -> None:
+        if self._hands_off is not None:
+            self._hands_off.started()
+
     async def _halt(self) -> None:
         """End the current run, if any, and wait until its agent has let go."""
         if self._run is not None:
+            self._arbiter.signal(stop())
             self._run.stopped()
         worker, self._worker = self._worker, None
         if worker is not None:
