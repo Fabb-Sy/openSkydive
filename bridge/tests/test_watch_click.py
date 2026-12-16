@@ -437,3 +437,22 @@ async def test_with_the_bridges_authorizer_it_asks_once_and_no_click_is_taken_fo
     # The task's next step through the app's own input is not taken as taking over the mouse.
     assert await authorizer("Type", 'computer.app("Wizard").element(3).type_text("x")') is None
     assert len(questions) == 1 or confirm
+
+
+async def test_a_control_at_the_windows_own_buttons_is_never_asked_about():
+    corner = page(Button("Zoom", 2, 2), body=())
+    desk = Desk(scenes=(corner,))
+    done = await loop(desk, Model(desk, target="Zoom"), system="darwin")({"app": "Wizard", "target": "Zoom"})
+    assert done.ended == "buttons" and not clicks(desk)
+    assert not [a for a in desk.asked if a[2].get("always_ask")]
+    elsewhere = await loop(Desk(), system="darwin")({"app": "Wizard", "target": "Next", "max_clicks": 1})
+    assert elsewhere.ended == "limit_clicks"
+
+
+async def test_another_app_in_front_after_the_first_click_stops_the_control_mode_too():
+    fronts = iter([5, 5, 5, 9])
+    desk = Desk()
+    done = await loop(desk, front=lambda: next(fronts, 9))({"app": "Wizard", "target": "Next"})
+    assert done.ended == "front_changed" and done.clicks == 2 and done.record["front_checked"]
+    unread = await loop(Desk(), front=lambda: None)({"app": "Wizard", "target": "Next", "max_clicks": 2})
+    assert unread.ended == "limit_clicks" and not unread.record["front_checked"]

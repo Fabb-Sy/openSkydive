@@ -33,13 +33,19 @@ same while its meaning changed. The click limit bounds that.
 """
 
 import json
+import math
 import re
+import sys
 from dataclasses import dataclass
 
 from .appearance import Box, Look, compare, look
 from .point_check import LABEL, content_of
 from .window_frames import Frame
 
+# The window's own buttons (close, minimize, zoom or maximize), in points, from the corner they sit in: never clicked
+# by a repeated click (a zoom clicked by mistake takes the window to full screen). macOS: top left; Windows: top right.
+WINDOW_BUTTONS = {"darwin": ((84, 44), "left"), "win32": ((140, 32), "right")}
+BACKING = 2  # capture px per point assumed (the larger, so the corner kept out is never too small)
 ICON = 40  # px of the capture: the control's square where no text is under the point
 SLACK = 3  # px of the picture around a line that still count as on it
 OVERLAP = 0.6
@@ -109,6 +115,20 @@ def seen(frame: Frame, image, found: dict, *, need_text: bool = True) -> Seen | 
                int((top + height) / scale + 0.999))
         lines.append((_norm(label), box))
     return Seen(frame, image, content, scale, tuple(lines))
+
+
+def buttons_corner(content: tuple[int, int], scale: float, system: str | None = None) -> Box | None:
+    """The corner of the window picture its own buttons are in, in the picture's pixels, or None on other systems."""
+    found = WINDOW_BUTTONS.get(system or sys.platform)
+    if found is None:
+        return None
+    (width, height), side = found
+    w, h = math.ceil(width * BACKING / scale), math.ceil(height * BACKING / scale)
+    return (0, 0, w, h) if side == "left" else (content[0] - w, 0, content[0], h)
+
+
+def touches(a: Box, b: Box | None) -> bool:
+    return b is not None and a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
 def _at(view: Seen, x: float, y: float) -> tuple[Box, str]:

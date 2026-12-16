@@ -50,7 +50,7 @@ from .app_selector import DESCRIPTION as APP_DESCRIPTION
 from .app_selector import ambiguous, explain, selector
 from .plan_steps import app_handle
 from .point_check import check_code, new_mark, parse
-from .same_control import Control, control, differs, quoted, seen
+from .same_control import Control, buttons_corner, control, differs, quoted, seen, touches
 from .watch_area import AreaClicker, area_preview
 from .window_frames import Frame, frame_from_result, unusable
 
@@ -229,6 +229,7 @@ class WatchAndClick:
         revoke: Callable[[Agreement], None] = lambda agreement: None,
         user_moved: Callable[[], None] | None = None,
         preview: Callable[..., str | None] | None = area_preview,
+        system: str | None = None,
     ):
         self._read = read
         self._backend = backend
@@ -240,12 +241,15 @@ class WatchAndClick:
         self._clock = clock
         self._sleep = sleep
         self._min_score = min_score
+        self._front = front
+        self._system = system
+        self._in_front: int | None = None
         self._revoke = revoke
         self._user_moved = user_moved
         self._last_click: float | None = None
         self._area = AreaClicker(read, backend, step, authorize, watch=watch, holds=holds, front=front,
                                  revoke=revoke, user_moved=user_moved, run=run, clock=clock, sleep=sleep,
-                                 preview=preview)
+                                 preview=preview, system=system)
 
     async def __call__(self, arguments: object) -> Clicked:
         read = _arguments(arguments)
@@ -275,11 +279,13 @@ class WatchAndClick:
         if isinstance(asked, str):
             return self._ended(("edge", asked), record)
         first["text"] = bool(asked.text)
+        box = asked.box
+        allowed = (box[0] - AREA_SLACK, box[1] - AREA_SLACK, box[2] + AREA_SLACK, box[3] + AREA_SLACK)
+        if touches(allowed, buttons_corner(view.content, view.scale, self._system)):
+            return self._ended(("buttons", "it is at the window's own close, minimize and zoom buttons"), record)
         # The agreement: the bridge holds every click to this control's box (with AREA_SLACK), this app, the count and
         # the time, and keeps it until a pause, a stop, a new instruction, the loop's end or the task's.
-        box = asked.box
-        token = Agreement(app, (box[0] - AREA_SLACK, box[1] - AREA_SLACK, box[2] + AREA_SLACK, box[3] + AREA_SLACK),
-                          most, float("inf"), self._clock)
+        token = Agreement(app, allowed, most, float("inf"), self._clock)
         question = (f"Click {quoted(target)} in {app} at ({x}, {y}), where the picture shows {asked.describe()}, "
                     f"up to {most} times within {seconds:g} s. This is the local model's best candidate (it "
                     "gives one even when the target is not there). It clicks only this control, in this place, "
@@ -291,6 +297,8 @@ class WatchAndClick:
         holds = self._holds()
         self._watch.started()
         self._last_click = None
+        self._in_front = None
+        record["front_checked"] = self._front is not None and self._front() is not None
         started = self._clock()
         token.until = started + seconds
         try:
@@ -413,6 +421,8 @@ class WatchAndClick:
         cycle["age_ms"] = round(age * 1000, 1)
         if age > MAX_AGE:
             return "stale", f"the picture was {age:.1f} s old when the model answered"
+        if self._in_front is not None and self._front() != self._in_front:
+            return "front_changed", ""
         code = click_code(app, x, y)
         title = f"Click {quoted(target)}"
         note = await self._authorize(title, code, repeat=token)
@@ -429,6 +439,8 @@ class WatchAndClick:
         cycle["click_ms"] = round((self._clock() - started) * 1000, 1)
         if getattr(result, "isError", False):
             return "click_failed", _text(result)
+        if self._in_front is None and self._front is not None:
+            self._in_front = self._front()  # the first click brought the app forward, as you were told
         return "", ""
 
 
@@ -437,6 +449,8 @@ _WHY = {
     "limit_clicks": "the click limit",
     "paused": "the run was paused",
     "user_input": "you used the mouse or keyboard",
+    "front_changed": "another app came to the front",
+    "buttons": "the target is at the window's own buttons",
     "held": "the bridge did not let the next click run",
     "no_picture": "no usable picture of the window",
     "no_text": "the same control cannot be told here",

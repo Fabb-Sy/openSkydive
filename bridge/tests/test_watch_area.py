@@ -281,3 +281,20 @@ def test_with_the_real_authorizer_it_asks_once_shows_the_thumbnail_and_holds_cli
     shown = [fields for kind, fields in events if kind == "confirm"]
     assert len(shown) == 1 and valid_preview(shown[0]["preview"])
     assert "preview" not in repr(done.record)  # the thumbnail is never in the run log's record
+
+
+def test_an_area_over_the_windows_own_buttons_is_refused_on_macos_and_windows():
+    from openskydive_bridge.same_control import buttons_corner, touches
+
+    assert buttons_corner((600, 500), 2.0, "darwin") == (0, 0, 84, 44)
+    assert buttons_corner((600, 500), 1.0, "win32") == (320, 0, 600, 64)
+    assert buttons_corner((600, 500), 2.0, "linux") is None
+    assert touches((80, 40, 300, 300), buttons_corner((600, 500), 2.0, "darwin"))
+    assert not touches((84, 44, 300, 300), buttons_corner((600, 500), 2.0, "darwin"))
+    for system, region in (("darwin", [20, 20, 300, 300]), ("win32", [400, 10, 590, 200])):
+        desk = Desk([{"lit": (2, 3)}])
+        clicker = loop(desk)
+        clicker._area._system = system  # noqa: SLF001 - the system the window is on
+        done = go(clicker, region=region)
+        assert done.ended == "bad_area" and "own close, minimize and zoom" in done.text, system
+        assert not [a for a in desk.asked if a[2].get("always_ask")]

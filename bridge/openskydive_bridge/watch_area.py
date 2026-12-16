@@ -43,7 +43,7 @@ from .locate import MIN_REGION, locate_with
 from .locate_model import Backend
 from .pixels import Unreadable, decode
 from .region_guard import Grid, grid, lines_in, new_text, outside, over
-from .same_control import quoted, seen
+from .same_control import buttons_corner, quoted, seen, touches
 from .window_frames import Frame, unusable, window_of
 
 MAX_AREA_SHARE = 0.60  # of the window: an outer limit, not what keeps a click safe
@@ -83,6 +83,7 @@ class Look:
     window: tuple[int, str]
     grid: Grid
     content: tuple[int, int]  # the window's part of the picture (without the rulers)
+    scale: float  # capture px per picture px
 
 
 Read = Callable[..., Awaitable[tuple[Frame, dict] | str]]
@@ -178,7 +179,7 @@ def placed(area: tuple[int, int, int, int], content: tuple[int, int]) -> str:
 class AreaClicker:
     def __init__(self, read: Read, backend: Backend, step: Call, authorize: Authorize, *, watch, holds, front,
                  revoke, user_moved=None, run=asyncio.to_thread, clock=time.monotonic, sleep=asyncio.sleep,
-                 preview=None):
+                 preview=None, system=None):
         self._read = read
         self._backend = backend
         self._step = step
@@ -191,6 +192,7 @@ class AreaClicker:
         self._run = run
         self._clock = clock
         self._sleep = sleep
+        self._system = system
         self._preview = preview  # (frame, area, point, block) -> a picture for the question, or None
 
     async def __call__(self, app, target: str, region: object, seconds: float, most: int, click_code,
@@ -213,6 +215,9 @@ class AreaClicker:
         area = area_box(region, looked.content)
         if isinstance(area, str):
             return self._ended(("bad_area", area), record)
+        if touches(area, buttons_corner(looked.content, looked.scale, self._system)):
+            return self._ended(("bad_area", "`region` must leave out the window's own close, minimize and zoom "
+                                            "buttons in its corner"), record)
         found = await self._point(looked, area, target, first)
         if isinstance(found, tuple) and isinstance(found[0], str):
             return self._ended(found, record)
@@ -431,7 +436,7 @@ class AreaClicker:
         view = seen(frame, image, found, need_text=False)
         if isinstance(view, str):
             return "no_picture", view
-        return Look(frame, image, view.lines, which, grid(image, view.content), view.content)
+        return Look(frame, image, view.lines, which, grid(image, view.content), view.content, view.scale)
 
     async def _point(self, looked: Look, area, target: str, cycle: dict) -> tuple:
         """The model's point inside the area, in the picture's pixels; or ("absent", why), or an end reason."""
