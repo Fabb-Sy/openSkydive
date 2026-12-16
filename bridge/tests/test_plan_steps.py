@@ -415,3 +415,16 @@ def test_a_window_line_with_no_title_still_says_which_window_is_current():
     assert window_state(CHROME_FORM).target == "0"
     assert window_state('App: "X".\nWindow 0: "Doc (draft)" (main); window=0\n'
                         'Window 1: (current, modal, parent=0); window=1\nTree: full\n').modal_for == "0"
+
+
+def test_ctrl_c_and_ctrl_z_are_asked_about_cmd_c_and_cmd_z_are_not():
+    """(review 2, item 5) In a terminal ctrl+c interrupts and ctrl+z suspends."""
+    assert risky_chord("ctrl+c") and risky_chord("ctrl+z")
+    assert risky_chord("cmd+c") is None and risky_chord("cmd+z") is None
+
+
+def test_a_printable_character_and_its_shift_form_are_typing_not_unreadable_chords():
+    """(review 2, item 5) Calculator's keyboard: `+`, `*`, `shift+8`, `shift+=`."""
+    for key in ("+", "*", "=", "shift+8", "shift+=", "Shift+A"):
+        assert risky_chord(key) is None, key
+    assert risky_chord("shift+f4") is not None and risky_chord("cmd+") is not None

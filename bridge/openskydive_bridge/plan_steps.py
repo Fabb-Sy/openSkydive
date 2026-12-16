@@ -139,9 +139,11 @@ _ORDER = ("super", "ctrl", "alt", "shift")
 # Chords with a modifier that only edit, select or move within what has the focus. Any other chord with
 # a modifier is asked about: a list of the dangerous ones is never complete (one more modifier, another
 # desktop's binding), a list of the harmless ones can be.
+# Not ctrl+c or ctrl+z: in a terminal they interrupt and suspend.
 _NAVIGATION = ("left", "right", "up", "down", "home", "end", "pageup", "pagedown")
 _SAFE_CHORDS = frozenset(
-    [f"{m}+{k}" for m in ("super", "ctrl") for k in ("a", "c", "x", "v", "z", "y", "f", "g", *_NAVIGATION)]
+    [f"{m}+{k}" for m in ("super", "ctrl") for k in ("a", "x", "v", "y", "f", "g", *_NAVIGATION)]
+    + [f"super+{k}" for k in ("c", "z")]
     + [f"{m}+shift+{k}" for m in ("super", "ctrl") for k in ("z", "g", *_NAVIGATION)]
     + [f"shift+{k}" for k in ("tab", *_NAVIGATION)]
     + [f"alt+{k}" for k in _NAVIGATION] + [f"alt+shift+{k}" for k in _NAVIGATION]
@@ -196,6 +198,8 @@ class Plan:
 def normalize_chord(chord: str) -> str:
     """'Cmd+Shift+T' -> 'super+shift+t': modifiers in a fixed order, the key last, all lower case."""
     text = chord.strip()
+    if text == "+":
+        return "+"
     parts = [p.strip() for p in text.split("+")]
     if text.endswith("++"):
         parts = parts[:-2] + ["+"]
@@ -210,6 +214,12 @@ def normalize_chord(chord: str) -> str:
     return "+".join([m for m in _ORDER if m in names] + [_KEY_NAMES.get(key, key)])
 
 
+def _typing(name: str) -> bool:
+    """A printable character, alone or with Shift (`+`, `shift+8`): what typing it would send."""
+    key = name.removeprefix("shift+")
+    return len(key) == 1 and key.isprintable() and not key.isspace()
+
+
 def risky_chord(chord: str) -> str | None:
     """Why a key step needs the user's yes: a chord with a modifier that is not only editing or moving.
 
@@ -220,7 +230,7 @@ def risky_chord(chord: str) -> str | None:
         name = normalize_chord(chord)
     except ValueError:
         return f"key {chord!r} is not a chord this can read"
-    if "+" not in name or name in _SAFE_CHORDS:
+    if "+" not in name or name in _SAFE_CHORDS or _typing(name):
         return None
     why = _RISKY_CHORDS.get(name)
     return f"key {name} {why}" if why is not None else f"key {name} is a shortcut not known to be harmless"
@@ -665,7 +675,23 @@ def may_open_a_window(step: Step) -> bool:
         name = normalize_chord(step.text or "")
     except ValueError:
         return True
-    return name in _PRESSES or ("+" in name and name not in _SAFE_CHORDS)
+    return name in _PRESSES or ("+" in name and name not in _SAFE_CHORDS and not _typing(name))
+
+
+_SELECT_ALL = frozenset({"super+a", "ctrl+a"})
+_DELETES = frozenset({"delete", "backspace", "forwarddelete", "forward_delete"})
+
+
+def selects_all(step: Step) -> bool:
+    return step.kind == "key" and _key_name(step) in _SELECT_ALL
+
+
+def deletes(step: Step) -> bool:
+    return step.kind == "key" and step.element is None and _key_name(step) in _DELETES
+
+
+def moves_the_focus(step: Step) -> bool:
+    return step.kind == "key" and _key_name(step) in ("tab", "shift+tab")
 
 
 def presses_the_focus(step: Step) -> bool:

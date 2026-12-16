@@ -47,8 +47,11 @@ from .plan_steps import (
     InvalidStep,
     app_name,
     goes_to_focus,
+    deletes,
     focus_may_be_secret,
+    moves_the_focus,
     presses_the_focus,
+    selects_all,
     visible,
     Plan,
     Step,
@@ -156,6 +159,7 @@ class PlanRun:
         self._dialog: str | None = None  # a dialog a screen_change step opened: focus steps go to it
         self._since: list[Step] = []  # the steps run since the tree in self._tree was read
         self._screen_changed = False  # a screen_change check held in this plan
+        self._ran: list[Step] = []  # the steps of this plan run so far
 
     async def __call__(self, arguments: object) -> Outcome:
         try:
@@ -239,8 +243,13 @@ class PlanRun:
             record["text_len"] = len(step.text)  # the length only: typed text is the user's
         records.append(record)
         why = step.risk()
-        if why is None and step.kind == "type" and step.element is None and focus_may_be_secret(self._tree, self._since):
+        if why is None and goes_to_focus(step) and focus_may_be_secret(self._tree, self._since):
+            # A key step too: a password typed one key at a time.
             why = "types into whatever has the focus, which may be a password field"
+        if why is None and deletes(step) and any(selects_all(s) for s in self._ran):
+            why = "deletes after select-all: it may erase everything in the field or document"
+        if why is None and presses_the_focus(step) and any(moves_the_focus(s) for s in self._since):
+            why = "presses whatever Tab moved the focus to, which nothing has read"
         if why is None and goes_to_focus(step) and self._dialog is not None:
             why = f"goes to whatever has the focus, and {self._dialog}"
         if why is None and self._screen_changed and presses_the_focus(step):
@@ -266,6 +275,7 @@ class PlanRun:
             raise _Stop(reply)
         self._fresh = False
         self._since.append(step)
+        self._ran.append(step)
         if not reply.ok:
             record["result"] = "failed"
             raise _Stop(f"failed: {_short(reply.text)}")

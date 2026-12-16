@@ -796,3 +796,45 @@ async def test_a_letter_after_a_screen_change_is_not_asked_about():
     desktop = Form()
     outcome = await runner(desktop)(form_plan(form_click(14, "文本栏 Name"), form_key("a")))
     assert desktop.risky == [False, False], outcome.text
+
+
+# ---- review 2, item 5: ways around the password and chord rules ----------------------------------------
+
+def calc_key(key: str) -> dict:
+    return {"kind": "key", "title": f"Press {key}", "text": key, "expect": {"kind": "none"}}
+
+
+async def test_keys_typed_one_by_one_into_the_password_field_are_asked_about():
+    desktop = Form()
+    outcome = await runner(desktop)(form_plan(form_click(17, "安全文本栏 Password"),
+                                              form_key("h"), form_key("i")))
+    assert desktop.risky == [False, True, True], outcome.text
+    assert "password" in outcome.records[1]["risky"]
+
+
+async def test_a_key_where_the_focus_is_reported_outside_a_password_field_is_not_asked_about():
+    desktop = Form()
+    outcome = await runner(desktop)(form_plan(form_key("h")))
+    assert desktop.risky == [False], outcome.text
+
+
+async def test_delete_after_select_all_is_asked_about():
+    for select, delete in (("cmd+a", "delete"), ("ctrl+a", "backspace"), ("cmd+a", "forwarddelete")):
+        desktop = Calculator()
+        outcome = await runner(desktop)(plan(calc_key(select), calc_key(delete)))
+        assert desktop.risky == [False, True], (select, delete, outcome.text)
+        assert "select" in outcome.records[1]["risky"]
+
+
+async def test_delete_with_nothing_selected_first_is_not_asked_about():
+    desktop = Calculator()
+    outcome = await runner(desktop)(plan(calc_key("delete")))
+    assert desktop.risky == [False], outcome.text
+
+
+async def test_space_or_return_after_tab_is_asked_about():
+    """Tab moves the focus to a control nobody has read; Space or Return presses it."""
+    for move, press_ in (("tab", "space"), ("shift+tab", "return")):
+        desktop = Calculator()
+        outcome = await runner(desktop)(plan(calc_key(move), calc_key(press_)))
+        assert desktop.risky == [False, True], (move, press_, outcome.text)
