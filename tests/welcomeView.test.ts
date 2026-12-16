@@ -145,8 +145,17 @@ describe("welcome", () => {
     await click("Reset and ask again");
     expect(api.resets).toEqual(["accessibility"]);
     expect(api.guides).toBe(1);
-    expect(root.textContent).toContain("turn on Jiuwen CUA again");
+    expect(root.textContent).toContain("Drag Jiuwen CUA from the guide into the list, then turn it on");
     expect(root.textContent).toContain("Waiting for Accessibility");
+  });
+
+  it("does not offer a reset on a page whose permission arrived as the wait ran out", async () => {
+    await start();
+    await timer.advance(STALE_MS - 1000);
+    api.granted.accessibility = true;
+    await timer.advance(1000);
+    expect(root.textContent).toContain("Done");
+    expect(root.textContent).not.toContain("Reset and ask again");
   });
 
   it("resets Screen Recording on its page", async () => {
