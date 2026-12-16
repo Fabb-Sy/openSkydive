@@ -244,8 +244,10 @@ the window and the point from the click's own code:
   the app (`hands` busy) and waits up to 1 s for its answer that the bar lets clicks through, holds Esc
   as the stop key and shows only the pill. No answer, or a no: not one click. On every way it ends the
   bridge says `hands` free and the bar takes clicks again; the app also puts it back by itself 5 s after
-  the agreement's end (300 s at most), when the bridge exits, and when the task ends, fails, pauses or
-  asks a question.
+  the agreement's end (300 s at most, timed on a clock that setting the time does not move), when the
+  bridge exits, and when the task ends, fails, pauses or asks a question. Esc then puts the bar back and
+  tells the bridge to stop from the app itself, without waiting for the overlay's page. A task another agent
+  started over MCP gets no area agreement.
 - **Area mode: at most one click after your input begins.** Your input is told from its own clicks by
   kind, checked before each look, before the model, before the bridge is asked and just before the
   click: the pointer by where it is, keys, the wheel and the other buttons by their own idle time
