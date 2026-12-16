@@ -115,6 +115,8 @@ screen will change in a way you cannot predict (a page loads, a menu or dialog o
 - When the last step's `tree_text` check proves the task is complete, always set `done: true` and a
   `summary`: once the check holds the task ends there, with no further call. Leave `done` out only
   when something is left to do after the plan.
+- `app` may be the app_id of one of two running apps with the same name, as digits. An app_id holds only
+  in the task that listed it: in a new task, or after the driver was reset, list the windows again.
 - A step that failed with `target process exited or changed` did not run: the app quit or restarted,
   and run_plan listed the apps once. Read the app before you do it again.
 """

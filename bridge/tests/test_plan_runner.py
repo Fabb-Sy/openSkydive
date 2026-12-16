@@ -1013,6 +1013,7 @@ async def test_a_read_of_an_app_that_restarted_lists_the_apps_once_and_reads_not
     assert desktop.listed == 1
     assert [kind for kind, _ in desktop.log] == ["read", "list_apps"]
     assert "quit or restarted" in outcome.text and "read nothing again" in outcome.text
+    assert "The app now" not in outcome.text
     assert outcome.refused == "restarted"
 
 
@@ -1043,6 +1044,9 @@ async def test_a_step_that_fails_on_an_app_that_restarted_is_not_run_again():
     outcome = await runner(desktop)(plan(press(9, "7", "7"), press(10, "8")))
     assert sum(1 for kind, _ in desktop.log if kind == "act") == 1, outcome.text
     assert desktop.listed == 1
+    # (review 5, item 1) Nothing is read after the listing: a read by name would open the app again.
+    assert [kind for kind, _ in desktop.log][-2:] == ["act", "list_apps"], desktop.log
+    assert "The app was not read again" in outcome.text and "The app now" not in outcome.text
     assert "1. Press 7 -> failed:" in outcome.text and "this step did not run. run_plan listed the apps" in outcome.text
 
 
@@ -1133,3 +1137,22 @@ def test_what_the_app_shows_instead_is_scrubbed_before_it_is_cut_and_stops_early
     started = time.monotonic()
     assert seen_instead("text z", huge).count('"text value') == SEEN_LINES
     assert time.monotonic() - started < 5
+
+
+async def test_a_plan_whose_check_meets_the_app_gone_reads_nothing_after_listing_the_apps():
+    """(review 5, item 1) A step quits the app; its check's read finds it gone: run_plan lists the apps and
+    reads nothing more, neither for the check nor for the report (a read by name would open it again)."""
+    desktop = Restarted()
+    desktop.stale = False
+    act = desktop.act
+
+    async def quits(title, code, *, risky=False):
+        reply = await act(title, code, risky=risky)
+        desktop.stale = True  # the app is gone once the step has run
+        return reply
+
+    desktop.act = quits
+    outcome = await runner(desktop)(plan(press(9, "7", "7"), press(10, "8", "78")))
+    kinds = [kind for kind, _ in desktop.log]
+    assert kinds[kinds.index("list_apps"):] == ["list_apps"], desktop.log
+    assert "The app was not read again" in outcome.text and not outcome.complete

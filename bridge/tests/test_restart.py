@@ -100,7 +100,33 @@ async def test_a_listing_that_hangs_gives_up_after_its_own_timeout(monkeypatch):
     monkeypatch.setattr(restart, "LIST_TIMEOUT", 0.05)
     driver, marks = Driver(hangs=True), []
     await refresher(driver, marks=marks).before_call()
-    assert marks[0][0] == "apps_listed" and marks[0][1]["ok"] is False
+    assert marks[0][0] == "apps_listed" and marks[0][1]["ok"] is False and marks[0][1]["timed_out"]
+
+
+async def test_a_listing_that_times_out_is_not_cancelled_as_the_driver_resets_after_a_cancelled_call(monkeypatch):
+    """(review 5, item 2) computer-use's connection resets the session after a cancelled call, which drops
+    the model's variables and numbers the apps anew; a slow listing is left to finish instead."""
+    import asyncio
+
+    import openskydive_bridge.restart as restart
+
+    monkeypatch.setattr(restart, "LIST_TIMEOUT", 0.02)
+    finished, cancelled = [], []
+
+    async def slow(name, inputs):
+        try:
+            await asyncio.sleep(0.1)
+        except asyncio.CancelledError:
+            cancelled.append(True)
+            raise
+        finished.append(True)
+        return SimpleNamespace(isError=False, content=[])
+
+    driver = Driver()
+    r = Refresher(driver.call, slow, lambda: Looks())
+    assert await r.list("before_task") is False
+    await asyncio.sleep(0.15)
+    assert finished == [True] and cancelled == []
 
 
 async def test_other_tools_pass_through():

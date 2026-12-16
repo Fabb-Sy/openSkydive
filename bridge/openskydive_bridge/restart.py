@@ -103,11 +103,26 @@ class Refresher:
             if note is not None:
                 self._mark("apps_not_listed", why=why)  # Private mode, or no run
                 return False
-            result = await asyncio.wait_for(
-                self._connection_call("computer_use", {"title": LIST_TITLE, "code": LIST_APPS}), LIST_TIMEOUT)
+            listing = asyncio.ensure_future(
+                self._connection_call("computer_use", {"title": LIST_TITLE, "code": LIST_APPS}))
+            listing.add_done_callback(_quietly)
+            # Not cancelled when it is slow: the driver resets its session after a cancelled call (computer-use
+            # 8f79c0b, computer_use_agent/connection.py _invoke), which drops the model's variables and
+            # numbers the apps anew. It is left to finish; the connection's lock holds the next call until then.
+            result = await asyncio.wait_for(asyncio.shield(listing), LIST_TIMEOUT)
             ok = not getattr(result, "isError", False)
+        except TimeoutError:
+            self._mark("apps_listed", why=why, ok=False, timed_out=True,
+                       ms=round((self._clock() - started) * 1000, 1))
+            return False
         except Exception as error:  # noqa: BLE001 - a failed listing leaves the call as it was
             _LOG.info("Listing the apps failed: %s", type(error).__name__)
             ok = False
         self._mark("apps_listed", why=why, ok=ok, ms=round((self._clock() - started) * 1000, 1))
         return ok
+
+
+def _quietly(listing: "asyncio.Future") -> None:
+    """A listing left to finish after its timeout: its outcome is not used, and its error is not logged."""
+    if not listing.cancelled():
+        listing.exception()

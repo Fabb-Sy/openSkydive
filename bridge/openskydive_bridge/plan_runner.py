@@ -192,6 +192,8 @@ class PlanRun:
         self._since: list[Step] = []  # the steps run since the tree in self._tree was read
         self._screen_changed = False  # a screen_change check held in this plan
         self._ran: list[Step] = []  # the steps of this plan run so far
+        self._named = ""  # an app id's app, as its tree's header names it: said in questions and the report
+        self._gone = False  # the app quit or restarted: it is not read again (a read by name would open it)
 
     async def __call__(self, arguments: object) -> Outcome:
         try:
@@ -230,6 +232,9 @@ class PlanRun:
         started = self._clock()
         self._tree = await self._read(plan.app)
         self._fresh = True
+        if isinstance(plan.app, int):
+            # The user asked about a step sees which app it goes to: a number names none (review 5).
+            self._named = app_name(self._tree) or f"app {plan.app}"
         self._before["tree_ms"] = round((self._clock() - started) * 1000, 1)
         state = window_state(self._tree)
         if state.target is None:
@@ -323,6 +328,7 @@ class PlanRun:
             record["result"] = "failed"
             hint = ""
             if restarted(reply.text):
+                self._gone = True
                 hint = RESTARTED_HINT if await self._list_apps() else RESTARTED_UNLISTED_HINT
             raise _Stop(f"failed: {_short(reply.text)}{hint}")
         started = self._clock()
@@ -354,7 +360,8 @@ class PlanRun:
 
     async def _act(self, step: Step, code: str, risky: bool, record: dict) -> Reply | str | Held:
         """The step through the bridge; a failure of any kind ends the plan here, saying so."""
-        act = self._desktop.act(step.title, code, risky=True) if risky else self._desktop.act(step.title, code)
+        title = f"{step.title} ({self._named})" if self._named else step.title
+        act = self._desktop.act(title, code, risky=True) if risky else self._desktop.act(title, code)
         try:
             return await self._within_budget(act)
         except _DriverTimeout:
@@ -477,6 +484,7 @@ class PlanRun:
         if not reply.ok and restarted(reply.text):
             # The connection keeps the app's old process until the driver lists the apps (desktop, 12-16).
             # It is not read again here: a read by name opens an app that is not running (restart.py).
+            self._gone = True
             listed = await self._list_apps()
             raise _Stop(f"{app} quit or restarted since it was last read; "
                         + ("run_plan listed the apps once, so a new read finds it if it is running, and read "
@@ -492,6 +500,10 @@ class PlanRun:
     async def _report(self, app: Selector, lines: list[str], end: str) -> str:
         """What ran, why it ended, and the app's tree now, so the model can go on without a turn of its own."""
         text = "\n".join([*lines, end] if end else lines)
+        if self._named:
+            text = f"(app_id {app} is {self._named}, as its tree names it.)\n{text}"
+        if self._gone:
+            return f"{text}\n\n(The app was not read again: it quit or restarted, and a read by name opens an app that is not running.)"
         try:
             if self._fresh and self._tree is not None:
                 tree = self._tree
