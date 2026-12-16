@@ -1701,8 +1701,63 @@ def picture_reply(name, arguments):
     return reply()
 
 
-@pytest.mark.parametrize(("through", "recognised"), [("_looked", True), ("_gated", False)])
-async def test_the_picture_before_a_step_leaves_the_step_the_user_agreed_to(caplog, through, recognised):
+def built_frames(monkeypatch):
+    """The jiuwen agent as _build assembles it, and the window pictures it hands run_plan for region_change."""
+    pytest.importorskip("computer_use_agent", reason="the jiuwen agent needs computer-use; CI installs only .[dev,mcp]")
+    pytest.importorskip("openjiuwen", reason="the jiuwen agent needs openJiuwen; CI installs only .[dev,mcp]")
+    from openskydive_bridge import jiuwen_tools
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+
+    from .jiuwen_stand_ins import Connection, ScriptedModel
+
+    class Pictures(Connection):
+        async def call(self, name, inputs):
+            return await picture_reply(name, inputs)
+
+    handed = []
+    real = jiuwen_tools.RunPlanTool
+
+    def keep(*args, **kwargs):  # the frames run_plan is given, as _build gives them
+        handed.append(args[4])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(jiuwen_tools, "RunPlanTool", keep)
+    model = ScriptedModel([])
+    agent = JiuwenAgent(model.env)
+    agent._build()
+    agent._agent.toolkit.connection = Pictures()
+    return agent, handed[0], model
+
+
+async def test_the_picture_before_a_step_leaves_the_step_the_user_agreed_to(caplog, monkeypatch):
+    """Through the frames _build hands run_plan, not frames made here: reverting _build to the bridge's
+    plain authorize (self._gated) ends the agreed step's accounting and fails this test."""
+    from openskydive_bridge.window_frames import Frame
+
+    agent, frames, model = built_frames(monkeypatch)
+    pictures = []
+
+    async def look(authorize):
+        agent._authorize = authorize  # as RealAgent.run sets it for the run
+        pictures.append(await frames().latest("Mail"))
+
+    foreground = FakeForeground()
+    overlay = Overlay(Scripted(lists_the_apps_inside_the_step(foreground, look)), foreground=foreground)
+    try:
+        with caplog.at_level("WARNING", logger="openskydive_bridge.authorizer"):
+            await overlay.start()
+            await overlay.until("confirm")
+            await overlay.send("answer", task="t1", id="c1", allow=True)
+            await overlay.until("done")
+    finally:
+        await agent.close()
+        model.close()
+    assert isinstance(pictures[0], Frame), pictures
+    assert "not recognised" not in caplog.text
+
+
+async def test_the_same_picture_through_the_bridge_s_plain_authorize_ends_the_agreed_step(caplog):
+    """The bug N4 fixed, as it was: the control for the test above."""
     from openskydive_bridge.jiuwen_agent import JiuwenAgent
     from openskydive_bridge.window_frames import DeliveredFrames, Frame
 
@@ -1710,8 +1765,8 @@ async def test_the_picture_before_a_step_leaves_the_step_the_user_agreed_to(capl
     pictures = []
 
     async def look(authorize):
-        agent._authorize = authorize  # as RealAgent.run sets it for the run
-        pictures.append(await DeliveredFrames(picture_reply, getattr(agent, through)).latest("Mail"))
+        agent._authorize = authorize
+        pictures.append(await DeliveredFrames(picture_reply, agent._gated).latest("Mail"))
 
     foreground = FakeForeground()
     overlay = Overlay(Scripted(lists_the_apps_inside_the_step(foreground, look)), foreground=foreground)
@@ -1721,7 +1776,7 @@ async def test_the_picture_before_a_step_leaves_the_step_the_user_agreed_to(capl
         await overlay.send("answer", task="t1", id="c1", allow=True)
         await overlay.until("done")
     assert isinstance(pictures[0], Frame), pictures
-    assert ("not recognised" not in caplog.text) is recognised
+    assert "not recognised" in caplog.text
 
 
 async def test_private_mode_lets_the_bridge_list_no_apps():

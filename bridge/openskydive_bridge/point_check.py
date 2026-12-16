@@ -54,6 +54,9 @@ class Checked:
     note: str  # for the model, after the candidate
     result: str  # for the run log: text, no_text, unchecked
     text: str | None = None
+    # The driver call failed or ran out of time. A cancelled call resets the driver's session, which drops the
+    # names it was keeping (osd_locate_N), so the answer must not offer one.
+    names_lost: bool = False
 
 
 def new_mark() -> str:
@@ -178,7 +181,7 @@ def text_checker(call: Call, authorize: Authorize,
                                             timeout)
         except Exception:  # noqa: BLE001 - the candidate is still given, unchecked (a timeout too)
             log.warning("locate: could not read the window again to check the point")
-            return Checked("Not checked: the window could not be read again.", "unchecked")
+            return Checked("Not checked: the window could not be read again.", "unchecked", names_lost=True)
         found = None if getattr(result, "isError", False) else parse(result, mark)
         if found is None:
             return Checked("Not checked: the driver did not say what text is in the window.", "unchecked")

@@ -197,6 +197,7 @@ async def test_the_check_is_asked_about_and_any_failure_leaves_it_unchecked():
     async def hangs(name, arguments):
         await asyncio.Event().wait()
 
-    for checker in (text_checker(call, refuse), text_checker(broken, allow), text_checker(failed, allow),
-                    text_checker(hangs, allow, timeout=0.01)):
-        assert (await checker("Settings", RETINA, *CANCEL)).result == "unchecked"
+    for checker, lost in ((text_checker(call, refuse), False), (text_checker(broken, allow), True),
+                          (text_checker(failed, allow), False), (text_checker(hangs, allow, timeout=0.01), True)):
+        checked = await checker("Settings", RETINA, *CANCEL)
+        assert checked.result == "unchecked" and checked.names_lost is lost

@@ -1,6 +1,7 @@
 import asyncio
 from io import BytesIO
 
+import pytest
 from PIL import Image
 
 from openskydive_bridge.locate import Locate, unusable
@@ -315,6 +316,37 @@ async def test_a_model_that_does_not_answer_in_time_is_not_available_and_later_c
     assert third.point is not None and third.record["result"] == "found"
 
 
+async def test_a_call_stopped_while_the_model_runs_keeps_later_calls_from_running_beside_it():
+    """A stop cancels the call, not the model's thread: the next call answers "still working", never a second
+    inference at the same time."""
+    release, running, most = asyncio.Event(), [0], [0]
+
+    async def run(function, *args):
+        running[0] += 1
+        most[0] = max(most[0], running[0])
+        try:
+            await release.wait()
+            return function(*args)
+        finally:
+            running[0] -= 1
+
+    locate = Locate(Frames(frame()), Model(), run=run)
+    stopped = asyncio.ensure_future(locate({"app": "A", "target": "x"}))
+    while running[0] == 0:
+        await asyncio.sleep(0)
+    stopped.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await stopped
+    second = await asyncio.wait_for(locate({"app": "A", "target": "x"}), 1)  # a second inference would wait here
+    assert second.point is None and "still working on an earlier picture" in second.text
+    assert most[0] == 1
+    release.set()
+    for _ in range(3):
+        await asyncio.sleep(0)
+    third = await locate({"app": "A", "target": "x"})
+    assert third.point is not None and most[0] == 1
+
+
 async def test_keeping_the_point_that_does_not_answer_in_time_gives_the_bare_point(monkeypatch):
     from openskydive_bridge import locate as module
     from openskydive_bridge.locate import point_binder
@@ -329,3 +361,26 @@ async def test_keeping_the_point_that_does_not_answer_in_time_gives_the_bare_poi
 
     found = await Locate(Frames(frame()), Model(), bind=point_binder(hangs, allow))({"app": "A", "target": "x"})
     assert found.point is not None and found.record["bound"] is False and "click(at=(120, 81))" in found.text
+
+
+async def test_a_check_that_does_not_answer_in_time_gives_the_bare_point_not_a_name_the_reset_dropped():
+    """A check cut off by its limit cancels the driver call, which resets the driver and drops osd_locate_N:
+    the answer then offers the numbers only."""
+    from openskydive_bridge.locate import point_binder
+    from openskydive_bridge.point_check import text_checker
+
+    async def allow(title, code):
+        return None
+
+    async def keeps(name, arguments):
+        from types import SimpleNamespace
+        return SimpleNamespace(isError=False, content=[])
+
+    async def hangs(name, arguments):
+        await asyncio.Event().wait()
+
+    found = await Locate(Frames(frame()), Model(), bind=point_binder(keeps, allow),
+                         check=text_checker(hangs, allow, timeout=0.01))({"app": "A", "target": "x"})
+    assert found.point is not None and found.record["bound"] is False
+    assert "osd_locate" not in found.text and "click(at=(120, 81))" in found.text
+    assert "Not checked: the window could not be read again." in found.text

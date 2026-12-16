@@ -19,8 +19,8 @@ a synthetic grid scored 0.3 to 0.9 and a grid with nothing lit 0.00; on real win
 Windows CPU) absent targets scored 0.42 to 0.92, among the hits. So ``MIN_SCORE`` is 0.1, a floor
 for "nothing stands out" only; any point above it is a candidate, checked by the text under it.
 Below ``LOW_SCORE`` without a region, the answer suggests looking again with ``region`` around
-the candidate: in a large window a small target was hit 16 times in 100 in the whole picture and
-100 in 100 with a region around it (``qa/local-model/locate_bench.py``).
+the candidate: in a large window a small target was hit 17 times in 100 in the whole picture and
+99 in 100 with a region around it (``qa/local-model/locate_bench.py``).
 
 The model sees the picture with its longer side at most 448 px, so in a large window a small
 target is a few pixels. ``region`` narrows the picture to a part of the window first. The part is
@@ -85,7 +85,8 @@ LOW_SCORE = 0.5  # below it, without a region, the answer suggests a region arou
 SCORE_SETTING = "OPENSKYDIVE_LOCATE_MIN_SCORE"
 MIN_REGION = 112  # px: 4 image tokens, so a target can be less than half of what the model sees
 # Limits, so that no call of locate waits for ever. A timed-out driver call answers as a failed one; the
-# model's thread cannot be stopped, so until it ends later calls answer "busy" rather than run beside it.
+# model's thread cannot be stopped (by its limit or by a stop), so until it ends later calls answer "Not available:
+# the local model is still working on an earlier picture" rather than run beside it.
 BIND_TIMEOUT = 10.0  # keeping the point in the driver (the picture read and the text check have their own)
 MODEL_TIMEOUT = 60.0  # one inference on a loaded model: measured 0.07 s (GB10) to 1.9 s (24-thread CPU)
 LOAD_TIMEOUT = 300.0  # the call that also loads the model: measured 10 to 30 s, plus hashing the files once
@@ -213,6 +214,9 @@ class Locate:
             checked = await self._check(app, frame, x, y)
             record["checked"] = checked.result
             text += checked.note + " "
+            if checked.names_lost and name is not None:  # the driver may have been reset: the name is gone
+                name = None
+                record["bound"] = False
         if region is None and point.confidence < LOW_SCORE:
             text += ("The score is low: if the target is small, look again with `region` around this candidate "
                      f"(at least {MIN_REGION} px each way) before clicking. ")
@@ -231,9 +235,16 @@ class Locate:
         try:
             return await asyncio.wait_for(asyncio.shield(work), limit)
         except TimeoutError:
+            self._hold(work)
+            raise ModelTimeout(f"the local model did not answer within {limit:g} s") from None
+        except asyncio.CancelledError:  # a stop: the thread runs on, so later calls must not run beside it
+            self._hold(work)
+            raise
+
+    def _hold(self, work: asyncio.Future) -> None:
+        if not work.done():
             self._busy = work
             work.add_done_callback(_quiet)
-            raise ModelTimeout(f"the local model did not answer within {limit:g} s") from None
 
 
 class ModelTimeout(Exception):

@@ -131,7 +131,7 @@ Only a score below 0.1 (`OPENSKYDIVE_LOCATE_MIN_SCORE`) is answered "not found":
 where nothing stands out. Any other point is a candidate. Near a given floor, devices answer
 differently: the same absent target scored 0.48 on a Linux GPU and 0.57 on a Windows CPU. For a
 small target in a large window, give `region` around where it should be: in a 1944x1215 picture a
-22 px target was hit 16 times in 100 in the whole picture, 100 in 100 with a region. Below 0.5 and
+22 px target was hit 17 times in 100 in the whole picture, 99 in 100 with a region (desktop run of 2026-12-16). Below 0.5 and
 without a region, the answer suggests looking again with one around the candidate. A "not found"
 gives no point at all, not even the model's guess.
 
@@ -139,8 +139,11 @@ A call takes about 1 s once the model is loaded: one read of the window's pictur
 a second read with text recognition for the check. Nothing in it waits for ever: the picture read
 gives up after 10 s, keeping the point after 10 s, the check after 15 s (the candidate is then
 given unchecked), and the model after 60 s (300 s on the call that also loads it). The model's
-thread cannot be stopped, so until it ends, later calls answer "not available" rather than run
-beside it.
+thread cannot be stopped, by its limit or by a stop, so until it ends later calls answer "Not available: the
+local model is still working on an earlier picture that took too long" rather than run beside it. A check
+that fails or runs out of time is said ("Not checked: the window could not be read again."), and the answer
+then gives the point as numbers only, without the kept name (`osd_locate_N`): a driver call cut off by its
+limit resets the driver, which drops the names it keeps.
 
 ## Memory
 
@@ -158,8 +161,13 @@ reason is not tried again until the bridge restarts. The load time is written to
 - **Small targets in the whole picture**: a 22 px target in a 1944x1215 picture was hit 17 times in 100;
   with a `region` around it, 99 in 100. Give `region` when the target is small.
 - **Memory**: about 5 GB from the first load until the bridge exits.
-- **The model's thread cannot be stopped**: past its time limit the call answers "not available", and later
-  calls answer "busy" until the thread ends.
+- **The model's thread cannot be stopped**: past its time limit the call answers "Not available: the local
+  model did not answer within 60 s", and until the thread ends (also after a stop) later calls answer "Not
+  available: the local model is still working on an earlier picture".
+- **A driver call cut off by its limit resets the driver**: a picture read, keeping the point or the check that
+  runs out of time is cancelled, and the driver's names from before (`osd_locate_N` from earlier answers) are
+  gone; using one then fails with a NameError, never clicks elsewhere. After a check that failed, the answer
+  gives the point as numbers only.
 - **Linux has no text recognition** in the driver, so the check under the point says "unchecked" there.
 - **Windows**: where symbolic links cannot be made and the Hugging Face cache is on another drive, staging the
   files fails ("not available"). Windows text recognition for the check is not yet verified on real hardware,
