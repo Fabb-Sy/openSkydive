@@ -3,7 +3,9 @@
 import json
 from dataclasses import asdict, dataclass, field
 from types import MappingProxyType
-from typing import Any, Literal, Mapping
+from typing import Any, Callable, Literal, Mapping
+
+from .app_notes import is_app_notes
 
 MODES = ("act", "dry", "guide")
 Outcome = Literal["ran", "not_run", "stopped", "failed", "no_task"]
@@ -22,6 +24,11 @@ _REQUIRED: Mapping[str, Mapping[str, tuple]] = {
     "drive": {"task": _STRING, "text": _STRING, "mode": _STRING},
     "step": {"task": _STRING, "id": _STRING, "title": _STRING, "code": _STRING},
     "finish": {"task": _STRING, "summary": _STRING},
+}
+# Fields the core may add to a request; a line that has one must have it in this shape.
+_OPTIONAL: Mapping[str, Callable[[object], bool]] = {
+    "notes": is_app_notes,
+    "front_app": lambda value: isinstance(value, str),
 }
 
 
@@ -67,6 +74,15 @@ def encode_reply(answer: StepAnswer) -> str:
     return json.dumps({"dir": "reply", "type": "step_result", **asdict(answer)}, ensure_ascii=False, separators=(",", ":"))
 
 
+def _well_formed(data: Mapping[str, Any], required: Mapping[str, tuple]) -> bool:
+    """Whether a command's fields have the types its kind needs, and any optional field its shape."""
+    if any(not isinstance(data.get(name), types) for name, types in required.items()):
+        return False
+    if "mode" in required and data["mode"] not in MODES:
+        return False
+    return not any(name in data and not valid(data[name]) for name, valid in _OPTIONAL.items())
+
+
 def parse_command(line: str) -> Command | None:
     """Return the command on this line, or None when it is not a valid one."""
     try:
@@ -77,11 +93,7 @@ def parse_command(line: str) -> Command | None:
         return None
     kind = data.get("type")
     required = _REQUIRED.get(kind) if isinstance(kind, str) else None
-    if required is None:
-        return None
-    if any(not isinstance(data.get(name), types) for name, types in required.items()):
-        return None
-    if "mode" in required and data["mode"] not in MODES:
+    if required is None or not _well_formed(data, required):
         return None
     fields = {name: value for name, value in data.items() if name not in ("dir", "type")}
     return Command(kind, MappingProxyType(fields))
