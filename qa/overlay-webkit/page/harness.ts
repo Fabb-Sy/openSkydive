@@ -1,0 +1,102 @@
+// The overlay's bar view, wired as src/main.ts wires it in a browser, but with a transport the QA driver feeds.
+// Only the product's own view, controller and reducer run here; nothing in src/ is changed.
+import { parseEvent, serializeCommand, type AgentCommand } from "../../../src/core/protocol";
+import { routeShortcut } from "../../../src/core/shortcutRouter";
+import { NO_KEY_LABELS } from "../../../src/core/shortcuts";
+import type { AgentTransport, EventListener } from "../../../src/transport/transport";
+import { Controller } from "../../../src/ui/controller";
+import { createView } from "../../../src/ui/view";
+
+class QaTransport implements AgentTransport {
+  readonly sent: string[] = [];
+  private readonly listeners = new Set<EventListener>();
+  onEvent(listener: EventListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+  send(command: AgentCommand): void {
+    this.sent.push(serializeCommand(command));
+  }
+  /** One bridge line, read by the product's own parser. */
+  line(json: Record<string, unknown>): boolean {
+    const event = parseEvent(JSON.stringify({ dir: "event", ...json }));
+    if (event === null) return false;
+    for (const listener of this.listeners) listener(event);
+    return true;
+  }
+}
+
+const root = document.getElementById("root") as HTMLElement;
+const transport = new QaTransport();
+let controller: Controller | null = null;
+const log: string[] = [];
+const t0 = performance.now();
+const stamp = (what: string): void => void log.push(`${(performance.now() - t0).toFixed(0)}ms ${what}`);
+const show = createView(root, (intent) => {
+  if (intent.type === "seen" || intent.type === "picture") stamp(`intent ${JSON.stringify(intent)}`);
+  controller?.handle(intent);
+}, () => NO_KEY_LABELS);
+controller = new Controller({
+  transport,
+  render: show,
+  clock: () => Date.now(),
+  newTaskId: () => `task-${Math.random().toString(36).slice(2, 8)}`,
+  openPane: () => {},
+});
+const active = controller;
+
+// What the QA driver reads and does, through the same intents the UI and the shortcuts use.
+const qa = {
+  log,
+  stamp,
+  sent: transport.sent,
+  line: (json: Record<string, unknown>) => transport.line(json),
+  handle: (intent: Parameters<Controller["handle"]>[0]) => active.handle(intent),
+  toggle: () => active.toggle(),
+  /** What Cmd+Enter does: the shortcut router decides, then the controller. */
+  allowKey: () => {
+    const intent = routeShortcut("allow", active.current);
+    if (intent !== null) active.handle(intent);
+    return intent;
+  },
+  state: () => {
+    const s = active.current;
+    return { phase: s.phase, view: s.view, task: s.task, picture: s.confirm?.picture ?? null, seen: s.confirm?.seen ?? null };
+  },
+  scroller: () => root.querySelector<HTMLElement>('[data-part="panel-body"]'),
+  /** The Allow button, as drawn: present, enabled, and in the panel's visible area below nothing. */
+  buttons: () => [...root.querySelectorAll<HTMLButtonElement>('[data-part="ask"] .actions button')].map((b) => ({
+    label: b.textContent ?? "",
+    disabled: b.disabled,
+  })),
+  rects: () => {
+    const r = (sel: string) => {
+      const n = root.querySelector(sel);
+      if (n === null) return null;
+      const { top, bottom } = n.getBoundingClientRect();
+      return { top: Math.round(top), bottom: Math.round(bottom) };
+    };
+    const body = qa.scroller();
+    return {
+      body: r('[data-part="panel-body"]'),
+      scrollTop: body?.scrollTop ?? null,
+      scrollMax: body === null ? null : body.scrollHeight - body.clientHeight,
+      picture: r('[data-part="preview"]'),
+      question: r('[data-part="question"]'),
+      screenText: r(".ask-block.screen-text"),
+      buttons: r('[data-part="ask"] > .actions'),
+    };
+  },
+};
+(window as unknown as { qa: typeof qa }).qa = qa;
+
+// Count frames and scroll events, to tell whether offscreen WebKit runs them at all.
+const counts = { raf: 0, scroll: 0, resize: 0 };
+(window as unknown as { qaCounts: typeof counts }).qaCounts = counts;
+const frame = (): void => {
+  counts.raf += 1;
+  requestAnimationFrame(frame);
+};
+requestAnimationFrame(frame);
+document.addEventListener("scroll", () => void (counts.scroll += 1), { capture: true, passive: true });
+new ResizeObserver(() => void (counts.resize += 1)).observe(root);
