@@ -92,7 +92,7 @@ class RealAgent:
 
 
 def send_openjiuwen_logs_to_root() -> None:
-    """Stop openJiuwen writing its own console lines and ./logs files, which nothing scrubs."""
+    """Stop openJiuwen writing ./logs files, which nothing scrubs, and a second copy of each console line."""
     from openjiuwen.core.common.logging.log_config import configure_log_config
 
     configure_log_config(OPENJIUWEN_LOGS)

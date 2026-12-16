@@ -124,6 +124,8 @@ def test_blank_and_very_short_values_leave_text_alone():
         ("client({'api_key': 'k-ant-778899aabbccdd'})", "k-ant-778899aabbccdd", "client({'api_key': '"),
         ('headers {"x-api-key": "k-ant-778899aabbccdd"}', "k-ant-778899aabbccdd", '{"x-api-key": "'),
         ("x-goog-api-key: AIzaSyA1b2C3d4E5f6 was rejected", "AIzaSyA1b2C3d4E5f6", "was rejected"),
+        ("GET /v1/models?apikey=AIzaSyA1b2C3d4E5f6g7h8 403", "AIzaSyA1b2C3d4E5f6g7h8", "?apikey="),
+        ("ApiKey: AIzaSyA1b2C3d4E5f6g7h8 is not valid", "AIzaSyA1b2C3d4E5f6g7h8", "is not valid"),
         ("proxy http://kai:hunter22@proxy.local:8080 refused", "hunter22", "@proxy.local:8080 refused"),
     ],
 )
@@ -142,6 +144,9 @@ def test_keys_the_app_does_not_know_are_scrubbed_by_their_shape(text, secret, ke
         "Type api-key: in the search box",
         "Set max_tokens=8192 and monkey=banana_bread_recipe_2026",
         "Saved Q3-revenue.pdf to Desktop",
+        "Press shortcut key: Command+Shift+Option+Escape",
+        "Search for sk-learn-documentation-tutorials",
+        'set "theme_key": "solarized-dark-high-contrast"',
     ],
 )
 def test_ordinary_titles_and_summaries_are_left_alone(text):

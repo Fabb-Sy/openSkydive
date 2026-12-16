@@ -15,13 +15,13 @@ LOG_FORMAT = "%(levelname)s %(name)s: %(message)s"
 # such letter; lower it if a provider issues keys this short.
 MIN_SECRET_LENGTH = 8
 
-# Short values after "bearer" or "key=" are ordinary words and arguments, not keys.
-_TOKEN = r"[A-Za-z0-9._~+/=-]{16,}"
+# Keys are long and have a digit; shorter or digit-free values are words, shortcuts and settings.
+_TOKEN = r"(?=[A-Za-z._~+/=-]*[0-9])[A-Za-z0-9._~+/=-]{16,}"
 # Group 1 is kept; the rest of the match is the secret.
 _SHAPES = (
     re.compile(rf"(?i)(\bbearer[ \t]+){_TOKEN}"),
-    re.compile(r"()(?<![\w-])sk-[A-Za-z0-9_-]{16,}"),
-    re.compile(rf"(?i)((?<![a-z0-9])(?:[a-z0-9]+[_-])*(?:key|token|secret)[\"']?[ \t]*[=:][ \t]*[\"']?){_TOKEN}"),
+    re.compile(r"()(?<![\w-])sk-(?=[A-Za-z_-]*[0-9])[A-Za-z0-9_-]{16,}"),
+    re.compile(rf"(?i)((?<![a-z0-9])(?:[a-z0-9]+[_-])*(?:api)?(?:key|token|secret)[\"']?[ \t]*[=:][ \t]*[\"']?){_TOKEN}"),
     re.compile(r"(://[^/\s:@]+:)[^/\s@]+(?=@)"),
 )
 
