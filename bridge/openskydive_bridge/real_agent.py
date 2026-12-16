@@ -66,6 +66,8 @@ class RealAgent:
         self._agent = create_agent(
             self._model(settings),
             config=self._config(),
+            # openJiuwen adds its own prompt sections in Chinese unless told otherwise.
+            language="en",
             on_event=lambda kind, data: self._on_event(kind, data),
             rails=[_authorize_rail(lambda title, code: self._authorize(title, code))],
         )
