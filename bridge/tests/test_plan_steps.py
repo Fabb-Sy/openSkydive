@@ -17,12 +17,15 @@ from openskydive_bridge.plan_steps import (
     step_code,
     none_on_screen,
     on_screen_code,
+    reported_focus,
     surprise,
     tree_elements,
     unusable,
     window_state,
 )
 from openskydive_bridge.scope import EveryApp, OneApp
+
+from .driver_fixtures import CHROME_FORM, calculator
 
 CALC = """Window 1: "计算器", App: "计算器"; computer.app('instance:58:93').read(window=1).
 Tree: full
@@ -393,3 +396,15 @@ def test_typed_text_is_typed_as_given():
                     {"kind": "type", "title": "Pad", "element": 5, "label": "Name", "text": "  a b ",
                      "expect": {"kind": "none"}})
     assert [step.text for step in plan.steps] == [" ", "  a b "]
+
+
+# ---- the real form tree (review 2, item 3) ------------------------------------------------------------
+
+def test_only_the_field_itself_says_whether_it_is_a_password_field():
+    """Name (14), its label (13) and the password's label (16) share the password field's line."""
+    assert [is_secret_field(CHROME_FORM, n) for n in (13, 14, 16, 17)] == [False, False, False, True]
+
+
+def test_the_focus_the_driver_reported_is_read():
+    assert reported_focus(CHROME_FORM) == 8 and reported_focus(calculator()) == 31
+    assert reported_focus("Tree: full\n0 standard window\n") is None

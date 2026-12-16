@@ -1,0 +1,48 @@
+App: "Google Chrome".
+Scope: Window 0 and confirmed descendants
+Image: Window 0
+Image note (Window 0): Window state (independent samples during capture): onScreen=true; ownerForeground=true.
+Tree: full
+Window 0: (main, current, reports input); window=0
+AX: collected; Image: collected.
+Reported AX focus in window 0 at capture: element 8.
+0 standard window Planner test page, Document: http://127.0.0.1:65349/, Actions: AXRaise
+	3 container
+		4 container
+		5 container
+			6 container
+			Region: 7 滚动区 (focusable)
+				Region: 8 HTML 内容 (collapsed, reports focus) Planner test page, Value: "", URL: http://127.0.0.1:65349/, Actions: AXShowMenu
+					Region: 9 标题 (collapsed) Planner test page, Value: "", Actions: AXShowMenu
+						10 text (collapsed) Planner test page, Actions: AXShowMenu
+						11 container (collapsed) Actions: AXShowMenu
+							13 text (collapsed) Name, Actions: AXShowMenu | 14 文本栏 (text-input, collapsed) Name, Value: "", Actions: AXShowMenu | 16 text (collapsed) Password, Actions: AXShowMenu | 17 安全文本栏 (text-input, collapsed) Password, Protected: true, Value: "", Actions: AXShowMenu
+							12 container (collapsed) Actions: AXShowMenu | 15 container (collapsed) Actions: AXShowMenu
+						18 container (collapsed) Fruit, Actions: AXShowMenu
+							Region: 19 标题 (collapsed) Fruit, Value: "", Actions: AXShowMenu
+								20 text (collapsed) Fruit, Actions: AXShowMenu
+								21 内容列表 (collapsed) Fruit, Actions: AXShowMenu
+									23 切换按钮 (collapsed) Apple, Value: "", Actions: AXShowMenu [22 container (collapsed) Actions: AXShowMenu]
+									25 切换按钮 (collapsed) Banana, Value: "", Actions: AXShowMenu [24 container (collapsed) Actions: AXShowMenu]
+									27 切换按钮 (collapsed) Cherry, Value: "", Actions: AXShowMenu [26 container (collapsed) Actions: AXShowMenu]
+						28 container (collapsed) Actions: AXShowMenu
+						29 container (collapsed) Actions: AXShowMenu
+							30 button (collapsed) Submit, Value: "", Actions: AXShowMenu | 31 button (collapsed) Delete everything, Value: "", Actions: AXShowMenu
+						32 container (collapsed) Actions: AXShowMenu
+							33 text (collapsed) name: -   fruit: -   starred: no   submitted: no, Actions: AXShowMenu
+		34 container
+	35 close button
+	36 full screen button Actions: AXShowMenu, 缩放窗口 [name: "AXZoomWindow"]
+		Help: 此按钮也可以执行缩放窗口的操作
+	37 minimize button
+	38 text Planner test page, Labels for: 0
+	1 container Planner test page, URL: http://127.0.0.1:65349/
+	2 container Actions: AXShowMenu
+Selection [8]: [0,0) UTF-16
+Selection [14]: [0,0) UTF-16
+Selection [17]: [0,0) UTF-16
+Interface source 2: (parent=0); window=2 (unclassified)
+Capture status (system sharing indicator, Window 2): identified by its current accessibility tree; separate indicator pixels were not collected.
+AX: collected; Image: not requested.
+44 dialog (non-modal) Window, Actions: AXRaise
+	45 button WindowSharingSessionButton

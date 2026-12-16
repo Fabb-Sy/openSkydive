@@ -88,8 +88,9 @@ screen will change in a way you cannot predict (a page loads, a menu or dialog o
   after the number in the tree), or `at`, a point in the app's latest screenshot.
 - `expect` is checked right after the step: `tree_text` with `text` (the tree will then contain
   exactly this text: a display value, a field's new value, a checkbox's new state; write enough of the
-  line that it cannot match something already there, e.g. `text "84"`, not `84`; it holds only if the
-  text shows more often than before the step), `screen_change`
+  line, as the tree writes it, that it cannot match something already there: for a display line
+  `4 text 84`, write `text 84`, not `84` (marks such as U+200E around values are ignored); it holds
+  only if the text shows more often than before the step), `screen_change`
   (the app's tree changes) or `none`. A click on a checkbox, switch or radio button needs `tree_text`.
 - A step whose check fails ends the plan; you get the tree and what ran. So does a dialog of the app
   coming to block its window, or its current window changing, after a step whose `expect` is not
@@ -233,7 +234,13 @@ _HEADING = r"[A-Za-z][A-Za-z ]*(?: \[[^\]\n]*\])?: "  # "Region: ", "Toolbar: ",
 _ID = re.compile(rf"(?:^\t*(?:{_HEADING})?|\| )(\d+)(?= )")
 _FIRST = re.compile(rf"^\t*(?:{_HEADING})?(\d+) (.*)$")
 _LATER = re.compile(r"^(\d+) (.*)$")
-_SECRET = re.compile(r"Protected: true|安全文本栏|secure text|password", re.IGNORECASE)
+# A password field as the driver writes it: its role (Chinese or English), or the driver's own attribute,
+# which does not depend on the language. Not the word "password": a label says it too.
+_SECRET = re.compile(r"Protected: true|安全文本栏|secure text", re.IGNORECASE)
+# Marks the driver writes around values to fix their direction (the display's "4 text \u200e84"); a
+# text the model writes is compared without them.
+_INVISIBLE = re.compile("[\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+_FOCUS = re.compile(r"(?m)^Reported AX focus in window \S+ at capture: element (\d+)\.")
 _TOGGLE = re.compile(
     r"(?:^|\s)\[[ xX✓-]?\](?:\s|$)|开关按钮|复选框|单选按钮|切换|\b(?:check ?box|switch|toggle|radio)\b", re.IGNORECASE
 )
@@ -271,13 +278,61 @@ def element_label(tree: str, number: int) -> str:
     return _element(tree, number)[1]
 
 
+def visible(text: str) -> str:
+    """The text without the direction marks the driver writes around values."""
+    return _INVISIBLE.sub("", text)
+
+
+def _segments(tree: str):
+    """Each element the tree shows: its number and its own words (not its neighbours' on the line)."""
+    for line in tree.splitlines():
+        for index, part in enumerate(line.split(" | ")):
+            match = (_FIRST if index == 0 else _LATER).match(part)
+            if match:
+                yield int(match.group(1)), match.group(2)
+
+
 def has_secret_field(tree: str | None) -> bool:
-    """Whether the tree shows a password field anywhere: the focus may be in it."""
-    return tree is not None and any(_SECRET.search(line) for line in tree.splitlines() if _ID.match(line.split(" | ")[0]))
+    """Whether the tree shows a password field anywhere."""
+    return tree is not None and any(_SECRET.search(words) for _, words in _segments(tree))
 
 
 def is_secret_field(tree: str, number: int | None) -> bool:
-    return number is not None and bool(_SECRET.search(element_line(tree, number)))
+    """Whether this element is a password field, by its own words only: a field beside one is not."""
+    return number is not None and bool(_SECRET.search(element_label(tree, number)))
+
+
+def reported_focus(tree: str | None) -> int | None:
+    """The element the driver reported the focus in at capture, or None when it did not say."""
+    match = _FOCUS.search(tree or "")
+    return int(match.group(1)) if match else None
+
+
+def focus_may_be_secret(tree: str | None, since: list) -> bool:
+    """Whether typing to the focus may type into a password field.
+
+    The focus is the one the driver reported in the tree, then moved by the steps run since that
+    read: a click on, or typing into, an element puts it there; a click at a point, Tab, or a key
+    that may open a window leaves it unknown. Known, it counts only if that element is a password
+    field; unknown, any password field in the tree counts.
+    """
+    if tree is None:
+        return False
+    focus: int | None = reported_focus(tree)
+    for step in since:
+        if step.kind in ("click", "double_click", "type") and step.element is not None:
+            focus = step.element
+        elif step.kind in ("click", "double_click") or (
+                step.kind == "key" and (may_open_a_window(step) or _key_name(step) in ("tab", "shift+tab"))):
+            focus = None
+    return has_secret_field(tree) if focus is None else is_secret_field(tree, focus)
+
+
+def _key_name(step) -> str:
+    try:
+        return normalize_chord(step.text or "")
+    except ValueError:
+        return ""
 
 
 def is_toggle(tree: str, number: int | None) -> bool:

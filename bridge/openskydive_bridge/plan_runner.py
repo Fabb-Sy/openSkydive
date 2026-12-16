@@ -47,7 +47,8 @@ from .plan_steps import (
     InvalidStep,
     app_name,
     goes_to_focus,
-    has_secret_field,
+    focus_may_be_secret,
+    visible,
     Plan,
     Step,
     none_on_screen,
@@ -152,6 +153,7 @@ class PlanRun:
         self._fresh = False  # whether that tree was read after the last step
         self._before: dict = {}
         self._dialog: str | None = None  # a dialog a screen_change step opened: focus steps go to it
+        self._since: list[Step] = []  # the steps run since the tree in self._tree was read
 
     async def __call__(self, arguments: object) -> Outcome:
         try:
@@ -235,8 +237,8 @@ class PlanRun:
             record["text_len"] = len(step.text)  # the length only: typed text is the user's
         records.append(record)
         why = step.risk()
-        if why is None and step.kind == "type" and step.element is None and has_secret_field(self._tree):
-            why = "types into whatever has the focus in an app showing a password field"
+        if why is None and step.kind == "type" and step.element is None and focus_may_be_secret(self._tree, self._since):
+            why = "types into whatever has the focus, which may be a password field"
         if why is None and goes_to_focus(step) and self._dialog is not None:
             why = f"goes to whatever has the focus, and {self._dialog}"
         if why is not None:
@@ -258,6 +260,7 @@ class PlanRun:
             record["result"] = "refused"
             raise _Stop(reply)
         self._fresh = False
+        self._since.append(step)
         if not reply.ok:
             record["result"] = "failed"
             raise _Stop(f"failed: {_short(reply.text)}")
@@ -366,6 +369,7 @@ class PlanRun:
             raise _Stop(f"could not read {app}: {_short(reply.text)}")
         if _PARTIAL.search(reply.text):
             raise _Stop(f"the driver gave only what changed in {app}, not its whole tree; read it with computer_use")
+        self._since = []  # every tree read here becomes self._tree
         return reply.text
 
     async def _report(self, app: str, lines: list[str], end: str) -> str:
@@ -392,7 +396,8 @@ _PARTIAL = re.compile(r"(?m)^Tree: (?:diff|unchanged)$")
 def _shows_new(text: str, before: str | None, after: str) -> bool:
     """Whether a tree shows the text more often than the tree before the step did: text that was
     already there (a key's own label, the window's name) proves nothing about the step."""
-    return after.count(text) > (0 if before is None else before.count(text))
+    text, after = visible(text), visible(after)
+    return after.count(text) > (0 if before is None else visible(before).count(text))
 
 
 def _changed(before: str, after: str) -> bool:

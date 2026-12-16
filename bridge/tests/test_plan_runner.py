@@ -1,18 +1,18 @@
 """One run_plan call: steps asked about and run in order, checked, and stopped at the first that does not go."""
 
 import asyncio
+import re
 import time
 
 from openskydive_bridge.plan_runner import HELD, Outcome, PlanRun, PlanState, Reply
 
 from .driver_delivery import Delivery
+from .driver_fixtures import CALC_KEYS, CHROME_FORM, LRM, calculator, split
 
-# The window lines as the driver at 8f79c0b wrote them on a real desktop (macOS, 2026-12-16): Calculator
-# read in the background, its window listed, and a TextEdit window minimized (its listing, below).
-# Only the instance id is replaced. The tree body is made up.
-HEADER = 'Window 0: "计算器", App: "计算器"; computer.app(\'instance:A:107\').read(window=0).\n'
-BODY = '\t88 text "{display}"\n\t93 7 | 94 8 | 95 9 | 96 multiply\n\t104 add | 108 equals\n'
-TREE = HEADER + "Tree: full\n\n" + BODY
+# Calculator as the driver at 8f79c0b wrote it on a real desktop (tests/fixtures/driver-8f79c0b), with its
+# display set; its window listed, and a TextEdit window minimized (its listing, below), from the same desktop.
+HEADER = split(calculator())[0].removesuffix("Tree: full\n")
+TREE = calculator()
 LISTED = "app=0 window=0 '计算器' (background app)"
 NONE_LISTED = "No visible windows observed for 'Calculator'."
 
@@ -41,7 +41,7 @@ class Calculator:
         self.extra = ""  # more lines of the window's tree, such as a password field
 
     def tree(self) -> str:
-        return (self.head + "Tree: full\n" + self.part + "\n" + self.blocked + BODY.format(display=self.display)
+        return (self.head + "Tree: full\n" + self.part + self.blocked + split(calculator(self.display))[1]
                 + self.extra)
 
     async def act(self, title: str, code: str, *, risky: bool = False):
@@ -52,7 +52,8 @@ class Calculator:
         if title in self.fail:
             return Reply(False, "ComputerUseError: element_unavailable")
         if not self.stuck:
-            for number, key in ((93, "7"), (94, "8"), (95, "9")):
+            for key in ("7", "8", "9"):
+                number = CALC_KEYS[key][0]
                 if f".element({number})." in code:
                     self.display = key if self.display == "0" else self.display + key
                     if self.after_press:
@@ -80,7 +81,7 @@ class Calculator:
 
 def press(number: int, label: str, shows: str | None = None, **extra) -> dict:
     # The display's own line: a bare "7" is in the tree as the key's label whatever the display shows.
-    expect = {"kind": "tree_text", "text": f'text "{shows}"'} if shows else {"kind": "none"}
+    expect = {"kind": "tree_text", "text": f"text {shows}"} if shows else {"kind": "none"}
     return {"kind": "click", "title": f"Press {label}", "element": number, "label": label, "expect": expect, **extra}
 
 
@@ -98,12 +99,12 @@ def runner(desktop, **kwargs) -> PlanRun:
 
 async def test_the_steps_run_in_order_and_each_check_holds():
     desktop = Calculator()
-    outcome = await runner(desktop)(plan(press(93, "7", "7"), press(94, "8", "78")))
+    outcome = await runner(desktop)(plan(press(9, "7", "7"), press(10, "8", "78")))
     assert outcome.complete and not outcome.finished
     assert [kind for kind, _ in desktop.log] == ["read", "list", "act", "read", "act", "read"]
-    assert 'computer.app("Calculator").element(93).click()' in desktop.log[2][1]
-    assert "1. Press 7 -> ok: the app shows 'text \"7\"'" in outcome.text
-    assert "The app now:" in outcome.text and '"78"' in outcome.text
+    assert 'computer.app("Calculator").element(9).click()' in desktop.log[2][1]
+    assert "1. Press 7 -> ok: the app shows 'text 7'" in outcome.text
+    assert "The app now:" in outcome.text and f"text {LRM}78" in outcome.text
     assert [r["result"] for r in outcome.records] == ["ok", "ok"]
     assert all("execute_ms" in r and "check_ms" in r for r in outcome.records)
 
@@ -111,17 +112,17 @@ async def test_the_steps_run_in_order_and_each_check_holds():
 async def test_a_failed_check_skips_every_later_step():
     desktop = Calculator(stuck=True)
     outcome = await runner(desktop, timeouts={"tree_text": 0.05, "screen_change": 0.05, "none": 0})(
-        plan(press(93, "7", "7"), press(94, "8", "78"), press(95, "9", "789")))
+        plan(press(9, "7", "7"), press(10, "8", "78"), press(11, "9", "789")))
     assert not outcome.complete and not outcome.finished
     assert sum(1 for kind, _ in desktop.log if kind == "act") == 1
-    assert "1. Press 7 -> ran, but the check failed: tree shows 'text \"7\"' did not hold" in outcome.text
+    assert "1. Press 7 -> ran, but the check failed: tree shows 'text 7' did not hold" in outcome.text
     assert "Steps after 1 were not run." in outcome.text
 
 
 async def test_a_refused_step_is_not_run_and_ends_the_plan():
     note = "Not run: the user chose Skip. Do something else, or finish."
     desktop = Calculator(refuse={"Press 8": note})
-    outcome = await runner(desktop)(plan(press(93, "7"), press(94, "8"), press(95, "9")))
+    outcome = await runner(desktop)(plan(press(9, "7"), press(10, "8"), press(11, "9")))
     acts = [code for kind, code in desktop.log if kind == "act"]
     assert len(acts) == 2 and desktop.display == "7"
     assert f"2. Press 8 -> {note}" in outcome.text and "Steps after 2 were not run." in outcome.text
@@ -129,24 +130,24 @@ async def test_a_refused_step_is_not_run_and_ends_the_plan():
 
 async def test_a_driver_failure_ends_the_plan():
     desktop = Calculator(fail={"Press 7"})
-    outcome = await runner(desktop)(plan(press(93, "7"), press(94, "8")))
+    outcome = await runner(desktop)(plan(press(9, "7"), press(10, "8")))
     assert "1. Press 7 -> failed: ComputerUseError: element_unavailable" in outcome.text
     assert sum(1 for kind, _ in desktop.log if kind == "act") == 1
 
 
 async def test_a_risky_step_goes_to_the_bridge_as_risky_and_runs_once_allowed():
     desktop = Calculator()
-    outcome = await runner(desktop)(plan(press(93, "7"), press(108, "equals", risky=True), press(94, "8")))
+    outcome = await runner(desktop)(plan(press(9, "7"), press(24, "等于", risky=True), press(10, "8")))
     assert desktop.risky == [False, True, False] and outcome.complete
     assert outcome.records[1]["risky"] == "marked risky" and outcome.records[1]["result"] == "ok"
 
 
 async def test_a_risky_step_the_user_refuses_ends_the_plan():
     note = "Not run: the user chose Skip. Do something else, or finish."
-    desktop = Calculator(refuse={"Press equals": note})
-    outcome = await runner(desktop)(plan(press(93, "7"), press(108, "equals", risky=True), press(94, "8")))
+    desktop = Calculator(refuse={"Press 等于": note})
+    outcome = await runner(desktop)(plan(press(9, "7"), press(24, "等于", risky=True), press(10, "8")))
     assert desktop.risky == [False, True] and desktop.display == "7"
-    assert f"2. Press equals -> {note}" in outcome.text and "Steps after 2 were not run." in outcome.text
+    assert f"2. Press 等于 -> {note}" in outcome.text and "Steps after 2 were not run." in outcome.text
     assert outcome.records[-1]["result"] == "refused"
 
 
@@ -158,27 +159,27 @@ async def test_a_risky_chord_is_risky_even_unmarked():
 
 async def test_done_finishes_the_task_when_the_last_check_proves_it():
     desktop = Calculator()
-    outcome = await runner(desktop)(plan(press(93, "7", "7"), press(94, "8", "78"), done=True, summary="It shows 78."))
+    outcome = await runner(desktop)(plan(press(9, "7", "7"), press(10, "8", "78"), done=True, summary="It shows 78."))
     assert outcome.finished and outcome.summary == "It shows 78."
     assert "The task is done." in outcome.text
 
 
 async def test_done_without_a_tree_text_check_does_not_finish():
-    outcome = await runner(Calculator())(plan(press(93, "7", "7"), press(94, "8"), done=True))
+    outcome = await runner(Calculator())(plan(press(9, "7", "7"), press(10, "8"), done=True))
     assert outcome.complete and not outcome.finished
     assert "`done` was not used" in outcome.text
 
 
 async def test_an_invalid_step_runs_nothing_after_it():
     desktop = Calculator()
-    outcome = await runner(desktop)(plan(press(93, "7"), press(94, "7"), press(95, "9"), done=True))
-    assert [code for kind, code in desktop.log if kind == "act"] == ['computer.app("Calculator").element(93).click()']
+    outcome = await runner(desktop)(plan(press(9, "7"), press(10, "7"), press(11, "9"), done=True))
+    assert [code for kind, code in desktop.log if kind == "act"] == ['computer.app("Calculator").element(9).click()']
     assert "step 2 was invalid" in outcome.text and not outcome.finished
 
 
 async def test_a_plan_with_nothing_valid_does_nothing():
     desktop = Calculator()
-    outcome = await runner(desktop)(plan(press(94, "7")))
+    outcome = await runner(desktop)(plan(press(10, "7")))
     assert not outcome.complete and not outcome.finished and not outcome.records
     assert outcome.text.startswith("Not run: step 1 was invalid")
     assert [kind for kind, _ in desktop.log] == ["read", "list"]
@@ -195,16 +196,16 @@ async def test_a_check_waits_for_a_slow_app_and_reads_again():
             return await super().read(code)
 
     desktop = Slow()
-    outcome = await runner(desktop)(plan(press(93, "7", "7")))
+    outcome = await runner(desktop)(plan(press(9, "7", "7")))
     assert outcome.complete and desktop.reads == 3
 
 
 async def test_screen_change_compares_the_tree_with_the_one_before_the_step():
     desktop = Calculator()
-    changed = await runner(desktop)(plan({**press(93, "7"), "expect": {"kind": "screen_change"}}))
+    changed = await runner(desktop)(plan({**press(9, "7"), "expect": {"kind": "screen_change"}}))
     assert changed.complete and "the app changed" in changed.text
     still = await runner(Calculator(stuck=True), timeouts={"tree_text": 0, "screen_change": 0.05, "none": 0})(
-        plan({**press(93, "7"), "expect": {"kind": "screen_change"}}))
+        plan({**press(9, "7"), "expect": {"kind": "screen_change"}}))
     assert not still.complete and "screen_change did not hold" in still.text
 
 
@@ -214,7 +215,7 @@ async def test_a_refused_read_runs_nothing():
             return "Not run: Private mode shares only \"Notes\"."
 
     desktop = Private()
-    outcome = await runner(desktop)(plan(press(93, "7")))
+    outcome = await runner(desktop)(plan(press(9, "7")))
     assert outcome.text.startswith("Not run: Not run: Private mode") and not desktop.log
 
 
@@ -226,7 +227,7 @@ async def test_a_stop_during_a_step_sends_no_later_step():
             return Reply(True, "")
 
     desktop = Slow()
-    run = asyncio.create_task(PlanRun(desktop)(plan(press(93, "7"), press(94, "8"))))
+    run = asyncio.create_task(PlanRun(desktop)(plan(press(9, "7"), press(10, "8"))))
     await asyncio.sleep(0.1)
     started = time.monotonic()
     run.cancel()
@@ -239,7 +240,7 @@ async def test_a_stop_during_a_step_sends_no_later_step():
 async def test_a_wait_step_waits_and_a_stop_ends_it():
     desktop = Calculator()
     run = asyncio.create_task(PlanRun(desktop)(plan(
-        {"kind": "wait", "title": "Wait", "seconds": 10, "expect": {"kind": "none"}}, press(93, "7"))))
+        {"kind": "wait", "title": "Wait", "seconds": 10, "expect": {"kind": "none"}}, press(9, "7"))))
     await asyncio.sleep(0.1)
     run.cancel()
     await asyncio.gather(run, return_exceptions=True)
@@ -277,7 +278,7 @@ def acts(desktop: Calculator) -> int:
 async def test_no_window_on_screen_runs_nothing_and_says_why():
     desktop = Calculator()
     desktop.listing = NONE_LISTED
-    outcome = await runner(desktop)(plan(press(93, "7", "7")))
+    outcome = await runner(desktop)(plan(press(9, "7", "7")))
     assert [kind for kind, _ in desktop.log] == ["read", "list"]
     assert "minimized, hidden or on another desktop space" in outcome.text and "Nothing was done" in outcome.text
     assert outcome.before["on_screen"] == "no"
@@ -287,21 +288,21 @@ async def test_a_listing_that_cannot_be_had_is_unknown_and_the_plan_runs():
     for listing in ("Not run: Private mode shares only Calculator.", Reply(False, "ComputerUseError: unsupported")):
         desktop = Calculator()
         desktop.listing = listing
-        outcome = await runner(desktop)(plan(press(93, "7", "7")))
+        outcome = await runner(desktop)(plan(press(9, "7", "7")))
         assert outcome.complete and outcome.before["on_screen"] == "unknown"
 
 
 async def test_a_listing_with_a_stop_reason_is_not_taken_as_none_on_screen():
     desktop = Calculator()
     desktop.listing = NONE_LISTED + "\nWindowServer catalogue unavailable"
-    outcome = await runner(desktop)(plan(press(93, "7", "7")))
+    outcome = await runner(desktop)(plan(press(9, "7", "7")))
     assert outcome.complete
 
 
 async def test_a_window_its_dialog_blocks_runs_nothing():
     desktop = Calculator()
     desktop.blocked = "Blocked by: 2\n"
-    outcome = await runner(desktop)(plan(press(93, "7", "7")))
+    outcome = await runner(desktop)(plan(press(9, "7", "7")))
     assert [kind for kind, _ in desktop.log] == ["read"]
     assert "is blocked by window 2 of the same app" in outcome.text
 
@@ -309,7 +310,7 @@ async def test_a_window_its_dialog_blocks_runs_nothing():
 async def test_another_window_blocked_is_no_reason_to_stop():
     desktop = Calculator()
     desktop.head = SEVERAL + MAIN + 'Window 3: "Tape" (parent=1); window=3\n\nBlocked by: 4\n'
-    outcome = await runner(desktop)(plan(press(93, "7", "7")))
+    outcome = await runner(desktop)(plan(press(9, "7", "7")))
     assert outcome.complete and desktop.display == "7"
 
 
@@ -317,7 +318,7 @@ async def test_a_tree_not_recognised_is_unknown_logged_and_the_plan_runs(caplog)
     desktop = Calculator()
     desktop.head = "Something else entirely\n"
     with caplog.at_level("INFO", logger="openskydive_bridge.plan_runner"):
-        outcome = await runner(desktop)(plan(press(93, "7", "7")))
+        outcome = await runner(desktop)(plan(press(9, "7", "7")))
     assert outcome.complete and outcome.before["window"] == "unknown"
     assert "not in a form recognised (tree of" in caplog.text and "Something else" not in caplog.text
 
@@ -332,7 +333,7 @@ OPENED = "a dialog or sheet (window 1) opened and is now the app's current windo
 async def test_a_dialog_a_step_did_not_expect_stops_the_plan_even_if_its_check_holds():
     desktop = Calculator()
     desktop.after_press = opens_a_sheet
-    outcome = await runner(desktop)(plan(press(93, "7", "7"), press(94, "8", "78")))
+    outcome = await runner(desktop)(plan(press(9, "7", "7"), press(10, "8", "78")))
     assert acts(desktop) == 1 and not outcome.complete
     assert f"ran, but the check failed: {OPENED}, which this step did not expect" in outcome.text
 
@@ -340,7 +341,7 @@ async def test_a_dialog_a_step_did_not_expect_stops_the_plan_even_if_its_check_h
 async def test_a_dialog_after_unchecked_steps_is_seen_at_the_next_read():
     desktop = Calculator()
     desktop.after_press = opens_a_sheet
-    outcome = await runner(desktop)(plan(press(93, "7"), press(94, "8"), press(95, "9", "789")))
+    outcome = await runner(desktop)(plan(press(9, "7"), press(10, "8"), press(11, "9", "789")))
     # The base is the last tree actually read: the one before the first step.
     assert acts(desktop) == 3
     assert f"3. Press 9 -> ran, but the check failed: {OPENED}" in outcome.text
@@ -349,7 +350,7 @@ async def test_a_dialog_after_unchecked_steps_is_seen_at_the_next_read():
 async def test_the_read_that_ends_a_plan_says_a_dialog_came():
     desktop = Calculator()
     desktop.after_press = opens_a_sheet
-    outcome = await runner(desktop)(plan(press(93, "7"), press(94, "8")))
+    outcome = await runner(desktop)(plan(press(9, "7"), press(10, "8")))
     assert outcome.complete
     assert f"Since the last read, {OPENED}." in outcome.text
 
@@ -357,7 +358,7 @@ async def test_the_read_that_ends_a_plan_says_a_dialog_came():
 async def test_a_screen_change_step_may_open_a_dialog():
     desktop = Calculator()
     desktop.after_press = opens_a_sheet
-    step = press(93, "7")
+    step = press(9, "7")
     step["expect"] = {"kind": "screen_change"}
     outcome = await runner(desktop)(plan(step))
     assert outcome.complete and "1. Press 7 -> ok: the app changed" in outcome.text
@@ -370,7 +371,7 @@ async def test_a_window_title_that_changes_is_no_reason_to_stop():
         d.head = HEADER.replace('"计算器", App', '"计算器 - 7", App')
 
     desktop.after_press = retitle
-    outcome = await runner(desktop)(plan(press(93, "7", "7"), press(94, "8", "78")))
+    outcome = await runner(desktop)(plan(press(9, "7", "7"), press(10, "8", "78")))
     assert outcome.complete and desktop.display == "78"
 
 
@@ -382,12 +383,12 @@ async def test_the_current_window_changing_stops_the_plan():
         d.head = SEVERAL + 'Window 1: "Calculator" (main); window=1\nWindow 3: "Tape" (current); window=3\n'
 
     desktop.after_press = switch
-    outcome = await runner(desktop)(plan(press(93, "7", "7"), press(94, "8", "78")))
+    outcome = await runner(desktop)(plan(press(9, "7", "7"), press(10, "8", "78")))
     assert "the app's current window changed (window 1 -> 3)" in outcome.text and acts(desktop) == 1
 
 
 async def test_the_checks_before_the_first_step_are_timed():
-    outcome = await runner(Calculator())(plan(press(93, "7", "7")))
+    outcome = await runner(Calculator())(plan(press(9, "7", "7")))
     assert set(outcome.before) == {"tree_ms", "window", "on_screen", "on_screen_ms"}
     assert outcome.before["window"] == "ok" and outcome.before["on_screen"] == "listed"
 
@@ -396,7 +397,7 @@ async def test_a_minimized_window_is_unknown_in_the_tree_and_stopped_by_the_list
     desktop = Calculator()
     desktop.head = MINIMIZED_HEAD
     desktop.listing = "No visible windows observed for 'TextEdit'."
-    outcome = await runner(desktop)(plan(press(93, "7", "7")))
+    outcome = await runner(desktop)(plan(press(9, "7", "7")))
     assert outcome.before == {**outcome.before, "window": "unknown", "on_screen": "no"}
     assert acts(desktop) == 0
 
@@ -409,7 +410,7 @@ async def test_a_dialog_that_comes_to_block_the_window_stops_the_plan():
         d.blocked = "Blocked by: 2\n"
 
     desktop.after_press = blocks
-    outcome = await runner(desktop)(plan(press(93, "7", "7"), press(94, "8", "78")))
+    outcome = await runner(desktop)(plan(press(9, "7", "7"), press(10, "8", "78")))
     assert "a dialog or sheet (window 2) now blocks the app's window" in outcome.text and acts(desktop) == 1
 
 
@@ -443,18 +444,18 @@ def after_act(desktop, n, then):
 async def test_a_new_instruction_stops_the_plan_at_the_next_step():
     desktop, watch = Calculator(), Watch()
     after_act(desktop, 2, lambda: setattr(watch, "instruction", True))
-    outcome = await runner(desktop, watch=watch)(plan(press(93, "7"), press(94, "8"), press(95, "9"), press(93, "7")))
+    outcome = await runner(desktop, watch=watch)(plan(press(9, "7"), press(10, "8"), press(11, "9"), press(9, "7")))
     assert [kind for kind, _ in desktop.log].count("act") == 2 and desktop.display == "78"
     assert "3. Press 9 -> not run: the user gave a new instruction" in outcome.text
     assert "The user changed the instruction: 2 of 4 steps ran, the rest were not." in outcome.text
-    assert "The app now:" in outcome.text and 'text "78"' in outcome.text
+    assert "The app now:" in outcome.text and f"text {LRM}78" in outcome.text
     assert not outcome.complete and outcome.records[-1]["result"] == "steered"
 
 
 async def test_a_new_instruction_before_the_first_step_runs_nothing():
     desktop, watch = Calculator(), Watch()
     watch.instruction = True
-    outcome = await runner(desktop, watch=watch)(plan(press(93, "7"), press(94, "8")))
+    outcome = await runner(desktop, watch=watch)(plan(press(9, "7"), press(10, "8")))
     assert [kind for kind, _ in desktop.log].count("act") == 0
     assert "0 of 2 steps ran" in outcome.text
 
@@ -475,17 +476,17 @@ async def test_after_a_pause_the_app_is_read_again_and_a_change_hands_the_plan_b
         return reply
 
     desktop.read = then_paused
-    outcome = await runner(desktop, watch=watch)(plan(press(93, "7", "7"), press(94, "8", "78"), press(95, "9")))
+    outcome = await runner(desktop, watch=watch)(plan(press(9, "7", "7"), press(10, "8", "78"), press(11, "9")))
     assert [kind for kind, _ in desktop.log].count("act") == 1
     assert "2. Press 8 -> not run: the run was paused, and since then the app is not as it was" in outcome.text
     assert outcome.records[-1] == {**outcome.records[-1], "held": True, "result": "changed while paused"}
-    assert 'text "5"' in outcome.text  # the tree the model is given is the one read after the pause
+    assert f"text {LRM}5" in outcome.text  # the tree the model is given is the one read after the pause
 
 
 async def test_after_a_pause_with_nothing_changed_the_plan_goes_on():
     desktop, watch = Calculator(), Watch()
     after_act(desktop, 1, lambda: setattr(watch, "pauses", 1))
-    outcome = await runner(desktop, watch=watch)(plan(press(93, "7", "7"), press(94, "8", "78")))
+    outcome = await runner(desktop, watch=watch)(plan(press(9, "7", "7"), press(10, "8", "78")))
     assert outcome.complete and desktop.display == "78"
     assert outcome.records[1].get("held") and not outcome.records[0].get("held")
 
@@ -498,7 +499,7 @@ async def test_after_a_pause_a_dialog_hands_the_plan_back():
         desktop.blocked = "Blocked by: 1\n"
 
     after_act(desktop, 1, a_dialog_while_paused)
-    outcome = await runner(desktop, watch=watch)(plan(press(93, "7"), press(94, "8")))
+    outcome = await runner(desktop, watch=watch)(plan(press(9, "7"), press(10, "8")))
     assert [kind for kind, _ in desktop.log].count("act") == 1
     assert "not run: the run was paused, and since then a dialog or sheet (window 1) now blocks" in outcome.text
 
@@ -516,7 +517,7 @@ async def test_a_step_held_while_asked_about_runs_only_after_the_app_is_read_aga
         return await act(title, code, risky=risky)
 
     desktop.act = held_once
-    outcome = await runner(desktop, watch=watch)(plan(press(93, "7", "7")))
+    outcome = await runner(desktop, watch=watch)(plan(press(9, "7", "7")))
     assert outcome.complete and calls == ["Press 7", "Press 7"]
     kinds = [kind for kind, _ in desktop.log]
     assert kinds == ["read", "list", "read", "act", "read"]  # read again before the step ran
@@ -529,16 +530,58 @@ async def test_a_read_that_gives_only_the_changes_stops_the_plan():
 
     async def partial(code):
         reply = await read(code)
-        return Reply(True, HEADER + "Tree: diff\n~88 text \"7\"\n") if desktop.log[-1][0] == "read" and len(desktop.log) > 3 else reply
+        return Reply(True, HEADER + f"Tree: diff\n~4 text {LRM}7\n") if desktop.log[-1][0] == "read" and len(desktop.log) > 3 else reply
 
     desktop.read = partial
-    outcome = await runner(desktop)(plan(press(93, "7", "7")))
+    outcome = await runner(desktop)(plan(press(9, "7", "7")))
     assert not outcome.complete and "the driver gave only what changed" in outcome.text
 
 
 # ---- reads as the driver delivers them (review 1, item 1; driver_delivery) ----------------------------
 
-PASSWORD_LINE = "\t120 secure text field Password\n"
+class Form(Calculator):
+    """The QA suite's test form in Chrome, as the driver at 8f79c0b wrote it (tests/fixtures/driver-8f79c0b):
+    13 text Name | 14 文本栏 Name | 16 text Password | 17 安全文本栏 Password, Protected: true; the focus
+    reported in element 8 (the page). ``focus_line`` False leaves the driver's focus line out."""
+
+    def __init__(self, focus_line: bool = True, **kwargs):
+        super().__init__(**kwargs)
+        self.focus_line = focus_line
+        self.focused = 8  # as the driver reported at capture
+        self.listing = "app=0 window=0 'Planner test page' (background app)"
+
+    async def act(self, title: str, code: str, *, risky: bool = False):
+        clicked = re.search(r"\.element\((\d+)\)\.click\(\)", code)
+        if clicked:  # a click on a field gives it the focus, which the driver reports in the next tree
+            self.focused = int(clicked.group(1))
+        return await super().act(title, code, risky=risky)
+
+    def tree(self) -> str:
+        tree = CHROME_FORM.replace("at capture: element 8.", f"at capture: element {self.focused}.")
+        if not self.focus_line:
+            tree = "".join(line for line in tree.splitlines(keepends=True) if not line.startswith("Reported AX focus"))
+        return tree
+
+    async def read(self, code: str):
+        if code.startswith("computer.list_windows("):
+            self.log.append(("list", code))
+            named = code.split("app_name=", 1)[1].rstrip(")")
+            return Reply(True, self.listing if named == '"Google Chrome"' else f"No visible windows observed for {named!r}.")
+        return await super().read(code)
+
+
+def form_plan(*steps) -> dict:
+    return {"app": "Google Chrome", "steps": list(steps)}
+
+
+def form_type(text: str, element: int | None = None, label: str | None = None) -> dict:
+    step = {"kind": "type", "title": f"Type into {label or 'the focus'}", "text": text, "expect": {"kind": "none"}}
+    return {**step, "element": element, "label": label} if element is not None else step
+
+
+def form_click(element: int, label: str) -> dict:
+    return {"kind": "click", "title": f"Click {label}", "element": element, "label": label,
+            "expect": {"kind": "screen_change"}}
 
 
 async def test_a_plan_naming_elements_runs_after_the_model_read_the_app():
@@ -546,7 +589,7 @@ async def test_a_plan_naming_elements_runs_after_the_model_read_the_app():
     plan's own reads ask for the whole tree."""
     desktop = Calculator()
     await desktop.model_reads()
-    outcome = await runner(desktop)(plan(press(93, "7", "7"), press(94, "8", "78")))
+    outcome = await runner(desktop)(plan(press(9, "7", "7"), press(10, "8", "78")))
     assert outcome.complete, outcome.text
     assert all("full=True" in code for kind, code in desktop.log if kind == "read")
 
@@ -555,18 +598,15 @@ async def test_screen_change_holds_after_the_steps_receipt_moved_the_drivers_bas
     """(b) The step's reply carries the observation after it, so a plain read then says "unchanged"."""
     desktop = Calculator()
     await desktop.model_reads()
-    outcome = await runner(desktop)(plan({**press(93, "7"), "expect": {"kind": "screen_change"}}))
+    outcome = await runner(desktop)(plan({**press(9, "7"), "expect": {"kind": "screen_change"}}))
     assert outcome.complete, outcome.text
 
 
 async def test_typing_into_a_password_field_is_asked_about_after_the_model_read_the_app():
     """(c) The field is found in the whole tree, not in a diff that does not show it."""
-    desktop = Calculator()
-    desktop.extra = PASSWORD_LINE
+    desktop = Form()
     await desktop.model_reads()
-    step = {"kind": "type", "title": "Type the password", "element": 120, "label": "secure text field Password",
-            "text": "hunter2", "expect": {"kind": "none"}}
-    outcome = await runner(desktop)(plan(step))
+    outcome = await runner(desktop)(form_plan(form_type("hunter2", 17, "安全文本栏 Password")))
     assert desktop.risky == [True], outcome.text
 
 
@@ -574,36 +614,36 @@ async def test_the_app_now_given_to_the_model_is_the_whole_tree():
     """(d) After an unchecked last step the report reads the app: the model gets every element."""
     desktop = Calculator()
     await desktop.model_reads()
-    outcome = await runner(desktop)(plan(press(93, "7")))
+    outcome = await runner(desktop)(plan(press(9, "7")))
     now = outcome.text.split("The app now:", 1)[1]
-    assert "93 7 | 94 8" in now and "Tree: unchanged" not in now and "Tree: diff" not in now
+    assert "9 button 7 | 10 button 8" in now and "Tree: unchanged" not in now and "Tree: diff" not in now
 
 
 async def test_tree_text_is_looked_for_in_the_tree_not_in_the_steps_receipt():
     """(5) The receipt says "click" and names the window; neither proves the step did anything."""
     desktop = Calculator(stuck=True)
     outcome = await runner(desktop, timeouts={"tree_text": 0.05, "screen_change": 0.05, "none": 0})(
-        plan({**press(93, "7"), "expect": {"kind": "tree_text", "text": "click"}}, done=True))
+        plan({**press(9, "7"), "expect": {"kind": "tree_text", "text": "click"}}, done=True))
     assert not outcome.complete and not outcome.finished
 
 
 async def test_tree_text_already_shown_before_the_step_proves_nothing():
-    """(5) "94 8" is a key's own line: it was there before the press, so it cannot show the press worked."""
+    """(5) "10 button 8" is a key's own line: it was there before the press, so it cannot show the press worked."""
     desktop = Calculator(stuck=True)
     outcome = await runner(desktop, timeouts={"tree_text": 0.05, "screen_change": 0.05, "none": 0})(
-        plan({**press(93, "7"), "expect": {"kind": "tree_text", "text": "94 8"}}, done=True))
+        plan({**press(9, "7"), "expect": {"kind": "tree_text", "text": "10 button 8"}}, done=True))
     assert not outcome.complete and not outcome.finished
 
 
 async def test_screen_change_is_seen_against_the_tree_just_before_its_own_step():
     """(9) The step before changed the app and read nothing; that change is not this step's."""
     desktop = Calculator()
-    no_op = {"kind": "click", "title": "Press multiply", "element": 96, "label": "multiply",
+    no_op = {"kind": "click", "title": "Press 乘", "element": 12, "label": "乘",
              "expect": {"kind": "screen_change"}}
     outcome = await runner(desktop, timeouts={"tree_text": 0.05, "screen_change": 0.05, "none": 0})(
-        plan(press(93, "7"), no_op))
+        plan(press(9, "7"), no_op))
     assert not outcome.complete
-    assert "2. Press multiply -> ran, but the check failed: screen_change did not hold" in outcome.text
+    assert "2. Press 乘 -> ran, but the check failed: screen_change did not hold" in outcome.text
 
 
 # ---- a step that breaks, and a plan that waits too long (review 1, item 2) ------------------------------
@@ -618,7 +658,7 @@ async def test_a_step_that_raises_ends_the_plan_and_says_how_far_it_got():
         return await act(title, code, risky=risky)
 
     desktop.act = broken
-    outcome = await runner(desktop)(plan(press(93, "7"), press(94, "8"), press(95, "9")))
+    outcome = await runner(desktop)(plan(press(9, "7"), press(10, "8"), press(11, "9")))
     assert not outcome.complete
     assert "1. Press 7 -> ok" in outcome.text
     assert "2. Press 8 -> failed: ConnectionError: the driver went away; it may or may not have run" in outcome.text
@@ -635,7 +675,7 @@ async def test_a_read_that_raises_ends_the_plan_as_a_failed_read():
         return await read(code)
 
     desktop.read = broken
-    outcome = await runner(desktop)(plan(press(93, "7", "7"), press(94, "8")))
+    outcome = await runner(desktop)(plan(press(9, "7", "7"), press(10, "8")))
     assert not outcome.complete
     assert "1. Press 7 -> could not read Calculator: ConnectionError: the driver went away" in outcome.text
 
@@ -651,7 +691,7 @@ async def test_a_plan_that_waits_past_its_budget_stops_and_says_how_far_it_got()
         return await act(title, code, risky=risky)
 
     desktop.act = never_answered
-    outcome = await runner(desktop, budget=0.2)(plan(press(93, "7"), press(94, "8"), press(95, "9")))
+    outcome = await runner(desktop, budget=0.2)(plan(press(9, "7"), press(10, "8"), press(11, "9")))
     assert not outcome.complete
     assert "1. Press 7 -> ok" in outcome.text
     assert "2. Press 8 -> stopped: the plan ran out of its time" in outcome.text
@@ -660,21 +700,41 @@ async def test_a_plan_that_waits_past_its_budget_stops_and_says_how_far_it_got()
 
 # ---- focus steps, password fields (review 1, items 3 and 4) -------------------------------------------
 
-async def test_typing_with_no_element_in_an_app_showing_a_password_field_is_asked_about():
-    """(3) The focus may be on the password field: a click there, or the app put it there."""
-    desktop = Calculator()
-    desktop.extra = PASSWORD_LINE
-    step = {"kind": "type", "title": "Type the password", "text": "hunter2", "expect": {"kind": "none"}}
-    outcome = await runner(desktop)(plan(step))
+async def test_typing_with_no_element_where_the_focus_is_not_known_and_a_password_field_shows_is_asked_about():
+    """(3) The driver reported no focus: it may be on the password field."""
+    desktop = Form(focus_line=False)
+    outcome = await runner(desktop)(form_plan(form_type("hunter2")))
     assert desktop.risky == [True], outcome.text
     assert "password" in outcome.records[0]["risky"]
+
+
+async def test_typing_with_no_element_after_clicking_the_password_field_is_asked_about():
+    desktop = Form()
+    outcome = await runner(desktop)(form_plan(form_click(17, "安全文本栏 Password"), form_type("hunter2")))
+    assert desktop.risky == [False, True], outcome.text
+
+
+async def test_typing_into_a_field_beside_a_password_field_is_not_asked_about():
+    """(review 2, item 3) Name and Password share one line of the real tree; only Password is one."""
+    desktop = Form()
+    outcome = await runner(desktop)(form_plan(form_type("Ada", 14, "文本栏 Name"),
+                                              form_click(14, "文本栏 Name"), form_type("Ada")))
+    assert desktop.risky == [False, False, False], outcome.text
+    assert outcome.complete, outcome.text
+
+
+async def test_typing_with_no_element_where_the_focus_is_reported_elsewhere_is_not_asked_about():
+    """(review 2, item 3) The driver reported the focus in the page (element 8), not in the password field."""
+    desktop = Form()
+    outcome = await runner(desktop)(form_plan(form_type("Ada")))
+    assert desktop.risky == [False], outcome.text
 
 
 async def test_a_key_with_no_element_after_a_screen_change_that_opened_a_dialog_is_asked_about():
     """(4) The dialog is the step's expected change, but Return would now press its default button."""
     desktop = Calculator()
     desktop.after_press = opens_a_sheet
-    step = {**press(93, "7"), "expect": {"kind": "screen_change"}}
+    step = {**press(9, "7"), "expect": {"kind": "screen_change"}}
     enter = {"kind": "key", "title": "Confirm", "text": "return", "expect": {"kind": "none"}}
     outcome = await runner(desktop)(plan(step, enter))
     assert desktop.risky == [False, True], outcome.text
@@ -694,7 +754,7 @@ async def test_a_second_pause_during_the_read_after_a_pause_is_looked_at_too():
         return reply
 
     desktop.read = paused_again_during
-    outcome = await runner(desktop, watch=watch)(plan(press(93, "7", "7"), press(94, "8", "78")))
+    outcome = await runner(desktop, watch=watch)(plan(press(9, "7", "7"), press(10, "8", "78")))
     assert [kind for kind, _ in desktop.log].count("act") == 1, outcome.text
     assert "2. Press 8 -> not run: the run was paused, and since then the app is not as it was" in outcome.text
 
@@ -703,6 +763,15 @@ async def test_a_plan_for_an_app_named_by_its_instance_is_looked_for_on_screen_b
     """(review 1, item 17) list_windows takes the app's name; the model may have named it as the tree's
     header does, computer.app('instance:A:107')."""
     desktop = Calculator()
-    outcome = await runner(desktop)({**plan(press(93, "7", "7")), "app": "instance:A:107"})
+    outcome = await runner(desktop)({**plan(press(9, "7", "7")), "app": "instance:A:107"})
     assert outcome.complete, outcome.text
     assert ("list", 'computer.list_windows(app_name="计算器")') in desktop.log
+
+
+async def test_a_display_value_is_checked_as_the_model_writes_it_without_the_drivers_marks():
+    """(review 2, item 2) The real display line is "4 text ‎7": the model writes `text 7`, and a mark
+    written either way holds too."""
+    for text in ("text 7", f"text {LRM}7", "text ‏7"):
+        desktop = Calculator()
+        outcome = await runner(desktop)(plan({**press(9, "7"), "expect": {"kind": "tree_text", "text": text}}))
+        assert outcome.complete, (text, outcome.text)

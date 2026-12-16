@@ -11,6 +11,7 @@ from openskydive_bridge.real_agent import RealAgent
 
 from .jiuwen_stand_ins import Connection, ScriptedModel, text_reply, tool_reply
 from .driver_delivery import Delivery
+from .driver_fixtures import CALC_KEYS, calculator
 
 STOP_WITHIN = 1.0
 
@@ -170,8 +171,7 @@ async def test_a_run_after_a_stop_still_works(needs_computer_use):
 from openskydive_bridge.run import sends_input  # noqa: E402
 
 # Header as the driver at 8f79c0b wrote it on a real desktop (macOS, 2026-12-16), instance id replaced.
-CALC_TREE = ('Window 0: "计算器", App: "计算器"; computer.app(\'instance:A:107\').read(window=0).\nTree: full\n\n'
-             '\t88 text "{display}"\n\t93 7 | 94 8 | 95 9 | 96 multiply\n\t108 equals\n')
+# Calculator as the driver at 8f79c0b wrote it on a real desktop (tests/fixtures/driver-8f79c0b).
 
 
 class CalculatorDriver:
@@ -184,19 +184,20 @@ class CalculatorDriver:
 
     def __call__(self, name: str, inputs: dict) -> str:
         code = inputs.get("code", "")
-        for number, key in ((93, "7"), (94, "8"), (95, "9")):
+        for key in ("7", "8", "9"):
+            number = CALC_KEYS[key][0]
             if f".element({number}).click()" in code:
                 self.display = key if self.display == "0" else self.display + key
-                return self.delivery.receipt(f"Button {key}", "click", CALC_TREE.format(display=self.display))
+                return self.delivery.receipt(f"Button {key}", "click", calculator(self.display))
         if ".read(" in code:
-            return self.delivery.read(code, CALC_TREE.format(display=self.display))
+            return self.delivery.read(code, calculator(self.display))
         if code.startswith("computer.list_windows("):
             return "app=0 window=0 '计算器' (background app)"
         return "ok"
 
 
 def _press(number: int, label: str, shows: str | None = None, **extra) -> dict:
-    expect = {"kind": "tree_text", "text": f'text "{shows}"'} if shows else {"kind": "none"}
+    expect = {"kind": "tree_text", "text": f"text {shows}"} if shows else {"kind": "none"}
     return {"kind": "click", "title": f"Press {label}", "element": number, "label": label, "expect": expect, **extra}
 
 
@@ -207,7 +208,7 @@ def _acts(connection: Connection) -> list[str]:
 
 async def test_a_plan_that_proves_the_task_done_ends_it_without_another_model_call(needs_computer_use):
     model = ScriptedModel([tool_reply(("run_plan", {
-        "app": "Calculator", "steps": [_press(93, "7", "7"), _press(94, "8", "78")],
+        "app": "Calculator", "steps": [_press(9, "7", "7"), _press(10, "8", "78")],
         "done": True, "summary": "Calculator shows 78.",
     }))])
     connection = Connection(CalculatorDriver())
@@ -225,8 +226,8 @@ async def test_a_plan_that_proves_the_task_done_ends_it_without_another_model_ca
         model.close()
     assert answer == "Calculator shows 78."
     assert len(model.requests) == 1
-    assert _acts(connection) == ['computer.app("Calculator").element(93).click()',
-                                 'computer.app("Calculator").element(94).click()']
+    assert _acts(connection) == ['computer.app("Calculator").element(9).click()',
+                                 'computer.app("Calculator").element(10).click()']
     # Every step and every read was put to the bridge first; the steps reached it as computer_use calls.
     # The tree, then the app's windows on screen, before the first step.
     assert asked == ["Check the app", "Check the app", "Press 7", "Check the app", "Press 8", "Check the app"]
@@ -238,8 +239,8 @@ async def test_a_plan_that_proves_the_task_done_ends_it_without_another_model_ca
 async def test_a_plan_that_fails_its_check_skips_the_rest_of_the_reply(needs_computer_use, monkeypatch):
     model = ScriptedModel([
         tool_reply(
-            ("run_plan", {"app": "Calculator", "steps": [_press(93, "7", "9"), _press(94, "8")]}),
-            ("computer_use", {"title": "Press equals", "code": "computer.app('Calculator').element(108).click()"}),
+            ("run_plan", {"app": "Calculator", "steps": [_press(9, "7", "9"), _press(10, "8")]}),
+            ("computer_use", {"title": "Press 等于", "code": "computer.app('Calculator').element(24).click()"}),
         ),
         text_reply("It did not show 9."),
     ])
@@ -260,8 +261,8 @@ async def test_a_plan_that_fails_its_check_skips_the_rest_of_the_reply(needs_com
         await agent.close()
         model.close()
     assert answer == "It did not show 9."
-    assert _acts(connection) == ['computer.app("Calculator").element(93).click()']
-    assert "Press equals" not in asked
+    assert _acts(connection) == ['computer.app("Calculator").element(9).click()']
+    assert "Press 等于" not in asked
     tools = [m for m in _messages(model.requests[1]) if m["role"] == "tool"]
     assert "the check failed" in tools[0]["content"] and "Steps after 1 were not run." in tools[0]["content"]
     assert "stopped before its end" in tools[1]["content"]
@@ -269,7 +270,7 @@ async def test_a_plan_that_fails_its_check_skips_the_rest_of_the_reply(needs_com
 
 async def _risky_plan(answer: str | None) -> tuple[list, Connection, ScriptedModel]:
     model = ScriptedModel([
-        tool_reply(("run_plan", {"app": "Calculator", "steps": [_press(93, "7"), _press(108, "equals", risky=True)]})),
+        tool_reply(("run_plan", {"app": "Calculator", "steps": [_press(9, "7"), _press(24, "等于", risky=True)]})),
         text_reply("Over to you."),
     ])
     connection = Connection(CalculatorDriver())
@@ -290,22 +291,22 @@ async def _risky_plan(answer: str | None) -> tuple[list, Connection, ScriptedMod
 
 async def test_a_risky_step_in_a_plan_is_asked_about_and_not_run_on_a_no(needs_computer_use):
     asked, connection, model = await _risky_plan("Not run: the user chose Skip. Do something else, or finish.")
-    assert ("Press equals", True) in asked and ("Press 7", False) in asked
-    assert _acts(connection) == ['computer.app("Calculator").element(93).click()']
+    assert ("Press 等于", True) in asked and ("Press 7", False) in asked
+    assert _acts(connection) == ['computer.app("Calculator").element(9).click()']
     tool = [m for m in _messages(model.requests[1]) if m["role"] == "tool"][0]
-    assert "2. Press equals -> Not run: the user chose Skip" in tool["content"]
+    assert "2. Press 等于 -> Not run: the user chose Skip" in tool["content"]
 
 
 async def test_a_risky_step_in_a_plan_runs_once_the_user_says_yes(needs_computer_use):
     asked, connection, _ = await _risky_plan(None)
-    assert ("Press equals", True) in asked
-    assert _acts(connection) == ['computer.app("Calculator").element(93).click()',
-                                 'computer.app("Calculator").element(108).click()']
+    assert ("Press 等于", True) in asked
+    assert _acts(connection) == ['computer.app("Calculator").element(9).click()',
+                                 'computer.app("Calculator").element(24).click()']
 
 
 async def test_a_step_the_user_refuses_is_not_run(needs_computer_use):
     model = ScriptedModel([
-        tool_reply(("run_plan", {"app": "Calculator", "steps": [_press(93, "7"), _press(94, "8"), _press(95, "9")]})),
+        tool_reply(("run_plan", {"app": "Calculator", "steps": [_press(9, "7"), _press(10, "8"), _press(11, "9")]})),
         text_reply("Skipped."),
     ])
     connection = Connection(CalculatorDriver())
@@ -319,11 +320,11 @@ async def test_a_step_the_user_refuses_is_not_run(needs_computer_use):
     finally:
         await agent.close()
         model.close()
-    assert _acts(connection) == ['computer.app("Calculator").element(93).click()']
+    assert _acts(connection) == ['computer.app("Calculator").element(9).click()']
 
 
 async def test_a_stop_during_a_plan_returns_within_a_second(needs_computer_use):
-    model = ScriptedModel([tool_reply(("run_plan", {"app": "Calculator", "steps": [_press(93, "7"), _press(94, "8")]}))])
+    model = ScriptedModel([tool_reply(("run_plan", {"app": "Calculator", "steps": [_press(9, "7"), _press(10, "8")]}))])
     class SlowConnection(Connection):
         async def call(self, name, inputs):
             if ".click()" in inputs.get("code", ""):
@@ -339,7 +340,7 @@ async def test_a_stop_during_a_plan_returns_within_a_second(needs_computer_use):
     finally:
         await agent.close()
         model.close()
-    assert _acts(connection) == ['computer.app("Calculator").element(93).click()']
+    assert _acts(connection) == ['computer.app("Calculator").element(9).click()']
 
 
 # ---- the run log ----
@@ -414,7 +415,7 @@ async def test_a_new_instruction_mid_plan_stops_it_and_is_read_at_the_next_model
     """The framework's steering queue: the plan stops at its next step, and the model then reads
     the plan's result and the new instruction, appended after what it had."""
     model = ScriptedModel([
-        tool_reply(("run_plan", {"app": "Calculator", "steps": [_press(93, "7"), _press(94, "8"), _press(95, "9")]})),
+        tool_reply(("run_plan", {"app": "Calculator", "steps": [_press(9, "7"), _press(10, "8"), _press(11, "9")]})),
         text_reply("Using 9 now."),
     ])
     connection = Connection(CalculatorDriver())
@@ -433,7 +434,7 @@ async def test_a_new_instruction_mid_plan_stops_it_and_is_read_at_the_next_model
         model.close()
     assert taken == [True] and answer == "Using 9 now."
     # Press 8 was being asked about when the instruction came: it does not run (review 1, item 8).
-    assert _acts(connection) == ['computer.app("Calculator").element(93).click()']
+    assert _acts(connection) == ['computer.app("Calculator").element(9).click()']
     first, second = (_messages(request) for request in model.requests)
     assert second[: len(first)] == first  # only appended to
     tool, steering = second[len(first) + 1:]
@@ -454,7 +455,7 @@ async def test_a_new_instruction_with_no_run_going_is_not_taken(needs_computer_u
 
 async def test_a_pause_while_a_plan_step_is_asked_about_reads_the_app_again_first(needs_computer_use):
     model = ScriptedModel([
-        tool_reply(("run_plan", {"app": "Calculator", "steps": [_press(93, "7", "7"), _press(94, "8", "78")]})),
+        tool_reply(("run_plan", {"app": "Calculator", "steps": [_press(9, "7", "7"), _press(10, "8", "78")]})),
         text_reply("Done."),
     ])
     driver = CalculatorDriver()
@@ -475,7 +476,7 @@ async def test_a_pause_while_a_plan_step_is_asked_about_reads_the_app_again_firs
     finally:
         await agent.close()
         model.close()
-    assert _acts(connection) == ['computer.app("Calculator").element(93).click()']
+    assert _acts(connection) == ['computer.app("Calculator").element(9).click()']
     tool = [m for m in _messages(model.requests[1]) if m["role"] == "tool"][0]
     assert "2. Press 8 -> not run: the run was paused, and since then the app is not as it was" in tool["content"]
 
@@ -499,7 +500,7 @@ async def test_a_run_plan_that_breaks_skips_the_rest_of_the_reply(needs_computer
 
     state = PlanState()
     with pytest.raises(asyncio.CancelledError):
-        await RunPlanTool(lambda: Broken(), state).invoke({"app": "Calculator", "steps": [_press(93, "7")]})
+        await RunPlanTool(lambda: Broken(), state).invoke({"app": "Calculator", "steps": [_press(9, "7")]})
     assert state.blocked() is not None and "did not finish" in state.blocked()
 
 
@@ -543,9 +544,9 @@ async def test_a_computer_use_call_after_a_new_instruction_is_not_run_or_asked_a
 
     agent._authorize = authorize
     agent._steering.started()
-    note = await agent._gated("Press 7", "app.element(93).click()")
+    note = await agent._gated("Press 7", "app.element(9).click()")
     assert asked == ["Press 7"] and note is not None and "new instruction" in note
-    note = await agent._gated("Press 8", "app.element(94).click()")
+    note = await agent._gated("Press 8", "app.element(10).click()")
     assert asked == ["Press 7"] and "new instruction" in note
 
 

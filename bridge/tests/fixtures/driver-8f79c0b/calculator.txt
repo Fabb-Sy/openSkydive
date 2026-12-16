@@ -1,0 +1,36 @@
+Window 0: "计算器", App: "计算器"; computer.app('instance:00000000-0000-0000-0000-000000000000:107').read(window=0).
+Tree: full
+AX: collected; Image: not requested.
+Reported AX focus in window 0 at capture: element 31.
+0 standard window 计算器, Actions: AXRaise
+	Toolbar: 25 工具栏 Actions: AXShowMenu
+		26 按钮 显示边栏, Activate: perform_action("AXPress"), Actions: AXCancel, AXShowMenu, 1 more actions (details: element 26)
+		27 按钮 模式, Activate: perform_action("AXPress"), Actions: AXCancel, AXShowMenu, 3 more actions (details: element 27)
+	Region: 1 分离组
+		2 container (reports focus)
+			Region: 3 滚动区 编辑字段, Secondary Actions: 按页向下滚动 [name: "AXScrollDownByPage"], 按页向左滚动 [name: "AXScrollLeftByPage"], 3 more actions (details: element 3)
+				4 text ‎0
+			5 button 删除 | 6 button 全部清除 | 7 button 百分比 | 8 button 除
+				Help: 删除输入的上个数字或操作（长按全部删除）
+			9 button 7 | 10 button 8 | 11 button 9     | 12 button 乘
+			13 button 4 | 14 button 5 | 15 button 6     | 16 button 减
+			17 button 1 | 18 button 2 | 19 button 3     | 20 button 加
+			21 button 更改正负号 | 22 button 0 | 23 button 点    | 24 button 等于
+				Help: 更改数值符号
+	28 close button
+	29 zoom button (disabled)
+	30 minimize button
+Native notes (original element references):
+	26 按钮: Secondary Actions: AXIncrement, AXDecrement
+	27 按钮: Secondary Actions: AXIncrement, AXDecrement
+
+31 未知 (focusable, reports focus)
+Application menu:
+32 menu bar
+	33 menu bar item Apple
+	34 menu bar item 计算器
+	35 menu bar item 编辑
+	36 menu bar item 显示
+	37 menu bar item 窗口
+	38 menu bar item 帮助
+Menus unexpanded: 33–38 (0/1 children). To list commands, use app.read(view="tree", menu_path=[title]) with the displayed menu title.
