@@ -116,6 +116,12 @@ def test_a_screen_described_with_numbers_too_large_is_not_used():
     assert all(abs(n) < 10_000 for n in (x, y))
 
 
+def test_a_point_that_scales_past_any_number_is_not_placed():
+    pointer = Pointer(screen=(2560, 1440))
+    pointer.saw("obs = computer.read()", described(1400, 900, '"Display 1" (0, 0, 1280, 720)'))
+    assert pointer.place("computer.point((" + "9" * 308 + ", 0))") is None
+
+
 @pytest.mark.parametrize("box", ["(0, 0, 0, 720)", "(0, 0, 1280, 0)"])
 def test_a_screen_described_with_no_width_or_height_is_not_used(box):
     picture = (0.0, 0.0, float(1400 - RULERS[0]), float(900 - RULERS[1]))

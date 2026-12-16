@@ -157,7 +157,8 @@ class Pointer:
             )
             return None
         x, y, width, height = self._image
-        return ((point[0] - x) * self._screen[0] / width, (point[1] - y) * self._screen[1] / height)
+        spot = ((point[0] - x) * self._screen[0] / width, (point[1] - y) * self._screen[1] / height)
+        return spot if _finite(spot) else None
 
 
 class _Rect(ctypes.Structure):
