@@ -597,3 +597,81 @@ describe("without voice", () => {
     expect(placeholder()).toBe("Follow up");
   });
 });
+
+describe("a question's picture", () => {
+  const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const working: OverlayInput[] = [...started, { type: "step", task: "t1", n: 1, title: "Watching the window", dry: false }];
+  const ask = (preview?: unknown): OverlayInput =>
+    ({ type: "confirm", task: "t1", id: "c1", question: "Allow clicks in this area?", allow: "Allow", preview }) as OverlayInput;
+  const images = (): HTMLImageElement[] => [...root.querySelectorAll("img")];
+
+  it("shows under the question in the pill, with the question and buttons still there", () => {
+    show(state([...working, ask(PNG)]));
+    const [image] = images();
+    expect(image?.getAttribute("src")).toBe(PNG);
+    expect(image?.getAttribute("alt")).toBe("The area the clicks are limited to");
+    expect(text("[data-part=title]")).toBe("Allow clicks in this area?");
+    expect(() => button("Allow")).not.toThrow();
+    expect(() => button("Skip")).not.toThrow();
+    // The picture follows the line with the question and buttons, so it never covers them.
+    const row = root.querySelector(".pill-row");
+    expect(row?.contains(image as Node)).toBe(false);
+    expect(row?.compareDocumentPosition(image as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("shows between the question and its buttons in the panel", () => {
+    show(state([...working, ask(PNG), { type: "ui/open" }]));
+    const [image] = images();
+    expect(image?.getAttribute("src")).toBe(PNG);
+    expect(image?.getAttribute("alt")).toBe("The area the clicks are limited to");
+    expect(text("[data-part=question]")).toBe("Allow clicks in this area?");
+    const question = root.querySelector("[data-part=question]") as Node;
+    expect(question.compareDocumentPosition(image as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect((image as Node).compareDocumentPosition(button("Allow"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it.each([
+    ["a wrong prefix", "data:image/gif;base64,R0lGODlhAQABAAAAACw="],
+    ["a javascript: URL", "javascript:alert(1)"],
+    ["a remote URL", "https://example.com/a.png"],
+    ["an SVG", "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="],
+    ["characters that are not base64", 'data:image/png;base64,x" onerror="alert(1)'],
+    ["one over the length limit", `data:image/png;base64,${"A".repeat(98_304)}`],
+    ["a number", 7],
+  ])("is not drawn for %s, and the question shows as before", (_name, preview) => {
+    show(state([...working, ask(preview)]));
+    expect(images()).toEqual([]);
+    expect(text("[data-part=title]")).toBe("Allow clicks in this area?");
+    show(state([...working, ask(preview), { type: "ui/open" }]));
+    expect(images()).toEqual([]);
+    expect(text("[data-part=question]")).toBe("Allow clicks in this area?");
+  });
+
+  it("is never drawn from a state that holds a bad one", () => {
+    const asked = state([...working, ask(PNG)]);
+    show({ ...asked, confirm: { id: "c1", question: "Allow?", allow: "Allow", preview: "javascript:alert(1)" } });
+    expect(images()).toEqual([]);
+  });
+
+  it.each<[string, OverlayInput]>([
+    ["the question is answered", { type: "ui/answer", allow: true }],
+    ["the task is stopped", { type: "stopped", task: "t1" }],
+    ["the task is done", { type: "done", task: "t1", summary: "Clicked it", steps: 2 }],
+  ])("goes when %s, in the pill and the panel", (_name, input) => {
+    show(state([...working, ask(PNG)]));
+    show(state([...working, ask(PNG), input]));
+    expect(images()).toEqual([]);
+    show(state([...working, ask(PNG), { type: "ui/open" }]));
+    show(state([...working, ask(PNG), { type: "ui/open" }, input]));
+    expect(root.querySelector("img")).toBeNull();
+    expect(root.innerHTML).not.toContain("base64");
+  });
+
+  it("is let go by the view that is not on screen", () => {
+    show(state([...working, ask(PNG)]));
+    const inPill = images()[0];
+    show(state([...working, ask(PNG), { type: "ui/open" }]));
+    expect(inPill?.isConnected).toBe(false);
+    expect(inPill?.hasAttribute("src")).toBe(false);
+  });
+});

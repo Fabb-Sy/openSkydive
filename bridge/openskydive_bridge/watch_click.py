@@ -51,7 +51,7 @@ from .app_selector import ambiguous, explain, selector
 from .plan_steps import app_handle
 from .point_check import check_code, new_mark, parse
 from .same_control import Control, control, differs, quoted, seen
-from .watch_area import AreaClicker
+from .watch_area import AreaClicker, area_preview
 from .window_frames import Frame, frame_from_result, unusable
 
 TOOL = "watch_and_click"
@@ -228,7 +228,7 @@ class WatchAndClick:
         front: Callable[[], int | None] | None = None,
         revoke: Callable[[Agreement], None] = lambda agreement: None,
         user_moved: Callable[[], None] | None = None,
-        preview: Callable[..., str | None] | None = None,
+        preview: Callable[..., str | None] | None = area_preview,
     ):
         self._read = read
         self._backend = backend

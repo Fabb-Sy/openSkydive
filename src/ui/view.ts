@@ -3,7 +3,7 @@ import { icon, type IconName } from "./icons";
 import { elapsed, stepMeta } from "../core/format";
 import { guideComplete, isRunning, type OverlayState, type Phase } from "../core/overlayState";
 import type { Intent } from "../core/intent";
-import type { Mode } from "../core/protocol";
+import { isPreviewDataUrl, type Mode } from "../core/protocol";
 import { NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts";
 import { VOICE_UNAVAILABLE } from "./voice";
 
@@ -144,6 +144,41 @@ class Optional {
   }
 }
 
+const PREVIEW_ALT = "The area the clicks are limited to";
+
+/** The picture an open question may carry; nothing else ever becomes its `src`. */
+function confirmPreview(state: OverlayState): string {
+  const preview = state.phase === "confirm" ? state.confirm?.preview : null;
+  return isPreviewDataUrl(preview) ? preview : "";
+}
+
+/**
+ * A question's picture, under the question and never over it or its buttons.
+ * It is in the page only while the question is open; once it closes the picture is let go.
+ */
+class Preview {
+  private readonly image: HTMLImageElement;
+  readonly node: HTMLElement;
+
+  constructor(
+    private readonly parent: HTMLElement,
+    private readonly before: () => Node | null,
+  ) {
+    this.image = el("img", { alt: PREVIEW_ALT, "data-part": "preview", draggable: "false" });
+    this.node = el("div", { class: "preview" }, [this.image]);
+  }
+
+  update(source: string): void {
+    if (source === "") {
+      this.node.remove();
+      setAttr(this.image, "src", null);
+      return;
+    }
+    setAttr(this.image, "src", source);
+    if (this.node.parentNode !== this.parent) this.parent.insertBefore(this.node, this.before());
+  }
+}
+
 const firstLine = (text: string): string => text.split("\n")[0] ?? "";
 
 function guideMeta(state: OverlayState): string {
@@ -225,6 +260,7 @@ class Pill {
   private readonly tag: Optional;
   private readonly meta: Optional;
   private readonly buttons: ButtonRow;
+  private readonly preview: Preview;
 
   constructor(emit: Emit) {
     this.dot = el("span", { class: "dot" });
@@ -235,6 +271,7 @@ class Pill {
     this.tag = new Optional(this.row, el("span", { class: "tag", "data-part": "tag" }), () => this.title);
     this.meta = new Optional(this.row, el("span", { class: "meta", "data-part": "meta" }), () => this.buttons.node);
     this.node = el("div", { class: "glass pill", "data-part": "pill", role: "status" }, [this.row]);
+    this.preview = new Preview(this.node, () => null);
   }
 
   /** The pill never has the keyboard, so it shows only the keys that work from any app. */
@@ -246,6 +283,12 @@ class Pill {
     this.tag.update(line.tag);
     this.meta.update(line.meta);
     this.buttons.update(line.buttons, { ...NO_KEY_LABELS, toggle: labels.toggle, stop: labels.stop });
+    this.preview.update(confirmPreview(state));
+  }
+
+  /** Lets go of a question's picture while the pill is not on screen. */
+  dropPreview(): void {
+    this.preview.update("");
   }
 }
 
@@ -282,6 +325,7 @@ class Panel {
   private readonly steps: HTMLOListElement;
   private readonly ask: HTMLElement;
   private readonly question: HTMLElement;
+  private readonly askPreview: Preview;
   private readonly askButtons: ButtonRow;
   private readonly result: HTMLElement;
   private readonly answer: HTMLElement;
@@ -346,6 +390,7 @@ class Panel {
     this.question = el("p", { class: "question", "data-part": "question" });
     this.askButtons = new ButtonRow(emit, "actions");
     this.ask = el("div", { class: "ask" }, [this.question, this.askButtons.node]);
+    this.askPreview = new Preview(this.ask, () => this.askButtons.node);
     this.answer = el("p", { class: "answer", "data-part": "answer" });
     this.detail = el("p", { class: "detail", "data-part": "detail" });
     this.resultButtons = new ButtonRow(emit, "actions");
@@ -378,6 +423,11 @@ class Panel {
 
   focus(): void {
     this.input.focus();
+  }
+
+  /** Lets go of a question's picture while the panel is not on screen. */
+  dropPreview(): void {
+    this.askPreview.update("");
   }
 
   private updateInput(state: OverlayState): void {
@@ -458,6 +508,7 @@ class Panel {
     }
     setShown(this.ask, text !== "");
     setText(this.question, text);
+    this.askPreview.update(confirmPreview(state));
     this.askButtons.update(buttons, labels);
   }
 
@@ -484,6 +535,8 @@ export function createView(root: HTMLElement, emit: Emit, keys: () => KeyLabels,
     if (root.dataset["phase"] !== state.phase) root.dataset["phase"] = state.phase;
     if (state.phase === "idle") {
       if (root.firstChild !== null) root.replaceChildren();
+      pill?.dropPreview();
+      panel?.dropPreview();
       focused = false;
       return;
     }
@@ -491,11 +544,13 @@ export function createView(root: HTMLElement, emit: Emit, keys: () => KeyLabels,
       panel ??= new Panel(emit, voice);
       if (root.firstChild !== panel.node) root.replaceChildren(panel.node);
       panel.update(state, keys());
+      pill?.dropPreview();
       if (state.focused && !focused) panel.focus();
     } else {
       pill ??= new Pill(emit);
       if (root.firstChild !== pill.node) root.replaceChildren(pill.node);
       pill.update(state, keys());
+      panel?.dropPreview();
     }
     focused = state.focused;
   };

@@ -230,6 +230,17 @@ body {
 .ask, .result { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
 .question, .answer, .detail { flex: 1 1 100%; margin: 0; font-size: 15px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .question { color: var(--amber); }
+/* A question's picture: small, below the question, never covering it or the buttons. */
+.preview { flex: 1 1 100%; line-height: 0; }
+.preview img {
+  display: block;
+  max-width: min(320px, 100%);
+  max-height: 160px;
+  object-fit: contain;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+.pill > .preview { padding: 0 12px 10px 31px; }
 .detail { font-size: 13px; color: var(--meta); }
 .panel-head .dot[data-tone="green"], .panel-head .dot[data-tone="red"] { animation: none; }
 .panel .row { display: flex; align-items: center; gap: 8px; }

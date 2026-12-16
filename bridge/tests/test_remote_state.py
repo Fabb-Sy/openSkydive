@@ -69,6 +69,16 @@ def test_a_question_means_the_task_waits_for_the_user():
     assert state.busy
 
 
+def test_a_questions_picture_is_not_relayed():
+    preview = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    state = after(event("thinking"), event("confirm", id="c1", question="Allow clicks in this area?", allow="Allow",
+                                           preview=preview))
+    assert state.current.as_dict() == {
+        "task": "t1", "phase": "waiting_for_user", "steps": [], "waiting_for": "Allow clicks in this area?",
+    }
+    assert "base64" not in repr(vars(state.current))
+
+
 def test_the_next_step_means_the_question_was_answered():
     state = after(event("thinking"), event("confirm", id="c1", question="Send?", allow="Send"),
                   event("step", n=1, title="Send the reply", dry=False))

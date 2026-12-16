@@ -3,6 +3,7 @@
 {"dir":"event","type":"step","task":"t1","n":1,"title":"Clicking Export","dry":false}
 {"dir":"event","type":"guide","task":"t1","n":1,"total":2,"title":"Click Export, top right","shape":"circle","x":1088,"y":295,"w":116,"h":56,"label":"1 · Click here"}
 {"dir":"event","type":"confirm","task":"t1","id":"c1","question":"Send this reply to Mara?","allow":"Send"}
+{"dir":"event","type":"confirm","task":"t1","id":"c2","question":"Click the lit cell again and again inside the area?","allow":"Allow","preview":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAE0lEQVR4nGPUz/7PAANMcBY6BwA66QGfSfzMgAAAAABJRU5ErkJggg=="}
 {"dir":"event","type":"paused","task":"t1","reason":"You are using the window the agent needs","resumable":true}
 {"dir":"event","type":"resumed","task":"t1"}
 {"dir":"event","type":"keys","task":"t1","active":true}

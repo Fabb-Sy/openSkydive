@@ -152,6 +152,69 @@ describe("pause, confirm and undo", () => {
   });
 });
 
+describe("a question's picture", () => {
+  const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const working = (): OverlayState =>
+    reduce(submitted(), { type: "step", task: "t1", n: 1, title: "Watching the window", dry: false });
+  const ask = (preview?: unknown): OverlayInput =>
+    ({ type: "confirm", task: "t1", id: "c1", question: "Allow clicks in this area?", allow: "Allow", preview }) as OverlayInput;
+  const asked = (): OverlayState => reduce(working(), ask(PNG));
+
+  it("is kept with the open question", () => {
+    expect(asked()).toMatchObject({
+      phase: "confirm",
+      confirm: { id: "c1", question: "Allow clicks in this area?", allow: "Allow", preview: PNG },
+    });
+  });
+
+  it("is none when the question comes without one", () => {
+    expect(reduce(working(), ask()).confirm).toMatchObject({ question: "Allow clicks in this area?", preview: null });
+  });
+
+  it.each([
+    ["a wrong prefix", "data:image/gif;base64,R0lGODlhAQABAAAAACw="],
+    ["a javascript: URL", "javascript:alert(1)"],
+    ["a remote URL", "https://example.com/a.png"],
+    ["an SVG", "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="],
+    ["characters that are not base64", "data:image/png;base64,iVBOR<script>"],
+    ["one over the length limit", `data:image/png;base64,${"A".repeat(98_304)}`],
+    ["a number", 7],
+  ])("drops %s that did not come through the parser, and still asks", (_name, preview) => {
+    expect(reduce(working(), ask(preview))).toMatchObject({
+      phase: "confirm",
+      confirm: { question: "Allow clicks in this area?", allow: "Allow", preview: null },
+    });
+  });
+
+  it.each<[string, OverlayInput]>([
+    ["the question is answered", { type: "ui/answer", allow: false }],
+    ["the task is stopped from the bar", { type: "ui/stop" }],
+    ["the task is stopped", { type: "stopped", task: "t1" }],
+    ["the task is done", { type: "done", task: "t1", summary: "Clicked it", steps: 2 }],
+    ["the task fails", { type: "failed", task: "t1", reason: "The window closed", detail: "" }],
+    ["the agent moves on without an answer", { type: "thinking", task: "t1" }],
+    ["a step comes", { type: "step", task: "t1", n: 2, title: "Clicking", dry: false }],
+    ["an undo comes", { type: "undone", task: "t1", summary: "Undid it" }],
+  ])("is let go when %s", (_name, input) => {
+    const state = reduce(asked(), input);
+    expect(state.confirm).toBeNull();
+    expect(JSON.stringify(state)).not.toContain("base64");
+  });
+
+  it("stays while a pause interrupts the question, and the question comes back with it", () => {
+    const paused = reduce(asked(), { type: "paused", task: "t1", reason: "You are using the mouse", resumable: true });
+    expect(paused.confirm?.preview).toBe(PNG);
+    const resumed = reduce(paused, { type: "resumed", task: "t1" });
+    expect(resumed).toMatchObject({ phase: "confirm", confirm: { preview: PNG } });
+  });
+
+  it("is let go when the task moves on after a pause", () => {
+    const paused = reduce(asked(), { type: "paused", task: "t1", reason: "You are using the mouse", resumable: true });
+    const moved = run([{ type: "resumed", task: "t1" }, { type: "thinking", task: "t1" }], paused);
+    expect(moved.confirm).toBeNull();
+  });
+});
+
 describe("guide mode", () => {
   const mark = (n: number, title: string) =>
     ({ type: "guide", task: "t1", n, total: 2, title, shape: "circle", x: 1088, y: 295, w: 116, h: 56, label: `${n}` }) as const;

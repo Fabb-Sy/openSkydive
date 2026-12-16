@@ -5,6 +5,7 @@ YOU_MOVED = "Paused: you used the mouse or keyboard"
 import ast
 import asyncio
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping
@@ -48,6 +49,19 @@ NOT_RUN = {
 
 REPEAT_ENDED = ("Not run: the repeated clicking the user agreed to has ended (a pause, a stop, a new "
                 "instruction, its limits, or a click it does not cover); it is not asked about again here.")
+
+
+PREVIEW_PREFIXES = ("data:image/jpeg;base64,", "data:image/png;base64,")
+PREVIEW_LIMIT = 98304  # characters of the whole data URL
+_BASE64 = re.compile(r"[A-Za-z0-9+/=]*")
+
+
+def valid_preview(preview: object) -> bool:
+    """A confirm's picture as the overlay takes it: a JPEG or PNG data URL of at most PREVIEW_LIMIT characters."""
+    if not isinstance(preview, str) or len(preview) > PREVIEW_LIMIT:
+        return False
+    prefix = next((p for p in PREVIEW_PREFIXES if preview.startswith(p)), None)
+    return prefix is not None and _BASE64.fullmatch(preview, len(prefix)) is not None
 
 
 @dataclass
@@ -160,6 +174,7 @@ class Authorizer:
         always_ask: bool = False,
         repeat: Agreement | None = None,
         probe: bool = False,
+        preview: str | None = None,
     ) -> str | None:
         """Why this call may not run, told to the model, or None once it may.
 
@@ -209,7 +224,7 @@ class Authorizer:
         if keys and not aimed_here and not self._aimed:
             return self._keys_not_run(self._front())
         asked = decision is Decision.CONFIRM
-        if asked and not await self._ask(title, taking_over, keys and not aimed_here):
+        if asked and not await self._ask(title, taking_over, keys and not aimed_here, preview):
             return NOT_RUN[self._gate.mode]
         await self._arbiter.admit()
         if is_input(code):
@@ -412,14 +427,15 @@ class Authorizer:
         self._arbiter.signal(user_input(YOU_MOVED))
         await self._arbiter.admit()
 
-    async def _ask(self, title: str, taking_over: bool, keys: bool) -> bool:
+    async def _ask(self, title: str, taking_over: bool, keys: bool, preview: str | None = None) -> bool:
         request_id, answer = self._confirmations.open()
         if taking_over:
             into = self._name(self._keys_go_to) if keys else None
             question, allow = take_over_question(title, into), TAKE_OVER_ALLOW
         else:
             question, allow = question_for(title), allow_label(title)
-        self._run.say("confirm", id=request_id, question=question, allow=allow)
+        extra = {"preview": preview} if preview is not None and valid_preview(preview) else {}
+        self._run.say("confirm", id=request_id, question=question, allow=allow, **extra)
         try:
             return await answer
         except asyncio.CancelledError:

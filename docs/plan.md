@@ -36,7 +36,10 @@ event protocol.
 ### Events (bridge to overlay)
 
 `heard` (voice text), `thinking`, `step` (title, number), `guide` (point,
-circle, label), `confirm` (question), `paused`, `undone`, `done` (summary),
+circle, label), `confirm` (question, and an optional `preview`: a small
+`data:image/jpeg;base64,` or `data:image/png;base64,` picture of at most
+98304 characters, shown under the question and never stored; anything else in
+it is ignored), `paused`, `undone`, `done` (summary),
 `failed` (reason, state left behind).
 
 ### Commands (overlay to bridge)

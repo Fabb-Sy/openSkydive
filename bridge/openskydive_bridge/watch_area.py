@@ -29,11 +29,15 @@ to the front itself. Offered where text recognition and the front app can be rea
 """
 
 import asyncio
+import base64
 import time
+from io import BytesIO
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
-from .authorizer import Agreement
+from PIL import ImageDraw
+
+from .authorizer import PREVIEW_LIMIT, Agreement
 from .color_block import Block, agreed, changed, matches
 from .locate import MIN_REGION, locate_with
 from .locate_model import Backend
@@ -108,6 +112,36 @@ WHY = {
     "not_a_block": "the first candidate is not a block that can be held to",
     "bad_area": "the area cannot be used",
 }
+
+
+PREVIEW_SIDE = 320  # px, the thumbnail's longer side
+
+
+def area_preview(content: tuple[int, int], image, area: tuple[int, int, int, int], point: tuple[int, int],
+                 block: Block) -> str | None:
+    """The question's thumbnail: the area with a band of the window around it, the area outlined and the first
+    target ringed, as a JPEG data URL; None when it cannot be made small enough. Shown only while asking."""
+    width, height = content
+    pad_x, pad_y = (area[2] - area[0]) // 4, (area[3] - area[1]) // 4
+    view = (max(0, area[0] - pad_x), max(0, area[1] - pad_y), min(width, area[2] + pad_x),
+            min(height, area[3] + pad_y))
+    picture = image.crop(view).convert("RGB")
+    draw = ImageDraw.Draw(picture)
+    ox, oy = view[0], view[1]
+    line = max(2, round(max(picture.size) / PREVIEW_SIDE * 2))
+    draw.rectangle((area[0] - ox, area[1] - oy, area[2] - ox - 1, area[3] - oy - 1), outline=(255, 140, 0),
+                   width=line)
+    b = block.box
+    draw.rectangle((b[0] - ox - line, b[1] - oy - line, b[2] - ox + line - 1, b[3] - oy + line - 1),
+                   outline=(230, 0, 90), width=line)
+    picture.thumbnail((PREVIEW_SIDE, PREVIEW_SIDE))
+    for quality in (75, 55, 35):
+        out = BytesIO()
+        picture.save(out, format="JPEG", quality=quality)
+        url = "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode("ascii")
+        if len(url) <= PREVIEW_LIMIT:
+            return url
+    return None
 
 
 def area_box(region: object, content: tuple[int, int]) -> tuple[int, int, int, int] | str:

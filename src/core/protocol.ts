@@ -23,7 +23,8 @@ export type AgentEvent =
       h: number;
       label: string;
     }
-  | { type: "confirm"; task: string; id: string; question: string; allow: string }
+  /** `preview`, when present and valid (see `isPreviewDataUrl`), is a small picture of what is asked about. */
+  | { type: "confirm"; task: string; id: string; question: string; allow: string; preview?: string }
   | { type: "paused"; task: string; reason: string; resumable: boolean }
   | { type: "resumed"; task: string }
   /** A step is about to press keys (active) or is over. The core handles it; the overlay never sees it. */
@@ -93,6 +94,19 @@ const parseJson = (line: string): unknown => {
   }
 };
 
+/** The longest `preview` accepted: 96 KiB of data URL. */
+export const PREVIEW_MAX_LENGTH = 98304;
+
+const PREVIEW_DATA_URL = /^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/=]+$/;
+
+/**
+ * True only for a small inline JPEG or PNG: no remote URL, no script, no SVG.
+ * Nothing else may ever reach an `<img src>` from a confirm.
+ */
+export function isPreviewDataUrl(value: unknown): value is string {
+  return typeof value === "string" && value.length <= PREVIEW_MAX_LENGTH && PREVIEW_DATA_URL.test(value);
+}
+
 /** Reads one line from the bridge. Anything that is not a well-formed event is `null`. */
 export function parseEvent(line: string): AgentEvent | null {
   const json = parseJson(line);
@@ -104,6 +118,8 @@ export function parseEvent(line: string): AgentEvent | null {
     if (typeof json[name] !== kind) return null;
     event[name] = json[name];
   }
+  // An optional picture: kept only when it is one the overlay may show, otherwise left out.
+  if (event["type"] === "confirm" && isPreviewDataUrl(json["preview"])) event["preview"] = json["preview"];
   return event as AgentEvent;
 }
 

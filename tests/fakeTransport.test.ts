@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import type { AgentEvent } from "../src/core/protocol";
+import { isPreviewDataUrl, type AgentEvent } from "../src/core/protocol";
 import { FakeTransport } from "../src/transport/fakeTransport";
 
 describe("FakeTransport", () => {
@@ -65,6 +65,16 @@ describe("FakeTransport", () => {
     transport.send({ type: "start", task: "t1", text: "Reply and send it", mode: "act" });
     vi.runAllTimers();
     expect(seen.at(-1)?.type).toBe("confirm");
+  });
+
+  it("asks with a picture of the area when the request is about an area", () => {
+    const transport = new FakeTransport();
+    const seen = listen(transport);
+    transport.send({ type: "start", task: "t1", text: "Click in this area when it turns green", mode: "act" });
+    vi.runAllTimers();
+    const asked = seen.at(-1);
+    expect(asked?.type).toBe("confirm");
+    expect(asked?.type === "confirm" && isPreviewDataUrl(asked.preview)).toBe(true);
   });
 
   it("finishes once the confirmation is allowed", () => {

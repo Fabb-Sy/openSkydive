@@ -1,4 +1,4 @@
-import type { AgentEvent, Mode } from "./protocol";
+import { isPreviewDataUrl, type AgentEvent, type Mode } from "./protocol";
 import type { Settings } from "../settings/api";
 
 export type Phase =
@@ -63,6 +63,8 @@ export interface ConfirmRequest {
   id: string;
   question: string;
   allow: string;
+  /** A small picture of what is asked about, shown under the question. Never stored anywhere else. */
+  preview: string | null;
 }
 
 export interface OverlayState {
@@ -266,7 +268,16 @@ function reduceTaskEvent(state: OverlayState, event: Exclude<AgentEvent, { type:
       return addGuide(state, mark);
     }
     case "confirm":
-      return { ...state, phase: "confirm", confirm: { id: event.id, question: event.question, allow: event.allow } };
+      return {
+        ...state,
+        phase: "confirm",
+        confirm: {
+          id: event.id,
+          question: event.question,
+          allow: event.allow,
+          preview: isPreviewDataUrl(event.preview) ? event.preview : null,
+        },
+      };
     case "paused":
       return {
         ...state,
@@ -296,5 +307,12 @@ const isUiAction = (input: OverlayInput): input is UiAction => input.type.starts
 export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
   if (isUiAction(input)) return reduceUi(state, input);
   if (input.type === "heard") return reduceHeard(state, input);
-  return reduceTaskEvent(state, input);
+  return closeStaleConfirm(reduceTaskEvent(state, input));
+}
+
+/** A question is open only while it is asked, or paused on; once the task moves on, it and its picture go. */
+function closeStaleConfirm(state: OverlayState): OverlayState {
+  if (state.confirm === null || state.phase === "confirm") return state;
+  if (state.phase === "paused" && state.resumeTo === "confirm") return state;
+  return { ...state, confirm: null };
 }

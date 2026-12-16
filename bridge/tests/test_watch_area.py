@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 from PIL import Image, ImageDraw
 
+from openskydive_bridge.authorizer import valid_preview
 from openskydive_bridge.watch_area import ABSENT_FRAMES, HALF_SECOND, MAX_AGE, NO_REACTION, area_box, placed
 from openskydive_bridge.watch_click import WatchAndClick, click_code
 from openskydive_bridge.window_frames import RULERS, Frame
@@ -156,7 +157,7 @@ def test_the_area_is_checked_before_anything_is_asked():
         assert done.ended == "bad_area" and not [a for a in desk.asked if a[2].get("always_ask")], region
 
 
-def test_the_question_says_where_in_the_bridges_words_with_the_half_second():
+def test_the_question_says_where_in_the_bridges_words_with_the_half_second_and_a_thumbnail():
     desk = Desk([{"lit": (2, 3)}], answer="Not run: the user said no.")
     done = go(loop(desk))
     assert done.ended == "refused" and not desk.log
@@ -165,6 +166,7 @@ def test_the_question_says_where_in_the_bridges_words_with_the_half_second():
     assert "the middle of the window" in placed((200, 150, 400, 350), SIZE)
     assert "32x32 px of colour #2f6bff" in question and "up to 20 clicks within 30 s" in question
     assert code == click_code(7, *cell_middle(2, 3)) and options["always_ask"]
+    assert valid_preview(options["preview"]) and len(options["preview"]) < 98304
 
 
 def test_it_clicks_the_lit_cell_where_it_shows_and_records_each_clicks_age():
@@ -258,11 +260,24 @@ def test_a_click_the_bridge_holds_stops_it():
 # --- with the bridge's own Authorizer ----------------------------------------------------------------------------
 
 
-def test_with_the_real_authorizer_it_asks_once_and_holds_clicks_to_the_area():
+def test_with_the_real_authorizer_it_asks_once_shows_the_thumbnail_and_holds_clicks_to_the_area():
     from .test_always_ask import authorizer_for
 
     authorizer, _, questions = authorizer_for()
+    events = []
+    shown_to = authorizer._run._emit  # noqa: SLF001 - see what the overlay is sent, and still answer it
+
+    def emit(event):
+        events.append((event.type, event.fields))
+        shown_to(event)
+
+    authorizer._run._emit = emit  # noqa: SLF001
     desk = Desk(moving(8))
     desk.authorize = authorizer
-    done = go(loop(desk), most=4)
+    revoked = []
+    clicker = loop(desk, revoked=revoked)
+    done = go(clicker, most=4)
     assert done.ended == "limit_clicks" and done.clicks == 4 and len(questions) == 1
+    shown = [fields for kind, fields in events if kind == "confirm"]
+    assert len(shown) == 1 and valid_preview(shown[0]["preview"])
+    assert "preview" not in repr(done.record)  # the thumbnail is never in the run log's record
