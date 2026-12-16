@@ -1045,7 +1045,7 @@ pub fn run() {
                 }
                 if let Some(hub) = sink_handle.state::<Core>().remote.lock().unwrap().as_ref() {
                     // The overlay alone may show a confirm's picture of the person's window.
-                    hub.broadcast(&remote::for_remote(&line));
+                    hub.relay(&line);
                 }
                 let _ = sink_handle.emit_to(BAR, "agent-event", line);
             });

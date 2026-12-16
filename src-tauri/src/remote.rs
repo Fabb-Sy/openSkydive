@@ -82,22 +82,27 @@ pub fn reply_id(line: &str) -> Option<String> {
 }
 
 /// A bridge line as remote clients get it: a `confirm` loses its `preview` and `screen_text`, the picture of
-/// the person's window and the text read from it, which only the overlay may show. Every other line, and a
-/// line that is not JSON, is unchanged.
-pub fn for_remote(line: &str) -> std::borrow::Cow<'_, str> {
-    let Ok(Value::Object(mut event)) = serde_json::from_str::<Value>(line) else {
-        return line.into();
+/// the person's window and the text read from it, which only the overlay may show. A line that is not JSON
+/// but names either is not sent at all (`None`): what it holds cannot be told apart. Every other line is
+/// unchanged.
+pub fn for_remote(line: &str) -> Option<std::borrow::Cow<'_, str>> {
+    let Ok(parsed) = serde_json::from_str::<Value>(line) else {
+        let names_the_window = line.contains("\"preview\"") || line.contains("\"screen_text\"");
+        return (!names_the_window).then_some(line.into());
+    };
+    let Value::Object(mut event) = parsed else {
+        return Some(line.into());
     };
     if event.get("type").and_then(Value::as_str) != Some("confirm") {
-        return line.into();
+        return Some(line.into());
     }
     // What the question shows of the user's window: its picture and the text read from it.
     let picture = event.remove("preview").is_some();
     let words = event.remove("screen_text").is_some();
     if !picture && !words {
-        return line.into();
+        return Some(line.into());
     }
-    Value::Object(event).to_string().into()
+    Some(Value::Object(event).to_string().into())
 }
 
 const MODES: [&str; 3] = ["act", "dry", "guide"];
@@ -262,6 +267,14 @@ impl RemoteHub {
         self.port
     }
 
+    /// Sends a line from the bridge to every client as `for_remote` makes it: without what only the overlay
+    /// may show, and not at all when that cannot be taken out.
+    pub fn relay(&self, line: &str) {
+        if let Some(sent) = for_remote(line) {
+            self.broadcast(&sent);
+        }
+    }
+
     /// Sends a line to every client; clients that went away or stopped reading are forgotten.
     pub fn broadcast(&self, line: &str) {
         self.clients
@@ -350,13 +363,14 @@ mod tests {
     #[test]
     fn a_confirm_reaches_remote_clients_without_its_picture_and_with_everything_else() {
         let line = r#"{"dir":"event","type":"confirm","task":"t1","id":"c2","question":"Click inside the area?","allow":"Allow","preview":"data:image/png;base64,iVBORw0KGgo=","screen_text":["Cell 3"],"target":"the lit cell"}"#;
-        let sent: Value = serde_json::from_str(&for_remote(line)).unwrap();
+        let sent: Value = serde_json::from_str(&for_remote(line).unwrap()).unwrap();
         let mut expected: Value = serde_json::from_str(line).unwrap();
         expected.as_object_mut().unwrap().remove("preview");
         expected.as_object_mut().unwrap().remove("screen_text");
         assert_eq!(sent, expected);
         assert!(sent.get("preview").is_none() && sent.get("screen_text").is_none());
-        assert!(!for_remote(line).contains("base64") && !for_remote(line).contains("Cell 3"));
+        let text = for_remote(line).unwrap();
+        assert!(!text.contains("base64") && !text.contains("Cell 3"));
         assert_eq!(sent["target"], "the lit cell");
     }
 
@@ -370,8 +384,42 @@ mod tests {
             "not json",
             "",
         ] {
-            assert_eq!(for_remote(line), line);
+            assert_eq!(for_remote(line).as_deref(), Some(line));
         }
+    }
+
+    #[test]
+    fn a_line_that_is_not_json_but_names_the_picture_or_the_windows_text_is_not_sent() {
+        for line in [
+            r#"{"dir":"event","type":"confirm","task":"t1","id":"c2","preview":"data:image/jpeg;base64,/9j/AAAA"#,
+            r#"{"dir":"event","type":"confirm","preview":"data:image/png;base64,iVBOR",}"#,
+            r#"{"dir":"event","type":"confirm","screen_text":["Cell 3"]"#,
+            r#"garbage "preview" garbage"#,
+        ] {
+            assert!(serde_json::from_str::<Value>(line).is_err(), "{line}");
+            assert_eq!(for_remote(line), None, "{line}");
+        }
+        assert_eq!(for_remote("{broken").as_deref(), Some("{broken"));
+    }
+
+    #[test]
+    fn the_hub_relays_bridge_lines_as_for_remote_makes_them() {
+        let hub = RemoteHub::start("secret".into(), |_, _| {}).unwrap();
+        let (_stream, mut reader) = connect(hub.port(), "secret");
+        let mut hello = String::new();
+        reader.read_line(&mut hello).unwrap();
+        let confirm = r#"{"dir":"event","type":"confirm","task":"t1","id":"c2","question":"Click?","allow":"Allow","preview":"data:image/png;base64,iVBORw0KGgo=","screen_text":["Cell 3"],"target":"the lit cell"}"#;
+        hub.relay(confirm);
+        hub.relay(r#"{"dir":"event","type":"confirm","preview":"data:image/png;base64,iVBOR"#);
+        hub.relay(r#"{"dir":"event","type":"thinking","task":"t1"}"#);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), for_remote(confirm).unwrap());
+        assert!(!line.contains("base64") && !line.contains("Cell 3") && line.contains("the lit cell"));
+        // The broken line with a picture never reached the client: the next line is the one after it.
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), r#"{"dir":"event","type":"thinking","task":"t1"}"#);
     }
 
     #[test]
