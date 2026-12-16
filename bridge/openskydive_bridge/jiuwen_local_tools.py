@@ -88,7 +88,7 @@ def reported(step: Callable[[str, dict], Any]) -> Callable[[str, dict], Any]:
 def local_tools(env: Mapping[str, str], call: Callable[[str, dict], Any], authorize,
                 record: Callable[[str, dict], None], *, step: Callable[[str, dict], Any] | None = None,
                 holds: Callable[[], int] | None = None, system: str | None = None, front=None, revoke=None,
-                user_moved=None, preview=None) -> tuple[list, str]:
+                user_moved=None) -> tuple[list, str]:
     """The local-model tools this machine can offer, and the prompt text that goes with them.
 
     ``call`` reaches the agent's one driver connection; ``authorize`` is the bridge's answer for a call.
@@ -96,7 +96,7 @@ def local_tools(env: Mapping[str, str], call: Callable[[str, dict], Any], author
     watch_and_click clicks through it, and is offered only with it, ``holds`` (the run's pauses so far),
     a readable idle time, text recognition (``system``) and a model not on the CPU. ``front`` reads the
     app in front (its area mode needs it), ``revoke`` ends an agreement when a loop ends, ``user_moved``
-    pauses the run when a loop stopped for your input, ``preview`` draws the area for its question.
+    pauses the run when a loop stopped for your input.
     """
     backend = choose(env)
     if isinstance(backend, Unavailable):
@@ -121,6 +121,6 @@ def local_tools(env: Mapping[str, str], call: Callable[[str, dict], Any], author
         return tools, prompt
     loop = WatchAndClick(TextFrames(call, authorize), backend, reported(step), authorize, watch=watch, holds=holds,
                          min_score=min_score(env), front=front, revoke=revoke or (lambda agreement: None),
-                         user_moved=user_moved, preview=preview)
+                         user_moved=user_moved)
     tools.append(WatchAndClickTool(loop, lambda done: record(watch_click.TOOL, done.record)))
     return tools, prompt + watch_click.PROMPT_SECTION

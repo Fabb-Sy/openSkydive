@@ -18,7 +18,7 @@ pop-up inside the area (the colour check of every click is what holds there), an
 import re
 from dataclasses import dataclass
 
-from PIL import ImageChops
+from PIL import Image
 
 BLOCK = 32  # px of the picture
 DIFFERS = 26.0  # mean greyscale difference of a block (0-255)
@@ -43,7 +43,7 @@ def grid(image, content: tuple[int, int]) -> Grid:
     width, height = content
     columns, rows = max(1, width // BLOCK), max(1, height // BLOCK)
     grey = image.crop((0, 0, columns * BLOCK, rows * BLOCK)).convert("L")
-    small = grey.resize((columns, rows), resample=4)  # Image.Resampling.BOX: each block's mean
+    small = grey.resize((columns, rows), resample=Image.Resampling.BOX)  # each block's mean
     return Grid(columns, rows, tuple(float(v) for v in small.getdata()))
 
 

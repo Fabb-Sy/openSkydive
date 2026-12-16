@@ -1,0 +1,268 @@
+"""watch_and_click's area mode: the area asked about, every click held there, and each way it stops.
+
+The pictures are a small game board drawn here (the end-to-end negatives are in test_area_negatives).
+"""
+
+import asyncio
+from io import BytesIO
+from types import SimpleNamespace
+
+from PIL import Image, ImageDraw
+
+from openskydive_bridge.watch_area import ABSENT_FRAMES, HALF_SECOND, MAX_AGE, NO_REACTION, area_box, placed
+from openskydive_bridge.watch_click import WatchAndClick, click_code
+from openskydive_bridge.window_frames import RULERS, Frame
+from openskydive_bridge.locate_model import Located
+
+SIZE = (600, 500)
+REGION = [100, 100, 420, 420]  # 8 x 8 cells of 40 px, 32 px of colour each
+GREY, BLUE = (200, 200, 200), (47, 107, 255)
+
+
+def cell_middle(c, r):
+    return REGION[0] + c * 40 + 20, REGION[1] + r * 40 + 20
+
+
+def board(lit=None, title="Board", dialog=False, cover=False):
+    width, height = SIZE
+    image = Image.new("RGB", (width + RULERS[0], height + RULERS[1]), (232, 232, 232))
+    image.paste((246, 246, 246), (0, 0, width, height))
+    draw = ImageDraw.Draw(image)
+    for c in range(8):
+        for r in range(8):
+            x, y = REGION[0] + c * 40 + 4, REGION[1] + r * 40 + 4
+            draw.rectangle((x, y, x + 31, y + 31), fill=BLUE if (c, r) == lit else GREY)
+    if dialog:
+        draw.rectangle((0, 440, width, 470), fill=(20, 20, 20))
+    if cover:
+        draw.rectangle((120, 150, 400, 380), fill=(255, 255, 255))
+    out = BytesIO()
+    image.save(out, format="PNG")
+    frame = Frame(out.getvalue(), image.width, image.height, 0.0, caption=f'Window 0: "{title}", App: Board',
+                  margins=RULERS)
+    return frame, {"elements": [], "source": [width * 2, height * 2]}
+
+
+class Desk:
+    """Pictures in turn (the last repeats), the clicks, and what the bridge was asked, with a clock moved by steps."""
+
+    def __init__(self, scenes, answer=None, later=None, read_takes=0.05, click_takes=0.02, ask_takes=0.0):
+        self.scenes, self.answer, self.later = list(scenes), answer, later
+        self.now = 0.0
+        self.read_takes, self.click_takes, self.ask_takes = read_takes, click_takes, ask_takes
+        self.log, self.asked, self.windows = [], [], []
+        self.last = None
+
+    def clock(self):
+        return self.now
+
+    async def read(self, app, window=None):
+        self.windows.append(window)
+        asked = self.now
+        self.now += self.read_takes
+        scene = self.scenes.pop(0) if len(self.scenes) > 1 else self.scenes[0]
+        self.last = scene
+        frame, found = board(**scene)
+        return Frame(frame.data, frame.width, frame.height, asked, caption=frame.caption, margins=frame.margins), found
+
+    async def step(self, name, arguments):
+        self.log.append(("click", arguments["code"]))
+        self.now += self.click_takes
+        return SimpleNamespace(isError=False, content=[])
+
+    async def authorize(self, title, code, **keywords):
+        self.asked.append((title, code, keywords))
+        if keywords.get("probe"):
+            return None
+        if keywords.get("always_ask"):
+            return self.answer
+        self.now += self.ask_takes
+        return self.later
+
+
+class Model:
+    """Points at the lit cell of the picture last read (in the area's crop), or at nothing."""
+
+    name = "stand-in"
+
+    def __init__(self, desk, score=0.9):
+        self.desk, self.score = desk, score
+
+    def locate(self, image, description):
+        lit = self.desk.last.get("lit")
+        if lit is None:
+            return Located(5.0, 5.0, 0.05)
+        x, y = cell_middle(*lit)
+        return Located(x - REGION[0], y - REGION[1], self.score)
+
+
+class Hands:
+    def __init__(self, after=None):
+        self.after, self.clicks, self.grace = after, 0, None
+
+    def started(self, grace=None):
+        self.grace = grace
+
+    def acting(self):
+        pass
+
+    def acted(self):
+        self.clicks += 1
+
+    def user_active(self):
+        return self.after is not None and self.clicks >= self.after
+
+    def readable(self):
+        return True
+
+
+async def inline(function, *args):
+    return function(*args)
+
+
+def loop(desk, *, front=lambda: 5, holds=lambda: 0, hands=None, revoked=None, moved=None):
+    async def nap(seconds):
+        desk.now += seconds
+
+    return WatchAndClick(desk.read, Model(desk), desk.step, desk.authorize, watch=hands or Hands(), holds=holds,
+                         sleep=nap, clock=desk.clock, run=inline, front=front,
+                         revoke=(revoked.append if revoked is not None else (lambda agreement: None)),
+                         user_moved=moved)
+
+
+def go(clicker, region=REGION, seconds=30, most=20):
+    return asyncio.run(clicker({"app": 7, "target": "the lit cell", "max_seconds": seconds, "max_clicks": most,
+                                    "region": region}))
+
+
+def moving(n, start=0):
+    return [{"lit": ((start + i) % 8, (start + 3 * i) % 8)} for i in range(n)]
+
+
+def clicked(desk):
+    return [code for kind, code in desk.log]
+
+
+def test_the_area_is_checked_before_anything_is_asked():
+    content = SIZE
+    assert "four numbers" in area_box([1, 2, 3], content)
+    assert "inside the window" in area_box([0, 0, 700, 100], content)
+    assert "at least 112" in area_box([0, 0, 100, 300], content)
+    assert "at most 60%" in area_box([0, 0, 590, 490], content)
+    assert area_box([100.4, 100, 420, 420.6], content) == (100, 100, 420, 421)
+    for region in ([10, 10, 50, 50], [0, 0, 600, 500], [float("nan"), 0, 200, 200], [True, 0, 200, 200]):
+        desk = Desk([{"lit": (2, 3)}])
+        done = go(loop(desk), region=region)
+        assert done.ended == "bad_area" and not [a for a in desk.asked if a[2].get("always_ask")], region
+
+
+def test_the_question_says_where_in_the_bridges_words_with_the_half_second():
+    desk = Desk([{"lit": (2, 3)}], answer="Not run: the user said no.")
+    done = go(loop(desk))
+    assert done.ended == "refused" and not desk.log
+    question, code, options = desk.asked[-1]
+    assert HALF_SECOND in question and placed((100, 100, 420, 420), SIZE) in question
+    assert "the middle of the window" in placed((200, 150, 400, 350), SIZE)
+    assert "32x32 px of colour #2f6bff" in question and "up to 20 clicks within 30 s" in question
+    assert code == click_code(7, *cell_middle(2, 3)) and options["always_ask"]
+
+
+def test_it_clicks_the_lit_cell_where_it_shows_and_records_each_clicks_age():
+    desk = Desk(moving(12))
+    revoked = []
+    hands = Hands()
+    done = go(loop(desk, revoked=revoked, hands=hands), most=6)
+    assert done.ended == "limit_clicks" and done.clicks == 6
+    assert clicked(desk) == [click_code(7, *cell_middle(*s["lit"])) for s in moving(7)[1:]]
+    ages = [c["read_to_click_ms"] for c in done.record["cycles"] if "read_to_click_ms" in c]
+    assert len(ages) == 6 and all(0 < age <= MAX_AGE * 1000 for age in ages)
+    assert done.record["read_to_click_ms"] == sorted(ages)
+    assert len(revoked) == 1 and revoked[0].area == (104, 104, 416, 416) and hands.grace == 0.5
+    assert set(desk.windows[1:]) == {0}  # every look after the first reads the window asked about
+
+
+def test_a_picture_too_old_to_click_is_looked_at_again_and_twice_in_a_row_ends_it():
+    desk = Desk(moving(10), read_takes=0.7)
+    done = go(loop(desk))
+    assert done.ended == "too_slow" and done.clicks == 0 and not desk.log
+
+
+def test_a_slow_answer_from_the_bridge_leaves_the_click_unsent():
+    desk = Desk(moving(10), ask_takes=0.6)
+    done = go(loop(desk))
+    assert done.ended == "too_slow" and not desk.log
+    assert done.record["cycles"][-1]["read_to_click_ms"] > MAX_AGE * 1000
+
+
+def test_another_app_in_front_after_the_first_click_stops_it():
+    fronts = iter([5, 5, 9])
+    desk = Desk(moving(10))
+    done = go(loop(desk, front=lambda: next(fronts, 9)))
+    assert done.ended == "front_changed" and done.clicks == 1
+
+
+def test_without_a_readable_front_app_it_does_not_run():
+    desk = Desk(moving(3))
+    done = go(loop(desk, front=lambda: None))
+    assert done.ended == "unsafe" and not desk.log and not desk.asked
+
+
+def test_clicks_that_change_nothing_stop_it():
+    desk = Desk([{"lit": (2, 3)}])  # stays lit whatever is clicked
+    done = go(loop(desk))
+    assert done.ended == "no_reaction" and done.clicks == NO_REACTION
+
+
+def test_no_target_for_long_enough_stops_it():
+    desk = Desk([{"lit": (2, 3)}, {"lit": None}])
+    done = go(loop(desk))
+    assert done.ended == "absent" and done.clicks == 0
+    assert len(done.record["cycles"]) <= ABSENT_FRAMES + 1
+
+
+def test_a_dialog_around_the_area_or_a_card_over_it_stops_it():
+    desk = Desk([{"lit": (2, 3)}, {"lit": (4, 4)}, {"lit": (5, 1), "dialog": True}])
+    assert go(loop(desk)).ended == "outside_changed"
+    desk = Desk([{"lit": (2, 3)}, {"lit": (4, 4)}, {"lit": (5, 1), "cover": True}])
+    assert go(loop(desk)).ended == "covered"
+
+
+def test_a_window_with_another_title_stops_it():
+    desk = Desk([{"lit": (2, 3)}, {"lit": (4, 4)}, {"lit": (5, 1), "title": "Shop"}])
+    done = go(loop(desk))
+    assert done.ended == "window_changed" and done.clicks == 1
+
+
+def test_a_window_that_changed_while_asked_is_not_clicked():
+    desk = Desk([{"lit": (2, 3)}, {"lit": (4, 4), "dialog": True}])
+    done = go(loop(desk))
+    assert done.ended == "changed_while_asked" and not desk.log
+
+
+def test_your_input_stops_it_and_pauses_the_run_and_a_pause_stops_it():
+    moved = []
+    desk = Desk(moving(10))
+    done = go(loop(desk, hands=Hands(after=2), moved=lambda: moved.append(1)))
+    assert done.ended == "user_input" and done.clicks == 2 and moved == [1]
+    pauses = iter([0, 0, 0, 0, 1])
+    desk = Desk(moving(10))
+    assert go(loop(desk, holds=lambda: next(pauses, 1))).ended == "paused"
+
+
+def test_a_click_the_bridge_holds_stops_it():
+    desk = Desk(moving(10), later="Not run: the repeated clicking the user agreed to has ended.")
+    done = go(loop(desk))
+    assert done.ended == "held" and not desk.log
+
+
+# --- with the bridge's own Authorizer ----------------------------------------------------------------------------
+
+
+def test_with_the_real_authorizer_it_asks_once_and_holds_clicks_to_the_area():
+    from .test_always_ask import authorizer_for
+
+    authorizer, _, questions = authorizer_for()
+    desk = Desk(moving(8))
+    desk.authorize = authorizer
+    done = go(loop(desk), most=4)
+    assert done.ended == "limit_clicks" and done.clicks == 4 and len(questions) == 1

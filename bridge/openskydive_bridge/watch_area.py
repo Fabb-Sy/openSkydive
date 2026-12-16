@@ -78,6 +78,7 @@ class Look:
     lines: tuple  # (text, box) in picture px
     window: tuple[int, str]
     grid: Grid
+    content: tuple[int, int]  # the window's part of the picture (without the rulers)
 
 
 Read = Callable[..., Awaitable[tuple[Frame, dict] | str]]
@@ -175,7 +176,7 @@ class AreaClicker:
         looked = await self._look(app, None, first)
         if isinstance(looked, tuple):
             return self._ended(looked, record)
-        area = area_box(region, looked.frame.content)
+        area = area_box(region, looked.content)
         if isinstance(area, str):
             return self._ended(("bad_area", area), record)
         found = await self._point(looked, area, target, first)
@@ -195,7 +196,7 @@ class AreaClicker:
         agreement = Agreement(app, inner, most, float("inf"), self._clock)
         question = self._question(app, target, area, looked, block, words, most, seconds)
         options = {"always_ask": True, "repeat": agreement}
-        picture = self._preview(looked.frame, looked.image, area, (x, y), block) if self._preview else None
+        picture = self._preview(looked.content, looked.image, area, (x, y), block) if self._preview else None
         if picture is not None:
             options["preview"] = picture
         note = await self._authorize(question, click_code(app, x, y), **options)
@@ -211,7 +212,7 @@ class AreaClicker:
     def _question(self, app, target, area, looked: Look, block: Block, words, most, seconds) -> str:
         text = "; ".join(quoted(w) for w in words[:8]) if words else "none"
         return (f"Click in {app}, again and again, {block.describe()} wherever one shows inside the area "
-                f"{placed(area, looked.frame.content)}; up to {most} clicks within {seconds:g} s. The assistant "
+                f"{placed(area, looked.content)}; up to {most} clicks within {seconds:g} s. The assistant "
                 f"calls the target {quoted(target)}. Text in the area: {text}" + (" (it is not clicked)" if words else "")
                 + f". It stops when the window around the area changes, something comes over the area, new words "
                 f"show in it, another app comes to the front, or you use the mouse or keyboard. {TRUE_TO_YOU} "
@@ -252,7 +253,7 @@ class AreaClicker:
                 if isinstance(looked, tuple):
                     ended, detail = looked
                     break
-                if looked.window[1] != window[1] or looked.frame.content != asked.frame.content:
+                if looked.window[1] != window[1] or looked.content != asked.content:
                     ended, detail = "window_changed", "its title or size is not the one asked about"
                     break
                 if reference is None:  # the first picture after the yes: still the window asked about?
@@ -396,7 +397,7 @@ class AreaClicker:
         view = seen(frame, image, found, need_text=False)
         if isinstance(view, str):
             return "no_picture", view
-        return Look(frame, image, view.lines, which, grid(image, frame.content))
+        return Look(frame, image, view.lines, which, grid(image, view.content), view.content)
 
     async def _point(self, looked: Look, area, target: str, cycle: dict) -> tuple:
         """The model's point inside the area, in the picture's pixels; or ("absent", why), or an end reason."""
