@@ -26,7 +26,10 @@ def summarize(body: bytes, ctype: str):
                 try: e = json.loads(d)
                 except ValueError: continue
                 t = e.get("type")
-                if t == "message_start": usage.update(e["message"].get("usage") or {})
+                if t == "message_start":
+                    usage.update(e["message"].get("usage") or {})
+                    if "input_transformations" in e["message"]:  # thinking blocks the API dropped or let through
+                        out["input_transformations"] = e["message"]["input_transformations"]
                 elif t == "message_delta": usage.update(e.get("usage") or {})
                 elif t == "content_block_delta":
                     dl = e["delta"]; k = dl.get("type")
@@ -45,6 +48,8 @@ def summarize(body: bytes, ctype: str):
         else:
             e = json.loads(body)
             out["usage"] = e.get("usage")
+            if "input_transformations" in e:
+                out["input_transformations"] = e["input_transformations"]
             kinds = {}
             for b in e.get("content") or []:
                 k = b.get("type")
