@@ -8,7 +8,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
-use tauri::menu::{IconMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{Menu, MenuBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
@@ -32,6 +32,7 @@ use crate::permissions::{self, Permissions};
 use crate::remote::{self, RemoteAction, RemoteHub, Reply};
 use crate::settings::{Appearance, FileStore, Settings, SettingsStore};
 use crate::shortcuts::{self, Platform};
+use crate::update::{self, CheckError, Curl, Os, Update, Version};
 
 const BAR: &str = "bar";
 const INK: &str = "ink";
@@ -70,6 +71,10 @@ struct Core {
     /// The spot when the current drag began, while one is under way.
     drag_from: Mutex<Option<Spot>>,
     spot_file: SpotFile,
+    /// The newer release the last check found, for the tray and Settings.
+    update: Mutex<Option<Update>>,
+    /// Wakes the update watcher early, when its switch in Settings changes.
+    update_nudge: Mutex<mpsc::Sender<()>>,
 }
 
 fn now_ms() -> u64 {
@@ -402,6 +407,7 @@ fn save_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
     if before.mcp_enabled != settings.mcp_enabled {
         set_remote(&app, settings.mcp_enabled);
     }
+    nudge_update_check(&core, &before, &settings);
     if before.shortcuts != settings.shortcuts {
         bind_shortcuts(&app, &settings);
     }
@@ -412,6 +418,20 @@ fn save_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
 #[tauri::command]
 fn get_bindings(core: tauri::State<'_, Core>) -> shortcuts::Bindings {
     shortcuts::resolve(Platform::current(), &core.store.load().shortcuts)
+}
+
+/// The running version, and the newer release the last check found.
+#[tauri::command]
+fn update_status(app: AppHandle) -> serde_json::Value {
+    let available = app.state::<Core>().update.lock().unwrap().clone();
+    serde_json::json!({ "current": app.package_info().version.to_string(), "available": available })
+}
+
+#[tauri::command]
+fn open_update(core: tauri::State<'_, Core>) -> Result<(), String> {
+    let found = core.update.lock().unwrap().clone();
+    let update = found.ok_or("No update is available.")?;
+    update::open_link(&update.url).map_err(|e| format!("could not open {}: {e}", update.url))
 }
 
 #[tauri::command]
@@ -708,18 +728,27 @@ const TRAY_GLYPH: tauri::image::Image<'static> = tauri::include_image!("icons/tr
 /// The app icon, shown beside the name at the top of the tray menu.
 const MENU_ICON: tauri::image::Image<'static> = tauri::include_image!("icons/32x32.png");
 
+const TRAY: &str = "main";
+
+fn tray_menu(app: &AppHandle, update: Option<&Update>) -> tauri::Result<Menu<tauri::Wry>> {
+    let menu = MenuBuilder::new(app).icon("about", "openSkydive", MENU_ICON);
+    let menu = match update {
+        Some(update) => menu.text("update", format!("Update available: {}", update.version)),
+        None => menu,
+    };
+    menu.separator()
+        .text("open", "Open openSkydive")
+        .text("history", "History")
+        .text("settings", "Settings…")
+        .text("welcome", "Permissions and key…")
+        .separator()
+        .text("quit", "Quit openSkydive")
+        .build()
+}
+
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let header = IconMenuItem::with_id(app, "about", "openSkydive", true, Some(MENU_ICON), None::<&str>)?;
-    let open = MenuItem::with_id(app, "open", "Open openSkydive", true, None::<&str>)?;
-    let history = MenuItem::with_id(app, "history", "History", true, None::<&str>)?;
-    let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
-    let welcome = MenuItem::with_id(app, "welcome", "Permissions and key…", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit openSkydive", true, None::<&str>)?;
-    let separator = PredefinedMenuItem::separator(app)?;
-    let top = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&header, &top, &open, &history, &settings, &welcome, &separator, &quit])?;
-    let tray = TrayIconBuilder::with_id("main")
-        .menu(&menu)
+    let tray = TrayIconBuilder::with_id(TRAY)
+        .menu(&tray_menu(app, None)?)
         .tooltip("openSkydive")
         .show_menu_on_left_click(false);
     // macOS menu bars take a template glyph; Windows trays show the full-colour app icon.
@@ -748,11 +777,67 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         "history" => show_settings(app, "history"),
         "settings" => show_settings(app, "models"),
         "welcome" => show_welcome(app),
+        "update" => {
+            if let Err(error) = open_update(app.state::<Core>()) {
+                eprintln!("openSkydive: {error}");
+            }
+        }
         "quit" => app.exit(0),
         _ => {}
     })
     .build(app)?;
     Ok(())
+}
+
+/// Keeps what the last check found and shows it in the tray menu.
+fn set_update(app: &AppHandle, found: Option<Update>) {
+    app.state::<Core>().update.lock().unwrap().clone_from(&found);
+    let handle = app.clone();
+    let shown = app.run_on_main_thread(move || {
+        let menu = tray_menu(&handle, found.as_ref());
+        match (handle.tray_by_id(TRAY), menu) {
+            (Some(tray), Ok(menu)) => {
+                if let Err(error) = tray.set_menu(Some(menu)) {
+                    eprintln!("openSkydive: could not update the tray menu: {error}");
+                }
+            }
+            (None, _) => eprintln!("openSkydive: the tray icon is missing"),
+            (_, Err(error)) => eprintln!("openSkydive: could not build the tray menu: {error}"),
+        }
+    });
+    if let Err(error) = shown {
+        eprintln!("openSkydive: could not update the tray menu: {error}");
+    }
+}
+
+struct UpdateHost(AppHandle);
+
+impl update::Host for UpdateHost {
+    fn checks_on(&self) -> bool {
+        self.0.state::<Core>().store.load().check_updates
+    }
+    fn show(&self, update: Option<Update>) {
+        set_update(&self.0, update);
+    }
+    fn log(&self, error: &CheckError) {
+        eprintln!("openSkydive: update check: {error}");
+    }
+}
+
+/// Checks for a newer release at launch and every day after, while the Settings switch is on.
+fn watch_updates(app: AppHandle, nudges: mpsc::Receiver<()>) {
+    let running = app.package_info().version.to_string();
+    match Version::parse(&running) {
+        Some(current) => update::watch(&UpdateHost(app), &Curl, current, Os::current(), &nudges, update::CHECK_EVERY),
+        None => eprintln!("openSkydive: not checking for updates, {running} is not a release version"),
+    }
+}
+
+fn nudge_update_check(core: &Core, before: &Settings, after: &Settings) {
+    let nudge = core.update_nudge.lock().unwrap();
+    if let Err(error) = update::nudge_on_change(&nudge, before.check_updates, after.check_updates) {
+        eprintln!("openSkydive: the update check is not running: {error}");
+    }
 }
 
 /// Opens or closes the door for other agents. The token changes every time it opens.
@@ -902,6 +987,7 @@ pub fn run() {
             let worker = agent.clone();
             std::thread::spawn(move || queue.iter().for_each(|line| worker.send(&line)));
             let spot_file = SpotFile::new(config.join("bar-spot.json"));
+            let (nudge, nudges) = mpsc::channel::<()>();
             app.manage(Core {
                 agent,
                 commands: Mutex::new(commands),
@@ -923,6 +1009,8 @@ pub fn run() {
                 })),
                 drag_from: Mutex::new(None),
                 spot_file,
+                update: Mutex::new(None),
+                update_nudge: Mutex::new(nudge),
                 mcp_file: std::env::var_os("OPENSKYDIVE_MCP_FILE")
                     .map(PathBuf::from)
                     .unwrap_or(data.join("mcp.json")),
@@ -932,6 +1020,8 @@ pub fn run() {
             let settings = handle.state::<Core>().store.load();
             bind_shortcuts(&handle, &settings);
             set_remote(&handle, settings.mcp_enabled);
+            let watcher = handle.clone();
+            std::thread::spawn(move || watch_updates(watcher, nudges));
             show_mascot(&handle, settings.appearance == Appearance::Mascot);
             if !demo() {
                 // The check starts the helper and may ask the login shell for the key: off the main thread.
@@ -972,6 +1062,8 @@ pub fn run() {
             key_status,
             store_key,
             open_settings,
+            update_status,
+            open_update,
         ])
         .run(context)
         .expect("openSkydive failed to start");

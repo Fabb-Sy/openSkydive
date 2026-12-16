@@ -21,6 +21,8 @@ export interface Settings {
   shortcuts: Record<string, string>;
   /** Draw each button's shortcut on it in the overlay. */
   showShortcutHints: boolean;
+  /** Ask GitHub once a day whether a newer release exists. */
+  checkUpdates: boolean;
 }
 
 export interface HistoryItem {
@@ -37,6 +39,12 @@ export interface KeyStatus {
   found: boolean;
 }
 
+export interface UpdateStatus {
+  current: string;
+  /** The newer release the last check found, and the download for this system. */
+  available: { version: string; url: string } | null;
+}
+
 /** Everything the Settings window needs from the core. */
 export interface SettingsApi {
   load(): Promise<Settings>;
@@ -49,4 +57,7 @@ export interface SettingsApi {
   keyStatus(): Promise<KeyStatus>;
   /** Keeps the key in the system keychain. It is never written to a file. */
   storeKey(variable: string, key: string): Promise<void>;
+  updateStatus(): Promise<UpdateStatus>;
+  /** Opens the newer release's download in the browser. */
+  openUpdate(): Promise<void>;
 }

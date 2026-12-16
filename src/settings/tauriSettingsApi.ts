@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Platform } from "../core/shortcuts";
-import type { HistoryItem, KeyStatus, Settings, SettingsApi } from "./api";
+import type { HistoryItem, KeyStatus, Settings, SettingsApi, UpdateStatus } from "./api";
 
 export function tauriSettingsApi(platform: Platform): SettingsApi {
   return {
@@ -18,5 +18,7 @@ export function tauriSettingsApi(platform: Platform): SettingsApi {
     clearHistory: () => invoke<void>("clear_history"),
     keyStatus: () => invoke<KeyStatus>("key_status"),
     storeKey: (variable, key) => invoke<void>("store_key", { variable, key }),
+    updateStatus: () => invoke<UpdateStatus>("update_status"),
+    openUpdate: () => invoke<void>("open_update"),
   };
 }

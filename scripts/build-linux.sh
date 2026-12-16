@@ -39,7 +39,8 @@ print(subprocess.run([linux_python(), "-I", "-S", "-c", version], check=True, ca
 major="${desktop_python%.*}"
 minor="${desktop_python#*.}"
 depends="\"python3 (>= $major.$minor)\", \"python3 (<< $major.$((minor + 1)))\""
-for package in python3-gi gir1.2-atspi-2.0 at-spi2-core libx11-6 libxkbcommon0; do
+# curl makes the update check and xdg-utils opens its download link.
+for package in python3-gi gir1.2-atspi-2.0 at-spi2-core libx11-6 libxkbcommon0 curl xdg-utils; do
   depends="$depends, \"$package\""
 done
 python3 scripts/third_party_licenses.py --out build/THIRD_PARTY_LICENSES.txt --standard-texts scripts/license-texts \

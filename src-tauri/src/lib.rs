@@ -17,5 +17,6 @@ pub mod remote;
 pub mod settings;
 pub mod shortcuts;
 pub mod tracker;
+pub mod update;
 
 pub use app::run;

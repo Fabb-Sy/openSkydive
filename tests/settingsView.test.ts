@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { defaultBindings } from "../src/core/shortcuts";
-import type { HistoryItem, Settings, SettingsApi } from "../src/settings/api";
+import type { HistoryItem, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
 
 const DEFAULTS: Settings = {
@@ -16,6 +16,7 @@ const DEFAULTS: Settings = {
   mcpEnabled: false,
   shortcuts: {},
   showShortcutHints: true,
+  checkUpdates: true,
 };
 
 class FakeApi implements SettingsApi {
@@ -51,6 +52,14 @@ class FakeApi implements SettingsApi {
   }
   async keyStatus() {
     return { variable: "OPENROUTER_API_KEY", found: this.keyFound };
+  }
+  update: UpdateStatus = { current: "0.1.0", available: null };
+  opened = 0;
+  async updateStatus() {
+    return this.update;
+  }
+  async openUpdate() {
+    this.opened += 1;
   }
 }
 
@@ -91,7 +100,7 @@ describe("navigation", () => {
   it("lists every pane and marks the open one", async () => {
     await open("models");
     const items = [...root.querySelectorAll("nav button")].map((b) => b.textContent);
-    expect(items).toEqual(["Models", "Appearance", "Shortcuts", "Privacy and safety", "History"]);
+    expect(items).toEqual(["Models", "Appearance", "Shortcuts", "Privacy and safety", "History", "Updates"]);
     expect(root.querySelector("nav [aria-current=page]")?.textContent).toBe("Models");
   });
 
@@ -111,6 +120,33 @@ describe("navigation", () => {
   it("falls back to Models for an unknown pane", async () => {
     await open("nonsense");
     expect(root.querySelector("h1")?.textContent).toBe("Models");
+  });
+});
+
+describe("updates", () => {
+  it("shows the running version when no newer release was found", async () => {
+    await open("updates");
+    expect(text()).toContain("openSkydive 0.1.0");
+    expect(text()).not.toContain("Update available");
+    expect(root.querySelector("[data-part=update] button")).toBeNull();
+  });
+
+  it("says a newer release is available and opens its download", async () => {
+    api.update = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" } };
+    await open("updates");
+    expect(text()).toContain("Update available: v0.2.0");
+    button("Download").click();
+    await flush();
+    expect(api.opened).toBe(1);
+  });
+
+  it("checks for updates until switched off", async () => {
+    await open("updates");
+    const input = byLabel<HTMLInputElement>("Check for updates");
+    expect(input.checked).toBe(true);
+    change(input, false);
+    await flush();
+    expect(api.saved.at(-1)?.checkUpdates).toBe(false);
   });
 });
 
