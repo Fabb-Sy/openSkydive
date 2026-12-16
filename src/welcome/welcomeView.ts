@@ -133,9 +133,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     });
     const stale = el("div", { class: "stale" });
     // Once the page has moved on, `stale` is no longer on screen, so filling it shows nothing.
-    timer.after(STALE_MS, () => {
-      if (!granted[step]) stale.replaceChildren(...staleOffer(api, step));
-    });
+    timer.after(STALE_MS, () => stale.replaceChildren(...staleOffer(api, step, granted[step])));
     return [
       el("h1", {}, [page.title]),
       el("p", {}, [page.body]),
@@ -212,7 +210,8 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
 }
 
 /** What a permission page shows when its switch may be on for another build of the helper. */
-function staleOffer(api: WelcomeApi, step: PermissionStep): HTMLElement[] {
+function staleOffer(api: WelcomeApi, step: PermissionStep, arrived: boolean): HTMLElement[] {
+  if (arrived) return [];
   const note = el("p", { class: "hint" }, [
     `Already on? That switch may belong to another copy of ${HELPER}. Reset it, then turn it on again.`,
   ]);
