@@ -11,6 +11,7 @@ pub mod keys;
 pub mod layout;
 pub mod login_env;
 pub mod mcp_mode;
+pub mod notes;
 pub mod model_ref;
 pub mod permissions;
 pub mod remote;

@@ -28,6 +28,7 @@ use crate::layout::{
     Spot,
 };
 use crate::login_env;
+use crate::notes::{self, NotesFile};
 use crate::permissions::{self, Permissions};
 use crate::remote::{self, RemoteAction, RemoteHub, Reply};
 use crate::settings::{Appearance, FileStore, Settings, SettingsStore};
@@ -51,6 +52,7 @@ struct Core {
     agent_keys: AtomicBool,
     store: FileStore,
     history: History,
+    notes: NotesFile,
     focus: Mutex<SystemFocus>,
     esc: Mutex<EscEsc>,
     /// Shortcut id to action name.
@@ -167,10 +169,22 @@ fn cover_screen(win: &WebviewWindow) {
 
 #[tauri::command]
 fn send_command(core: tauri::State<'_, Core>, line: String) {
+    let line = with_app_notes(&core, line);
     let _ = core.commands.lock().unwrap().send(line.clone());
     if let Some(task) = started_task(&line) {
         if let Some(reply) = core.pending_remote.lock().unwrap().take() {
             reply.send(&serde_json::json!({ "type": "accepted", "task": task }).to_string());
+        }
+    }
+}
+
+/// A request line with the person's app notes for the bridge; without them when the notes file cannot be read.
+fn with_app_notes(core: &Core, line: String) -> String {
+    match notes::line_for_bridge(&line, &core.notes, || core.focus.lock().unwrap().previous_name()) {
+        Ok(with_notes) => with_notes,
+        Err(error) => {
+            eprintln!("openSkydive: {error}");
+            line
         }
     }
 }
@@ -1002,6 +1016,7 @@ pub fn run() {
                 agent_keys: AtomicBool::new(false),
                 store: FileStore::new(config.join("settings.json")),
                 history: History::new(data.join("history.jsonl")),
+                notes: NotesFile::new(data.join("app-notes.json")),
                 focus: Mutex::new(system_focus()),
                 esc: Mutex::new(EscEsc::new()),
                 bound: Mutex::new(HashMap::new()),
