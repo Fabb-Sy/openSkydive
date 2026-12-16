@@ -1,5 +1,8 @@
-import type { View } from "./overlayState";
+import type { Chosen } from "./overlayState";
 import type { Mode } from "./protocol";
+
+/** The Settings panes the overlay opens. */
+export type Pane = "history" | "models" | "privacy";
 
 /** What a person asked the overlay to do, by click or by key. */
 export type Intent =
@@ -15,8 +18,9 @@ export type Intent =
   | { type: "setMode"; mode: Mode }
   | { type: "answer"; allow: boolean }
   | { type: "guideNext" }
-  | { type: "setDefaultView"; view: View }
+  /** The settings changed: the view a task goes to, and what the agent may see. */
+  | { type: "setPreferences"; chosen: Chosen }
   | { type: "dismiss" }
   /** Opens the Settings window on a pane. */
-  | { type: "openPane"; pane: "history" | "models" }
+  | { type: "openPane"; pane: Pane }
   | { type: "retry" };

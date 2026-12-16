@@ -1,7 +1,7 @@
 import { initialState, isRunning, reduce, type OverlayInput, type OverlayState, type Preferences } from "../core/overlayState";
 import type { AgentCommand, Mode } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
-import type { Intent } from "../core/intent";
+import type { Intent, Pane } from "../core/intent";
 import { routeShortcut } from "../core/shortcutRouter";
 
 const TICK_MS = 1000;
@@ -12,7 +12,7 @@ export interface ControllerDeps {
   clock: () => number;
   newTaskId: () => string;
   /** Shows the Settings window on a pane; the overlay itself does not change. */
-  openPane: (pane: "history" | "models") => void;
+  openPane: (pane: Pane) => void;
   preferences?: Preferences;
 }
 
@@ -65,8 +65,8 @@ export class Controller {
         return this.answer(intent.allow);
       case "guideNext":
         return this.apply({ type: "ui/guideNext" });
-      case "setDefaultView":
-        return this.apply({ type: "ui/setDefaultView", view: intent.view });
+      case "setPreferences":
+        return this.apply({ type: "ui/setPreferences", chosen: intent.chosen });
       case "dismiss":
         return this.apply({ type: "ui/dismiss" });
       case "retry":
@@ -98,7 +98,9 @@ export class Controller {
     const before = this.state;
     this.apply({ type: "ui/submit", task: this.deps.newTaskId(), text, at: this.deps.clock() });
     const { task, request, followUp, mode } = this.state;
-    if (this.state === before || task === null) return;
+    if (this.state === before) return;
+    // A request taken without a task is one Private mode held back until an app is picked.
+    if (task === null) return this.deps.openPane("privacy");
     if (followUp && mode !== this.agentMode) this.deps.transport.send({ type: "set_mode", mode });
     this.deps.transport.send(
       driven

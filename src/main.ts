@@ -1,5 +1,5 @@
 // Starts the view this window was opened for. Wiring only: each part is tested on its own.
-import { initialState, type OverlayState } from "./core/overlayState";
+import { chosenIn, initialState, type OverlayState } from "./core/overlayState";
 import { routeRemote, type RemoteRequest } from "./core/remoteRouter";
 import { routeShortcut } from "./core/shortcutRouter";
 import type { Platform } from "./core/shortcuts";
@@ -64,14 +64,14 @@ async function startBar(): Promise<void> {
     clock: () => Date.now(),
     newTaskId,
     openPane: (pane) => void tauriShell.invoke("open_settings", { pane }),
-    preferences: { micOn: settings?.micOn ?? true, defaultView: settings?.defaultView ?? "pill" },
+    preferences: settings === null ? {} : { micOn: settings.micOn, ...chosenIn(settings) },
   });
   const active = controller;
   if (tauri) {
     listenJson<Settings>("settings-changed", (next) => {
       appearance = next.appearance;
       markMovable();
-      active.handle({ type: "setDefaultView", view: next.defaultView });
+      active.handle({ type: "setPreferences", chosen: chosenIn(next) });
       void keys.reload().then(() => show(active.current));
     });
   }

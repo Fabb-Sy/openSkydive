@@ -1,4 +1,5 @@
 import type { AgentEvent, Mode } from "./protocol";
+import type { Settings } from "../settings/api";
 
 export type Phase =
   | "idle"
@@ -38,6 +39,20 @@ export interface Turn {
   request: string;
   summary: string;
 }
+
+/** What the agent may see: every app, the one app Private mode shares, or nothing until one is picked. */
+export type Sharing = { kind: "all" } | { kind: "app"; app: string } | { kind: "unpicked" };
+
+/** The overlay's part of the settings, which can change while it is open. */
+export type Chosen = Pick<OverlayState, "defaultView" | "sharing">;
+
+export function chosenIn(settings: Pick<Settings, "defaultView" | "privateMode" | "privateApp">): Chosen {
+  const { defaultView, privateMode, privateApp } = settings;
+  if (!privateMode) return { defaultView, sharing: { kind: "all" } };
+  return { defaultView, sharing: privateApp === null ? { kind: "unpicked" } : { kind: "app", app: privateApp } };
+}
+
+export const PICK_APP = "Pick the app to share";
 
 export interface ConfirmRequest {
   id: string;
@@ -81,6 +96,10 @@ export interface OverlayState {
   resumable: boolean;
   /** Where to return to when a pause ends. */
   resumeTo: Phase;
+  /** What the agent may see, chosen in settings. */
+  sharing: Sharing;
+  /** The one app the current task shares, kept as it was when the task was sent. */
+  shared: string | null;
 }
 
 export type UiAction =
@@ -93,7 +112,7 @@ export type UiAction =
   | { type: "ui/setMode"; mode: Mode }
   | { type: "ui/answer"; allow: boolean }
   | { type: "ui/guideNext" }
-  | { type: "ui/setDefaultView"; view: View }
+  | { type: "ui/setPreferences"; chosen: Chosen }
   | { type: "ui/tick"; at: number };
 
 export type OverlayInput = AgentEvent | UiAction;
@@ -102,7 +121,7 @@ const RUNNING: readonly Phase[] = ["thinking", "working", "guiding", "paused", "
 
 export const isRunning = (phase: Phase): boolean => RUNNING.includes(phase);
 
-export type Preferences = Partial<Pick<OverlayState, "micOn" | "mode" | "defaultView">>;
+export type Preferences = Partial<Pick<OverlayState, "micOn" | "mode" | "defaultView" | "sharing">>;
 
 export function initialState(preferences: Preferences = {}): OverlayState {
   const defaultView = preferences.defaultView ?? "pill";
@@ -126,6 +145,8 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     elapsedMs: 0,
     resumeTo: "thinking",
     resumable: true,
+    sharing: { kind: "all" },
+    shared: null,
     ...preferences,
     view: defaultView,
     defaultView,
@@ -136,7 +157,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
 
 /** Keeps the settings a person chose; forgets everything about the task. */
 const toIdle = (state: OverlayState): OverlayState =>
-  initialState({ mode: state.mode, micOn: state.micOn, defaultView: state.defaultView });
+  initialState({ mode: state.mode, micOn: state.micOn, defaultView: state.defaultView, sharing: state.sharing });
 
 /** Where a request can be typed: the prompt, or under the answer of a finished task. */
 const TAKES_REQUEST: readonly Phase[] = ["prompt", "done", "failed"];
@@ -144,6 +165,11 @@ const TAKES_REQUEST: readonly Phase[] = ["prompt", "done", "failed"];
 function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submit" }>): OverlayState {
   const text = action.text.trim();
   if (!TAKES_REQUEST.includes(state.phase) || text === "") return state;
+  const { sharing } = state;
+  if (sharing.kind === "unpicked") {
+    const detail = "Private mode is on. Choose the app in Settings → Privacy and safety.";
+    return { ...toIdle(state), phase: "failed", request: text, message: PICK_APP, detail };
+  }
   const followUp = state.task !== null;
   const turns = followUp ? [...state.turns, { request: state.request, summary: state.message }] : [];
   return {
@@ -154,6 +180,7 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
     followUp,
     turns,
     startedAt: action.at,
+    shared: sharing.kind === "app" ? sharing.app : null,
   };
 }
 
@@ -192,8 +219,8 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
       if (state.phase === "prompt") return toIdle(state);
       if (state.phase === "idle" || (state.view === "pill" && !state.focused)) return state;
       return { ...state, view: "pill", focused: false };
-    case "ui/setDefaultView":
-      return { ...state, defaultView: action.view };
+    case "ui/setPreferences":
+      return { ...state, ...action.chosen };
     case "ui/submit":
       return submit(state, action);
     case "ui/stop":

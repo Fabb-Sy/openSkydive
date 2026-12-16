@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentCommand, AgentEvent } from "../src/core/protocol";
-import type { OverlayState } from "../src/core/overlayState";
+import type { OverlayState, Sharing } from "../src/core/overlayState";
 import type { AgentTransport, EventListener } from "../src/transport/transport";
 import { Controller } from "../src/ui/controller";
 
@@ -219,5 +219,25 @@ describe("Controller", () => {
     const count = shown.length;
     vi.advanceTimersByTime(5_000);
     expect(shown).toHaveLength(count);
+  });
+});
+
+describe("private mode with no app picked", () => {
+  const choose = (sharing: Sharing): void => controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing } });
+
+  it("sends nothing to the agent and opens the Privacy pane to pick one", () => {
+    choose({ kind: "unpicked" });
+    start();
+    controller.handle({ type: "drive", text: "Mail it" });
+    expect(transport.sent).toEqual([]);
+    expect(opened).toEqual(["privacy", "privacy"]);
+    expect(last().phase).toBe("failed");
+  });
+
+  it("runs once an app is picked", () => {
+    choose({ kind: "unpicked" });
+    choose({ kind: "app", app: "Mail" });
+    start();
+    expect(transport.sent).toEqual([{ type: "start", task: "t1", text: "Export this report", mode: "act" }]);
   });
 });

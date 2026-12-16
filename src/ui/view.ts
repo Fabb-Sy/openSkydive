@@ -176,6 +176,16 @@ interface PillLine {
   buttons: ButtonSpec[];
 }
 
+/** Which app the running task shares, when Private mode limits it to one. */
+function sharingLabel(state: OverlayState): string {
+  return state.shared === null || !isRunning(state.phase) ? "" : `Sharing: ${state.shared}`;
+}
+
+/** The pill's tag names the shared app unless the line has a tag of its own. */
+function withSharing(line: PillLine, state: OverlayState): PillLine {
+  return line.tag === "" ? { ...line, tag: sharingLabel(state) } : line;
+}
+
 function pillLine(state: OverlayState): PillLine {
   const meta = state.step === null ? "" : stepMeta(state.step.n, state.elapsedMs);
   switch (state.phase) {
@@ -228,7 +238,7 @@ class Pill {
 
   /** The pill never has the keyboard, so it shows only the keys that work from any app. */
   update(state: OverlayState, labels: KeyLabels): void {
-    const line = pillLine(state);
+    const line = withSharing(pillLine(state), state);
     setAttr(this.dot, "data-tone", TONES[state.phase]);
     setText(this.title, line.title);
     setAttr(this.title, "title", line.title);
@@ -265,6 +275,7 @@ class Panel {
   private readonly now: HTMLElement;
   private readonly request: HTMLElement;
   private readonly elapsed: HTMLElement;
+  private readonly sharing: HTMLElement;
   private readonly nowButtons: ButtonRow;
   private readonly steps: HTMLOListElement;
   private readonly ask: HTMLElement;
@@ -320,6 +331,7 @@ class Panel {
     this.turns = el("ol", { class: "turns", "data-part": "turns" });
     this.request = el("span", { class: "request", "data-part": "request" });
     this.elapsed = el("span", { class: "elapsed", "data-part": "elapsed" });
+    this.sharing = el("span", { class: "tag", "data-part": "sharing" });
     this.nowButtons = new ButtonRow(emit, "actions");
     this.steps = el("ol", { class: "steps", "data-part": "steps" });
     this.question = el("p", { class: "question", "data-part": "question" });
@@ -330,7 +342,7 @@ class Panel {
     this.resultButtons = new ButtonRow(emit, "actions");
     this.result = el("div", { class: "result" }, [this.answer, this.detail, this.resultButtons.node]);
     this.now = el("section", { class: "now", "data-part": "now" }, [
-      el("div", { class: "now-head" }, [this.request, this.elapsed, this.nowButtons.node]),
+      el("div", { class: "now-head" }, [this.request, this.sharing, this.elapsed, this.nowButtons.node]),
       this.steps,
       this.ask,
       this.result,
@@ -394,6 +406,9 @@ class Panel {
     const running = isRunning(state.phase);
     setText(this.request, state.request);
     setText(this.elapsed, elapsed(state.elapsedMs));
+    const sharing = sharingLabel(state);
+    setText(this.sharing, sharing);
+    setShown(this.sharing, sharing !== "");
     this.nowButtons.update(running ? (state.phase === "paused" ? [STOP] : [PAUSE, STOP]) : [], labels);
     this.updateSteps(state, running);
     this.updateAsk(state, labels);

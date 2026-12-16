@@ -517,3 +517,28 @@ describe("icon buttons", () => {
     expect(drawn("Dismiss")).toEqual([true, "", true]);
   });
 });
+
+describe("private mode", () => {
+  const sharingMail: OverlayInput[] = [
+    { type: "ui/setPreferences", chosen: { defaultView: "pill", sharing: { kind: "app", app: "Mail" } } },
+    ...started,
+  ];
+
+  it("shows the shared app in the pill while the task runs", () => {
+    show(state([...sharingMail, { type: "step", task: "t1", n: 1, title: "Reading the inbox", dry: false }]));
+    expect(text("[data-part=pill] [data-part=tag]")).toBe("Sharing: Mail");
+  });
+
+  it("shows the shared app in the panel while the task runs", () => {
+    show(state([...sharingMail, { type: "ui/open" }]));
+    expect(text("[data-part=sharing]")).toBe("Sharing: Mail");
+    expect(root.querySelector<HTMLElement>("[data-part=sharing]")?.hidden).toBe(false);
+  });
+
+  it("shows no sharing label when every app is shared", () => {
+    show(state(started));
+    expect(root.querySelector("[data-part=pill] [data-part=tag]")).toBeNull();
+    show(state([...started, { type: "ui/open" }]));
+    expect(root.querySelector<HTMLElement>("[data-part=sharing]")?.hidden).toBe(true);
+  });
+});

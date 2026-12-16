@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
+import { chosenIn, initialState, reduce, type OverlayInput, type OverlayState, type Sharing } from "../src/core/overlayState";
 
 const run = (inputs: OverlayInput[], from: OverlayState = initialState()): OverlayState =>
   inputs.reduce(reduce, from);
@@ -342,12 +342,47 @@ describe("two views: the pill and the panel", () => {
   });
 
   it("changes the chosen view from settings", () => {
-    expect(reduce(initialState(), { type: "ui/setDefaultView", view: "panel" }).defaultView).toBe("panel");
+    const chosen = { defaultView: "panel", sharing: { kind: "all" } } as const;
+    expect(reduce(initialState(), { type: "ui/setPreferences", chosen }).defaultView).toBe("panel");
   });
 });
 
 describe("preferences from settings", () => {
   it("can start with the mic off", () => {
     expect(initialState({ micOn: false }).micOn).toBe(false);
+  });
+});
+
+describe("private mode", () => {
+  const mail: Sharing = { kind: "app", app: "Mail" };
+  const submit = (state: OverlayState): OverlayState =>
+    reduce(reduce(state, { type: "ui/open" }), { type: "ui/submit", task: "t1", text: "Reply to Dana", at: 0 });
+
+  it("starts a task in the shared app and remembers which app that task shares", () => {
+    const running = submit(initialState({ sharing: mail }));
+    expect(running).toMatchObject({ phase: "thinking", task: "t1", shared: "Mail" });
+  });
+
+  it("does not start a task until an app is picked, and says how to pick one", () => {
+    const blocked = submit(initialState({ sharing: { kind: "unpicked" } }));
+    expect(blocked).toMatchObject({ phase: "failed", task: null, request: "Reply to Dana", shared: null });
+    expect(blocked.message).toBe("Pick the app to share");
+  });
+
+  it("keeps the app a task shares when the setting changes while it runs", () => {
+    const chosen = { defaultView: "pill", sharing: { kind: "all" } } as const;
+    const running = reduce(submit(initialState({ sharing: mail })), { type: "ui/setPreferences", chosen });
+    expect(running.shared).toBe("Mail");
+    const next = submit(reduce(running, { type: "ui/stop" }));
+    expect(next.shared).toBeNull();
+  });
+
+  it("reads the setting: off shares every app, on with no pick shares none yet", () => {
+    const sharing = (privateMode: boolean, privateApp: string | null) =>
+      chosenIn({ defaultView: "panel", privateMode, privateApp }).sharing;
+    expect(sharing(false, "Mail")).toEqual({ kind: "all" });
+    expect(sharing(true, null)).toEqual({ kind: "unpicked" });
+    expect(sharing(true, "Mail")).toEqual(mail);
+    expect(chosenIn({ defaultView: "panel", privateMode: true, privateApp: "Mail" }).defaultView).toBe("panel");
   });
 });
