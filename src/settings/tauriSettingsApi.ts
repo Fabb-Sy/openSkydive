@@ -2,25 +2,23 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Platform } from "../core/shortcuts";
 import type { AppNotes, HistoryItem, KeyStatus, Settings, SettingsApi, UpdateStatus } from "./api";
 
-/** Rejects with the core's reason as a message a person can read. */
-async function notesCall(command: string, args: Record<string, unknown>): Promise<AppNotes> {
+/** A command's failure as a message a person can read. */
+async function readable<T>(command: Promise<T>): Promise<T> {
   try {
-    return await invoke<AppNotes>(command, args);
+    return await command;
   } catch (error) {
     throw new Error(String(error));
   }
 }
 
+function notesCall(command: string, args: Record<string, unknown>): Promise<AppNotes> {
+  return readable(invoke<AppNotes>(command, args));
+}
+
 export function tauriSettingsApi(platform: Platform): SettingsApi {
   return {
     load: () => invoke<Settings>("get_settings"),
-    save: async (settings) => {
-      try {
-        await invoke("save_settings", { settings });
-      } catch (error) {
-        throw new Error(String(error));
-      }
-    },
+    save: (settings) => readable(invoke<void>("save_settings", { settings })),
     bindings: () => invoke<Record<string, string>>("get_bindings"),
     platform: () => platform,
     history: () => invoke<HistoryItem[]>("list_history"),
@@ -39,5 +37,6 @@ export function tauriSettingsApi(platform: Platform): SettingsApi {
     addAppNote: (app, note) => notesCall("add_app_note", { app, note }),
     removeAppNote: (app, index) => notesCall("remove_app_note", { app, index }),
     setNeverSendNotes: (on) => notesCall("set_never_send_notes", { on }),
+    runningApps: () => readable(invoke<string[]>("list_running_apps")),
   };
 }

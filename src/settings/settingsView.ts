@@ -121,6 +121,49 @@ function shortcutRow(
   return el("div", { class: "field-row shortcut-row" }, parts);
 }
 
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+interface PrivateModeDeps {
+  settings: Settings;
+  running: () => Promise<string[]>;
+  /** Saves these settings on top of the current ones; false when the save failed. */
+  change: (patch: Partial<Settings>) => Promise<boolean>;
+  reshow: () => void;
+  failed: (message: string) => void;
+}
+
+/** The Private mode switch and, while it is on, the app it shares. */
+function privateModeRows(deps: PrivateModeDeps): HTMLElement[] {
+  const input = el("input", { type: "checkbox" });
+  input.checked = deps.settings.privateMode;
+  input.addEventListener("change", async () => {
+    if (await deps.change({ privateMode: input.checked })) deps.reshow();
+  });
+  const row = field("Private mode", input, "The agent sees and acts in only the app you pick. Nothing is written to History.");
+  if (!deps.settings.privateMode) return [row];
+  const choose = (app: string | null): void => void deps.change({ privateApp: app });
+  return [row, sharedAppField(deps.settings.privateApp, deps.running(), choose, deps.failed)];
+}
+
+/** The running apps to share, with the app picked earlier on top when it is not running now. */
+function sharedAppField(
+  picked: string | null,
+  running: Promise<string[]>,
+  choose: (app: string | null) => void,
+  failed: (message: string) => void,
+): HTMLElement {
+  const select = el("select");
+  const fill = (apps: string[]): void => {
+    const names = picked === null || apps.includes(picked) ? apps : [picked, ...apps];
+    select.replaceChildren(el("option", { value: "" }, ["Pick an app…"]), ...names.map((name) => el("option", { value: name }, [name])));
+    select.value = picked === null ? "" : picked;
+  };
+  fill([]);
+  running.then(fill, (error: unknown) => failed(messageOf(error)));
+  select.addEventListener("change", () => choose(select.value === "" ? null : select.value));
+  return field("Shared app", select, "Running apps are listed. Steps that reach another app or the whole screen are refused.");
+}
+
 /** The Settings window. It reads and writes through the api and holds no rules of its own beyond checking input. */
 export async function createSettingsView(root: HTMLElement, api: SettingsApi, initial: string): Promise<SettingsView> {
   let settings = await api.load();
@@ -136,12 +179,12 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       settings = next;
       return true;
     } catch (error) {
-      where.append(alert(error instanceof Error ? error.message : String(error)));
+      where.append(alert(messageOf(error)));
       return false;
     }
   };
 
-  type Switch = "confirmRisky" | "confirmAll" | "pauseOnInput" | "privateMode" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
+  type Switch = "confirmRisky" | "confirmAll" | "pauseOnInput" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
   const toggle = (label: string, key: Switch, hint: string, where: HTMLElement) => {
     const input = el("input", { type: "checkbox" });
     input.checked = settings[key];
@@ -242,7 +285,13 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           "If you touch the mouse or keyboard just before the agent clicks or types, it pauses. Resume carries on.",
           into,
         ),
-        toggle("Private mode", "privateMode", "Nothing is written to History.", into),
+        ...privateModeRows({
+          settings,
+          running: () => api.runningApps(),
+          change: (patch) => save({ ...settings, ...patch }, into),
+          reshow: () => void show("privacy"),
+          failed: (message) => into.append(alert(message)),
+        }),
         toggle("Keep history", "keepHistory", "What you asked and how it ended. No screenshots.", into),
         toggle("Let other agents use openSkydive (MCP)", "mcpEnabled", "Lets tools like Claude Code start tasks here.", into),
       );

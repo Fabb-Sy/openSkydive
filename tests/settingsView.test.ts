@@ -12,6 +12,7 @@ const DEFAULTS: Settings = {
   confirmAll: false,
   pauseOnInput: true,
   privateMode: false,
+  privateApp: null,
   keepHistory: true,
   mcpEnabled: false,
   shortcuts: {},
@@ -87,6 +88,12 @@ class FakeApi implements SettingsApi {
     if (this.refuseNote !== null) throw new Error(this.refuseNote);
     this.notes.neverSend = on;
     return structuredClone(this.notes);
+  }
+  apps: string[] = ["Mail", "Notes"];
+  appsError: Error | string | null = null;
+  async runningApps() {
+    if (this.appsError !== null) throw this.appsError;
+    return this.apps;
   }
 }
 
@@ -429,6 +436,77 @@ describe("privacy and safety", () => {
     change(byLabel("Let other agents use openSkydive (MCP)"), true);
     await flush();
     expect(api.saved.at(-1)).toMatchObject({ privateMode: true, mcpEnabled: true });
+  });
+});
+
+describe("private mode", () => {
+  const shared = () => byLabel<HTMLSelectElement>("Shared app");
+  const options = () => [...shared().options].map((option) => option.value);
+
+  it("says what it shares and that it keeps History off", async () => {
+    await open("privacy");
+    expect(text()).toContain("only the app you pick");
+    expect(text()).toContain("Nothing is written to History");
+  });
+
+  it("asks for the shared app only while it is on", async () => {
+    await open("privacy");
+    expect(() => shared()).toThrow();
+    change(byLabel("Private mode"), true);
+    await flush();
+    await flush();
+    expect(options()).toEqual(["", "Mail", "Notes"]);
+  });
+
+  it("saves the app picked from the running apps", async () => {
+    api.settings.privateMode = true;
+    await open("privacy");
+    const select = shared();
+    select.value = "Notes";
+    select.dispatchEvent(new Event("change"));
+    await flush();
+    expect(api.saved.at(-1)).toMatchObject({ privateMode: true, privateApp: "Notes" });
+  });
+
+  it("keeps an app picked earlier on the list when it is not running now", async () => {
+    api.settings = { ...api.settings, privateMode: true, privateApp: "Numbers" };
+    await open("privacy");
+    expect(options()).toEqual(["", "Numbers", "Mail", "Notes"]);
+    expect(shared().value).toBe("Numbers");
+  });
+
+  it("says when the running apps cannot be listed", async () => {
+    api.settings.privateMode = true;
+    api.appsError = new Error("Couldn't list the running apps.");
+    await open("privacy");
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("Couldn't list the running apps.");
+  });
+
+  it("shows a failure that is only text as it is", async () => {
+    api.settings.privateMode = true;
+    api.appsError = "The helper is not set up";
+    await open("privacy");
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("The helper is not set up");
+  });
+
+  it("forgets the shared app when the empty choice is picked", async () => {
+    api.settings = { ...api.settings, privateMode: true, privateApp: "Mail" };
+    await open("privacy");
+    const select = shared();
+    select.value = "";
+    select.dispatchEvent(new Event("change"));
+    await flush();
+    expect(api.saved.at(-1)).toMatchObject({ privateMode: true, privateApp: null });
+  });
+
+  it("stays as it was when turning it on cannot be saved", async () => {
+    await open("privacy");
+    api.rejectWith = "disk full";
+    change(byLabel("Private mode"), true);
+    await flush();
+    await flush();
+    expect(() => shared()).toThrow();
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("disk full");
   });
 });
 

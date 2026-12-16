@@ -31,6 +31,7 @@ use crate::login_env;
 use crate::notes::{self, AppNotes, NotesFile};
 use crate::permissions::{self, Permissions};
 use crate::remote::{self, RemoteAction, RemoteHub, Reply};
+use crate::running_apps;
 use crate::settings::{Appearance, FileStore, Settings, SettingsStore};
 use crate::shortcuts::{self, Platform};
 use crate::update::{self, CheckError, Curl, Os, Update, Version};
@@ -522,6 +523,12 @@ fn store_key(core: tauri::State<'_, Core>, variable: String, key: String) -> Res
     keys::store_key(&SystemVault, &variable, &key)?;
     core.agent.restart();
     Ok(())
+}
+
+/// Async: listing starts the helper, which takes a moment.
+#[tauri::command]
+async fn list_running_apps(app: AppHandle) -> Result<Vec<String>, String> {
+    running_apps::list(&bridge_dir(app.path().resource_dir().ok()))
 }
 
 /// Async: the check starts the helper, which takes a moment.
@@ -1109,6 +1116,7 @@ pub fn run() {
             return_focus,
             set_escape,
             permission_status,
+            list_running_apps,
             open_permission_guide,
             reset_permission,
             close_welcome,

@@ -15,7 +15,10 @@ export interface Settings {
   confirmAll: boolean;
   /** Pause before a click or keystroke when you have just used the mouse or keyboard. */
   pauseOnInput: boolean;
+  /** The agent sees and acts only in `privateApp`, and nothing is written to History. */
   privateMode: boolean;
+  /** The app Private mode shares, as computer-use names it; `null` until one is picked. */
+  privateApp: string | null;
   keepHistory: boolean;
   mcpEnabled: boolean;
   shortcuts: Record<string, string>;
@@ -74,4 +77,6 @@ export interface SettingsApi extends NotesApi {
   updateStatus(): Promise<UpdateStatus>;
   /** Opens the newer release's download in the browser. */
   openUpdate(): Promise<void>;
+  /** The apps that are running now. Rejects with a message a person can read. */
+  runningApps(): Promise<string[]>;
 }
