@@ -3,6 +3,7 @@ import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, type Action, type Bi
 import { el } from "../ui/dom";
 import type { View } from "../core/overlayState";
 import type { Appearance, HistoryItem, KeyStatus, Settings, SettingsApi, UpdateStatus } from "./api";
+import { notesPane } from "./notesPane";
 
 export interface SettingsView {
   show(pane: string): Promise<void>;
@@ -13,6 +14,7 @@ const PANES = [
   ["appearance", "Appearance"],
   ["shortcuts", "Shortcuts"],
   ["privacy", "Privacy and safety"],
+  ["notes", "Notes for one app"],
   ["history", "History"],
   ["updates", "Updates"],
 ] as const;
@@ -245,6 +247,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         toggle("Let other agents use openSkydive (MCP)", "mcpEnabled", "Lets tools like Claude Code start tasks here.", into),
       );
     },
+    notes: (into) => notesPane(into, api),
     async history(into) {
       const list = el("ul", { "data-part": "history", class: "history" });
       const fill = (entries: HistoryItem[]) => {

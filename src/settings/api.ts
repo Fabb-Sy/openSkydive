@@ -45,8 +45,22 @@ export interface UpdateStatus {
   available: { version: string; url: string } | null;
 }
 
+/** Mirrors `AppNotes` in src-tauri/src/notes.rs. */
+export interface AppNotes {
+  neverSend: boolean;
+  apps: { app: string; notes: string[] }[];
+}
+
+/** The notes kept for one app at a time. Each change returns all notes; a refused one rejects with the reason. */
+export interface NotesApi {
+  appNotes(): Promise<AppNotes>;
+  addAppNote(app: string, note: string): Promise<AppNotes>;
+  removeAppNote(app: string, index: number): Promise<AppNotes>;
+  setNeverSendNotes(on: boolean): Promise<AppNotes>;
+}
+
 /** Everything the Settings window needs from the core. */
-export interface SettingsApi {
+export interface SettingsApi extends NotesApi {
   load(): Promise<Settings>;
   /** Rejects with a message a person can read. */
   save(settings: Settings): Promise<void>;

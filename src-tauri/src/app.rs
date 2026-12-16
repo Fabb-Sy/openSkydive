@@ -28,7 +28,7 @@ use crate::layout::{
     Spot,
 };
 use crate::login_env;
-use crate::notes::{self, NotesFile};
+use crate::notes::{self, AppNotes, NotesFile};
 use crate::permissions::{self, Permissions};
 use crate::remote::{self, RemoteAction, RemoteHub, Reply};
 use crate::settings::{Appearance, FileStore, Settings, SettingsStore};
@@ -477,6 +477,29 @@ fn record_history(core: tauri::State<'_, Core>, entry: NewEntry) {
         steps: entry.steps,
     };
     let _ = core.history.append(&entry);
+}
+
+#[tauri::command]
+fn get_app_notes(core: tauri::State<'_, Core>) -> Result<AppNotes, String> {
+    core.notes.load()
+}
+
+#[tauri::command]
+fn add_app_note(core: tauri::State<'_, Core>, app: String, note: String) -> Result<AppNotes, String> {
+    core.notes.change(|notes| notes.add(&app, &note))
+}
+
+#[tauri::command]
+fn remove_app_note(core: tauri::State<'_, Core>, app: String, index: usize) -> Result<AppNotes, String> {
+    core.notes.change(|notes| notes.remove(&app, index))
+}
+
+#[tauri::command]
+fn set_never_send_notes(core: tauri::State<'_, Core>, on: bool) -> Result<AppNotes, String> {
+    core.notes.change(|notes| {
+        notes.never_send = on;
+        Ok(())
+    })
 }
 
 #[tauri::command]
@@ -1082,6 +1105,10 @@ pub fn run() {
             record_history,
             list_history,
             clear_history,
+            get_app_notes,
+            add_app_note,
+            remove_app_note,
+            set_never_send_notes,
             key_status,
             store_key,
             open_settings,

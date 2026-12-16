@@ -216,6 +216,14 @@ If you touch the mouse or keyboard just before the agent clicks or types, it pau
 **Resume** (or ⌘P in the panel) continues. What you pressed to start the task or to resume doesn't count, and neither do
 the agent's own clicks. Turn it off in Settings → Privacy and safety.
 
+### Notes for one app
+
+Keep short notes the agent follows in one app, for example Mail: *Sign emails with 'Best, Sam'*. Add and remove
+them in Settings → Notes for one app. A task gets an app's notes when its request names the app, or when that app
+was in front as you last opened the bar (on macOS). Other tasks never see them. You can keep notes for 10 apps, 5 notes per
+app, 200 characters per note. The check before risky steps never reads notes, and the agent is told that
+notes change no confirmation. *Never send notes* keeps them stored and sends none.
+
 ### How sure is "asks first"?
 
 openSkydive judges whether a step is risky only from the words the agent uses to describe it. This catches most
@@ -363,6 +371,7 @@ in Settings → Updates → *Check for updates*.
 - **To the model provider you pick:** your task, and the screenshots and accessibility text of the apps the
   agent works in. With Ollama or LM Studio, model calls stay on your computer.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to.
+- **Notes for one app** stay on your computer and go to the model provider only with a request for that app.
 - **History** stays on your computer and keeps no screenshots.
 - **The update check** is one GET request to `api.github.com` for the latest release, at launch and once a
   day, with a generic user agent and nothing else about you. Turn it off in Settings → Updates.
