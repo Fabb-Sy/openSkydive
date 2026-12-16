@@ -94,7 +94,16 @@ pub enum Permission {
 }
 
 /// The bundle id macOS files the helper's permissions under, whichever build of it asked.
-const HELPER_BUNDLE: &str = "com.openjiuwen.cua";
+pub const HELPER_BUNDLE: &str = "com.openjiuwen.cua";
+
+/// The privacy services that `tccutil reset` clears for `permission`.
+pub fn tcc_services(permission: Permission) -> &'static [&'static str] {
+    // The helper's input check is CGPreflightPostEventAccess, which System Settings lists under Accessibility.
+    match permission {
+        Permission::Accessibility => &["Accessibility", "PostEvent"],
+        Permission::Screen => &["ScreenCapture"],
+    }
+}
 
 /// Forgets what macOS granted the helper for `permission`. An ad hoc signed helper is trusted
 /// by its exact build, so a switch turned on for another build shows as on but grants nothing.
@@ -104,12 +113,7 @@ pub fn reset(permission: Permission) -> Result<(), String> {
 }
 
 fn reset_with(tccutil: &Path, permission: Permission) -> Result<(), String> {
-    // The helper's input check is CGPreflightPostEventAccess, which System Settings lists under Accessibility.
-    let services: &[&str] = match permission {
-        Permission::Accessibility => &["Accessibility", "PostEvent"],
-        Permission::Screen => &["ScreenCapture"],
-    };
-    for service in services {
+    for service in tcc_services(permission) {
         let output = Command::new(tccutil)
             .args(["reset", service, HELPER_BUNDLE])
             .output()
