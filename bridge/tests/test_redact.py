@@ -8,7 +8,7 @@ import pytest
 
 from openskydive_bridge.failure import reason_for
 from openskydive_bridge.mapping import EventMapper
-from openskydive_bridge.protocol import Event, encode_event
+from openskydive_bridge.protocol import Event, StepAnswer, encode_event, encode_reply
 from openskydive_bridge.redact import REDACTED, Redactor, scrub_stderr
 
 # Matches no generic pattern: only knowing it as the value of a key variable can catch it.
@@ -160,3 +160,24 @@ def test_long_key_like_text_is_scrubbed_in_linear_time(unit):
     started = time.perf_counter()
     Redactor.from_env(ENV).scrub(text)
     assert time.perf_counter() - started < 1.0
+
+
+def test_a_step_reply_to_the_calling_agent_is_sent_without_the_key():
+    text = {"type": "text", "text": f"Traceback: Authorization failed for {KEY}"}
+    answer = StepAnswer("s1", "ran", (text,), is_error=True, note=f"retry with {KEY}")
+    line = encode_reply(answer, Redactor.from_env(ENV).scrub)
+    assert KEY not in line
+    assert json.loads(line)["content"][0]["text"] == f"Traceback: Authorization failed for {REDACTED}"
+
+
+def test_a_step_reply_keeps_the_screenshot_pixels_as_they_were():
+    # Pixels are not text: one that happened to contain a key's letters would be corrupted by scrubbing.
+    image = {"type": "image", "data": f"iVBOR{KEY}w0KGgo=", "mimeType": "image/png"}
+    line = encode_reply(StepAnswer("s1", "ran", (image,)), Redactor.from_env(ENV).scrub)
+    assert json.loads(line)["content"] == [image]
+
+
+def test_a_data_field_outside_an_image_block_is_scrubbed():
+    block = {"type": "resource", "data": f"token {KEY}"}
+    line = encode_reply(StepAnswer("s1", "ran", (block,)), Redactor.from_env(ENV).scrub)
+    assert KEY not in line
