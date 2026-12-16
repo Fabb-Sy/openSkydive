@@ -69,8 +69,12 @@ r = smoke.driver_results("driver@mcp-env", {}, False, fake(True, False))
 checks["smoke: driver without Screen Recording fails and names the setting and app"] = (
     not r[0].ok and "Screen & System Audio Recording" in r[0].fix and "/x/Jiuwen CUA.app" in r[0].fix
     and "Accessibility" not in r[0].fix)
-r = smoke.driver_results("driver", {}, True, fake(True, True, {"ok": False, "detail": "display '84'"}))
+r = smoke.driver_results("driver", {}, True, fake(True, True, {"typed": "7", "cleared": "7", "ref": "37"}))
 checks["smoke: a click that does not take effect fails calc-click"] = r[0].ok and r[1].check == "calc-click" and not r[1].ok
+checks["smoke: calc-click needs both changes: 7 then 0 passes; 0 before the click proves nothing"] = (
+    smoke.click_took_effect({"typed": "7", "cleared": "0"})[0]
+    and not smoke.click_took_effect({"typed": "0", "cleared": "0"})[0]
+    and not smoke.click_took_effect({"error": "no All Clear button"})[0])
 try:
     import openskydive.streams.screen as screen  # noqa: E402 - the fast agent (agent/)
 except ImportError:

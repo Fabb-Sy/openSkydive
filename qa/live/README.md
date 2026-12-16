@@ -58,7 +58,7 @@ it; `bridge/.venv/bin/python qa/live/smoke.py --no-input` runs it without sendin
 | Check | For | What it proves |
 | --- | --- | --- |
 | `driver@mcp-env` | default agent | the driver as its MCP child reaches it (minimal environment): Accessibility and Screen Recording. Without Screen Recording nothing fails, the agent works blind from the tree and the form task takes ~4x longer |
-| `calc-click` | default agent | input through the driver takes effect: Calculator's All Clear clicked by element, display reads 0 |
+| `calc-click` | default agent | input through the driver takes effect: the key 7 makes the display read 7, then Calculator's All Clear clicked by element makes it read 0 |
 | `driver`, `capture`, `input-tap`, `click-model` | fast agent | see `smoke.py`; skipped without `agent/` |
 
 Agents map to checks in `smoke.AGENT_CHECKS`; an agent value without a line there gets the shared driver checks
