@@ -1,0 +1,14 @@
+[
+  {
+    "name": "GUI-Actor",
+    "source": "https://github.com/microsoft/GUI-Actor",
+    "license": "MIT",
+    "copyright": "Copyright (c) 2025 Microsoft",
+    "files": [
+      "bridge/openskydive_bridge/gui_actor.py",
+      "bridge/openskydive_bridge/gui_actor_mlx.py",
+      "bridge/openskydive_bridge/gui_actor_torch.py"
+    ],
+    "what": "the pointer head and its scoring, ported from GUI-Actor's PyTorch code (src/gui_actor/modeling.py, inference.py)"
+  }
+]

@@ -9,6 +9,8 @@ several asks per frame (``look_many``) and quantization, which were experiments.
 
 The weights are read from the staged folder ``locate_weights`` prepared: the pinned files only,
 their content checked. Nothing is downloaded here.
+Adapted from GUI-Actor (https://github.com/microsoft/GUI-Actor), Copyright (c) 2025 Microsoft, under the
+MIT License; listed in scripts/adapted-code.json and the app's THIRD_PARTY_LICENSES.txt.
 """
 
 import math

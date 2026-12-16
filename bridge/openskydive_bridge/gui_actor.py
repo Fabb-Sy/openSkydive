@@ -6,6 +6,8 @@ a score per image patch. These parts come from PR #6 (``engines/base.py``,
 ``engines/loop_candidates.py``) unchanged in what they compute; they take a Pillow image instead
 of a BGRA array. They need numpy, which every model backend brings; nothing imports this module
 unless a backend loads.
+Adapted from GUI-Actor (https://github.com/microsoft/GUI-Actor), Copyright (c) 2025 Microsoft, under the
+MIT License; listed in scripts/adapted-code.json and the app's THIRD_PARTY_LICENSES.txt.
 """
 
 import numpy as np

@@ -38,6 +38,7 @@ done
 licenses() {
   python3 "$ROOT/scripts/third_party_licenses.py" --out "$ROOT/build/THIRD_PARTY_LICENSES.txt" \
     --standard-texts "$ROOT/scripts/license-texts" --overrides "$ROOT/scripts/license-overrides.json" \
+    --adapted "$ROOT/scripts/adapted-code.json" \
     --cargo-manifest "$ROOT/src-tauri/Cargo.toml" --node-root "$ROOT" "$@"
 }
 

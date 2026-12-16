@@ -20,6 +20,14 @@ Neither is installed by default. Pick one:
 
 With both installed, MLX is used; `OPENSKYDIVE_LOCATE_BACKEND=torch` picks PyTorch.
 
+What it takes on disk, besides the model's files (step 2), measured in a fresh Python 3.12 environment
+on an Apple silicon Mac: `local-mlx` about 780 MB (69 packages: mlx and mlx-metal, mlx-vlm,
+transformers, datasets, scipy and what they need); `local-torch` about 770 MB with the macOS build of
+torch. A CUDA build of torch on Linux or Windows is several GB more (not measured here).
+
+The installers (`scripts/build-*.sh`, `build-exe.ps1`) bundle neither backend nor the model's
+files, so an installed app does not offer `locate` until both are added to its environment.
+
 Install `torchvision` from the same place as `torch`: the model's processor needs it, and a
 `torchvision` from elsewhere can replace your `torch` with another build. PyTorch needs
 transformers 5.27.1 or later, before 6: the model has run with the real weights on 5.27.1 only
@@ -35,6 +43,28 @@ hf download microsoft/GUI-Actor-2B-Qwen2-VL --revision 8f87b366d004425a982350255
 `hf` comes with `huggingface_hub` (older versions call it `huggingface-cli download`). The files go
 to the Hugging Face cache (`~/.cache/huggingface/hub`, or `HF_HUB_CACHE` / `HF_HOME`), where the
 bridge looks for them. Both backends use these same files.
+
+Without them, `locate` is not offered, and the bridge's log says so when the agent starts:
+"locate is not offered: the model's files are not on this machine (missing …)". The command above
+is what fetches them; nothing else changes.
+
+### Licences
+
+- **The model's weights**, `microsoft/GUI-Actor-2B-Qwen2-VL` at revision `8f87b366`: MIT, as its
+  model card's metadata states (the repository has no licence file of its own). It is fine-tuned
+  from `Qwen/Qwen2-VL-2B-Instruct`, which is under the Apache License 2.0 (its repository's
+  `LICENSE`, "Copyright 2024 Alibaba Cloud"); the base's terms apply to what is derived from it.
+  You download the weights yourself; openSkydive does not redistribute them.
+- **The code**: the pointer head and its scoring in `bridge/openskydive_bridge/gui_actor.py`,
+  `gui_actor_mlx.py` and `gui_actor_torch.py` are adapted from GUI-Actor
+  (https://github.com/microsoft/GUI-Actor), Copyright (c) 2025 Microsoft, MIT License. Each file
+  says so, and `scripts/adapted-code.json` lists them, so every installer's
+  `THIRD_PARTY_LICENSES.txt` carries the notice and the MIT text.
+- **The backends' packages** (mlx-vlm, torch, transformers and the rest) are installed by you
+  and keep their own licences; they are not in the installers, so not in
+  `THIRD_PARTY_LICENSES.txt`. Should an installer ever bundle them, the licence collection
+  covers them as it is: run over both environments above, every package has a licence text or an
+  identifier with a standard text (with `tokenizers` through `scripts/license-overrides.json`).
 
 ## 3. What the bridge checks
 

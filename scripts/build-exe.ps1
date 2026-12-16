@@ -18,6 +18,7 @@ if (-not (Test-Path node_modules)) { npm ci; if ($LASTEXITCODE) { exit $LASTEXIT
 $target = (rustc -vV | Select-String '^host: (.+)').Matches[0].Groups[1].Value
 & "$Root\build\runtime\python.exe" -B -I "$Root\scripts\third_party_licenses.py" --out "$Root\build\THIRD_PARTY_LICENSES.txt" `
   --standard-texts "$Root\scripts\license-texts" --overrides "$Root\scripts\license-overrides.json" `
+  --adapted "$Root\scripts\adapted-code.json" `
   --cargo-manifest "$Root\src-tauri\Cargo.toml" --node-root $Root `
   --rust-target $target --python-site "$Root\build\runtime\Lib\site-packages" --python-site-label bridge/runtime/Lib/site-packages
 if ($LASTEXITCODE) { exit $LASTEXITCODE }

@@ -44,7 +44,7 @@ for package in python3-gi gir1.2-atspi-2.0 at-spi2-core libx11-6 libxss1 libxkbc
   depends="$depends, \"$package\""
 done
 python3 scripts/third_party_licenses.py --out build/THIRD_PARTY_LICENSES.txt --standard-texts scripts/license-texts \
-  --overrides scripts/license-overrides.json --cargo-manifest src-tauri/Cargo.toml --node-root . \
+  --overrides scripts/license-overrides.json --adapted scripts/adapted-code.json --cargo-manifest src-tauri/Cargo.toml --node-root . \
   --rust-target "$(rustc -vV | sed -n 's/^host: //p')" \
   --python-site build/runtime/lib/python3.12/site-packages --python-site-label bridge/runtime/lib/python3.12/site-packages
 npx tauri build --bundles deb --config src-tauri/tauri.runtime.conf.json \

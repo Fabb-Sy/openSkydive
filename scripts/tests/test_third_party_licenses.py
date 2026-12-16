@@ -47,7 +47,9 @@ class Tree:
         self.site = root / "site"
         self.out = root / "out" / "build" / "THIRD_PARTY_LICENSES.txt"
         self.overrides = root / "overrides.json"
+        self.adapted = root / "scripts" / "adapted-code.json"
         write(self.texts / "MIT.txt", "Standard MIT text.\n")
+        write(self.adapted, "[]")
         self.override({})
 
     def override(self, python: dict[str, str]) -> None:
@@ -82,7 +84,7 @@ class Tree:
         return subprocess.run(
             [
                 sys.executable, "-I", *flags, str(SCRIPT), "--out", str(self.out), "--standard-texts",
-                str(self.texts), "--overrides", str(self.overrides), *extra,
+                str(self.texts), "--overrides", str(self.overrides), "--adapted", str(self.adapted), *extra,
             ],
             capture_output=True,
             text=True,
@@ -396,7 +398,7 @@ class PythonTest(unittest.TestCase):
 
 class UsageTest(unittest.TestCase):
     def test_every_input_option_is_required(self) -> None:
-        options = ["--out", "a", "--standard-texts", "b", "--overrides", "c", "--cargo-manifest", "d"]
+        options = ["--out", "a", "--standard-texts", "b", "--overrides", "c", "--adapted", "g", "--cargo-manifest", "d"]
         options += ["--rust-target", "e", "--node-root", "f", "--no-python"]
         pairs = [options[i : i + 2] for i in range(0, len(options) - 1, 2)] + [["--no-python"]]
         for dropped in pairs:
@@ -405,6 +407,51 @@ class UsageTest(unittest.TestCase):
             result = subprocess.run(command, capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 2, dropped)
             self.assertIn("required", result.stderr)
+
+
+class AdaptedTest(unittest.TestCase):
+    """Code from other projects adapted into openSkydive's own files: listed with its source, copyright and licence."""
+
+    def setUp(self) -> None:
+        sys.path.insert(0, str(SCRIPT.parent))
+        import third_party_licenses
+
+        self.module = third_party_licenses
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.texts = self.root / "texts"
+        write(self.texts / "MIT.txt", "Standard MIT text.\n")
+        self.entry = {"name": "Pointer", "source": "https://github.com/example/pointer", "license": "MIT",
+                      "copyright": "Copyright (c) 2025 Example", "files": ["src/pointer.py"],
+                      "what": "the pointer head"}
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+        sys.path.remove(str(SCRIPT.parent))
+
+    def test_it_is_listed_with_its_source_copyright_files_and_the_standard_text(self) -> None:
+        write(self.root / "src" / "pointer.py", '"""Adapted from github.com/example/pointer."""\n')
+        text = self.module.render([], self.texts, [self.entry], self.root)
+        for line in ("Code adapted into openSkydive's own files (1)", "Pointer (MIT)",
+                     "Source: https://github.com/example/pointer", "Copyright: Copyright (c) 2025 Example",
+                     "In: src/pointer.py", "Standard MIT text."):
+            self.assertIn(line, text)
+
+    def test_a_missing_file_a_file_that_does_not_name_its_source_or_an_unknown_licence_is_refused(self) -> None:
+        write(self.root / "src" / "pointer.py", "no word of where it comes from\n")
+        cases = [({**self.entry, "files": ["src/gone.py"]}, "src/gone.py does not exist"),
+                 (self.entry, "does not name https://github.com/example/pointer"),
+                 ({**self.entry, "license": "GPL-3.0"}, "no standard text for GPL-3.0")]
+        for entry, why in cases:
+            with self.assertRaises(self.module.LicenseError) as raised:
+                self.module.render([], self.texts, [entry], self.root)
+            self.assertIn(why, str(raised.exception))
+
+    def test_the_repositorys_own_list_is_complete(self) -> None:
+        root = SCRIPT.parents[1]
+        adapted = json.loads((root / "scripts" / "adapted-code.json").read_text(encoding="utf-8"))
+        self.assertEqual(self.module.adapted_problems(adapted, root, root / "scripts" / "license-texts"), [])
+        self.assertIn("GUI-Actor", [entry["name"] for entry in adapted])
 
 
 if __name__ == "__main__":

@@ -20,6 +20,9 @@ the loading argument for the precision goes by version (``dtype`` from 4.56, ``t
 before). It has run with the real weights on 5.27.1 (CUDA on a GB10, the CPU on a Xeon), and
 only that is offered (``locate_model.TRANSFORMERS``); the 4.x paths passed the tests with a tiny
 random model on 4.57.6 only.
+
+Adapted from GUI-Actor (https://github.com/microsoft/GUI-Actor), Copyright (c) 2025 Microsoft, under the
+MIT License; listed in scripts/adapted-code.json and the app's THIRD_PARTY_LICENSES.txt.
 """
 
 import math

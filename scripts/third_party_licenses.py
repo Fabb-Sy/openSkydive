@@ -1,11 +1,13 @@
 """Writes the licence texts and notices of the third-party code an openSkydive installer redistributes."""
 
-# Usage: third_party_licenses.py --out FILE --standard-texts DIR --overrides FILE --cargo-manifest src-tauri/Cargo.toml
-#          --rust-target TRIPLE [--rust-target TRIPLE] --node-root DIR
+# Usage: third_party_licenses.py --out FILE --standard-texts DIR --overrides FILE --adapted FILE
+#          --cargo-manifest src-tauri/Cargo.toml --rust-target TRIPLE [--rust-target TRIPLE] --node-root DIR
 #          (--python-site DIR --python-site-label PATH_IN_APP | --no-python)
 # Exits non-zero, writing nothing, when a package has no licence identifier or no text for it.
 # --overrides maps "name version" to an identifier per ecosystem (cargo, npm, python), for packages whose
 # metadata states none; keying by version makes each upgrade need a fresh review.
+# --adapted lists code from other projects adapted into openSkydive's own files: its source, licence, copyright
+# line and the files it is in. Each file must exist and say where it comes from.
 
 from __future__ import annotations
 
@@ -64,6 +66,15 @@ class Overrides(TypedDict):
     cargo: dict[str, str]
     npm: dict[str, str]
     python: dict[str, str]
+
+
+class Adapted(TypedDict):
+    name: str
+    source: str
+    license: str
+    copyright: str
+    files: list[str]
+    what: str
 
 
 class LicenseError(Exception):
@@ -222,8 +233,35 @@ def package_entry(package: Package, shipped_at: tuple[Path, str] | None) -> list
     return lines
 
 
-def render(sections: list[Section], standard_texts: Path) -> str:
+def adapted_problems(adapted: list[Adapted], root: Path, standard_texts: Path) -> list[str]:
+    problems = []
+    for entry in adapted:
+        if not (standard_texts / f"{entry['license']}.txt").is_file():
+            problems.append(f"adapted code {entry['name']}: no standard text for {entry['license']}")
+        for name in entry["files"]:
+            file = root / name
+            if not file.is_file():
+                problems.append(f"adapted code {entry['name']}: {name} does not exist")
+            elif entry["source"].removeprefix("https://") not in file.read_text(encoding="utf-8"):
+                problems.append(f"adapted code {entry['name']}: {name} does not name {entry['source']}")
+    return problems
+
+
+def adapted_lines(adapted: list[Adapted]) -> list[str]:
+    lines = ["=" * 78, f"Code adapted into openSkydive's own files ({len(adapted)})", "=" * 78, ""]
+    for entry in sorted(adapted, key=lambda e: e["name"].lower()):
+        lines += [RULE, f"{entry['name']} ({entry['license']})", "", f"Source: {entry['source']}",
+                  f"Copyright: {entry['copyright']}", f"Adapted: {entry['what']}",
+                  "In: " + ", ".join(entry["files"]),
+                  f"Licence text: {entry['license']}, under Standard licence texts at the end of this file.", ""]
+    return lines
+
+
+def render(sections: list[Section], standard_texts: Path, adapted: list[Adapted] | None = None,
+           root: Path | None = None) -> str:
+    adapted = adapted or []
     problems = [p for section in sections for package in section.packages if (p := problem(package, standard_texts))]
+    problems += adapted_problems(adapted, root or Path("."), standard_texts)
     if problems:
         raise LicenseError("\n".join(problems))
     lines = [
@@ -243,6 +281,9 @@ def render(sections: list[Section], standard_texts: Path) -> str:
             lines += package_entry(package, section.shipped_at)
             if not package.files:
                 standard.update(spdx_identifiers(package.license))
+    if adapted:
+        lines += adapted_lines(adapted)
+        standard.update(entry["license"] for entry in adapted)
     if standard:
         lines += ["=" * 78, "Standard licence texts", "=" * 78, ""]
         for identifier in sorted(standard):
@@ -256,6 +297,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--standard-texts", type=Path, required=True)
     parser.add_argument("--overrides", type=Path, required=True)
+    parser.add_argument("--adapted", type=Path, required=True)
     parser.add_argument("--cargo-manifest", type=Path, required=True)
     parser.add_argument("--rust-target", action="append", required=True)
     parser.add_argument("--node-root", type=Path, required=True)
@@ -284,7 +326,8 @@ def main(argv: list[str]) -> None:
         shipped_at = (args.python_site, args.python_site_label)
         sections.append(Section("Python packages in the agent runtime", python, shipped_at))
     try:
-        text = render(sections, args.standard_texts)
+        adapted: list[Adapted] = json.loads(args.adapted.read_text(encoding="utf-8"))
+        text = render(sections, args.standard_texts, adapted, args.adapted.resolve().parent.parent)
     except LicenseError as error:
         sys.exit(f"Cannot write {args.out}: these packages need a licence decision:\n{error}")
     args.out.parent.mkdir(parents=True, exist_ok=True)
