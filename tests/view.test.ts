@@ -75,6 +75,8 @@ describe("prompt", () => {
 
   it("toggles the mic from its button and reports whether it is on", () => {
     expect(button("Microphone").getAttribute("aria-pressed")).toBe("true");
+    expect(button("Microphone").disabled).toBe(false);
+    expect(button("Microphone").title).toBe("");
     button("Microphone").click();
     expect(intents).toEqual([{ type: "toggleMic" }]);
   });
