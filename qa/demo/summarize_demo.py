@@ -261,6 +261,16 @@ def markdown(s, items) -> str:
         lines[0:0] = [f"> **{meta['informal']}**", ""]
     lines += config_lines(s)
     for d, m in s.get("metas", {}).items():
+        for agent, cap in (m.get("capabilities") or {}).items():
+            if cap and cap.get("agent") == "default":
+                lines.append(f"能力自检（{agent}，会话 {d}）：agent=default")
+            elif cap:
+                lines.append(f"能力自检（{agent}，会话 {d}）：agent={cap.get('agent')}，run_plan={cap.get('run_plan')}，"
+                             f"locate={cap.get('locate') or '无（' + str(cap.get('locate_reason')) + '）'}，"
+                             f"连续点击={cap.get('watch') if cap.get('watch') is not None else '未检查'}")
+        if m.get("capabilities"):
+            lines.append("连续点击开关：" + (m.get("watch") or "未启用（工具未合入或用了 --no-watch）"))
+            lines.append("")
         load = m.get("load") or {}
         if load:
             parts = [f"{when} {v.get('at', '')}：load average {v.get('loadavg')}（{v.get('cpus')} 核），CPU 最高："
@@ -290,6 +300,9 @@ def markdown(s, items) -> str:
             lines += [f"### {item}", ""]
             if item_kind(item) in NARRATION:
                 lines += [f"> 解说：{NARRATION[item_kind(item)]}", ""]
+            notes = {m.get("export_note") for m in s.get("metas", {}).values() if m.get("export_note")}
+            if item_kind(item) == "export" and notes:
+                lines += [f"**注：{n}**" for n in sorted(notes)] + [""]
             lines += ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
             multi = len({c["session"] for c in by_item[item]}) > 1
             for c in by_item[item]:

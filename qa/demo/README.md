@@ -9,10 +9,11 @@ That is what the comparison is about, and `selftest.mjs` proves it for every pag
 | --- | --- |
 | `default` | the default agent as it ships: screenshots, and the cloud model gives coordinates. Nothing is turned off; this is its best way to do these tasks |
 | `jiuwen` | `OPENSKYDIVE_AGENT=jiuwen`, `OPENSKYDIVE_LOCATE=off`: the fast path (`run_plan`), no local model |
-| `jiuwen+local` | `OPENSKYDIVE_AGENT=jiuwen` with the local model on: `locate` and `watch_and_click` too |
+| `jiuwen+local` | `OPENSKYDIVE_AGENT=jiuwen` with the local model on: `locate`, and the continuous-click tool once its switch is filled in (`WATCH` in `run_demo.py`) |
 | `fake`, `fake:sloppy` | offline only: a scripted agent drives the page in a headless Chrome, doing the task right or making one typical mistake |
 
-All three real configurations use the same provider (OpenRouter, the product's default), the same
+All three real configurations run the same bridge commit, the head of `origin/main` fetched when the suite starts
+(recorded in `meta.json`), and differ by their switches alone. They use the same provider (OpenRouter, the product's default), the same
 endpoint (`model_proxy.py`), the same model and upstream, and the same task text. The pages hold invented data only; nothing is fetched from the network.
 
 ## The items
@@ -76,17 +77,33 @@ python3 qa/demo/run_demo.py --agents fake,fake:sloppy --runs 1    # the same rep
 
 Node 22 or later and Google Chrome (headless, a throwaway profile; `DEMO_CHROME` overrides the path).
 
-## On the desktop (after the three pull requests are merged)
+## On the desktop
 
 Preconditions are qa/live's (run `python3 qa/live/run.py --preflight-only` first), plus the local model's
-(`qa/local-model/README.md` b): `mlx-vlm` in the bridge venv, GUI-Actor-2B in the Hugging Face cache) for
-`jiuwen+local`. The runner checks the key's presence, the bridge python, Chrome, and that the bridge has
-`run_plan` and `locate`/`watch_and_click`; it stops otherwise. The key is `OPENROUTER_API_KEY`, read from the
-environment only.
+(`mlx-vlm` in the bridge venv, GUI-Actor-2B's weights where main's `locate_weights` looks) for `jiuwen+local`.
+The key is `OPENROUTER_API_KEY`, read from the environment only.
+
+Before it takes the desktop the runner checks the key's presence, the bridge python and Chrome, and asks each
+configuration's bridge, in that configuration's environment, what it would offer (`capability_probe.py`: the same
+functions the bridge calls when it builds its agent; no desktop, no model): `default` must be the default agent;
+`jiuwen` the jiuwen agent with `run_plan` and `locate` off; `jiuwen+local` the jiuwen agent with `run_plan`,
+`locate` offered (backend and weights there) and the continuous-click tool. A configuration that would not show what
+it is meant to stops the suite before anything runs; the report prints each probe. During the runs, a `jiuwen+local`
+bridge that logs "locate is not offered" voids that run and stops the suite.
+
+The continuous-click tool is not merged yet. `WATCH` in `run_demo.py` holds its switch and a probe, both empty:
+until they are filled in from main's README, `jiuwen+local` stops with that message, or runs on `locate` alone with
+`--no-watch` (the report says so). Until then the export section carries the note "等待后点一下的工具尚未实现，此项暂不体现
+快速路径的优势" (waiting for a change and then clicking once is not there yet, so this item cannot show the fast path's gain).
 
 ```sh
-python3 qa/demo/run_demo.py --preset full --model anthropic/claude-haiku-5.5   # every item, 1 cold + 2 warm, seeds 1,2,3
+python3 qa/demo/run_demo.py --preset demo --model anthropic/claude-haiku-5.5 --bridge-python <venv with mlx-vlm>/bin/python
+python3 qa/demo/run_demo.py --preset full --model anthropic/claude-haiku-5.5 --bridge-python <venv with mlx-vlm>/bin/python
 ```
+
+`demo`: export, whiteboard, inbox (normal level) and the calc control, 1 cold + 1 warm run each, seed 12 (the export
+finishes after 18.9 s with a 4 s stall). `full`: every item, 1 cold + 2 warm, seeds 1, 2, 3. `tonight` is `demo`
+with the cold run only.
 
 ### The model, other commits, several sessions
 
@@ -112,24 +129,18 @@ python3 qa/demo/run_demo.py --preset full --model anthropic/claude-haiku-5.5   #
   (e.g. `default@pre18` on `calc`, run again in the later session) is the calibration anchor: the report compares
   its median time per cloud call between the sessions, to tell a slower model API from a slower agent.
 
-### One informal pass before the pull requests are merged (`--preset tonight`)
+### Other commits (`--src`)
 
-`export`, `whiteboard`, `inbox` (normal level) and the `calc` control, each configuration once, seed 12
-(the export finishes after 18.9 s with a 4 s stall). The report is headed "单次、未合入分支、非正式数据",
-and names each configuration's bridge branch and commit. `--src agent=REF` runs that configuration's
-bridge from a detached worktree of REF (made for the run and removed after it; the branch is not
-touched): the worker and the bridge start in that checkout's `bridge/`, so `python -m openskydive_bridge`
-imports it before the venv's editable install. Use one venv for all three (the one with `mlx-vlm`), so
-only the bridge code differs:
+`--src agent=REF` runs that configuration's bridge from a detached worktree of REF instead of main's head (made
+for the run and removed after it; no branch is touched): the worker and the bridge start in that checkout's
+`bridge/`, so `python -m openskydive_bridge` imports it before the venv's editable install. Use one venv for every
+configuration (the one with `mlx-vlm`), so only the bridge code differs. The report names each configuration's
+commit and how it relates to the first one's.
 
-```sh
-python3 qa/demo/run_demo.py --preset tonight --model anthropic/claude-haiku-5.5 --bridge-python <venv with mlx-vlm>/bin/python \
-  --src default=<fast-path commit>,jiuwen=<fast-path commit>,jiuwen+local=<locate commit>
-```
-
-On `feat/local-model-locate`, `jiuwen+local` has `locate` but not `watch_and_click`. Every run has a time
+Every run has a time
 limit (export 150 s, whiteboard 300 s, inbox 360 s, calc 180 s); a run that reaches it is a failure,
-reported with how far it got (完成比例). Estimated desk time: 15–25 minutes.
+reported with how far it got (完成比例). Desk time: the default agent took 4.6 minutes for one pass of these four
+items (pre-#18 commit, 2026-12-16, load average 9); `tonight` is about 10–15 minutes, `demo` about 20–30.
 
 Before it takes the desktop it checks, and stops otherwise: Google Chrome has quit, no other check or bridge is
 running (judged by what a process runs, not by what its command line mentions: a running bridge
@@ -147,15 +158,15 @@ target word is in it (`ax_check`).
 
 Estimated desk time for `full` (not measured): 2–3 hours, mostly the default agent on the inbox.
 
-## Not verified
+## Verified on the desktop, and not
 
-- Everything in "On the desktop": the runner's real-agent path has only run in its offline form.
-- The jiuwen switches (`OPENSKYDIVE_AGENT=jiuwen`, `OPENSKYDIVE_LOCATE=off`).
-- `model_proxy.py` against OpenRouter itself (checked against a local stand-in only): the response's `model` and
-  `provider` fields, that `anthropic` is the upstream's slug for `provider.order`, and whether cached tokens are
-  reported. If OpenRouter names the model differently from the request, the first run is voided and the suite stops,
-  with both names in the report.
-- Reading the page window's tree through the driver (`driver_tree`): the SDK calls follow qa/live and
-  qa/local-model; the headless check in `selftest.mjs` is the offline proof.
-- `--src` with a real bridge: checked offline only (each checkout's bridge imports from its own tree).
-- The desk-time estimates.
+Ran once on the desktop (2026-12-16, `default@pre18` = 2fcaf06, `--preset tonight` items, Haiku 5.5 via
+OpenRouter): the real-agent path, `--src`, the desk checks and giving the desktop back, the driver reading each
+page's window (the targets were not in it), and `model_proxy.py` against OpenRouter (the response's `model` and
+`provider` fields, `anthropic` accepted as the upstream, cached tokens reported as 0).
+
+Not verified:
+- `jiuwen` and `jiuwen+local` on the desktop; `capability_probe.py` was checked offline against main (2026-12-17:
+  default, jiuwen with `run_plan` and locate off, jiuwen+local with `run_plan` and `gui-actor-2b-mlx`).
+- The continuous-click tool: `WATCH` is empty until its pull request is merged.
+- The desk-time estimates beyond the one pass above.

@@ -245,6 +245,44 @@ def model_ok_snapshot():
             and not model_proxy.model_matches("a/m", "a/m-2") and not model_proxy.model_matches("a/m", None))
 
 
+def capabilities():
+    """Each configuration's probe against what it is meant to show; a tool that went away in a run."""
+    cp = run_demo.capability_problems
+    dflt = {"agent": "default", "errors": []}
+    fast = {"agent": "jiuwen", "run_plan": True, "locate": None, "locate_reason": "turned off", "errors": []}
+    local = {"agent": "jiuwen", "run_plan": True, "locate": "gui-actor-2b-mlx", "watch": None, "errors": []}
+    check(cp("default", dflt) == [] and cp("default@pre18", dflt) == [], "capability: the default agent passes")
+    check(cp("default", {**dflt, "agent": "jiuwen"}) != [], "capability: default running jiuwen fails")
+    check(cp("jiuwen", fast) == [], "capability: jiuwen with run_plan and locate off passes")
+    check(cp("jiuwen", {**fast, "run_plan": False}) != [], "capability: jiuwen without run_plan fails")
+    check(cp("jiuwen", {**fast, "locate": "gui-actor-2b-mlx"}) != [], "capability: jiuwen with locate on fails")
+    check(cp("jiuwen+local", {**local, "locate": None, "locate_reason": "no weights"}, False) != [],
+          "capability: jiuwen+local without locate fails, the reason named")
+    unset = cp("jiuwen+local", local, True)
+    check(not (run_demo.WATCH["switch"] and run_demo.WATCH["probe"]) and unset
+          and "WATCH" in unset[0], "capability: jiuwen+local stops while the continuous-click switch is not filled in", str(unset))
+    check(cp("jiuwen+local", local, False) == [], "capability: --no-watch runs jiuwen+local on locate alone")
+    saved = dict(run_demo.WATCH)
+    try:
+        run_demo.WATCH.update(switch="OPENSKYDIVE_X", probe="offered = True")
+        check(cp("jiuwen+local", {**local, "watch": False}, True) != [] and cp("jiuwen+local", {**local, "watch": True}, True) == [],
+              "capability: once filled in, the probe's answer decides")
+        os.environ.setdefault(run_demo.KEY_VARIABLE, "placeholder-not-a-key")
+        env = run_demo.agent_env("jiuwen+local", "m", 1)
+        check(env.get("OPENSKYDIVE_X") == "1" and "OPENSKYDIVE_X" not in run_demo.agent_env("jiuwen", "m", 1)
+              and "OPENSKYDIVE_X" not in run_demo.agent_env("jiuwen+local", "m", 1, None, False),
+              "env: the continuous-click switch goes to jiuwen+local only, and not with --no-watch")
+    finally:
+        run_demo.WATCH.clear(); run_demo.WATCH.update(saved)
+        if os.environ.get(run_demo.KEY_VARIABLE) == "placeholder-not-a-key":
+            del os.environ[run_demo.KEY_VARIABLE]
+    with tempfile.TemporaryDirectory() as d:
+        log = Path(d) / "x.log"
+        log.write_text("INFO start\nINFO jiuwen_local_tools: locate is not offered: no weights\n")
+        check("no weights" in (run_demo.tool_gone(log, "jiuwen+local") or "") and run_demo.tool_gone(log, "jiuwen") is None,
+              "runtime: the bridge saying locate is not offered voids a jiuwen+local run")
+
+
 def presets():
     p = subprocess.run([sys.executable, "-c", "import sys; sys.argv=['x','--preset','tonight','--agents','fake','--out','/dev/null/x'];"
                         "sys.path[:0]=[%r,%r]; import run_demo, argparse" % (str(HERE), str(HERE.parent / "live"))],
@@ -253,6 +291,9 @@ def presets():
     check(t["items"] == "export,whiteboard,inbox,calc" and t["runs"] == 0 and t["seeds"] == "12" and t["informal"],
           "preset tonight: three tasks and the calculator, one pass, seed 12, labelled informal")
     check(all(i in run_demo.ITEMS for i in run_demo.PRESETS["full"]["items"].split(",")), "preset full: known items")
+    d = run_demo.PRESETS["demo"]
+    check(d["items"] == t["items"] and d["runs"] == 1 and d["agents"] == "default,jiuwen,jiuwen+local",
+          "preset demo: the same items, 1 cold + 1 warm, the three configurations")
     check(run_demo.ITEMS["inbox"]["timeout"] == 360, "inbox: 6 minutes a run")
 
 
@@ -292,6 +333,7 @@ if __name__ == "__main__":
     switches()
     desk_rule()
     proxy()
+    capabilities()
     presets()
     if "--no-e2e" not in sys.argv:
         end_to_end()

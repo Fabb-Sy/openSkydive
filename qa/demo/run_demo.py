@@ -95,6 +95,18 @@ AGENTS_REAL = ("default", "jiuwen", "jiuwen+local")
 PROVIDER = "openrouter (the product default) through qa/demo/model_proxy.py; bridge setting OPENSKYDIVE_PROVIDER=custom"
 KEY_VARIABLE = "OPENROUTER_API_KEY"
 MODEL_INVALID = 3  # a worker's exit code when a run's calls were not answered by the model asked for
+CAPABILITY_INVALID = 4  # a worker's exit code when its configuration's tool was not offered after all
+
+# Where a real configuration's bridge comes from unless --src names another commit: the head of main, fetched when
+# the suite starts and recorded in meta.json. The three configurations then differ by their switches alone.
+MAIN_REF = "origin/main"
+# The continuous-click tool ("wait for a change, then click once"; its pull request is not merged yet). Fill in
+# from main's README once it is: the switch that turns it on, and Python source for capability_probe.py that sets
+# `offered` to whether the bridge offers it in this environment. jiuwen+local needs it: while either is None a real
+# jiuwen+local run stops before taking the desktop, unless --no-watch runs it without (and the report says so).
+WATCH = {"tool": "watch_and_click", "switch": None, "value": "1", "probe": None}
+# Until the tool is there, the export (wait for the report, then click Download) cannot show the fast path's gain.
+EXPORT_NOTE = "等待后点一下的工具尚未实现，此项暂不体现快速路径的优势。"
 
 
 def base_agent(agent: str) -> str:
@@ -237,16 +249,30 @@ def run_real_worker(a) -> None:
                 bad = model_check(out / "proxy.jsonl", t_run, time.time())
                 if bad:
                     rec.update(valid=False, void=f"model check: {bad}")
+                gone = None if bad else tool_gone(out / f"{label.replace('+', '-')}.bridge.stderr.log", a.agent)
+                if gone:
+                    rec.update(valid=False, void=f"capability check: {gone}")
                 append(out, rec)
                 print(json.dumps({k: rec.get(k) for k in ("label", "run", "seed", "wall_s", "ending", "ok", "valid", "asked", "void")}),
                       flush=True)
                 if bad:
                     sys.exit(MODEL_INVALID)
+                if gone:
+                    sys.exit(CAPABILITY_INVALID)
                 time.sleep(2)
     finally:
         bridge.close()
         server.close()
         shutil.rmtree(scratch, ignore_errors=True)
+
+
+def tool_gone(stderr_log: Path, agent: str) -> str | None:
+    """What the bridge said when the local model was not offered after all (jiuwen+local), or None."""
+    if base_agent(agent) != "jiuwen+local" or not stderr_log.exists():
+        return None
+    with open(stderr_log, errors="replace") as f:
+        line = next((l for l in f if "locate is not offered" in l), None)
+    return line.strip()[:200] if line else None
 
 
 def model_check(log: Path, t0: float, t1: float) -> str | None:
@@ -324,7 +350,7 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
     return rec
 
 
-def agent_env(agent: str, model: str, port: int, src: Path | None = None) -> dict:
+def agent_env(agent: str, model: str, port: int, src: Path | None = None, watch: bool = True) -> dict:
     """The environment of one configuration: the model through model_proxy.py to OpenRouter, plus the jiuwen
     switches. NOT VERIFIED: the jiuwen switches follow feat/jiuwen-fast-path and feat/local-model-* as read
     before they were merged."""
@@ -345,6 +371,8 @@ def agent_env(agent: str, model: str, port: int, src: Path | None = None) -> dic
             # Load the model when the agent is built (about 2 s), not at the first locate (about 4.5 s more), and
             # name the backend so the run says what it used (line 2b's advice for this Mac).
             env.update(OPENSKYDIVE_LOCATE_PRELOAD="1", OPENSKYDIVE_LOCATE_BACKEND="mlx")
+            if watch and WATCH["switch"]:
+                env[WATCH["switch"]] = WATCH["value"]
     if src is not None:  # the bridge of another checkout: it is imported first (the worker also runs from it)
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(src / "bridge"), env.get("PYTHONPATH")]))
     return env
@@ -391,6 +419,43 @@ def drop_checkouts(found: dict) -> None:
         subprocess.run(["git", "worktree", "remove", "--force", path], cwd=REPO, capture_output=True)
 
 
+def capability_problems(agent: str, found: dict, watch: bool = True) -> list[str]:
+    """What is wrong with one configuration's probe (capability_probe.py) for what it is meant to show."""
+    want = base_agent(agent)
+    bad = list(found.get("errors") or [])
+    if want == "default":
+        if found.get("agent") != "default":
+            bad.append(f"the agent is {found.get('agent')!r}, not the default one")
+        return bad
+    if found.get("agent") != "jiuwen":
+        bad.append(f"the agent is {found.get('agent')!r}, not jiuwen")
+    if not found.get("run_plan"):
+        bad.append("run_plan is not among its tools")
+    if want == "jiuwen" and found.get("locate"):
+        bad.append(f"locate is on ({found['locate']}) though this configuration has it off")
+    if want == "jiuwen+local":
+        if not found.get("locate"):
+            bad.append(f"locate is not offered: {found.get('locate_reason')}")
+        if watch and not (WATCH["switch"] and WATCH["probe"]):
+            bad.append(f"{WATCH['tool']}: its switch and probe are not filled in (WATCH in run_demo.py, from main's "
+                       "README once its pull request is merged); --no-watch runs this configuration without it")
+        elif watch and not found.get("watch"):
+            bad.append(f"{WATCH['tool']} is not offered with {WATCH['switch']}={WATCH['value']}")
+    return bad
+
+
+def probe_capabilities(a, agent: str) -> dict:
+    src = Path(a.src_checkouts[agent]["path"]) if agent in a.src_checkouts else REPO
+    env = agent_env(agent, a.model, 1, src if agent in a.src_checkouts else None, not a.no_watch)
+    probe = WATCH["probe"] if base_agent(agent) == "jiuwen+local" and not a.no_watch else None
+    r = subprocess.run([a.bridge_python, str(HERE / "capability_probe.py"), probe or ""], capture_output=True, text=True,
+                       cwd=src / "bridge", env=env, timeout=300)
+    try:
+        return json.loads(r.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return {"errors": ["the probe gave no answer: " + (r.stderr.strip().splitlines() or ["?"])[-1][:200]]}
+
+
 def preflight(a, agents) -> list[str]:
     problems = []
     if not os.environ.get(KEY_VARIABLE):  # presence only, never the value
@@ -399,20 +464,18 @@ def preflight(a, agents) -> list[str]:
         problems.append(f"no bridge python at {a.bridge_python}")
     if not Path(CHROME).exists():
         problems.append("Google Chrome is not in /Applications")
-    probes = {"jiuwen": "import openskydive_bridge.jiuwen_agent, openskydive_bridge.plan_steps",
-              "jiuwen+local": "import openskydive_bridge.jiuwen_agent, openskydive_bridge.locate, openskydive_bridge.locate_model"}
+    a.capabilities = {}
     for agent in agents:
         src = Path(a.src_checkouts[agent]["path"]) if agent in a.src_checkouts else REPO
         if Path(a.bridge_python).exists():  # the model this checkout's bridge uses when OPENSKYDIVE_MODEL is unset
             r = subprocess.run([a.bridge_python, "-c", "import openskydive_bridge.model_config as c; "
                                 "print(c.DEFAULT_PROVIDER, c.DEFAULT_MODEL)"], capture_output=True, text=True, cwd=src / "bridge")
             a.bridge_defaults[agent] = r.stdout.strip() or "unknown: " + r.stderr.strip()[-120:]
-        if base_agent(agent) in probes and Path(a.bridge_python).exists():
-            r = subprocess.run([a.bridge_python, "-c", probes[base_agent(agent)]], capture_output=True, text=True,
-                               cwd=src / "bridge")
-            if r.returncode:
-                problems.append(f"{agent}: the bridge at {src.name} lacks it ({r.stderr.strip().splitlines()[-1:]}); "
-                                "give --src with the branch that has it")
+        if Path(a.bridge_python).exists() and os.environ.get(KEY_VARIABLE):
+            found = a.capabilities[agent] = probe_capabilities(a, agent)
+            for why in capability_problems(agent, found, not a.no_watch):
+                problems.append(f"{agent} (bridge {src.name}): {why}: this configuration would not show what it is "
+                                "meant to, so nothing runs")
     return problems
 
 
@@ -572,6 +635,9 @@ def give_back(front: str | None) -> None:
 def run_real(a, agents, items, out: Path) -> int:
     problems = preflight(a, agents)
     if problems:
+        meta = json.loads((out / "meta.json").read_text())
+        meta.update(capabilities=getattr(a, "capabilities", {}), preflight=problems)
+        (out / "meta.json").write_text(json.dumps(meta, indent=1, ensure_ascii=False))
         for p in problems:
             print("PREFLIGHT  " + p, file=sys.stderr)
         return 2
@@ -579,6 +645,9 @@ def run_real(a, agents, items, out: Path) -> int:
     meta = json.loads(meta_path.read_text())
     meta["models"] = {ag: {"provider": PROVIDER, "model": a.model, "upstream": a.pin or "any",
                            "bridge_default": a.bridge_defaults.get(ag)} for ag in agents}
+    meta["capabilities"] = {ag: a.capabilities.get(ag) for ag in agents}
+    meta["watch"] = None if a.no_watch else (WATCH["switch"] and f"{WATCH['switch']}={WATCH['value']}")
+    meta["export_note"] = EXPORT_NOTE if not meta["watch"] else None
     meta_path.write_text(json.dumps(meta, indent=1, ensure_ascii=False))
     problems = [] if a.no_desk_checks else desk_checks()
     if problems:
@@ -602,7 +671,11 @@ def run_real(a, agents, items, out: Path) -> int:
             # cwd is the bridge's checkout: `python -m openskydive_bridge` imports from the working directory first
             rc = subprocess.run([a.bridge_python, str(Path(__file__)), "--worker", "--agent", agent, "--items", ",".join(items),
                                  "--runs", str(a.runs), "--seeds", a.seeds, "--confirm", a.confirm, "--out", str(out)],
-                                cwd=(src or REPO) / "bridge", env=agent_env(agent, a.model, port, src)).returncode
+                                cwd=(src or REPO) / "bridge", env=agent_env(agent, a.model, port, src, not a.no_watch)).returncode
+            if rc == CAPABILITY_INVALID:
+                print(f"{agent}: the bridge said its tool was not offered after all; that run is void and the suite "
+                      "stops here", file=sys.stderr)
+                return CAPABILITY_INVALID
             if rc == MODEL_INVALID:
                 print(f"{agent}: a run was not answered by {a.model}"
                       f"{' via ' + a.pin if a.pin else ''}; that run is void and the suite stops here", file=sys.stderr)
@@ -637,7 +710,10 @@ PRESETS = {
     # One pass tonight: three tasks and the calculator control, each configuration once, normal level, seed 12
     # (the export finishes after 18.9 s with a 4 s stall: long enough to show the wait).
     "tonight": dict(agents="default,jiuwen,jiuwen+local", items="export,whiteboard,inbox,calc", runs=0, seeds="12",
-                    informal="单次、未合入分支、非正式数据"),
+                    informal="单次、非正式数据"),
+    # The demo: the same items, 1 cold + 1 warm run each (about half an hour on the desk).
+    "demo": dict(agents="default,jiuwen,jiuwen+local", items="export,whiteboard,inbox,calc", runs=1, seeds="12",
+                 informal=""),
     "full": dict(agents="default,jiuwen,jiuwen+local", items=",".join(ITEMS), runs=2, seeds="1,2,3", informal=""),
 }
 DEFAULTS = dict(agents="fake", items=",".join(ITEMS), runs=2, seeds="1,2,3", informal="")
@@ -645,14 +721,18 @@ DEFAULTS = dict(agents="fake", items=",".join(ITEMS), runs=2, seeds="1,2,3", inf
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--preset", choices=PRESETS, help="tonight: one informal pass; full: every item, 1 cold + 2 warm, 3 seeds. "
+    ap.add_argument("--preset", choices=PRESETS, help="tonight: one informal pass; demo: the same, 1 cold + 1 warm; "
+                                                     "full: every item, 1 cold + 2 warm, 3 seeds. "
                                                      "Flags given as well override it")
     ap.add_argument("--agents")
     ap.add_argument("--items")
     ap.add_argument("--runs", type=int, help="warm runs after the cold one")
     ap.add_argument("--seeds")
     ap.add_argument("--src", default="", help="agent=REF,...: run that configuration's bridge from this branch or commit "
-                                              "(a detached worktree, removed afterwards), e.g. default=feat/jiuwen-fast-path")
+                                              "(a detached worktree, removed afterwards), e.g. default@pre18=2fcaf06. "
+                                              f"A configuration not named runs {MAIN_REF}'s head, fetched at the start")
+    ap.add_argument("--no-watch", action="store_true", help=f"run jiuwen+local without {WATCH['tool']} (the report says "
+                                                            "so); needed until its switch is filled in")
     ap.add_argument("--no-desk-checks", action="store_true", help="skip the checks before taking the desktop (Chrome "
                                                                     "quit, nothing else running, you idle)")
     ap.add_argument("--informal", help="a label printed on top of the report (the tonight preset sets one)")
@@ -686,7 +766,14 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     real = [x for x in agents if not x.startswith("fake")]
     a.bridge_defaults = {}
-    a.src_checkouts = checkouts(a.src) if real and a.src else {}
+    named = {part.split("=", 1)[0] for part in filter(None, a.src.split(","))}
+    rest = [x for x in real if x not in named]
+    if rest:  # every other real configuration: the head of main, fetched now
+        r = subprocess.run(["git", "fetch", "-q", "origin", MAIN_REF.split("/", 1)[1]], cwd=REPO, capture_output=True, text=True)
+        if r.returncode:
+            ap.error(f"git fetch of {MAIN_REF} failed: {r.stderr.strip()[-200:]}")
+    spec = ",".join(filter(None, [a.src] + [f"{x}={MAIN_REF}" for x in rest]))
+    a.src_checkouts = checkouts(spec) if real and spec else {}
     meta = {"commit": git("rev-parse", "HEAD"), "dirty": bool(git("status", "--porcelain", "--", "qa", "bridge")),
             "agents": agents, "items": items, "runs": a.runs, "seeds": a.seeds, "model": a.model if real else None,
             "confirm": a.confirm, "started": stamp(), "preset": a.preset, "informal": a.informal,
