@@ -881,7 +881,8 @@ mod tests {
 
     #[test]
     fn a_clipped_view_draws_inside_the_bar_radius() {
-        // SAFETY: the view is created here, used only here and released at the end.
+        // SAFETY: the view is created here, used only here and released at the end. It runs on a test
+        // thread, which AppKit does not promise to allow for NSView; it never joins a window or draws.
         unsafe {
             let view: *mut AnyObject = objc2::msg_send![objc2::class!(NSView), new];
             clip_view(view);
