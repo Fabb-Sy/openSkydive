@@ -181,3 +181,14 @@ def test_a_data_field_outside_an_image_block_is_scrubbed():
     block = {"type": "resource", "data": f"token {KEY}"}
     line = encode_reply(StepAnswer("s1", "ran", (block,)), Redactor.from_env(ENV).scrub)
     assert KEY not in line
+
+
+def test_a_questions_picture_is_kept_as_it_was_and_its_words_are_scrubbed():
+    preview = f"data:image/jpeg;base64,/9j/{KEY}AAA="
+    event = Event("confirm", {"task": "t1", "id": "c1", "question": f"Use {KEY}?", "allow": "Allow",
+                              "preview": preview, "screen_text": [f"token {KEY}"]})
+    sent = json.loads(encode_event(event, Redactor.from_env(ENV).scrub))
+    assert sent["preview"] == preview
+    assert KEY not in sent["question"] and KEY not in sent["screen_text"][0]
+    other = json.loads(encode_event(Event("step", {"task": "t1", "preview": f"x {KEY}"}), Redactor.from_env(ENV).scrub))
+    assert KEY not in other["preview"]  # only a confirm's picture is pixels

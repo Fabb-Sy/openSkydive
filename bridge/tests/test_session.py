@@ -1858,3 +1858,25 @@ async def test_the_pointer_moving_off_allow_after_the_answer_pauses_nothing():
     await overlay.until("done")
     assert overlay.of("paused") == [], "the pointer leaving Allow paused the run"
     assert answers == [None, None]
+
+
+async def test_a_task_from_an_overlay_that_shows_pictures_lets_its_questions_carry_one():
+    seen = []
+
+    def records(on_event, authorize):
+        async def run():
+            seen.append(authorize.pictures)
+            return "done"
+
+        return run()
+
+    overlay = Overlay(Scripted(records, records, records, records))
+    await overlay.send("start", task="t1", text="Click the lit cells", mode="act", ui=["confirm_picture"])
+    await overlay.until("done")
+    await overlay.send("follow_up", task="t1", text="Again", ui=["confirm_picture"])
+    await overlay.until("done", 2)
+    await overlay.send("follow_up", task="t1", text="Again")  # an overlay that does not say so
+    await overlay.until("done", 3)
+    await overlay.send("start", task="t2", text="Click", mode="act", ui=["something_else"])
+    await overlay.until("done", 4)
+    assert seen == [True, True, False, False]

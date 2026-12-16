@@ -199,8 +199,9 @@ def run_once(bridge, task, n, out, label, scratch, timeout, confirm="allow"):
     rec["ok"], rec["valid"] = outcome(rec["ending"], ok, pre["reset_ok"], paused)
     rec["agent_claimed_done"] = rec["ending"] == "done"
     with open(f"{base}.events.jsonl", "w") as f:
-        for e in events:
-            f.write(json.dumps(e, ensure_ascii=False) + "\n")
+        for e in events:  # a question's picture of the user's window is not written to disk
+            kept = {k: v for k, v in e.items() if k != "preview"} if isinstance(e, dict) else e
+            f.write(json.dumps(kept, ensure_ascii=False) + "\n")
     if TASK_RUNS.exists():  # the fast agent's own record of why it went back to the cloud
         for p in set(TASK_RUNS.glob("*")) - runs_before:
             if p.is_file():

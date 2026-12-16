@@ -3,7 +3,7 @@
 {"dir":"event","type":"step","task":"t1","n":1,"title":"Clicking Export","dry":false}
 {"dir":"event","type":"guide","task":"t1","n":1,"total":2,"title":"Click Export, top right","shape":"circle","x":1088,"y":295,"w":116,"h":56,"label":"1 · Click here"}
 {"dir":"event","type":"confirm","task":"t1","id":"c1","question":"Send this reply to Mara?","allow":"Send"}
-{"dir":"event","type":"confirm","task":"t1","id":"c2","question":"Click the lit cell again and again inside the area?","allow":"Allow","preview":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAE0lEQVR4nGPUz/7PAANMcBY6BwA66QGfSfzMgAAAAABJRU5ErkJggg=="}
+{"dir":"event","type":"confirm","task":"t1","id":"c2","question":"Click in Board, again and again, a block of about 40x40 px of colour #2f6bff wherever one shows inside the area outlined in the picture; up to 20 clicks within 30 s.","allow":"Allow","preview":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAE0lEQVR4nGPUz/7PAANMcBY6BwA66QGfSfzMgAAAAABJRU5ErkJggg==","screen_text":["Score 12"],"target":"the lit cell"}
 {"dir":"event","type":"paused","task":"t1","reason":"You are using the window the agent needs","resumable":true}
 {"dir":"event","type":"resumed","task":"t1"}
 {"dir":"event","type":"keys","task":"t1","active":true}
@@ -12,6 +12,7 @@
 {"dir":"event","type":"failed","task":"t1","reason":"Couldn't find Export in Ledger","detail":"nothing changed"}
 {"dir":"event","type":"stopped","task":"t1"}
 {"dir":"command","type":"start","task":"t1","text":"Export this report as a PDF","mode":"act"}
+{"dir":"command","type":"start","task":"t3","text":"Click the lit cells","mode":"act","ui":["confirm_picture"]}
 {"dir":"command","type":"start","task":"t2","text":"Reply to Mara","mode":"act","notes":{"Mail":["Sign emails with 'Best, Sam'"]},"front_app":"Mail"}
 {"dir":"command","type":"follow_up","task":"t1","text":"Now email it","previous_request":"Export this report as a PDF","previous_summary":"Saved Q3-revenue.pdf to Desktop"}
 {"dir":"command","type":"stop","task":"t1"}

@@ -298,3 +298,69 @@ def test_an_area_over_the_windows_own_buttons_is_refused_on_macos_and_windows():
         done = go(clicker, region=region)
         assert done.ended == "bad_area" and "own close, minimize and zoom" in done.text, system
         assert not [a for a in desk.asked if a[2].get("always_ask")]
+
+
+def _decoded(url):
+    import base64
+
+    return Image.open(BytesIO(base64.b64decode(url.split(",", 1)[1])))
+
+
+def test_the_picture_is_480_px_long_and_a_small_or_flat_targets_zoom_is_added_under_it():
+    from openskydive_bridge.color_block import Block
+    from openskydive_bridge.watch_area import area_preview
+
+    image = Image.new("RGB", (1400, 900), (240, 240, 240))
+    ImageDraw.Draw(image).rectangle((600, 400, 631, 431), fill=BLUE)
+    big = _decoded(area_preview((1400, 900), image, (300, 100, 900, 700), (615, 415),
+                                Block((600, 400, 632, 432), BLUE, 0.0)))
+    assert big.width == 480 and big.height > 480  # the 480 px overview, and the target zoomed under it
+    flat = _decoded(area_preview((1400, 900), image, (50, 380, 1350, 492), (615, 415),
+                                 Block((600, 400, 632, 432), BLUE, 0.0)))
+    assert flat.width == 480 and flat.height > 120  # a 1300 x 112 area: its zoom makes it readable
+    plain = _decoded(area_preview((1400, 900), image, (500, 300, 740, 540), (615, 415),
+                                  Block((600, 400, 632, 432), BLUE, 0.0)))
+    assert max(plain.size) == 480 and plain.height == plain.width  # 32 px shown at 48: no zoom needed
+
+
+def test_without_a_picture_nothing_is_asked_and_the_window_text_goes_apart_as_read():
+    desk = Desk([{"lit": (2, 3)}])
+    clicker = loop(desk)
+    clicker._area._preview = lambda *args: None  # noqa: SLF001 - no picture could be made
+    done = go(clicker)
+    assert done.ended == "no_preview" and not [a for a in desk.asked if a[2].get("always_ask")]
+
+
+def test_once_asked_the_loop_keeps_no_whole_picture_of_the_window():
+    import gc
+    import weakref
+
+    from openskydive_bridge import watch_area
+
+    pictures = []
+    decode = watch_area.decode
+
+    def kept(data):
+        image = decode(data)
+        pictures.append(weakref.ref(image))
+        return image
+
+    watch_area.decode = kept
+    try:
+        desk = Desk([{"lit": (2, 3)}])  # stays lit: the loop runs until clicks change nothing
+        asked_at = []
+        answer = desk.authorize
+
+        async def authorize(title, code, **keywords):
+            if keywords.get("always_ask"):
+                asked_at.append(len(pictures))
+            elif asked_at and len(pictures) > asked_at[0] + 1:  # a later click: the first picture is long looked at
+                gc.collect()
+                assert pictures[0]() is None, "the picture asked about is still held"
+            return await answer(title, code, **keywords)
+
+        desk.authorize = authorize
+        done = go(loop(desk))
+        assert done.ended == "no_reaction" and done.clicks == NO_REACTION
+    finally:
+        watch_area.decode = decode

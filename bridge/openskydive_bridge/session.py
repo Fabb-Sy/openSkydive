@@ -40,6 +40,14 @@ def _with_recap(command: Command, text: str) -> str:
     return RECAP.format(request=request.strip(), summary=summary) + "\n\n" + text
 
 
+UI_PICTURES = "confirm_picture"  # the overlay shows a question's picture, and allows nothing without it
+
+
+def _shows_pictures(command: Command) -> bool:
+    ui = command.fields.get("ui")
+    return isinstance(ui, list) and UI_PICTURES in ui
+
+
 def _with_notes(command: Command, text: str, scope: Scope) -> str:
     """The request with the notes of the apps it is for, from those the app sent with it."""
     notes = command.fields.get("notes", {})
@@ -114,7 +122,7 @@ class Session:
     async def _start(self, command: Command) -> None:
         self._mode = command.mode
         self._conversations[command.task] = uuid4().hex
-        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, command.text, self._scope))), self._agent)
+        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, command.text, self._scope))), self._agent, pictures=_shows_pictures(command))
 
     async def _follow_up(self, command: Command) -> None:
         # The task is still running and its agent takes instructions mid-run: it carries on with this
@@ -129,7 +137,7 @@ class Session:
             # has no memory of it, so the app says what came before.
             self._conversations[command.task] = uuid4().hex
             text = _with_recap(command, text)
-        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, text, self._scope))), self._agent)
+        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, text, self._scope))), self._agent, pictures=_shows_pictures(command))
 
     async def _drive_task(self, command: Command) -> None:
         """Start a task whose steps come from another agent, one step command at a time."""
@@ -204,7 +212,8 @@ class Session:
     def _running(self) -> bool:
         return self._run is not None and not self._run.ended
 
-    async def _begin(self, task: str, request: str, agent: AgentPort) -> None:
+    async def _begin(self, task: str, request: str, agent: AgentPort, *, pictures: bool = False) -> None:
+        """``pictures``: the overlay that sent the task shows a question's picture (it said so in ``ui``)."""
         await self._halt()
         self._driver = agent if isinstance(agent, Driver) else None
         run = Run(task, self._emit, self._keys_timeout, screen=self._screen)
@@ -218,6 +227,7 @@ class Session:
             on_allowed=run.pointed if self._mode == "guide" else lambda title, code: None,
             hands_off=self._hands_off,
             foreground=self._foreground,
+            pictures=pictures,
         )
         if self._hands_off is not None:
             self._hands_off.started()

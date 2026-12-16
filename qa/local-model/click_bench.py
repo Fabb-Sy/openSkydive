@@ -103,6 +103,13 @@ class Clicks:
         return sum(1 for start, _ in self.spans if start > moment)
 
 
+def unpictured(fields) -> dict:
+    """A question's fields as the results file keeps them: whether it had a picture, never the picture."""
+    kept = {name: value for name, value in fields.items() if name != "preview"}
+    kept["had_preview"] = "preview" in fields
+    return kept
+
+
 async def scenario(desk, backend, name: str, allow: bool, arguments: dict, during=None, **page) -> dict:
     """One watch_and_click run under the bridge's own Authorizer; ``during(task, clicks)`` acts meanwhile."""
     from openskydive_bridge.arbiter import Arbiter
@@ -119,14 +126,15 @@ async def scenario(desk, backend, name: str, allow: bool, arguments: dict, durin
 
         def emit(event):
             if event.type == "confirm":
-                asked.append(dict(event.fields))
+                asked.append(unpictured(event.fields))  # the window's picture is not written to disk
                 confirmations.answer(event.fields["id"], allow)
 
         run = Run("t1", emit)
         arbiter = Arbiter(lambda: confirmations.waiting)
         arbiter.begin(run.say)
         authorizer = Authorizer(run, Gate("act", EveryApp(), confirm=False), confirmations, arbiter,
-                                on_refused=lambda title, code: None, foreground=desk.foreground)
+                                on_refused=lambda title, code: None, foreground=desk.foreground,
+                                pictures=True)  # it reads the questions as the overlay would, picture and all
         clicks = Clicks(call)
 
         async def step(name, arguments):  # the click, then the step's end as the session reports it
@@ -268,14 +276,15 @@ async def area_scenario(desk, backend, variant: str, seconds: float) -> dict:
 
         def emit(event):
             if event.type == "confirm":
-                asked.append(dict(event.fields))
+                asked.append(unpictured(event.fields))  # the window's picture is not written to disk
                 confirmations.answer(event.fields["id"], True)
 
         run = Run("t1", emit)
         arbiter = Arbiter(lambda: confirmations.waiting)
         arbiter.begin(run.say)
         authorizer = Authorizer(run, Gate("act", EveryApp(), confirm=False), confirmations, arbiter,
-                                on_refused=lambda title, code: None, foreground=desk.foreground)
+                                on_refused=lambda title, code: None, foreground=desk.foreground,
+                                pictures=True)  # it reads the questions as the overlay would, picture and all
         clicks = Clicks(call)
 
         async def step(name, arguments):

@@ -53,7 +53,13 @@ REPEAT_ENDED = ("Not run: the repeated clicking the user agreed to has ended (a 
 
 PREVIEW_PREFIXES = ("data:image/jpeg;base64,", "data:image/png;base64,")
 PREVIEW_LIMIT = 98304  # characters of the whole data URL
-_BASE64 = re.compile(r"[A-Za-z0-9+/=]*")
+_BASE64 = re.compile(r"[A-Za-z0-9+/=]+")
+SCREEN_LINES, SCREEN_LINE = 8, 80  # what a question may show of the text read from the window
+TARGET_LIMIT = 200  # characters of the assistant's own description of the target
+PICTURE_NOT_MADE = ("Not run: the question needs a picture of the area, and no usable one could be made; "
+                    "nothing was asked or clicked.")
+PICTURE_NOT_SHOWN = ("Not run: the overlay in use cannot show the area's picture (an older overlay, or a task "
+                     "started from another agent), so the area mode cannot ask; nothing was clicked.")
 
 
 def valid_preview(preview: object) -> bool:
@@ -62,6 +68,15 @@ def valid_preview(preview: object) -> bool:
         return False
     prefix = next((p for p in PREVIEW_PREFIXES if preview.startswith(p)), None)
     return prefix is not None and _BASE64.fullmatch(preview, len(prefix)) is not None
+
+
+def valid_screen_text(lines: object) -> bool:
+    return (isinstance(lines, list) and len(lines) <= SCREEN_LINES
+            and all(isinstance(line, str) and len(line) <= SCREEN_LINE for line in lines))
+
+
+def valid_target(target: object) -> bool:
+    return isinstance(target, str) and 0 < len(target) <= TARGET_LIMIT
 
 
 @dataclass
@@ -143,7 +158,10 @@ class Authorizer:
         on_allowed: Callable[[str, str], None] = lambda title, code: None,
         hands_off: HandsOff | None = None,
         foreground: Foreground | None = None,
+        pictures: bool = False,
     ):
+        """``pictures``: the overlay that asks shows a question's picture, and allows nothing without it."""
+        self.pictures = pictures
         self._run = run
         self._gate = gate
         self._confirmations = confirmations
@@ -175,6 +193,8 @@ class Authorizer:
         repeat: Agreement | None = None,
         probe: bool = False,
         preview: str | None = None,
+        screen_text: list[str] | None = None,
+        target: str | None = None,
     ) -> str | None:
         """Why this call may not run, told to the model, or None once it may.
 
@@ -190,7 +210,21 @@ class Authorizer:
         The agreement ends with any pause or stop, even one waited out inside this call, a new
         instruction (``revoke_all``), the caller's ``revoke``, and the task. ``probe`` only asks the gate whether the code could run at all
         (mode and scope), without asking you, waiting, or noting anything.
+
+        ``preview`` (with ``screen_text``, the text read from the window, and ``target``, the
+        assistant's own words for what it clicks) is shown with the question, apart from it. A question
+        that has one is never asked without it: not when it is not a usable picture, and not when
+        the overlay cannot show it (``pictures``).
         """
+        shown = None
+        if preview is not None or screen_text is not None or target is not None:
+            if not (valid_preview(preview) and (screen_text is None or valid_screen_text(screen_text))
+                    and (target is None or valid_target(target))):
+                return PICTURE_NOT_MADE
+            if not self.pictures:
+                return PICTURE_NOT_SHOWN
+            shown = {"preview": preview, **({"screen_text": screen_text} if screen_text is not None else {}),
+                     **({"target": target} if target is not None else {})}
         taking_over = takes_over_input(code) or (self._missed and is_input(code))
         if probe:
             match self._gate.check(title, code, taking_over, risky=risky, always_ask=always_ask):
@@ -224,7 +258,7 @@ class Authorizer:
         if keys and not aimed_here and not self._aimed:
             return self._keys_not_run(self._front())
         asked = decision is Decision.CONFIRM
-        if asked and not await self._ask(title, taking_over, keys and not aimed_here, preview):
+        if asked and not await self._ask(title, taking_over, keys and not aimed_here, shown):
             return NOT_RUN[self._gate.mode]
         await self._arbiter.admit()
         if is_input(code):
@@ -427,15 +461,14 @@ class Authorizer:
         self._arbiter.signal(user_input(YOU_MOVED))
         await self._arbiter.admit()
 
-    async def _ask(self, title: str, taking_over: bool, keys: bool, preview: str | None = None) -> bool:
+    async def _ask(self, title: str, taking_over: bool, keys: bool, shown: dict | None = None) -> bool:
         request_id, answer = self._confirmations.open()
         if taking_over:
             into = self._name(self._keys_go_to) if keys else None
             question, allow = take_over_question(title, into), TAKE_OVER_ALLOW
         else:
             question, allow = question_for(title), allow_label(title)
-        extra = {"preview": preview} if preview is not None and valid_preview(preview) else {}
-        self._run.say("confirm", id=request_id, question=question, allow=allow, **extra)
+        self._run.say("confirm", id=request_id, question=question, allow=allow, **(shown or {}))
         try:
             return await answer
         except asyncio.CancelledError:

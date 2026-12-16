@@ -65,7 +65,7 @@ async def test_a_no_means_it_does_not_run():
 CLICK = 'computer.click(target=computer.app("Wizard").point((195, 214)))'
 
 
-def authorizer_for(confirm=False):
+def authorizer_for(confirm=False, pictures=True):
     from openskydive_bridge.arbiter import Arbiter
     from openskydive_bridge.authorizer import Authorizer
     from openskydive_bridge.confirmation import Confirmations
@@ -82,7 +82,7 @@ def authorizer_for(confirm=False):
     arbiter = Arbiter(lambda: confirmations.waiting)
     arbiter.begin(run.say)
     authorizer = Authorizer(run, Gate("act", EveryApp(), confirm=confirm), confirmations, arbiter,
-                            on_refused=lambda title, code: None)
+                            on_refused=lambda title, code: None, pictures=pictures)
     return authorizer, arbiter, questions
 
 
@@ -210,3 +210,41 @@ async def test_a_probe_asks_nothing_and_notes_nothing():
     assert questions == [] and authorizer._step is None  # noqa: SLF001
     authorizer._gate = Gate("act", OneApp("Wizard"))  # noqa: SLF001 - Private mode
     assert "Private mode" in await authorizer("Click", CLICK, probe=True)
+
+
+async def test_a_question_with_a_picture_shows_it_and_the_windows_text_and_the_assistants_words_apart():
+    from openskydive_bridge.authorizer import valid_preview
+
+    authorizer, _, questions = authorizer_for()
+    events = []
+    shown_to = authorizer._run._emit  # noqa: SLF001
+
+    def emit(event):
+        events.append(event)
+        shown_to(event)
+
+    authorizer._run._emit = emit  # noqa: SLF001
+    picture = "data:image/png;base64,iVBORw0KGgo="
+    assert await authorizer("Click repeatedly", CLICK, always_ask=True, repeat=agreement(), preview=picture,
+                            screen_text=["Score 12"], target="the <b>lit</b> cell") is None
+    confirm = next(e.fields for e in events if e.type == "confirm")
+    assert confirm["preview"] == picture and confirm["screen_text"] == ["Score 12"]
+    assert confirm["target"] == "the <b>lit</b> cell" and "lit" not in confirm["question"]
+    assert not valid_preview("data:image/png;base64,")  # an empty picture is not one
+
+
+async def test_a_question_whose_picture_cannot_be_shown_is_not_asked():
+    from openskydive_bridge.authorizer import PICTURE_NOT_MADE, PICTURE_NOT_SHOWN
+
+    good = "data:image/png;base64,iVBORw0KGgo="
+    for options in ({"preview": "data:image/png;base64,"}, {"preview": "data:image/svg+xml;base64,PHN2Zz4="},
+                    {"preview": "https://example.com/a.png"}, {"preview": good, "screen_text": ["x" * 81]},
+                    {"preview": good, "screen_text": ["a"] * 9}, {"preview": good, "target": ""},
+                    {"preview": good, "target": "x" * 201}, {"screen_text": ["Score"]}, {"target": "the cell"}):
+        authorizer, _, questions = authorizer_for()
+        token = agreement()
+        assert await authorizer("Click", CLICK, always_ask=True, repeat=token, **options) == PICTURE_NOT_MADE, options
+        assert questions == [] and await authorizer("Click", CLICK, repeat=token) is not None
+    authorizer, _, questions = authorizer_for(pictures=False)  # an overlay that does not show pictures
+    assert await authorizer("Click", CLICK, always_ask=True, repeat=agreement(), preview=good) == PICTURE_NOT_SHOWN
+    assert questions == []

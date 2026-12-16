@@ -30,14 +30,15 @@ to the front itself. Offered where text recognition and the front app can be rea
 
 import asyncio
 import base64
+import dataclasses
 import time
 from io import BytesIO
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
-from PIL import ImageDraw
+from PIL import Image, ImageDraw
 
-from .authorizer import PREVIEW_LIMIT, Agreement
+from .authorizer import PREVIEW_LIMIT, SCREEN_LINE, SCREEN_LINES, TARGET_LIMIT, Agreement
 from .color_block import Block, agreed, changed, matches
 from .locate import MIN_REGION, locate_with
 from .locate_model import Backend
@@ -84,6 +85,7 @@ class Look:
     grid: Grid
     content: tuple[int, int]  # the window's part of the picture (without the rulers)
     scale: float  # capture px per picture px
+    raw: tuple = ()  # (text as read, box): what the question shows
 
 
 Read = Callable[..., Awaitable[tuple[Frame, dict] | str]]
@@ -112,33 +114,78 @@ WHY = {
     "changed_while_asked": "the window changed while you were asked, so nothing was clicked",
     "not_a_block": "the first candidate is not a block that can be held to",
     "bad_area": "the area cannot be used",
+    "no_preview": "the question could not show the area",
 }
 
 
-PREVIEW_SIDE = 320  # px, the thumbnail's longer side
+PREVIEW_SIDE = 480  # px, the overview's longer side (design R2)
+PREVIEW_PAD = 0.20  # of the area's size, the band of the window shown around it
+ZOOM_BELOW = 24  # px: a target shown smaller than this in the overview gets a zoomed view under it
+ZOOM_TARGET = 96  # px the target's longer side has in the zoomed view
+ZOOM_HEIGHT = 200  # px at most
+AREA_INK, TARGET_INK = (255, 140, 0), (230, 0, 90)
+
+
+def _ring(draw, box, point, line: int) -> None:
+    """The candidate block ringed and its point crossed, in the picture drawn on."""
+    draw.rectangle((box[0] - line, box[1] - line, box[2] + line - 1, box[3] + line - 1), outline=TARGET_INK,
+                   width=line)
+    x, y = point
+    arm = max(4, 3 * line)
+    draw.line((x - arm, y, x + arm, y), fill=TARGET_INK, width=line)
+    draw.line((x, y - arm, x, y + arm), fill=TARGET_INK, width=line)
 
 
 def area_preview(content: tuple[int, int], image, area: tuple[int, int, int, int], point: tuple[int, int],
                  block: Block) -> str | None:
-    """The question's thumbnail: the area with a band of the window around it, the area outlined and the first
-    target ringed, as a JPEG data URL; None when it cannot be made small enough. Shown only while asking."""
+    """The question's picture, as a JPEG data URL: the area with a band of the window around it, the area
+    outlined, the first target ringed and its point crossed; under it, when the target is small there, the
+    target zoomed. None when no usable picture can be made (the question is then not asked)."""
     width, height = content
-    pad_x, pad_y = (area[2] - area[0]) // 4, (area[3] - area[1]) // 4
+    pad_x, pad_y = round((area[2] - area[0]) * PREVIEW_PAD), round((area[3] - area[1]) * PREVIEW_PAD)
     view = (max(0, area[0] - pad_x), max(0, area[1] - pad_y), min(width, area[2] + pad_x),
             min(height, area[3] + pad_y))
-    picture = image.crop(view).convert("RGB")
-    draw = ImageDraw.Draw(picture)
+    if view[2] - view[0] < 1 or view[3] - view[1] < 1:
+        return None
     ox, oy = view[0], view[1]
-    line = max(2, round(max(picture.size) / PREVIEW_SIDE * 2))
-    draw.rectangle((area[0] - ox, area[1] - oy, area[2] - ox - 1, area[3] - oy - 1), outline=(255, 140, 0),
-                   width=line)
+    overview = image.crop(view).convert("RGB")
+    fit = min(PREVIEW_SIDE / overview.width, PREVIEW_SIDE / overview.height)
+    overview = overview.resize((max(1, round(overview.width * fit)), max(1, round(overview.height * fit))))
+    draw = ImageDraw.Draw(overview)
+    line = 2
+
+    def at(x, y):
+        return round((x - ox) * fit), round((y - oy) * fit)
+
+    draw.rectangle((*at(area[0], area[1]), *at(area[2] - 1, area[3] - 1)), outline=AREA_INK, width=line)
     b = block.box
-    draw.rectangle((b[0] - ox - line, b[1] - oy - line, b[2] - ox + line - 1, b[3] - oy + line - 1),
-                   outline=(230, 0, 90), width=line)
-    picture.thumbnail((PREVIEW_SIDE, PREVIEW_SIDE))
-    for quality in (75, 55, 35):
+    _ring(draw, (*at(b[0], b[1]), *at(b[2], b[3])), at(*point), line)
+    parts = [overview]
+    if min(block.size) * fit < ZOOM_BELOW or overview.height < 120:
+        side = max(block.size) * 4
+        cx, cy = (b[0] + b[2]) // 2, (b[1] + b[3]) // 2
+        near = (max(0, cx - side // 2), max(0, cy - side // 2), min(width, cx + side // 2), min(height, cy + side // 2))
+        zoom = min(ZOOM_TARGET / max(block.size), ZOOM_HEIGHT / max(1, near[3] - near[1]),
+                   PREVIEW_SIDE / max(1, near[2] - near[0]))
+        detail = image.crop(near).convert("RGB")
+        detail = detail.resize((max(1, round(detail.width * zoom)), max(1, round(detail.height * zoom))))
+        zx, zy = near[0], near[1]
+
+        def zat(x, y):
+            return round((x - zx) * zoom), round((y - zy) * zoom)
+
+        _ring(ImageDraw.Draw(detail), (*zat(b[0], b[1]), *zat(b[2], b[3])), zat(*point), line)
+        parts.append(detail)
+    gap = 6
+    sheet = Image.new("RGB", (max(p.width for p in parts), sum(p.height for p in parts) + gap * (len(parts) - 1)),
+                      (40, 40, 40))
+    top = 0
+    for part in parts:
+        sheet.paste(part, (0, top))
+        top += part.height + gap
+    for quality in (80, 65, 50, 40):
         out = BytesIO()
-        picture.save(out, format="JPEG", quality=quality)
+        sheet.save(out, format="JPEG", quality=quality)
         url = "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode("ascii")
         if len(url) <= PREVIEW_LIMIT:
             return url
@@ -233,27 +280,31 @@ class AreaClicker:
         words = lines_in(looked.lines, area)
         inner = (area[0] + EDGE, area[1] + EDGE, area[2] - EDGE, area[3] - EDGE)
         agreement = Agreement(app, inner, most, float("inf"), self._clock)
-        question = self._question(app, target, area, looked, block, words, most, seconds)
-        options = {"always_ask": True, "repeat": agreement}
+        question = self._question(app, area, looked, block, bool(words), most, seconds)
         picture = self._preview(looked.content, looked.image, area, (x, y), block) if self._preview else None
-        if picture is not None:
-            options["preview"] = picture
-        note = await self._authorize(question, click_code(app, x, y), **options)
+        if picture is None:  # never asked without the picture of what it agrees to
+            return self._ended(("no_preview", "no picture of the area could be made for the question"), record)
+        shown = [text[:SCREEN_LINE] for text in lines_in(looked.raw, area)[:SCREEN_LINES]]
+        note = await self._authorize(question, click_code(app, x, y), always_ask=True, repeat=agreement,
+                                     preview=picture, screen_text=shown, target=target[:TARGET_LIMIT])
+        del picture
         if note is not None:
             record.update(clicks=0, ended="refused")
             return Done(note, ended="refused", record=record)
+        asked = dataclasses.replace(looked, frame=None, image=None)  # the loop keeps no whole picture
+        del looked
         try:
-            return await self._loop(app, target, area, looked, block, words, agreement, seconds, most, click_code,
+            return await self._loop(app, target, area, asked, block, words, agreement, seconds, most, click_code,
                                     record)
         finally:
             self._revoke(agreement)
 
-    def _question(self, app, target, area, looked: Look, block: Block, words, most, seconds) -> str:
-        text = "; ".join(quoted(w) for w in words[:8]) if words else "none"
+    def _question(self, app, area, looked: Look, block: Block, words: bool, most, seconds) -> str:
+        """The bridge's own words: what the assistant wrote and the window's text are shown apart from them."""
         return (f"Click in {app}, again and again, {block.describe()} wherever one shows inside the area "
-                f"{placed(area, looked.content)}; up to {most} clicks within {seconds:g} s. The assistant "
-                f"calls the target {quoted(target)}. Text in the area: {text}" + (" (it is not clicked)" if words else "")
-                + f". It stops when the window around the area changes, something comes over the area, new words "
+                f"{placed(area, looked.content)} (outlined in the picture); up to {most} clicks within {seconds:g} s."
+                + (" The text in the area, shown below, is not clicked." if words else " There is no text in the area.")
+                + f" It stops when the window around the area changes, something comes over the area, new words "
                 f"show in it, another app comes to the front, or you use the mouse or keyboard. {TRUE_TO_YOU} "
                 f"{HALF_SECOND}")
 
@@ -440,7 +491,8 @@ class AreaClicker:
         view = seen(frame, image, found, need_text=False)
         if isinstance(view, str):
             return "no_picture", view
-        return Look(frame, image, view.lines, which, grid(image, view.content), view.content, view.scale)
+        return Look(frame, image, view.lines, which, grid(image, view.content), view.content, view.scale,
+                    _as_read(found, view.scale))
 
     async def _point(self, looked: Look, area, target: str, cycle: dict) -> tuple:
         """The model's point inside the area, in the picture's pixels; or ("absent", why), or an end reason."""
@@ -457,6 +509,19 @@ class AreaClicker:
         if not (area[0] <= x < area[2] and area[1] <= y < area[3]):
             return "absent", "the model pointed outside the area"
         return x, y
+
+
+def _as_read(found: dict, scale: float) -> tuple:
+    """The text lines as the window shows them (``seen`` keeps them folded, for comparing), in picture px."""
+    lines = []
+    for item in found.get("elements") or []:
+        if (isinstance(item, list) and len(item) == 5 and isinstance(item[0], str)
+                and all(isinstance(v, (int, float)) for v in item[1:])):
+            label, left, top, width, height = item
+            lines.append((" ".join(label.split()), (int(left / scale), int(top / scale),
+                                                    int((left + width) / scale + 0.999),
+                                                    int((top + height) / scale + 0.999))))
+    return tuple(lines)
 
 
 def _text(result: Any) -> str:

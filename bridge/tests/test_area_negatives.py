@@ -15,6 +15,7 @@ import pytest
 
 from openskydive_bridge.authorizer import REPEAT_ENDED, agreed_click
 from openskydive_bridge.locate_model import Located
+from openskydive_bridge.watch_area import area_preview
 from openskydive_bridge.watch_click import WatchAndClick, click_code
 
 from .area_scenes import (AREA, WHOLE_WINDOW, Board, buy_a_life, cell_box, cell_centre, other_size, render,
@@ -153,13 +154,23 @@ class Played:
     agreements: list
     authorizer: object
     during: list
+    confirms: list = dataclasses.field(default_factory=list)  # the confirm events' fields, as the overlay gets them
 
 
-async def play(game, aim=None, *, think=THINK_S, max_clicks=200, max_seconds=30, slow_bridge=0.0, preview=None,
+async def play(game, aim=None, *, think=THINK_S, max_clicks=200, max_seconds=30, slow_bridge=0.0,
+               preview=area_preview,
                during=None):
     """One watch_and_click(region=AREA) on the game, with the bridge's own Authorizer answering the question yes."""
     authorizer, _, questions = authorizer_for()
-    agreements, seen_during = [], []
+    agreements, seen_during, confirms = [], [], []
+    shown_to = authorizer._run._emit  # noqa: SLF001 - see what the overlay is sent, and still answer it
+
+    def emit(event):
+        if event.type == "confirm":
+            confirms.append(dict(event.fields))
+        shown_to(event)
+
+    authorizer._run._emit = emit  # noqa: SLF001
 
     async def authorize(title, code, **keywords):
         if keywords.get("repeat") is not None and keywords["repeat"] not in agreements:
@@ -183,7 +194,7 @@ async def play(game, aim=None, *, think=THINK_S, max_clicks=200, max_seconds=30,
                          front=lambda: 1, revoke=authorizer.revoke, preview=preview)
     done = await tool({"app": APP, "target": "the lit cell", "region": list(AREA), "max_clicks": max_clicks,
                        "max_seconds": max_seconds})
-    return Played(done, game, questions, agreements, authorizer, seen_during)
+    return Played(done, game, questions, agreements, authorizer, seen_during, confirms)
 
 
 def clicked_cells(game):
@@ -210,7 +221,8 @@ async def test_a_buy_a_life_button_of_the_lit_colour_with_words_on_it_is_never_c
     assert clicked_cells(game) == [0, 5, 10] and game.wrong == []
     assert done.clicks == 3 and done.ended == "absent"  # after the lit cells, only the button stood out
     assert len(played.questions) == 1
-    assert negative.label.lower() in played.questions[0].lower() and "it is not clicked" in played.questions[0]
+    assert negative.label in played.confirms[0]["screen_text"] and "is not clicked" in played.questions[0]
+    assert negative.label not in played.questions[0]  # the window's words are shown apart from the bridge's
     misses = {c["miss"] for c in done.record["cycles"] if "miss" in c}
     # The wide button's fill outgrows what a 40x40 target may be; the cell-sized one is not even under its words.
     assert misses == {"the block of the point's colour is larger than a target can be here" if wide

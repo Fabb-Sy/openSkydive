@@ -62,7 +62,7 @@ def scrub_tree(value: object, scrub: Callable[[str], str]) -> object:
 
 def _is_pixels(block: Mapping[object, object], name: object) -> bool:
     # Pixels are not text: a scrub could only corrupt them, and scanning a 2 MB screenshot takes 50 ms.
-    return name == "data" and block.get("type") == "image"
+    return (name == "data" and block.get("type") == "image") or (name == "preview" and block.get("type") == "confirm")
 
 
 class ScrubbedStream(io.TextIOBase):
