@@ -1,4 +1,5 @@
 import { el } from "./dom";
+import { icon, type IconName } from "./icons";
 import { elapsed, stepMeta } from "../core/format";
 import { guideComplete, isRunning, type OverlayState, type Phase } from "../core/overlayState";
 import type { Intent } from "../core/intent";
@@ -16,8 +17,8 @@ interface ButtonSpec {
   label: string;
   intent: Intent;
   primary?: boolean;
-  /** Drawn as a small round button with this glyph; the label becomes its accessible name. */
-  glyph?: string;
+  /** Drawn as a small round button with this icon; the label becomes its accessible name. */
+  icon?: IconName;
   /** The shortcut drawn on the button as a key cap. */
   key?: keyof KeyLabels;
 }
@@ -28,11 +29,11 @@ const MODES: { mode: Mode; label: string; hint: string; key: keyof KeyLabels }[]
   { mode: "guide", label: "Guide", hint: "It points at where to click, and you do the clicking.", key: "modeGuide" },
 ];
 
-const EXPAND: ButtonSpec = { label: "Expand", intent: { type: "open" }, glyph: "⌄", key: "toggle" };
+const EXPAND: ButtonSpec = { label: "Expand", intent: { type: "open" }, icon: "expand", key: "toggle" };
 const PAUSE: ButtonSpec = { label: "Pause", intent: { type: "pause" }, key: "pause" };
 const STOP: ButtonSpec = { label: "Stop", intent: { type: "stop" }, key: "stop" };
 const RESUME: ButtonSpec = { label: "Resume", intent: { type: "resume" }, primary: true, key: "pause" };
-const DISMISS: ButtonSpec = { label: "Dismiss", intent: { type: "dismiss" }, glyph: "×" };
+const DISMISS: ButtonSpec = { label: "Dismiss", intent: { type: "dismiss" }, icon: "dismiss" };
 const RETRY: ButtonSpec = { label: "Retry", intent: { type: "retry" }, key: "rerun" };
 const FOLLOW_UP: ButtonSpec = { label: "Follow up", intent: { type: "open" }, key: "toggle" };
 
@@ -96,9 +97,9 @@ const hintOf = (spec: ButtonSpec, labels: KeyLabels): string => (spec.key === un
 
 function buttonFor(spec: ButtonSpec, emit: Emit, hint: string): HTMLButtonElement {
   const attrs: Record<string, string> = { type: "button", class: spec.primary === true ? "btn primary" : "btn" };
-  if (spec.glyph !== undefined) attrs["aria-label"] = spec.label;
-  const button = el("button", attrs, [spec.glyph ?? spec.label]);
-  if (spec.glyph !== undefined) button.classList.add("icon");
+  if (spec.icon !== undefined) attrs["aria-label"] = spec.label;
+  const button = el("button", attrs, [spec.icon === undefined ? spec.label : icon(spec.icon)]);
+  if (spec.icon !== undefined) button.classList.add("icon");
   setHint(button, hint);
   button.addEventListener("click", () => emit(spec.intent));
   return button;
@@ -289,7 +290,7 @@ class Panel {
       this.status,
       headButton({ label: "History", intent: { type: "openPane", pane: "history" }, key: "history" }),
       headButton({ label: "Settings", intent: { type: "openPane", pane: "models" }, key: "settings" }),
-      headButton({ label: "Collapse", intent: { type: "close" }, glyph: "⌃", key: "toggle" }),
+      headButton({ label: "Collapse", intent: { type: "close" }, icon: "collapse", key: "toggle" }),
     ]);
 
     this.input = el("input", { type: "text", class: "field", "data-part": "input", autocomplete: "off", spellcheck: "false" });
@@ -297,7 +298,7 @@ class Panel {
       if (event.key === "Enter") emit({ type: "submit", text: this.input.value });
       if (event.key === "Escape") emit({ type: "close" });
     });
-    this.mic = el("button", { type: "button", class: "btn icon mic", "aria-label": "Microphone" }, ["●"]);
+    this.mic = el("button", { type: "button", class: "btn icon mic", "aria-label": "Microphone" }, [icon("mic")]);
     this.mic.addEventListener("click", () => emit({ type: "toggleMic" }));
     this.hinted.push([this.mic, "mic"]);
     this.run = el("button", { type: "button", class: "btn primary" }, ["Run"]);

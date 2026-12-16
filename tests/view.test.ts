@@ -491,3 +491,24 @@ describe("shortcut hints", () => {
     expect(root.querySelector("kbd")?.getAttribute("aria-hidden")).toBe("true");
   });
 });
+
+describe("icon buttons", () => {
+  /** What the button draws: whether it has an icon, and any text a font would place. */
+  const drawn = (name: string): [boolean, string] => [button(name).querySelector("svg") !== null, button(name).textContent ?? ""];
+
+  it("draws Expand on the pill as an icon, not a font character", () => {
+    show(state([...started, { type: "step", task: "t1", n: 1, title: "Clicking Export", dry: false }]));
+    expect(drawn("Expand")).toEqual([true, ""]);
+  });
+
+  it("draws Collapse and Microphone on the panel as icons", () => {
+    show(state([{ type: "ui/open" }]));
+    expect(drawn("Collapse")).toEqual([true, ""]);
+    expect(drawn("Microphone")).toEqual([true, ""]);
+  });
+
+  it("draws Dismiss as an icon once the task is done", () => {
+    show(state([...started, { type: "done", task: "t1", summary: "Saved", steps: 0 }]));
+    expect(drawn("Dismiss")).toEqual([true, ""]);
+  });
+});

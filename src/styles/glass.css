@@ -28,14 +28,14 @@ body {
     rgba(18, 20, 30, 0.4);
   -webkit-backdrop-filter: blur(36px) saturate(190%) brightness(0.72);
   backdrop-filter: blur(36px) saturate(190%) brightness(0.72);
+  /* One even hairline all round; the gradient above lights the top. */
   border: 1px solid rgba(255, 255, 255, 0.3);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), inset 0 -1px 0 rgba(255, 255, 255, 0.1);
   color: var(--text);
   box-sizing: border-box;
 }
 
 [data-shell="browser"] .glass {
-  box-shadow: 0 22px 60px rgba(8, 10, 30, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.5), inset 0 -1px 0 rgba(255, 255, 255, 0.1);
+  box-shadow: 0 22px 60px rgba(8, 10, 30, 0.38);
 }
 
 [data-shell="browser"] body {
@@ -131,7 +131,8 @@ body {
 .btn:disabled { opacity: 0.45; }
 .btn:disabled:hover { background: rgba(255, 255, 255, 0.12); }
 .btn.primary { background: rgba(255, 255, 255, 0.92); color: #111827; border-color: transparent; }
-.btn.icon { width: 32px; padding: 0; font-size: 16px; }
+.btn.icon { width: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.btn .glyph { width: 12px; height: 12px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 
 /* a button's shortcut, drawn as a small key cap after its label */
 .key-hint {
@@ -141,10 +142,8 @@ body {
   margin-left: 6px;
   padding: 0 5px;
   border: 1px solid rgba(255, 255, 255, 0.28);
-  border-bottom-width: 2px;
   border-radius: 5px;
   color: var(--meta);
-  vertical-align: 1px;
 }
 .btn.primary .key-hint { color: rgba(17, 24, 39, 0.62); border-color: rgba(17, 24, 39, 0.22); }
 .btn.icon:has(.key-hint), .panel-head .btn.icon:has(.key-hint) { width: auto; padding: 0 8px; }
@@ -159,9 +158,10 @@ body {
   animation: drop 220ms ease-out;
 }
 [hidden] { display: none !important; }
-.panel-head { display: flex; align-items: center; gap: 10px; padding: 4px 4px 8px 12px; }
+/* Every row shares two edges: text and marks start 10 px in, buttons end flush with the panel's padding. */
+.panel-head { display: flex; align-items: center; gap: 10px; padding: 4px 0 8px 10px; }
 .panel-head .status { flex: 1; font-size: 13px; font-weight: 600; color: var(--meta); letter-spacing: 0.02em; }
-.panel-head .btn.icon { width: 26px; height: 26px; font-size: 13px; }
+.panel-head .btn.icon { width: 26px; height: 26px; }
 .panel-head .btn:not(.icon) { height: 26px; padding: 0 9px; font-size: 12px; color: var(--meta); background: transparent; border-color: transparent; }
 .panel-head .btn:not(.icon):hover { background: rgba(255, 255, 255, 0.14); color: var(--text); }
 .field:disabled { opacity: 0.55; }
@@ -174,12 +174,12 @@ body {
 }
 .panel-body:has(> :not([hidden])) { border-top: 1px solid rgba(255, 255, 255, 0.14); }
 
-.turns { list-style: none; margin: 0; padding: 8px 10px 0; }
+.turns { list-style: none; margin: 0; padding: 8px 0 0 10px; }
 .turns li { display: flex; flex-direction: column; gap: 2px; padding: 6px 2px; font-size: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
 .turn-request { color: var(--meta); }
 .turn-summary { white-space: pre-wrap; overflow-wrap: anywhere; }
 
-.now { padding: 10px 10px 6px; }
+.now { padding: 10px 0 6px 10px; }
 .now-head { display: flex; align-items: center; gap: 10px; min-height: 32px; }
 .request { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .elapsed { font-size: 12px; color: var(--meta); font-variant-numeric: tabular-nums; }

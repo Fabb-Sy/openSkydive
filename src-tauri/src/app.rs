@@ -450,6 +450,7 @@ fn show_settings(app: &AppHandle, pane: &str) {
 }
 
 /// Native glass behind the bar: vibrancy on macOS. Windows draws the CSS tint alone for now.
+/// The glass is square here; `round_corners` clips the whole window, anti-aliased.
 fn glass_effect() -> tauri::utils::config::WindowEffectsConfig {
     use tauri::window::{Effect, EffectState, EffectsBuilder};
     let effect = if cfg!(target_os = "macos") {
@@ -457,11 +458,7 @@ fn glass_effect() -> tauri::utils::config::WindowEffectsConfig {
     } else {
         Effect::Acrylic
     };
-    EffectsBuilder::new()
-        .effect(effect)
-        .state(EffectState::Active)
-        .radius(24.0)
-        .build()
+    EffectsBuilder::new().effect(effect).state(EffectState::Active).build()
 }
 
 fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
@@ -481,7 +478,7 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
         .inner_size(600.0, 92.0)
         .effects(glass_effect())
         .build()?;
-    let _ = bar;
+    round_corners(&bar);
     let ink = WebviewWindowBuilder::new(app, INK, WebviewUrl::App("index.html?view=ink".into()))
         .title("openSkydive ink")
         .transparent(true)
@@ -545,6 +542,34 @@ fn above_the_dock(window: &WebviewWindow) {
 
 #[cfg(not(target_os = "macos"))]
 fn above_the_dock(_window: &WebviewWindow) {}
+
+/// Matches `--radius` in glass.css, so the window's edge and the CSS border share one curve.
+const BAR_RADIUS: f64 = 24.0;
+
+/// Rounds the bar by clipping its content view's layer, which Core Animation anti-aliases at any scale.
+#[cfg(target_os = "macos")]
+fn round_corners(window: &WebviewWindow) {
+    let Ok(ns_window) = window.ns_window() else { return };
+    let ns_window = ns_window.cast::<objc2::runtime::AnyObject>();
+    if ns_window.is_null() {
+        return;
+    }
+    // SAFETY: Tauri hands back this window's live NSWindow, setup runs on the main thread, and a
+    // window always has a content view, which is layer-backed once wantsLayer is set.
+    unsafe {
+        let view: *mut objc2::runtime::AnyObject = objc2::msg_send![ns_window, contentView];
+        let _: () = objc2::msg_send![view, setWantsLayer: true];
+        let layer: *mut objc2::runtime::AnyObject = objc2::msg_send![view, layer];
+        if layer.is_null() {
+            return;
+        }
+        let _: () = objc2::msg_send![layer, setCornerRadius: BAR_RADIUS];
+        let _: () = objc2::msg_send![layer, setMasksToBounds: true];
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn round_corners(_window: &WebviewWindow) {}
 
 const MASCOT_SIZE: (f64, f64) = (240.0, 180.0);
 const MASCOT_MARGIN: f64 = 16.0;
