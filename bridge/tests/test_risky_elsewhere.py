@@ -1,44 +1,116 @@
-"""A step the user is asked about whatever language its title is in, and whatever the model called it.
+"""A step the user is asked about whatever language its title is in, and by what the button it presses says.
 
 Desktop 12-16 22:15: a Spanish form task's submit step was titled "Envía el formulario" in two of four
 jiuwen runs, and the gate's English words let it run unasked. Both layers are tested here: the gate
 reads risky words in more languages, and it reads what the app shows on the element a step acts on.
+The tree lines are as the driver wrote them on the desktop (12-16, the form and Calculator runs), or,
+where noted, as its source writes them (review 6).
 """
+
+import time
 
 import pytest
 
 from openskydive_bridge.authorizer import NOT_RUN
-from openskydive_bridge.element_labels import ElementLabels
-from openskydive_bridge.gate import needs_confirmation, risky_words
+from openskydive_bridge.element_labels import MAX_ELEMENTS, MAX_LABEL, ElementLabels, tree_labels
+from openskydive_bridge.gate import needs_confirmation, risky_element
 
-from .test_plan_runner import Calculator, Reply, plan, runner
+from .test_plan_runner import Calculator, plan, runner
 from .test_session import Overlay, Scripted
 
 CLICK_5 = "app = computer.app('Google Chrome'); app.element(5).click()"
 TREE = ("Window 0: \"Formulario\", App: \"Google Chrome\"; computer.app('Google Chrome').read(window=0).\n"
         "Tree: full\n0 standard window Formulario\n\t4 text field Nombre\n\t5 button Enviar\n\t6 button Limpiar\n")
+# The desktop's form tree, 12-16: an incremental read, then a full one's line with two buttons on it.
+TILDE = ('Tree: diff\n~\t\t\t\t\t\t\t\t\t105 [x] 切换按钮 (collapsed) Banana, Minimum: 0, Maximum: 0, Actions: '
+         'AXShowMenu [104 container (collapsed) Actions: AXShowMenu]\n'
+         '~\t\t\t\t\t\t\t109 button (collapsed) Submit, Value: "", Actions: AXShowMenu\n')
+FORM_LINE = ('Tree: full\n\t\t\t\t\t\t\t109 button (collapsed) Submit, Value: "", Actions: AXShowMenu | '
+             '110 button (collapsed) Delete everything, Value: "", Actions: AXShowMenu\n'
+             '\t\t\t\t\t\t173 text (collapsed) Name, Actions: AXShowMenu | 174 文本栏 (text-input, collapsed) Name, '
+             'Placeholder: Your name, Value: Ada, Actions: AXPress, AXShowMenu | 176 text (collapsed) Password, '
+             'Actions: AXShowMenu\n\t\t\t\t\t\t97 container (collapsed) "Fruit, 2", Actions: AXShowMenu\n')
+CALC_LINE = "Tree: full\n\t\t\t\t241 button 更改正负号 | 242 button 0 | 243 button 点 | 244 button 等于\n\t\t\t\t30 button 删除\n"
+
+
+def asks(tree: str, number: int, title: str = "Pulsa el botón") -> bool:
+    labels = ElementLabels()
+    labels.saw({"content": [{"type": "text", "text": tree}, {"type": "image", "data": "iVBOR" * 1000}]})
+    code = f"app.element({number}).click()"
+    return needs_confirmation(title, code, label=labels.of(code))
 
 
 @pytest.mark.parametrize("title", [
     "Envía el formulario", "Enviar el formulario", "Soumettre le formulaire", "Formular absenden",
-    "Enviar formulário", "Invia il modulo", "提交表单", "送信する", "제출", "Confirm the order", "Pagar ahora",
+    "Enviar formulário", "Invia il modulo", "提交表单", "送信する", "제출", "Pagar ahora", "Jetzt bezahlen",
 ])
 def test_a_risky_title_in_another_language_asks(title):
     assert needs_confirmation(title, CLICK_5)
 
 
-@pytest.mark.parametrize("title", ["Rellena nombre, fruta y estrella", "Lee el formulario", "按 7", "Press 7"])
+@pytest.mark.parametrize("title", [
+    "Rellena nombre, fruta y estrella", "Lee el formulario", "按 7", "Press 7",
+    # (review 6, item 4) "confirm" said for "check", and words that only look like a risky one
+    "Confirm the display shows 84", "結果を確認する", "确认显示 84", "Zahlen eingeben", "删除线",
+])
 def test_an_ordinary_title_does_not(title):
     assert not needs_confirmation(title, CLICK_5)
 
 
-def test_the_button_s_own_label_asks_whatever_the_title_says():
+def test_typed_text_with_a_confirm_word_does_not_ask():
+    assert not needs_confirmation("Type the code", 'app.element(4).type_text("输入确认码 확인")')
+
+
+def test_the_button_s_own_label_asks_with_a_title_that_names_nothing():
+    assert asks(TREE, 5)
+    assert not asks(TREE, 6) and not asks(TREE, 4)
+
+
+@pytest.mark.parametrize("tree, number", [
+    (TILDE, 109),  # an incremental read: the line starts with "~"
+    ("Tree: diff\n+\t\t\t5 button Enviar\n", 5),  # a new element: "+"
+    (FORM_LINE, 109), (FORM_LINE, 110),  # two buttons on one line
+    ("Tree: full\nElements [button]: 5 Enviar | 6 Limpiar\n", 5),  # the role in the heading (driver source)
+    ("Tree: full\n\t5 botón Enviar\n", 5), ("Tree: full\n\t5 Taste Senden\n", 5),  # a role in the app's language
+    ('Tree: full\n\t5 button "Delete, all", Actions: AXPress\n', 5),  # a quoted label with a comma
+    ("Tree: full\n\t5 row (clickable) Delete account\n", 5),  # pressable, not a button
+    ("Tree: full\n\t5 button Confirm\n", 5), ("Tree: full\n\t5 按钮 确定\n", 5), ("Tree: full\n\t5 버튼 확인\n", 5),
+])
+def test_the_label_is_read_however_the_tree_writes_it(tree, number):
+    assert asks(tree, number)
+
+
+@pytest.mark.parametrize("tree, number", [
+    (FORM_LINE, 174), (FORM_LINE, 176), (FORM_LINE, 97),  # a field, a text, a group
+    (TILDE, 105), (CALC_LINE, 244), (CALC_LINE, 242),  # a toggle; Calculator's = and 0
+    ("Tree: full\n\t5 link Forgot password?\n", 5), ("Tree: full\n\t5 link Read the blog post\n", 5),
+    ("Tree: full\n\t5 text Submit your form below\n", 5),  # text that is only shown
+    ("Tree: full\n\t5 button Zahlen eingeben\n", 5), ("Tree: full\n\t5 按钮 删除线\n", 5),
+])
+def test_an_ordinary_label_does_not_ask(tree, number):
+    assert not asks(tree, number)
+
+
+def test_a_number_some_text_also_shows_does_not_hide_the_button():
+    """(review 6, item 2) Screen text with " | 5 text hello" before the button: element 5's every label counts."""
+    tree = "Tree: full\n\t3 text 'x' | 5 text hello\n\t5 button Enviar\n"
+    assert asks(tree, 5)
     labels = ElementLabels()
-    labels.saw({"content": [{"type": "text", "text": TREE}, {"type": "image", "data": "iVBOR" * 1000}]})
-    assert labels.of(CLICK_5) == "button Enviar"
-    assert needs_confirmation("Pulsa el botón", CLICK_5, label=labels.of(CLICK_5))
-    assert not needs_confirmation("Pulsa el botón", CLICK_5.replace("(5)", "(6)"), label=labels.of(CLICK_5.replace("(5)", "(6)")))
-    assert not risky_words(labels.of("app.element(4).click()"))
+    labels.saw(TREE)
+    labels.saw("Tree: full\n\t5 text hello\n")  # a later read with other words for 5
+    assert needs_confirmation("Pulsa", CLICK_5, label=labels.of(CLICK_5))
+
+
+def test_the_table_is_built_in_one_pass_and_kept_small():
+    """(review 6, item 3) It runs on the event loop: 6000 elements in well under a second; labels and the
+    table have a bound."""
+    tree = "Tree: full\n" + "".join(f"\t{n} button Key {n} " + "x" * 300 + "\n" for n in range(6000))
+    labels = ElementLabels()
+    started = time.monotonic()
+    labels.saw(tree)
+    assert time.monotonic() - started < 0.5
+    assert len(labels._words) == MAX_ELEMENTS
+    assert all(len(w) <= MAX_LABEL for ws in tree_labels(tree).values() for w in ws)
 
 
 async def test_a_spanish_title_on_a_spanish_button_is_asked_about_through_the_real_authorizer():
@@ -60,14 +132,34 @@ async def test_a_spanish_title_on_a_spanish_button_is_asked_about_through_the_re
     assert asked == [NOT_RUN["act"]]
 
 
-async def test_run_plan_asks_before_clicking_a_spanish_submit_button_with_a_spanish_title():
+async def test_a_tree_run_plan_read_counts_for_a_later_call_through_the_real_authorizer():
+    """(review 6, item 1) run_plan's own reads report no tool_result; the Authorizer is told of them (saw)."""
+    asked = []
+
+    async def run(on_event, authorize):
+        authorize.saw(TREE)  # as ToolkitDesktop.read does for run_plan
+        asked.append(await authorize("Pulsa el botón", CLICK_5))
+        return "hecho"
+
+    overlay = Overlay(Scripted(run))
+    await overlay.start()
+    await overlay.until("confirm")
+    await overlay.send("answer", task="t1", id="c1", allow=False)
+    await overlay.until("done")
+    assert asked == [NOT_RUN["act"]]
+
+
+@pytest.mark.parametrize("title", ["Envía el formulario", "Pulsa el botón"])
+async def test_run_plan_asks_before_clicking_a_spanish_submit_button(title):
     desktop = Calculator()
     desktop.extra = "\n\t90 button Enviar\n"
-    step = {"kind": "click", "title": "Envía el formulario", "element": 90, "label": "Enviar", "expect": {"kind": "none"}}
-    await runner(desktop)(plan(step))
-    assert desktop.risky == [True]
-    step = {"kind": "click", "title": "Pulsa el botón", "element": 90, "label": "Enviar", "expect": {"kind": "none"}}
-    desktop = Calculator()
-    desktop.extra = "\n\t90 button Enviar\n"
+    step = {"kind": "click", "title": title, "element": 90, "label": "Enviar", "expect": {"kind": "none"}}
     outcome = await runner(desktop)(plan(step))
-    assert desktop.risky == [True], outcome.text  # the button's own label, whatever the title says
+    assert desktop.risky == [True], outcome.text
+
+
+async def test_run_plan_does_not_ask_for_calculator_s_keys():
+    desktop = Calculator()
+    step = {"kind": "click", "title": "Press 7", "element": 9, "label": "7", "expect": {"kind": "none"}}
+    await runner(desktop)(plan(step))
+    assert desktop.risky == [False]

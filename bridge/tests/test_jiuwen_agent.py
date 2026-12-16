@@ -549,6 +549,27 @@ async def test_a_step_asked_about_while_a_new_instruction_came_does_not_run():
     assert toolkit.calls == []
 
 
+async def test_run_plan_s_own_read_hands_its_tree_to_the_bridge_s_labels():
+    """(review 6, item 1) A read for run_plan goes to the connection and reports no tool_result: its tree
+    reaches the Authorizer through the agent (JiuwenAgent._saw), so a later click on its button is asked about."""
+    from types import SimpleNamespace
+
+    from openskydive_bridge.jiuwen_agent import ToolkitDesktop
+
+    tree = "Tree: full\n\t5 button Enviar\n"
+
+    class Connection:
+        async def call(self, name, inputs):
+            return SimpleNamespace(isError=False, content=[SimpleNamespace(type="text", text=tree)])
+
+    seen = []
+    agent = JiuwenAgent({})
+    agent._authorize = SimpleNamespace(saw=seen.append)
+    desktop = ToolkitDesktop(SimpleNamespace(connection=Connection(), call=None), _allow, saw=agent._saw)
+    reply = await desktop.read("app.read()")
+    assert reply.ok and seen == [tree]
+
+
 async def test_a_computer_use_call_after_a_new_instruction_is_not_run_or_asked_about():
     agent = JiuwenAgent({})
     asked = []

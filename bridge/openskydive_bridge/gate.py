@@ -25,47 +25,98 @@ _RISKY = re.compile(
 )
 # The same in the languages a request or an app's own labels are most often in, since the model may write
 # a title in the request's language and a button's label is in the app's (desktop 12-16: a Spanish form
-# task's "Envía el formulario" ran unasked). Confirm is here too: a button that confirms commits. Erring
-# towards asking: a word that also means something harmless still asks. Spanish, French, German,
-# Portuguese, Italian, then English "confirm".
+# task's "Envía el formulario" ran unasked). Spanish, French, German, Portuguese, Italian. Read in the
+# title, the code and an element's label (see risky_element). German "zahlen" alone is not here: it is
+# also the noun "numbers" ("Zahlen eingeben"); "bezahlen" is.
 _RISKY_ELSEWHERE = re.compile(
     r"\b(?:env[ií](?:ar|a|e|o|as|ad|en)|mand(?:ar|a|e)|pag(?:ar|a|ue|o)|elimin(?:ar|a|e)|borr(?:ar|a|e)"
-    r"|compr(?:ar|a|e)|confirm(?:ar|a|e)|transferir|transfiere|public(?:ar|a|ue)"
+    r"|compr(?:ar|a|e)|transferir|transfiere|public(?:ar|a|ue)"
     r"|envoy(?:er|ez)|envoie|soumet(?:tre|tez|s)?|pa(?:yer|yez|ye|ie)|supprim(?:er|ez|e)|effac(?:er|ez|e)"
-    r"|achet(?:er|ez)|achète|confirm(?:er|ez)|valid(?:er|ez)|publi(?:er|ez|e)|virement|transférer"
-    r"|(?:ab)?send(?:en|e)|(?:ab)?schick(?:en|e)|einreichen|übermitteln|(?:be)?zahl(?:en|e)|lösch(?:en|e)"
-    r"|entfern(?:en|e)|kauf(?:en|e)|bestätig(?:en|e)|veröffentlich(?:en|e)|überweis(?:en|e)"
+    r"|achet(?:er|ez)|achète|publi(?:er|ez|e)|virement|transférer"
+    r"|(?:ab)?send(?:en|e)|(?:ab)?schick(?:en|e)|einreichen|übermitteln|bezahl(?:en|e)|lösch(?:en|e)"
+    r"|entfern(?:en|e)|kauf(?:en|e)|veröffentlich(?:en|e)|überweis(?:en|e)"
     r"|submet(?:er|a|e)|exclu(?:ir|a|i)|apag(?:ar|a|ue)|delet(?:ar|a)|envie"
     r"|invi(?:are|a|i)|sped(?:ire|isci)|pag(?:are|ate)|cancell(?:are|a)|acquist(?:are|a)|compr(?:are)"
-    r"|conferm(?:are|a)|pubblic(?:are|a)|trasferi(?:re|sci)"
-    r"|confirm(?:s|ing|ation)?)\b",
+    r"|pubblic(?:are|a)|trasferi(?:re|sci))\b",
     re.IGNORECASE,
 )
-# Chinese, Japanese and Korean have no spaces between words, so these are found anywhere in the text.
+# Chinese, Japanese and Korean have no spaces between words, so these are found anywhere in the text;
+# not 删除线 (strikethrough).
 _RISKY_CJK = re.compile(
-    "提交|发送|發送|送出|支付|付款|删除|刪除|购买|購買|确认|確認|发布|發布|转账|轉帳|下单|下單"
-    "|送信|提出|支払|削除|購入|確定|投稿|公開|振込|注文"
-    "|제출|전송|보내기|결제|지불|삭제|구매|확인|게시|송금|주문"
+    "提交|发送|發送|送出|支付|付款|删除(?!线)|刪除(?!線)|购买|購買|发布|發布|转账|轉帳|下单|下單"
+    "|送信|提出|支払|削除|購入|投稿|公開|振込|注文"
+    "|제출|전송|보내기|결제|지불|삭제|구매|게시|송금|주문"
+)
+# Confirm commits on a button ("Confirm", "确定", "확인", every dialog's OK in some languages), but a title
+# or typed text says it to mean "check" ("Confirm the display shows 84", "結果を確認する", "输入确认码"):
+# these are read only in an element's label.
+_CONFIRM = re.compile(
+    r"\b(?:confirm(?:s|ing|ation)?|confirm(?:ar|a|e|er|ez)|valid(?:er|ez)|bestätig(?:en|e)|conferm(?:are|a))\b",
+    re.IGNORECASE,
+)
+_CONFIRM_CJK = re.compile("确认|確認|确定|確定|확인")
+# The English words for an element's label: not password or passcode, which a field or a "Forgot
+# password?" link is labelled with, and which only typing makes risky (read in the title and the code).
+_RISKY_LABEL = re.compile(
+    r"\b(?:send(?:s|ing)?|delet(?:e|es|ing)|remov(?:e|es|ing)|eras(?:e|es|ing)|empt(?:y|ies|ying)"
+    r"|pay(?:s|ing)?|purchas(?:e|es|ing)|buy(?:s|ing)?|submit(?:s|ting)?|transfer(?:s|ring)?"
+    r"|publish(?:es|ing)?|post(?:s|ing)?)\b",
+    re.IGNORECASE,
 )
 
+# What the tree writes after an element's role and label, and around them (plan_steps' own patterns).
+_TAIL = re.compile(
+    r",\s*(?:Secondary )?Actions?:.*$|,\s*(?:Value|Placeholder|Help|Description|Minimum|Maximum|"
+    r"Protected|URL|Labels for|Position)\b.*$",
+    re.IGNORECASE,
+)
+_STATE = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
+# Roles of more than one word, read as one; any other role is the label's first word.
+_ROLES = ("secure text field", "menu bar item", "full screen button", "pop up button", "radio button",
+          "toggle button", "push button", "menu button", "close button", "minimize button", "zoom button",
+          "menu item", "check box", "text field", "text area", "search field", "static text", "standard window")
+# An element that is typed into or only shows text is not pressed: any other role is taken as pressable,
+# since a row, a cell or an image may be clickable ("row (clickable) Delete account").
+_NOT_PRESSED = {"text", "static text", "textfield", "text field", "text area", "search field",
+                "secure text field", "heading", "文本", "静态文本", "文本栏", "文本框", "安全文本栏", "文本区域", "搜索栏", "标题"}
+_LETTERS = re.compile(r"[^\W\d_]+")
 
-# An element that does something when pressed, by the role word the driver writes before its label
-# ("button (collapsed) Submit", "切换按钮 Apple"): a field labelled Password is typed into, not pressed.
-_PRESSABLE = re.compile(r"\b(?:button|link|menu ?item)\b|按钮|按鈕|链接|鏈接|菜单项|選單項目|ボタン|リンク|버튼|링크", re.IGNORECASE)
+
+def _role_and_name(line: str) -> tuple[str, str]:
+    words = " ".join(_STATE.sub(" ", _TAIL.sub("", line)).replace('"', " ").split())
+    lowered = words.casefold()
+    for role in _ROLES:
+        if lowered == role or lowered.startswith(role + " "):
+            return role, words[len(role):].strip()
+    role, _, name = words.partition(" ")
+    return role.casefold(), name
+
+
+def _risky_label_word(word: str) -> bool:
+    return any(p.fullmatch(word) for p in (_RISKY_LABEL, _RISKY_ELSEWHERE, _CONFIRM))
 
 
 def risky_element(label: str) -> bool:
-    """Whether what the app shows on an element (its role and label, as the tree writes them) is a button
-    or link whose label names something hard to take back, in any of the languages above."""
-    for line in (label or "").splitlines():  # one line per element a step names
-        head = line.split(",", 1)[0]  # the role and label, not the actions the tree lists after them
-        if _PRESSABLE.search(head) and risky_words(head):
+    """Whether what the app shows on an element (its role and label, as the tree writes them, one element a
+    line) is one that is pressed and whose label names something hard to take back.
+
+    A label's risky word counts as its first word ("Delete everything", "Enviar el formulario") or in a label
+    of one or two words ("Jetzt bezahlen"), not inside a longer one ("Read the blog post"); Chinese,
+    Japanese and Korean words anywhere."""
+    for line in (label or "").splitlines():
+        role, name = _role_and_name(line)
+        if role in _NOT_PRESSED or not name:
+            continue
+        if _RISKY_CJK.search(name) or _CONFIRM_CJK.search(name):
+            return True
+        words = _LETTERS.findall(name)
+        if words and (_risky_label_word(words[0]) or (len(words) <= 2 and any(map(_risky_label_word, words)))):
             return True
     return False
 
 
 def risky_words(text: str) -> bool:
-    """Whether a title, code or an element's label names something hard to take back or private."""
+    """Whether a title or code names something hard to take back or private."""
     return bool(text) and bool(_RISKY.search(text) or _RISKY_ELSEWHERE.search(text) or _RISKY_CJK.search(text))
 
 
@@ -414,8 +465,9 @@ def needs_confirmation(title: str, code: str, takes_over: bool = False, label: s
     """Whether the user should be asked before this call runs.
 
     Best effort: it reads the words the model chose for the step, and ``label``, what the app showed on
-    the elements the code acts on (Authorizer keeps it from the trees the run read), in any of the
-    languages above: whatever language the model wrote the title in, a button labelled Enviar asks.
+    the elements the code names by number (Authorizer keeps it from the trees the run read): a button
+    labelled Enviar asks with a title in any language. Not covered: an element named another way (a
+    variable, a path, a point), a key such as Return, a label in a language or with words not above.
     takes_over: the caller already counts this step as taking over (see Authorizer).
     """
     if not is_input(code):

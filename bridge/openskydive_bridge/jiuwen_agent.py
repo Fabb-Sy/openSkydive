@@ -139,7 +139,7 @@ class JiuwenAgent(RealAgent):
         deep = DeepAgent(card)
         from .jiuwen_tools import RunPlanTool
 
-        desktop = ToolkitDesktop(toolkit, self._gated, self.holds, self.steered, call=plain_call)
+        desktop = ToolkitDesktop(toolkit, self._gated, self.holds, self.steered, call=plain_call, saw=self._saw)
         options = {
             "card": card,
             "tools": [*toolkit.tools, RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self)],
@@ -171,6 +171,12 @@ class JiuwenAgent(RealAgent):
                 _authorize_rail(self._gated), HintRail(toolkit),
                 TimingRail(lambda: self._run_log)]
 
+    def _saw(self, text: str) -> None:
+        """run_plan's own read: the Authorizer keeps its tree's labels, as it does a call's (gate.risky_element)."""
+        saw = getattr(self._authorize, "saw", None)
+        if saw is not None:
+            saw(text)
+
     async def _gated(self, title: str, code: str, *, risky: bool = False) -> str | None:
         """The bridge's answer for one call; a call after a plan that ended the reply or the task is not asked about.
 
@@ -198,12 +204,13 @@ class ToolkitDesktop:
     connection directly, so the overlay does not show it as a step.
     """
 
-    def __init__(self, toolkit: Any, authorize, holds=lambda: 0, steered=lambda: False, call=None):
+    def __init__(self, toolkit: Any, authorize, holds=lambda: 0, steered=lambda: False, call=None, saw=None):
         self._toolkit = toolkit
         self._call = call or toolkit.call
         self._authorize = authorize
         self._holds = holds  # the run's pauses so far
         self._steered = steered  # a new instruction the model has not read yet
+        self._saw = saw or (lambda text: None)  # the labels in what a read shows, for the bridge's gate
 
     async def act(self, title: str, code: str, *, risky: bool = False) -> Reply | str | Held:
         holds = self._holds()
@@ -227,6 +234,8 @@ class ToolkitDesktop:
         result = await asyncio.wait_for(self._toolkit.connection.call("computer_use", {"title": title, "code": code}),
                                         DRIVER_TIMEOUT)
         text = "\n".join(block.text for block in result.content if getattr(block, "type", "") == "text")
+        if not result.isError:
+            self._saw(text)
         return Reply(not result.isError, text)
 
 

@@ -137,6 +137,10 @@ class Authorizer:
         self._on_allowed(title, code)
         return None
 
+    def saw(self, result) -> None:
+        """A read the bridge made for run_plan, which no tool_result reports: its tree's labels count too."""
+        self._labels.saw(result)
+
     async def may_look(self, code: str) -> str | None:
         """Whether a look the bridge makes on its own, not the model's call, may run; None once it may.
 
