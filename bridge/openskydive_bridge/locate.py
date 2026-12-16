@@ -1,0 +1,270 @@
+"""The ``locate`` tool: where in an app's window a described target is, found by the local model.
+
+It reads one fresh picture of the app's window through the driver (``window_frames``), runs the
+local model on it off the event loop, and answers with a point in that picture's pixels. Those
+are the pixels the driver's ``app.click(at=...)`` and ``run_plan``'s ``at`` take, so the point
+can be clicked as it is. Nothing is clicked here.
+
+The model always points somewhere, even when the target is not there, and its score does not
+tell the two apart: on a real machine (Windows, CPU) absent targets scored 0.66 to 0.92, about
+as high as present ones (0.69 to 0.996), each at the element most like the description. So a
+point is said to be where the target, or what looks most like it, is, never proof that it is
+there. Below ``MIN_SCORE`` (``OPENSKYDIVE_LOCATE_MIN_SCORE``) the answer is "not found with
+enough confidence", with the best guess named as a guess and no point to click: that catches a
+spread with nothing standing out, not an absent target. The score is the
+model's probability inside the region it points at (``gui_actor.point_from_logits``), so it does
+not change with the picture's or the target's size; an even spread scores 0. It is not
+calibrated: 0.5 is a provisional threshold until it is measured on a real machine with targets
+that are there and targets that are not (``qa/local-model/locate_bench.py``).
+
+The model sees the picture with its longer side at most 448 px, so in a large window a small
+target is a few pixels. ``region`` narrows the picture to a part of the window first. The part is
+seen at its own pixels, scaled down only when its longer side is over 448 px (never up): a target
+keeps its size, and a region of up to about 448 x 320 px costs no more than the whole picture.
+A region must be at least 112 px (4 image tokens) each way: the score says "nothing" when the
+target fills most of what the model sees.
+
+A point found is kept by the driver for that picture: ``osd_locate_N = computer.app(<app>).point((x, y))``
+right after the model answers, while that picture is still the app's latest (the agent's next
+call waits for this one). The driver's Target holds its picture, so clicking
+``computer.app(<app>).click(at=osd_locate_N)`` later means the same place even if the app's
+picture was read again in between, when the bare (x, y) would be taken in the newer picture.
+The driver keeps such names between calls on one connection.
+
+It answers without a point when the picture cannot be had or used (refused, failed, the window
+is not on screen, the driver says its coordinates are stale), and says why. When the model cannot
+run (its files are not the pinned ones, it failed to load, too little free memory, scores that are
+not numbers), it says "not available" and why; no failure of the model ends the agent's step.
+"""
+
+import asyncio
+import logging
+import math
+import time
+from dataclasses import dataclass, field
+from typing import Any, Awaitable, Callable
+
+from .locate_model import Backend, BackendError, Located
+from .pixels import Unreadable, decode
+from .plan_steps import app_handle
+from .window_frames import Frame, FrameSource, unusable  # noqa: F401 - unusable is also locate's
+
+log = logging.getLogger(__name__)
+
+TOOL = "locate"
+TOOL_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["app", "target"],
+    "properties": {
+        "app": {"type": "string", "description": "The selector you pass to computer.app(...) for this app."},
+        "target": {
+            "type": "string",
+            "description": "What to find, as you would tell a person: 'the Submit button', 'the third star'.",
+        },
+        "region": {
+            "type": "array",
+            "items": {"type": "number"},
+            "minItems": 4,
+            "maxItems": 4,
+            "description": "Optional [x0, y0, x1, y1] in the picture's pixels: look only there. For a small "
+                           "target in a large window.",
+        },
+    },
+}
+MIN_SCORE = 0.5  # provisional: below it the answer is a guess, not a point
+SCORE_SETTING = "OPENSKYDIVE_LOCATE_MIN_SCORE"
+MIN_REGION = 112  # px: 4 image tokens, so a target can be less than half of what the model sees
+TOOL_DESCRIPTION = (
+    "Find a described target in an app's window with a local vision model, from a fresh picture of the "
+    "window, in about 0.3 s once the model is loaded (the first call loads it, which takes seconds). Answers "
+    "with a point in that picture's pixels, which computer.app(...).click(at=(x, y)) and run_plan's `at` take "
+    "as they are, or 'not found' when nothing stands out. The point is a candidate: what looks most like the "
+    "description, given even when it is not there. The answer says what text the picture shows under it, or that "
+    "it could not check. Use it for "
+    "things the app's tree does not name well (icons, stars, canvas items). It clicks nothing."
+)
+PROMPT_SECTION = """
+
+## locate: a local model points at what you describe
+
+`locate(app, target)` reads a fresh picture of the app's window and returns where the target is, in that
+picture's pixels, and a name that keeps that point (`osd_locate_N`): click it as the answer says. When it
+says "not found", do not click its guess. Its point is a candidate: what looks most like the target, given
+even when it is not there. The answer says what text the picture shows under the point (or that it could not
+check): if that is not your target, do not click it.
+For a small target in a large window, pass `region=[x0, y0, x1, y1]` around where it should be, a few times
+the target's size each way (at least 112 px; it is seen at its own pixels, up to 448). Prefer an
+element number from the tree when the tree names the target; use locate when it does not.
+"""
+
+
+@dataclass
+class Found:
+    """What one locate call did: the text for the model, the point if any, and a record for the run log."""
+
+    text: str
+    point: Located | None = None
+    frame: Frame | None = None
+    record: dict = field(default_factory=dict)
+
+
+Run = Callable[..., Awaitable]
+Bind = Callable[[str, int, int], Awaitable[str | None]]
+Check = Callable[[str, Frame, int, int], Awaitable[Any]]  # point_check.text_checker
+
+
+class Locate:
+    def __init__(self, frames: FrameSource, backend: Backend, *, run: Run = asyncio.to_thread,
+                 clock: Callable[[], float] = time.monotonic, min_score: float = MIN_SCORE,
+                 bind: Bind | None = None, check: "Check | None" = None):
+        self._frames = frames
+        self._backend = backend
+        self._run = run
+        self._clock = clock
+        self._min_score = min_score
+        self._bind = bind
+        self._check = check  # what is under a candidate point (point_check), or None
+
+    async def __call__(self, arguments: object) -> Found:
+        app, target = _read(arguments)
+        if app is None or target is None:
+            return Found("Not run: locate needs `app` and `target`, both non-empty text.")
+        region = arguments.get("region")
+        if region is not None and not (isinstance(region, list) and len(region) == 4 and all(
+                isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in region)):
+            return Found("Not run: `region` must be four numbers [x0, y0, x1, y1].")
+        record: dict = {"target_len": len(target)}  # its length only: a description can quote what is on screen
+        started = self._clock()
+        frame = await self._frames.latest(app)
+        record["frame_ms"] = round((self._clock() - started) * 1000, 1)
+        if isinstance(frame, str):
+            record["result"] = "no picture"
+            return Found(f"Not found: {frame}.", record=record)
+        why = unusable(frame)
+        if why is not None:
+            record["result"] = "picture unusable"
+            return Found(f"Not found: {why}.", frame=frame, record=record)
+        try:
+            image = decode(frame.data)
+        except Unreadable as error:
+            record["result"] = "picture unreadable"
+            return Found(f"Not found: the window's picture could not be read ({error}).", frame=frame, record=record)
+        offset = (0, 0)
+        if region is not None:
+            box = _box(region, frame)
+            if isinstance(box, str):
+                record["result"] = "bad region"
+                return Found(f"Not run: {box}.", frame=frame, record=record)
+            image, offset = image.crop(box), box[:2]
+            record["region"] = [box[2] - box[0], box[3] - box[1]]  # its size only
+        started = self._clock()
+        point = await locate_with(self._backend, image, target, self._run, record)
+        record["model_ms"] = round((self._clock() - started) * 1000, 1)
+        if isinstance(point, str):
+            return Found(point, frame=frame, record=record)
+        point = Located(point.x + offset[0], point.y + offset[1], point.confidence)
+        record["confidence"] = round(point.confidence, 3)
+        if not frame.holds(point.x, point.y):
+            record["result"] = "outside"
+            log.warning("locate: the model answered a point outside the picture")
+            return Found("Not found: the model answered a point outside the window's picture.", frame=frame,
+                         record=record)
+        x, y = round(point.x), round(point.y)
+        size = f"{frame.width}x{frame.height} px"
+        if point.confidence < self._min_score:
+            record["result"] = "low score"
+            text = (f"Not found with enough confidence: the model's best guess for {target!r} is ({x}, {y}) in "
+                    f"the app's latest picture ({size}), score {point.confidence:.2f}, below the "
+                    f"{self._min_score:g} it needs. The target may not be in the window. Do not click the guess "
+                    "on this alone: check the app's tree, or look again with `region` around where it should be.")
+            return Found(text, None, frame, record)
+        record["result"] = "found"
+        name = await self._bind(app, x, y) if self._bind is not None else None
+        record["bound"] = name is not None
+        text = (f"Candidate for {target!r}: ({x}, {y}) in the app's latest picture ({size}), score "
+                f"{point.confidence:.2f}. It is what looks most like the description; the model gives one even when "
+                "the target is not there, and its score does not tell. ")
+        if self._check is not None:
+            checked = await self._check(app, frame, x, y)
+            record["checked"] = checked.result
+            text += checked.note + " "
+        if name is not None:
+            text += (f"If it is the target, click it with {app_handle(app)}.click(at={name}): {name} keeps the point "
+                     f"in this picture even if the app is read again. (x, y) as numbers, as in a run_plan step's "
+                     "`at`, mean this place only while this picture is the app's latest.")
+        else:
+            text += f"If it is the target, click it with computer.app(...).click(at=({x}, {y})) or a run_plan step's `at`."
+        return Found(text, Located(x, y, point.confidence), frame, record)
+
+
+async def locate_with(backend: Backend, image, target: str, run: Run, record: dict) -> Located | str:
+    """The backend's point, or the sentence for the model when it cannot give one. Notes in ``record``.
+
+    ``load_ms`` is noted on the call that loaded the model; ``result`` is ``model unavailable``
+    or ``model failed`` when there is no point.
+    """
+    was_loaded = getattr(backend, "loaded", True)
+    try:
+        point = await run(backend.locate, image, target)
+    except BackendError as error:
+        record.update(result="model unavailable", error=type(error).__name__)
+        return f"Not available: the local model cannot run now: {error}."
+    except Exception as error:  # noqa: BLE001 - a model failure is told to the model, not raised into the agent
+        log.warning("locate: the model failed: %s", type(error).__name__)
+        record.update(result="model failed", error=type(error).__name__)
+        return f"Not available: the local model failed ({type(error).__name__})."
+    finally:
+        if not was_loaded and getattr(backend, "loaded", False):
+            record["load_ms"] = getattr(backend, "load_ms", None)
+    if not all(map(math.isfinite, (point.x, point.y, point.confidence))):
+        record.update(result="model failed", error="not finite")
+        return "Not available: the local model's answer was not a number."
+    return point
+
+
+def point_binder(call: Callable[[str, dict], Awaitable], authorize) -> Bind:
+    """Keeps a point in the driver, in the app's latest picture, under a new name; None if it could not."""
+    names = iter(range(1, 1 << 62))
+
+    async def bind(app: str, x: int, y: int) -> str | None:
+        name = f"osd_locate_{next(names)}"
+        code = f"{name} = {app_handle(app)}.point(({x}, {y}))"
+        if await authorize("Keep the point", code) is not None:
+            return None
+        try:
+            result = await call("computer_use", {"title": "Keep the point", "code": code})
+        except Exception:  # noqa: BLE001 - the bare point is still given
+            log.warning("locate: could not keep the point in the driver")
+            return None
+        return None if getattr(result, "isError", False) else name
+
+    return bind
+
+
+def _box(region: list, frame: Frame) -> tuple[int, int, int, int] | str:
+    """The region as a crop box inside the picture, or why it cannot be one."""
+    x0, y0, x1, y1 = (round(v) for v in region)
+    x0, y0, x1, y1 = max(0, x0), max(0, y0), min(frame.width, x1), min(frame.height, y1)
+    if x1 - x0 < MIN_REGION or y1 - y0 < MIN_REGION:
+        return (f"`region` must be at least {MIN_REGION} px each way inside the picture "
+                f"({frame.width}x{frame.height} px)")
+    return x0, y0, x1, y1
+
+
+def min_score(env) -> float:
+    """``OPENSKYDIVE_LOCATE_MIN_SCORE``, or ``MIN_SCORE``."""
+    try:
+        value = float(env.get(SCORE_SETTING) or MIN_SCORE)
+    except ValueError:
+        return MIN_SCORE
+    return value if 0 <= value <= 1 else MIN_SCORE
+
+
+def _read(arguments: object) -> tuple[str | None, str | None]:
+    if not isinstance(arguments, dict):
+        return None, None
+    app, target = arguments.get("app"), arguments.get("target")
+    app = app.strip() if isinstance(app, str) and app.strip() else None
+    target = target.strip() if isinstance(target, str) and target.strip() else None
+    return app, target

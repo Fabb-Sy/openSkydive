@@ -120,6 +120,9 @@ class JiuwenAgent(RealAgent):
         self._run_log.mark("plan", before=outcome.before, steps=outcome.records, complete=outcome.complete,
                            finished=outcome.finished, refused=outcome.refused, cut=outcome.cut)
 
+    def _record_local(self, tool: str, record: dict) -> None:
+        self._run_log.mark(tool, **record)
+
     def _build(self):
         settings = from_env(self._env)
         try:
@@ -138,16 +141,20 @@ class JiuwenAgent(RealAgent):
         self._refresh_apps(toolkit, lambda event, **fields: self._run_log.mark(event, **fields))
         card = AgentCard(name=NAME, description=DESCRIPTION)
         deep = DeepAgent(card)
+        from .jiuwen_local_tools import local_tools
         from .jiuwen_tools import RunPlanTool
 
         desktop = ToolkitDesktop(toolkit, self._gated, self.holds, self.steered, call=plain_call, saw=self._saw)
         call = lambda name, arguments: toolkit.connection.call(name, arguments)  # noqa: E731
         frames = DeliveredFrames(call, self._gated)  # pictures of the window, for region_change
+        # The local model's tools, only where this machine can run it; otherwise nothing is added.
+        local, local_prompt = local_tools(self._env, call, self._gated, self._record_local)
         options = {
             "card": card,
             "tools": [*toolkit.tools,
-                      RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self, lambda: frames)],
-            "system_prompt": toolkit.system_prompt + PROMPT_SECTION,
+                      RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self, lambda: frames),
+                      *local],
+            "system_prompt": toolkit.system_prompt + PROMPT_SECTION + local_prompt,
             "rails": self._rails(toolkit),
             "max_iterations": config.max_iterations,
             "context_engine_config": ContextEngineConfig(context_window_tokens=config.context_window),
