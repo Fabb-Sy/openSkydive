@@ -85,19 +85,54 @@ def test_planner_chooses_from_titles_alone():
     assert ch.window is None
 
 
-def test_raise_waits_until_the_window_is_in_front():
+def test_raise_activates_the_process_then_uses_the_window_menu_through_the_driver():
+    target = listed()[2]  # pid 20's front window, behind pid 10's windows
     order = list(WINDOWS)
-    target = listed()[2]
+    calls = []
 
-    def raiser(pid, title):
-        assert (pid, title) == (20, "Planner test page")
-        order.insert(0, order.pop(3))
+    def activate(pid):
+        calls.append(("activate", pid))
+        order.insert(0, order.pop(3))  # pid 20's front window comes forward
         return None
-    assert aw.raise_window(target, windows=lambda: order, raiser=raiser) is None
-    assert order[0].number == 201
-    assert aw.raise_window(target, windows=lambda: WINDOWS, raiser=lambda p, t: None, timeout=0.1) \
-        == "window 'Planner test page' did not come to the front"
-    assert aw.raise_window(target, windows=lambda: WINDOWS, raiser=lambda p, t: "no permission") == "no permission"
+    menu = lambda *a: (_ for _ in ()).throw(AssertionError("no menu needed"))  # noqa: E731
+    assert aw.raise_window(target, "Google Chrome", computer=object(), windows=lambda: order,
+                           activate=activate, menu_raise=menu) is None
+    assert calls == [("activate", 20)] and order[0].number == 201
+
+    # The chosen window is behind another window of its own process: activating is not enough,
+    # its entry in the app's window menu is pressed through the driver.
+    other = listed()[3]  # 202, behind 201 in pid 20
+    order = [WINDOWS[3], WINDOWS[4]]
+
+    def menu_raise(computer, app, title):
+        calls.append(("menu", app, title))
+        order.reverse()
+        return None
+    assert aw.raise_window(other, "Google Chrome", computer="C", windows=lambda: order,
+                           activate=lambda pid: None, menu_raise=menu_raise) is None
+    assert calls[-1] == ("menu", "Google Chrome", "Distractor notes")
+
+    # Nothing brings it forward: a clear reason, never a silent carry-on.
+    stuck = lambda: [WINDOWS[3], WINDOWS[4]]  # noqa: E731
+    assert aw.raise_window(other, "Google Chrome", computer="C", windows=stuck, activate=lambda pid: None,
+                           menu_raise=lambda *a: None, timeout=0.1) \
+        == "window 'Distractor notes' did not come to the front"
+    assert aw.raise_window(other, "Google Chrome", computer="C", windows=stuck, activate=lambda pid: None,
+                           menu_raise=lambda *a: "no menu lists it") == "no menu lists it"
+    assert "no driver" in aw.raise_window(other, "Google Chrome", computer=None, windows=stuck,
+                                          activate=lambda pid: None, timeout=0.1)
+
+
+def test_the_agent_never_calls_accessibility_itself():
+    """Every privileged act goes through the CUA driver, which holds the grants: the agent's own
+    process (the bridge's Python, which has no Accessibility grant) must not call the AX API."""
+    import pathlib
+    import re
+    root = pathlib.Path(aw.__file__).resolve().parents[1]
+    banned = re.compile(r"\bAX(?:UIElement\w*|IsProcessTrusted\w*|ValueGetValue)\b|kAXRaiseAction|\"AXRaise\"")
+    hits = [f"{f.relative_to(root)}:{n}" for f in root.rglob("*.py")
+            for n, line in enumerate(f.read_text().splitlines(), 1) if banned.search(line)]
+    assert hits == []
 
 
 def test_guard_requires_the_chosen_window_not_just_the_process():
@@ -130,8 +165,11 @@ def test_scope_follows_the_chosen_window(monkeypatch):
 def test_agent_chooses_raises_and_asks(monkeypatch):
     wins = listed()
     raised = []
-    monkeypatch.setattr(aw, "list_app_windows", lambda name, app_name_of: wins)
-    monkeypatch.setattr(aw, "raise_window", lambda w: raised.append(w.number))
+    monkeypatch.setattr(aw, "list_app_windows", lambda name, app_name_of, computer=None, titles=None: wins)
+    monkeypatch.setattr(aw, "raise_window", lambda w, app, computer=None: raised.append(w.number))
+    closed = []
+    import openskydive.executor.driver as drv
+    monkeypatch.setattr(drv, "CuaDriver", lambda: type("D", (), {"computer": "C", "close": lambda s: closed.append(1)})())
     task = "In the form in the Google Chrome window, type the name Ada, pick Banana, light the star, then submit the form."
     agent = Agent()
     w, ask = agent._choose_window(task, "Google Chrome", NAMES.get,
@@ -153,26 +191,65 @@ def test_agent_chooses_raises_and_asks(monkeypatch):
     w, ask = Agent()._choose_window(task, "Google Chrome", NAMES.get, make, None, lambda *a: None)
     assert w is None and ask == "Which window has the form?"
     # One window: nothing to choose, nothing asked.
-    monkeypatch.setattr(aw, "list_app_windows", lambda name, app_name_of: wins[:1])
+    assert closed  # the driver session for titles and raising is closed again
+    monkeypatch.setattr(aw, "list_app_windows", lambda name, app_name_of, computer=None, titles=None: wins[:1])
+    monkeypatch.setattr(drv, "CuaDriver", lambda: (_ for _ in ()).throw(AssertionError("no driver for one window")))
     assert Agent()._choose_window(task, "Google Chrome", NAMES.get, make, None, lambda *a: None) == (None, None)
 
 
-def test_titles_from_accessibility_are_matched_by_bounds():
+def test_titles_from_the_driver_are_matched_by_bounds():
     ws = [Window(20, 201, 0, (80.0, 60.0, 760.0, 920.0)), Window(20, 202, 0, (140.0, 100.0, 760.0, 900.0))]
     ax = [("Distractor notes", (140.0, 100.0, 760.0, 900.0)), ("Planner test page", (80.0, 60.5, 760.0, 920.0)),
           ("Hidden", (0.0, 0.0, 10.0, 10.0))]
     assert aw.match_titles(ws, ax) == {201: "Planner test page", 202: "Distractor notes"}
 
 
-def test_app_titles_fill_blanks_from_accessibility(monkeypatch):
+DRIVER_TREE = {
+    0: ('App: "Google Chrome".\nWindow 0: "Distractor notes" (current, reports input, not expanded); window=0\n'
+        'Window 1: "Planner test page" (not expanded); window=1\n'),
+    1: '5 standard window Distractor notes, Actions: AXRaise\n',
+    2: '7 standard window Planner test page, Document: data:..., Actions: AXRaise\n'}
+
+
+class DriverApp:
+    def __init__(self):
+        self.pressed = []
+
+    def read(self, view="tree", window=None, menu_path=None):
+        from types import SimpleNamespace
+        if menu_path == ["窗口"]:
+            return SimpleNamespace(text="43 菜单\n\t96 菜单项 Distractor notes\n\t97 菜单项 Planner test page")
+        if menu_path:
+            return SimpleNamespace(text="1 菜单")
+        text = DRIVER_TREE[0] + "Application menu:\n32 menu bar\n\t36 menu bar item 窗口\n\t37 menu bar item 帮助\n" \
+            if window is None else DRIVER_TREE[1 + window]
+        b = {0: (140, 100, 760, 900), 1: (80, 60, 760, 920)}.get(window)
+        details = lambda element: SimpleNamespace(  # noqa: E731
+            text=f'"geometry.bounds": {{"x": {b[0]}, "y": {b[1]}, "width": {b[2]}, "height": {b[3]}}}')
+        return SimpleNamespace(text=text, read_details=details)
+
+    def element(self, n):
+        from types import SimpleNamespace
+        return SimpleNamespace(perform_action=lambda a: self.pressed.append((n, a)))
+
+
+def test_titles_and_menu_raise_go_through_the_driver(monkeypatch):
+    from types import SimpleNamespace
+    app = DriverApp()
+    computer = SimpleNamespace(list_windows=lambda app_name: {"windows": [{"app_id": 0}, {"app_id": 0}]},
+                               app=lambda aid: app)
+    assert aw.driver_windows(computer, "Google Chrome") == [("Distractor notes", (140, 100, 760, 900)),
+                                                            ("Planner test page", (80, 60, 760, 920))]
     ws = [Window(20, 201, 0, (80.0, 60.0, 760.0, 920.0)), Window(20, 202, 0, (140.0, 100.0, 760.0, 900.0))]
     monkeypatch.setattr(aw, "window_titles", lambda pids: {201: "", 202: ""})  # no Screen Recording
     monkeypatch.setattr(aw, "on_screen_windows", lambda: ws)
-    monkeypatch.setattr(aw, "_ax_windows", lambda pid: [("Planner test page", ws[0].bounds),
-                                                         ("Distractor notes", ws[1].bounds)])
-    assert aw.app_titles({20}) == {201: "Planner test page", 202: "Distractor notes"}
+    assert aw.app_titles({20}, computer, "Google Chrome") == {201: "Planner test page", 202: "Distractor notes"}
+    assert aw.app_titles({20}) == {201: "", 202: ""}  # no driver: no titles, never this process's AX
     monkeypatch.setattr(aw, "window_titles", lambda pids: {201: "A", 202: "B"})
-    assert aw.app_titles({20}) == {201: "A", 202: "B"}
+    assert aw.app_titles({20}, computer, "Google Chrome") == {201: "A", 202: "B"}
+    assert aw.driver_menu_raise(computer, "Google Chrome", "Planner test page") is None
+    assert app.pressed == [(97, "AXPress")]
+    assert "no menu" in aw.driver_menu_raise(computer, "Google Chrome", "Distractor")
 
 
 def test_windows_stacked_at_the_same_bounds_pair_in_order():

@@ -236,15 +236,27 @@ class Agent:
 
     def _choose_window(self, task, name, app_name_of, make_model, answer, log):
         """When the app has several windows: pick the task's window and bring it to the front.
-        Returns (window or None, None) to go on, or (None, question) to end the run with it."""
-        from .loop.app_windows import WindowChooser, choose_window, list_app_windows, raise_window
-        wins = list_app_windows(name, app_name_of)
+        Returns (window or None, None) to go on, or (None, question) to end the run with it.
+        Titles and raising go through a CUA driver session (it holds the Accessibility grant; the
+        process running the agent need not), opened only when there is a choice to make."""
+        from .loop import app_windows as aw
+        if len(aw.list_app_windows(name, app_name_of, titles=lambda pids: {})) < 2:
+            return None, None
+        from openskydive.executor.driver import CuaDriver
+        driver = CuaDriver()
+        try:
+            return self._choose_among(task, name, app_name_of, make_model, answer, log, aw, driver.computer)
+        finally:
+            driver.close()
+
+    def _choose_among(self, task, name, app_name_of, make_model, answer, log, aw, computer):
+        wins = aw.list_app_windows(name, app_name_of, computer=computer)
         if len(wins) < 2:
             return None, None
-        chooser = WindowChooser(make_model(self.model, effort=self.effort))
+        chooser = aw.WindowChooser(make_model(self.model, effort=self.effort))
         log(f"{name} has {len(wins)} windows; choosing the task's window from their titles "
             f"(only the titles go to the planner when the task's words do not name one)")
-        ch, calls, said = choose_window(task, name, wins, chooser), 0, task
+        ch, calls, said = aw.choose_window(task, name, wins, chooser), 0, task
         calls += ch.calls
         for _ in range(2):
             if ch.window is not None or answer is None:
@@ -253,7 +265,7 @@ class Agent:
             if not reply:
                 break
             said = f"{task} (The user said which window: {reply})"
-            ch = choose_window(said, name, wins, chooser)
+            ch = aw.choose_window(said, name, wins, chooser)
             calls += ch.calls
         self.window_choice = {"windows": [{"title": x.label(), "front": x.front, "pid": x.pid} for x in wins],
                               "chosen": ch.window.label() if ch.window else None, "how": ch.how,
@@ -261,9 +273,10 @@ class Agent:
         if ch.window is None:
             return None, ch.question
         log(f"window: {ch.window.label()!r} ({ch.how})")
-        err = raise_window(ch.window)
+        err = aw.raise_window(ch.window, name, computer=computer)
         if err:
-            raise RuntimeError(f"cannot bring the window {ch.window.label()!r} to the front: {err}")
+            raise RuntimeError(f"cannot bring the window {ch.window.label()!r} to the front: {err}; "
+                               f"stopped before acting, so nothing ran against another window")
         return ch.window, None
 
     def preview(self, task: str, *, on_event: OnEvent | None = None) -> str:

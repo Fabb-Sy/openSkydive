@@ -6,11 +6,13 @@ one, and the planner then sees the wrong page. Before the first observation the 
 
 1. lists the app's normal on-screen windows across all its processes (:func:`list_app_windows`:
    window number, process, bounds, title, front to back), reading titles of that app only (from
-   the window server, or from Accessibility when the process has no Screen Recording permission);
+   the window server, or through the CUA driver when this process has no Screen Recording);
 2. picks one: the only window; else the one window whose title shares a word with the task
    (:func:`match_by_words`, no planner call); else asks the planner with the task and the titles
    alone, no screenshot and no tree (:class:`WindowChooser`), which may also ask the user;
-3. brings it to the front (:func:`raise_window`), so the scope, the window guard, the stream crop
+3. brings it to the front (:func:`raise_window`: activate its process; for another window of the
+   same process, the app's window menu pressed through the driver. This process itself never
+   calls Accessibility: the driver holds that grant), so the scope, the window guard, the stream crop
    and the tree read (the process's front window) all follow it. ``Scope.window`` then pins the
    window by number: the guard requires that very window in front and on top at each point.
 """
@@ -19,6 +21,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import json
 import re
 import time
 from dataclasses import dataclass, field
@@ -41,17 +44,22 @@ class AppWindow:
         return self.title or "(untitled)"
 
 
-def app_titles(pids) -> dict[int, str]:
+def app_titles(pids, computer=None, app_name: str = "") -> dict[int, str]:
     """Window titles of these processes by window number: from the window server where it gives them
-    (needs Screen Recording), else from Accessibility, matched to the windows by position and size."""
+    (needs Screen Recording), else read through the CUA driver (which holds Accessibility; this
+    process needs no grant) and matched to the windows by position and size."""
     cg = window_titles(pids)
-    if cg and all(cg.values()):
+    if (cg and all(cg.values())) or computer is None:
         return cg
     out = dict(cg)
-    ws = [w for w in on_screen_windows() if w.pid in set(pids)]
-    for pid in set(pids):
-        out.update({n: t for n, t in match_titles([w for w in ws if w.pid == pid], _ax_windows(pid)).items()
-                    if not out.get(n)})
+    ws = [w for w in on_screen_windows() if w.pid in set(pids) and w.layer == 0]
+    for _ in range(2):  # a window still settling after it opened may not match its bounds yet
+        for n, t in match_titles(ws, driver_windows(computer, app_name)).items():
+            if not out.get(n):
+                out[n] = t
+        if all(out.get(w.number) for w in ws):
+            break
+        time.sleep(0.3)
     return out
 
 
@@ -70,11 +78,14 @@ def match_titles(windows, ax: list[tuple[str, tuple[float, float, float, float]]
 
 
 def list_app_windows(name: str, app_name_of: Callable[[int], str], windows=on_screen_windows,
-                     titles=app_titles) -> list[AppWindow]:
+                     titles=None, computer=None) -> list[AppWindow]:
     """Normal on-screen windows of every process named ``name``, front to back."""
     ws = [w for w in windows() if w.layer == 0 and w.bounds[2] > MIN_SIZE and w.bounds[3] > MIN_SIZE]
     names: dict[int, str] = {}
     mine = [w for w in ws if names.setdefault(w.pid, app_name_of(w.pid)) == name]
+    if titles is None:
+        def titles(pids):
+            return app_titles(pids, computer, name)
     t = titles({w.pid for w in mine}) if mine else {}
     return [AppWindow(w.pid, w.number, tuple(w.bounds), t.get(w.number, ""), i == 0) for i, w in enumerate(mine)]
 
@@ -156,110 +167,129 @@ def choose_window(task: str, app: str, wins: list[AppWindow], chooser: Callable 
     return chooser(task, app, wins)
 
 
+# ---- the driver's view of the app's windows ------------------------------------------------------
+
+_WINDOW_LINE = re.compile(r"^\s*(\d+) standard window (.*?)"
+                          r"(?:, (?:Actions|Secondary Actions|Activate|Document|URL|Shortcut): .*)?$", re.M)
+_HEADER_WINDOW = re.compile(r"^Window (\d+)\b")
+_BOUNDS = re.compile(r'"geometry\.bounds": (\{[^}]*\})')
+_MENU_BAR_ITEM = re.compile(r"^\s*\d+ menu bar item (.+)$", re.M)
+
+
+def _instances(computer, app_name: str) -> list:
+    """The driver's app ids of every running instance named ``app_name``."""
+    try:
+        cat = computer.list_windows(app_name=app_name)["windows"]
+    except Exception:  # noqa: BLE001
+        return []
+    return sorted({w["app_id"] for w in cat})
+
+
+def _window_indexes(text: str) -> list[int]:
+    head = text.split("\n", 40)[:40]
+    ks = [int(m.group(1)) for m in (_HEADER_WINDOW.match(line) for line in head) if m]
+    return sorted(set(ks)) or [0]
+
+
+def driver_windows(computer, app_name: str) -> list[tuple[str, tuple[float, float, float, float]]]:
+    """(title, bounds) of every window of every instance of the app, read through the driver."""
+    out = []
+    for aid in _instances(computer, app_name):
+        try:
+            app = computer.app(aid)
+            for k in _window_indexes(app.read(view="tree").text):
+                r = app.read(view="tree", window=k)
+                m = _WINDOW_LINE.search(r.text)
+                if not m:
+                    continue
+                b = _BOUNDS.search(r.read_details(element=int(m.group(1))).text)
+                if b:
+                    d = json.loads(b.group(1))
+                    out.append((m.group(2), (d["x"], d["y"], d["width"], d["height"])))
+        except Exception:  # noqa: BLE001 - a title we cannot read stays empty
+            continue
+    return out
+
+
+def driver_menu_raise(computer, app_name: str, title: str) -> str | None:
+    """Bring the window titled ``title`` forward with the app's own window menu (the menu that lists
+    the open windows by title), pressed through the driver. Returns what went wrong, or None."""
+    for aid in _instances(computer, app_name):
+        app = computer.app(aid)
+        text = app.read(view="tree").text
+        if title not in text:
+            continue
+        # The window menu is normally the last menu before Help: look from the right.
+        for menu in reversed(_MENU_BAR_ITEM.findall(text)):
+            try:
+                items = app.read(view="tree", menu_path=[menu.strip()]).text
+            except Exception:  # noqa: BLE001
+                continue
+            m = re.search(rf"^\s*(\d+) \S+ {re.escape(title)}$", items, re.M)
+            if m:
+                try:
+                    app.element(int(m.group(1))).perform_action("AXPress")
+                except Exception as e:  # noqa: BLE001 - e.g. the menu item was rebuilt; the caller checks the result
+                    return f"pressing {title!r} in the {menu} menu failed: {str(e).splitlines()[0]}"
+                return None
+        return f"no menu of {app_name} lists a window titled {title!r}"
+    return f"no {app_name} instance has a window titled {title!r}"
+
+
 # ---- bring a window to the front ---------------------------------------------------------------
+
+def activate_process(pid: int) -> str | None:
+    """Make ``pid`` the active app (NSRunningApplication; no Accessibility grant needed). Its own
+    front window comes forward."""
+    objc = ctypes.cdll.LoadLibrary(ctypes.util.find_library("objc"))
+    ctypes.cdll.LoadLibrary("/System/Library/Frameworks/AppKit.framework/AppKit")
+    objc.objc_getClass.restype = ctypes.c_void_p
+    objc.objc_getClass.argtypes = [ctypes.c_char_p]
+    objc.sel_registerName.restype = ctypes.c_void_p
+    objc.sel_registerName.argtypes = [ctypes.c_char_p]
+    get = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int)(("objc_msgSend", objc))
+    act = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong)(("objc_msgSend", objc))
+    app = get(objc.objc_getClass(b"NSRunningApplication"),
+              objc.sel_registerName(b"runningApplicationWithProcessIdentifier:"), pid)
+    if not app:
+        return f"no running app with pid {pid}"
+    return None if act(app, objc.sel_registerName(b"activateWithOptions:"), 0) else f"pid {pid} refused to activate"
+
 
 def _front_number(windows) -> int | None:
     f = next((x for x in windows() if x.layer == 0 and x.bounds[2] > MIN_SIZE and x.bounds[3] > MIN_SIZE), None)
     return f.number if f else None
 
 
-def raise_window(w: AppWindow, timeout: float = 2.0, windows=on_screen_windows,
-                 raiser: Callable[[int, str], str | None] | None = None) -> str | None:
-    """Bring window ``w`` to the front. Returns what went wrong, or None once the window server
-    shows it as the frontmost normal window."""
+def _wait_front(w: AppWindow, windows, timeout: float) -> bool:
+    end = time.monotonic() + timeout
+    while True:
+        if _front_number(windows) == w.number:
+            return True
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.05)
+
+
+def raise_window(w: AppWindow, app_name: str = "", *, computer=None, timeout: float = 2.0,
+                 windows=on_screen_windows, activate: Callable[[int], str | None] = activate_process,
+                 menu_raise: Callable[..., str | None] = driver_menu_raise) -> str | None:
+    """Bring window ``w`` to the front without any Accessibility grant of this process: activate its
+    process (enough when it is that process's front window, e.g. a second instance of the app), then,
+    if another window of the same process is still in front, press its entry in the app's window
+    menu through the CUA driver. Returns what went wrong, or None once the window server shows ``w``
+    as the frontmost normal window."""
     if _front_number(windows) == w.number:
         return None
-    err = (raiser or _ax_raise)(w.pid, w.title)
+    err = activate(w.pid)
+    if err is None and _wait_front(w, windows, min(timeout, 1.0)):
+        return None
+    if computer is None:
+        return err or f"window {w.label()!r} is behind another window of its app and no driver was given"
+    for _ in range(2):  # a menu rebuilt between read and press fails once; read it again
+        err = menu_raise(computer, app_name, w.title)
+        if err is None and _wait_front(w, windows, timeout):
+            return None
     if err:
         return err
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        if _front_number(windows) == w.number:
-            return None
-        time.sleep(0.05)
     return f"window {w.label()!r} did not come to the front"
-
-
-class _AX:
-    """Accessibility through ctypes (the process needs Accessibility permission)."""
-
-    def __init__(self):
-        vp = ctypes.c_void_p
-        self.vp = vp
-        ax = self.ax = ctypes.CDLL(ctypes.util.find_library("ApplicationServices"))
-        cf = self.cf = ctypes.CDLL(ctypes.util.find_library("CoreFoundation"))
-        ax.AXIsProcessTrusted.restype = ctypes.c_bool
-        ax.AXUIElementCreateApplication.restype = vp
-        ax.AXUIElementCreateApplication.argtypes = [ctypes.c_int]
-        ax.AXUIElementCopyAttributeValue.argtypes = [vp, vp, ctypes.POINTER(vp)]
-        ax.AXUIElementPerformAction.argtypes = [vp, vp]
-        ax.AXUIElementSetAttributeValue.argtypes = [vp, vp, vp]
-        ax.AXValueGetValue.restype = ctypes.c_bool
-        ax.AXValueGetValue.argtypes = [vp, ctypes.c_int, vp]
-        cf.CFStringCreateWithCString.restype = vp
-        cf.CFStringCreateWithCString.argtypes = [vp, ctypes.c_char_p, ctypes.c_uint32]
-        cf.CFArrayGetCount.restype = ctypes.c_long
-        cf.CFArrayGetCount.argtypes = [vp]
-        cf.CFArrayGetValueAtIndex.restype = vp
-        cf.CFArrayGetValueAtIndex.argtypes = [vp, ctypes.c_long]
-        cf.CFStringGetCString.restype = ctypes.c_bool
-        cf.CFStringGetCString.argtypes = [vp, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
-
-    def s(self, x: str):
-        return self.cf.CFStringCreateWithCString(None, x.encode(), 0x08000100)
-
-    def attr(self, el, name: str):
-        v = self.vp()
-        return v if self.ax.AXUIElementCopyAttributeValue(el, self.s(name), ctypes.byref(v)) == 0 and v.value else None
-
-    def string(self, v) -> str:
-        buf = ctypes.create_string_buffer(1024)
-        return buf.value.decode("utf-8", "replace") if v and self.cf.CFStringGetCString(v, buf, len(buf), 0x08000100) else ""
-
-    def windows(self, pid: int):
-        app = self.ax.AXUIElementCreateApplication(pid)
-        arr = self.attr(app, "AXWindows")
-        return app, ([self.cf.CFArrayGetValueAtIndex(arr, i) for i in range(self.cf.CFArrayGetCount(arr))] if arr else [])
-
-    def bounds(self, win) -> tuple[float, float, float, float] | None:
-        pt, sz = (ctypes.c_double * 2)(), (ctypes.c_double * 2)()
-        p, z = self.attr(win, "AXPosition"), self.attr(win, "AXSize")
-        # kAXValueCGPointType 1, kAXValueCGSizeType 2: two doubles each
-        if not (p and z and self.ax.AXValueGetValue(p, 1, ctypes.cast(pt, self.vp))
-                and self.ax.AXValueGetValue(z, 2, ctypes.cast(sz, self.vp))):
-            return None
-        return (pt[0], pt[1], sz[0], sz[1])
-
-
-def _ax_windows(pid: int) -> list[tuple[str, tuple[float, float, float, float]]]:
-    """(title, bounds) of the process's Accessibility windows; [] without permission."""
-    try:
-        a = _AX()
-        if not a.ax.AXIsProcessTrusted():
-            return []
-        out = []
-        for win in a.windows(pid)[1]:
-            b = a.bounds(win)
-            if b is not None:
-                out.append((a.string(a.attr(win, "AXTitle")), b))
-        return out
-    except Exception:  # noqa: BLE001 - no titles rather than no run
-        return []
-
-
-def _ax_raise(pid: int, title: str) -> str | None:
-    """Accessibility: raise the window titled ``title`` of ``pid`` and make its process frontmost."""
-    a = _AX()
-    if not a.ax.AXIsProcessTrusted():
-        return "this process has no Accessibility permission to bring a window to the front"
-    app, wins = a.windows(pid)
-    if not wins:
-        return f"no Accessibility windows for pid {pid}"
-    true = a.vp.in_dll(a.cf, "kCFBooleanTrue")
-    for win in wins:
-        if a.string(a.attr(win, "AXTitle")) == title:
-            a.ax.AXUIElementPerformAction(win, a.s("AXRaise"))
-            a.ax.AXUIElementSetAttributeValue(win, a.s("AXMain"), true)
-            a.ax.AXUIElementSetAttributeValue(app, a.s("AXFrontmost"), true)
-            return None
-    return f"no window titled {title!r} in pid {pid}"
