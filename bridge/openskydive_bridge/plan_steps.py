@@ -233,6 +233,15 @@ def _typing(name: str) -> bool:
     return len(key) == 1 and key.isprintable() and not key.isspace()
 
 
+def unreadable_chord(chord: str) -> bool:
+    """Whether a key step's chord is one this cannot read: it is asked about, and sent as written."""
+    try:
+        normalize_chord(chord)
+    except ValueError:
+        return True
+    return False
+
+
 def risky_chord(chord: str) -> str | None:
     """Why a key step needs the user's yes: a chord with a modifier that is not only editing or moving.
 

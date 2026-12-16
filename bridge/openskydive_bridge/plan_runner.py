@@ -44,9 +44,11 @@ from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Protocol
 
 from .app_selector import Selector, ambiguity_note, ambiguous, candidates, candidates_code
+from .authorizer import NOT_RUN
 from .restart import LIST_APPS, restarted
 from .plan_steps import (
     InvalidStep,
+    unreadable_chord,
     app_name,
     goes_to_focus,
     count_shown,
@@ -193,6 +195,7 @@ class PlanRun:
         self._screen_changed = False  # a screen_change check held in this plan
         self._ran: list[Step] = []  # the steps of this plan run so far
         self._named = ""  # an app id's app, as its tree's header names it: said in questions and the report
+        self._shown = ""  # dry run or guide: the steps are shown to the user, one by one, and none runs
         self._gone = False  # the app quit or restarted: it is not read again (a read by name would open it)
 
     async def __call__(self, arguments: object) -> Outcome:
@@ -218,7 +221,10 @@ class PlanRun:
                            "the rest were not. Read the new instruction and decide from the app as it is now.")
                 stopped = True
                 break
-        if stopped:
+        if self._shown and not stopped:
+            outcome = Outcome("\n".join([*lines, f"{self._shown} Each step above was shown in turn; none ran, "
+                                          "so no check was made. Finish with a one-line summary."]), records=records)
+        elif stopped:
             outcome = Outcome(await self._report(plan.app, lines, end or plan.cut), records=records)
         else:
             outcome = await self._ran_all(plan, lines, records)
@@ -308,6 +314,17 @@ class PlanRun:
         if step.expect.kind == "screen_change" and not self._fresh:
             await self._look_before(app, record)
         started = self._clock()
+        if self._shown:
+            # Nothing ran before it, so nothing is checked: the step is shown as the ones before it were.
+            if step.kind == "wait":
+                record["result"] = "shown"
+                return "shown to the user, not run"
+            reply = await self._act(step, step_code(app, step), False, record)
+            if isinstance(reply, str) and reply in _SHOWN:
+                record["result"] = "shown"
+                return "shown to the user, not run"
+            record["result"] = "refused"
+            raise _Stop(reply if isinstance(reply, str) else "stopped")
         while True:
             await self._boundary(app, record)
             if step.kind == "wait":
@@ -318,6 +335,12 @@ class PlanRun:
             if not isinstance(reply, Held):
                 break
         record["execute_ms"] = round((self._clock() - started) * 1000, 1)
+        if isinstance(reply, str) and reply in _SHOWN:
+            # Dry run or guide: the bridge showed the step (as the plan, or for the user to do), as it does a
+            # computer_use call's; the rest are shown in turn, with no check, since none of them runs.
+            record["result"] = "shown"
+            self._shown = reply
+            return "shown to the user, not run"
         if isinstance(reply, str):
             record["result"] = "refused"
             raise _Stop(reply)
@@ -327,6 +350,9 @@ class PlanRun:
         if not reply.ok:
             record["result"] = "failed"
             hint = ""
+            if step.kind == "key" and step.text and unreadable_chord(step.text):
+                hint = (f" (the driver did not take the key {step.text!r} as written: name it with the driver's key "
+                        "names, such as cmd+shift+t, or press it with computer_use)")
             if restarted(reply.text):
                 self._gone = True
                 hint = RESTARTED_HINT if await self._list_apps() else RESTARTED_UNLISTED_HINT
@@ -361,6 +387,9 @@ class PlanRun:
     async def _act(self, step: Step, code: str, risky: bool, record: dict) -> Reply | str | Held:
         """The step through the bridge; a failure of any kind ends the plan here, saying so."""
         title = f"{step.title} ({self._named})" if self._named else step.title
+        if step.kind == "key" and step.text and unreadable_chord(step.text):
+            # The user is asked about keys this cannot read: the question shows them, as they will be sent.
+            title = f"{title}: press {step.text!r} as written"
         act = self._desktop.act(title, code, risky=True) if risky else self._desktop.act(title, code)
         try:
             return await self._within_budget(act)
@@ -522,6 +551,9 @@ class PlanRun:
 
 
 # What the driver says when the app's process it knew on this connection is gone.
+# What the bridge answers a step in dry run or guide: shown to the user, not run (authorizer.NOT_RUN).
+_SHOWN = frozenset({NOT_RUN["dry"], NOT_RUN["guide"]})
+
 RESTARTED_HINT = (" (the app quit or restarted since it was last read: this step did not run. run_plan listed "
                   "the apps once; read the app before you do it again)")
 RESTARTED_UNLISTED_HINT = (" (the app quit or restarted since it was last read: this step did not run, and "

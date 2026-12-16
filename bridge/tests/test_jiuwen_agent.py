@@ -23,9 +23,14 @@ def _args(argv=()):
 def test_the_default_agent_stays_unless_jiuwen_is_chosen(monkeypatch):
     monkeypatch.delenv("OPENSKYDIVE_AGENT", raising=False)
     assert type(bridge_main._agent(_args())) is RealAgent
-    for other in ("", "default", "fast", "jiuwenx"):
-        monkeypatch.setenv("OPENSKYDIVE_AGENT", other)
+    for default in ("", " ", "default", "Default"):
+        monkeypatch.setenv("OPENSKYDIVE_AGENT", default)
         assert type(bridge_main._agent(_args())) is RealAgent
+    for unknown in ("fast", "jiuwenx"):
+        # A misspelt choice stops the bridge, saying so: it does not run the other agent without a word.
+        monkeypatch.setenv("OPENSKYDIVE_AGENT", unknown)
+        with pytest.raises(SystemExit, match=f"OPENSKYDIVE_AGENT='{unknown}' is not an agent"):
+            bridge_main._agent(_args())
     monkeypatch.setenv("OPENSKYDIVE_AGENT", " Jiuwen ")
     assert type(bridge_main._agent(_args())) is JiuwenAgent
     assert chosen({"OPENSKYDIVE_AGENT": "jiuwen"}) and not chosen({})

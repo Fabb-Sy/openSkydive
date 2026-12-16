@@ -1,6 +1,8 @@
 """One run_plan call: steps asked about and run in order, checked, and stopped at the first that does not go."""
 
 import asyncio
+
+import pytest
 import re
 import time
 
@@ -1156,3 +1158,48 @@ async def test_a_plan_whose_check_meets_the_app_gone_reads_nothing_after_listing
     kinds = [kind for kind, _ in desktop.log]
     assert kinds[kinds.index("list_apps"):] == ["list_apps"], desktop.log
     assert "The app was not read again" in outcome.text and not outcome.complete
+
+
+@pytest.mark.parametrize("mode", ["dry", "guide"])
+async def test_in_dry_run_and_guide_each_step_is_shown_in_turn_and_none_is_checked(mode):
+    """(PR #6 coverage) The first step's "not run" ended the plan: the plan and the guide showed one step.
+    The bridge shows each step as it does a computer_use call's, and nothing runs, so nothing is checked."""
+    from openskydive_bridge.authorizer import NOT_RUN
+
+    steps = [press(9, "7", "7"), press(10, "8", "78"), {"kind": "wait", "title": "Wait", "seconds": 1, "expect": {"kind": "none"}}, press(11, "9", "789")]
+    desktop = Calculator(refuse={s["title"]: NOT_RUN[mode] for s in steps if s["kind"] != "wait"})
+    outcome = await runner(desktop)(plan(*steps))
+    assert [kind for kind, _ in desktop.log].count("act") == 3
+    assert desktop.display == "0" and not outcome.complete and not outcome.finished
+    assert outcome.text.count("shown to the user, not run") == 4
+    assert NOT_RUN[mode] in outcome.text and "none ran, so no check was made" in outcome.text
+    assert [r["result"] for r in outcome.records] == ["shown"] * 4
+
+
+async def test_a_skip_in_act_mode_still_ends_the_plan():
+    from openskydive_bridge.authorizer import NOT_RUN
+
+    desktop = Calculator(refuse={"Press 7": NOT_RUN["act"]})
+    outcome = await runner(desktop)(plan(press(9, "7", "7"), press(10, "8", "78")))
+    assert [kind for kind, _ in desktop.log].count("act") == 1 and "Steps after 1 were not run" in outcome.text
+
+
+async def test_keys_this_cannot_read_are_shown_as_written_in_the_question_and_a_refusal_says_how_to_name_them():
+    """(PR #6 coverage) A chord the plan cannot read is asked about and sent as written: the user sees
+    the keys themselves, and if the driver will not take them, the model learns how to name them."""
+    desktop = Calculator()
+    titles = []
+    act = desktop.act
+
+    async def refuses_the_key(title, code, *, risky=False):
+        titles.append((title, risky))
+        if "press_key" in code:
+            desktop.log.append(("act", code))
+            return Reply(False, "ComputerUseError: invalid_request: unsupported key 'hyper+q'")
+        return await act(title, code, risky=risky)
+
+    desktop.act = refuses_the_key
+    key = {"kind": "key", "title": "Quit it", "text": "hyper+q", "expect": {"kind": "none"}}
+    outcome = await runner(desktop)(plan(key))
+    assert titles == [("Quit it: press 'hyper+q' as written", True)]
+    assert "the driver did not take the key 'hyper+q' as written" in outcome.text

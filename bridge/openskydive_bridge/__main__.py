@@ -40,7 +40,11 @@ def _agent(args):
         return FakeAgent(DEMO_SCRIPT, step_delay=args.step_delay)
     from .jiuwen_agent import JiuwenAgent, chosen
 
-    if chosen(os.environ):
+    try:
+        jiuwen = chosen(os.environ)
+    except ValueError as error:
+        raise SystemExit(f"openSkydive bridge: {error}") from None
+    if jiuwen:
         return JiuwenAgent(os.environ)
     from .real_agent import RealAgent
 

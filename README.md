@@ -332,6 +332,37 @@ or more characters, with a digit, after `Bearer`, after `sk-`, or after a name s
 `x-api-key` or `access_token` followed by `=` or `:`. It also replaces the password in a
 `user:password@` URL. openJiuwen writes no log files of its own; its log lines go to the bridge's log.
 
+### The jiuwen agent (opt-in)
+
+Set `OPENSKYDIVE_AGENT=jiuwen` to run tasks with an agent assembled on openJiuwen's `DeepAgent` instead of
+the default one. Unset, or set to `default`, the default agent runs as before. Any other value stops the
+bridge with an error that names the variable, so a misspelling never runs an agent you did not pick.
+
+It uses the same model settings, keys, modes, Private mode and checks as the default agent, and has two tools:
+
+- `computer_use`, the default agent's tool, unchanged;
+- `run_plan`, which carries out several steps in one app in one model call: clicks, typing, keys,
+  scrolls and waits, each by an element of the app's tree. Each step can carry a check, such as a text that
+  must be in the tree afterwards. The plan stops at the first check that fails, at a dialog or sheet that
+  opens, or when you pause, stop or change the instruction. A step the plan counts as risky (one the gate
+  would ask about, a shortcut not known to be harmless, keys it cannot read, typing into whatever has the focus)
+  is asked about first. In a dry run and in Guide mode each step is shown in turn and none runs.
+
+These tools are only on the jiuwen agent; the default agent does not have `run_plan`. Making the jiuwen
+agent the default is a separate step, for later.
+
+What it sends to the model provider is what the default agent sends: your task, and the screenshots and
+accessibility text of the app it works in. `run_plan`'s answer to the model holds the app's accessibility
+text after the plan and, when a check fails, up to three short lines of what the app shows instead, with
+keys held in the bridge's environment replaced.
+
+It keeps a run log on this computer, one JSONL file per run, the latest 20, in `runs` beside the file the app
+writes for the bridge (or in the folder `OPENSKYDIVE_RUN_LOGS` names; `off` turns it off). It holds timings
+and step kinds, not your task, window titles, trees or code; typed text only by its length.
+
+Both agents list the running apps once before a task's first step, and again when an app quit or restarted
+since it was last read, so a read finds the app's new process. The list is not sent to the model.
+
 ## Appearance
 
 Settings → Appearance: **Top pill** (default), **Menu bar popover** (opens under the tray icon), or **Mascot**

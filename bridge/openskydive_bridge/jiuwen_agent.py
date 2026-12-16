@@ -46,9 +46,22 @@ DRIVER_TIMEOUT = 120.0
 _LOG = logging.getLogger(__name__)
 
 
+DEFAULT_CHOICES = ("", "default")
+
+
 def chosen(env) -> bool:
-    """Whether the bridge's settings choose this agent instead of the default one."""
-    return (env.get(AGENT_VARIABLE) or "").strip().lower() == CHOICE
+    """Whether the bridge's settings choose this agent instead of the default one.
+
+    Any other value is refused, not taken for the default: a misspelt choice would otherwise run the
+    agent the user did not pick without a word (PR #6 coverage review).
+    """
+    value = (env.get(AGENT_VARIABLE) or "").strip().lower()
+    if value == CHOICE:
+        return True
+    if value in DEFAULT_CHOICES:
+        return False
+    raise ValueError(f"{AGENT_VARIABLE}={value!r} is not an agent: set it to {CHOICE!r}, or to 'default' or "
+                     "nothing for the default agent")
 
 
 class JiuwenAgent(RealAgent):
