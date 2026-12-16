@@ -146,7 +146,9 @@ class JiuwenAgent(RealAgent):
 
         desktop = ToolkitDesktop(toolkit, self._gated, self.holds, self.steered, call=plain_call, saw=self._saw)
         call = lambda name, arguments: toolkit.connection.call(name, arguments)  # noqa: E731
-        frames = DeliveredFrames(call, self._gated)  # pictures of the window, for region_change
+        # Pictures of the window, for region_change: the bridge's own looks, between a step's yes and its end,
+        # so asked through may_look, which leaves the step's accounting alone (review 4, N4).
+        frames = DeliveredFrames(call, self._looked)
         # The local model's tools, only where this machine can run it; otherwise nothing is added.
         local, local_prompt = local_tools(self._env, call, self._gated, self._record_local)
         options = {
@@ -204,6 +206,24 @@ class JiuwenAgent(RealAgent):
         else:
             note = await self._authorize(title, code)
         # An instruction that came while the call was asked about is read before the call runs.
+        return STEERED_NOTE if note is None and self.steered() else note
+
+
+    async def _looked(self, title: str, code: str) -> str | None:
+        """The bridge's answer for a look of its own (run_plan's pictures for region_change).
+
+        As ``_gated``, but asked of the Authorizer's ``may_look``: the picture before a step is read after
+        the user's yes and before the step runs, and ``Authorizer.__call__`` there would end that step's
+        accounting (its global input then "not recognised", the front app not given back). An authorize
+        without ``may_look`` (no bridge run, or a stand-in) keeps no such accounting and is asked as before.
+        """
+        blocked = self._plans.blocked()
+        if blocked is not None:
+            return blocked
+        if self.steered():
+            return STEERED_NOTE
+        may_look = getattr(self._authorize, "may_look", None)
+        note = await may_look(code) if may_look is not None else await self._authorize(title, code)
         return STEERED_NOTE if note is None and self.steered() else note
 
 

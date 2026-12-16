@@ -1688,6 +1688,42 @@ async def test_the_bridge_s_own_listing_of_the_apps_leaves_the_step_the_user_agr
     assert ("not recognised" not in caplog.text) is recognised
 
 
+# Review 4 of the local-model PR, N4: run_plan's picture before a region_change step is read after the
+# user's yes and before the step. Read through Authorizer.__call__ (as it was), it ended the step's
+# accounting; through the jiuwen agent's own looks (Authorizer.may_look) it leaves it alone.
+
+def picture_reply(name, arguments):
+    from .test_window_frames import CAPTION, image, png, result, text
+
+    async def reply():
+        return result(text(CAPTION), image(png()))
+
+    return reply()
+
+
+@pytest.mark.parametrize(("through", "recognised"), [("_looked", True), ("_gated", False)])
+async def test_the_picture_before_a_step_leaves_the_step_the_user_agreed_to(caplog, through, recognised):
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+    from openskydive_bridge.window_frames import DeliveredFrames, Frame
+
+    agent = JiuwenAgent({})
+    pictures = []
+
+    async def look(authorize):
+        agent._authorize = authorize  # as RealAgent.run sets it for the run
+        pictures.append(await DeliveredFrames(picture_reply, getattr(agent, through)).latest("Mail"))
+
+    foreground = FakeForeground()
+    overlay = Overlay(Scripted(lists_the_apps_inside_the_step(foreground, look)), foreground=foreground)
+    with caplog.at_level("WARNING", logger="openskydive_bridge.authorizer"):
+        await overlay.start()
+        await overlay.until("confirm")
+        await overlay.send("answer", task="t1", id="c1", allow=True)
+        await overlay.until("done")
+    assert isinstance(pictures[0], Frame), pictures
+    assert ("not recognised" not in caplog.text) is recognised
+
+
 async def test_private_mode_lets_the_bridge_list_no_apps():
     seen = []
 
