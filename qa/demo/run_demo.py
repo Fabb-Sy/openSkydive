@@ -88,8 +88,12 @@ FAKE = {
 }
 FAKE_TIMESCALE = {"export": 10, "export-hard": 10, "export-fail": 10}  # the self-test's waits in seconds, not minutes
 AGENTS_REAL = ("default", "jiuwen", "jiuwen+local")
-PROVIDER = "custom: Anthropic's OpenAI-compatible endpoint through qa/live/rec_proxy.py"
-BRIDGE_DEFAULT = "bridge-default"  # --model value: leave OPENSKYDIVE_MODEL unset, so each bridge uses its own default
+# The product's default provider (openrouter, OpenAI-compatible client), reached through qa/demo/model_proxy.py: the
+# bridge is set to provider custom with the proxy as its address, which is the same client and request as provider
+# openrouter. The model id is given once, by --model, with no default.
+PROVIDER = "openrouter (the product default) through qa/demo/model_proxy.py; bridge setting OPENSKYDIVE_PROVIDER=custom"
+KEY_VARIABLE = "OPENROUTER_API_KEY"
+MODEL_INVALID = 3  # a worker's exit code when a run's calls were not answered by the model asked for
 
 
 def base_agent(agent: str) -> str:
@@ -219,6 +223,7 @@ def run_real_worker(a) -> None:
             spec = ITEMS[item]
             for n in range(a.runs + 1):
                 seed = [int(s) for s in a.seeds.split(",")][n % len(a.seeds.split(","))]
+                t_run = time.time()
                 base = {"item": item, "agent": a.agent, "label": f"{a.agent}-{item}", "run": n, "cold": n == 0,
                         "seed": seed, "role": spec["role"], "model": os.environ.get("OPENSKYDIVE_MODEL")}
                 if "control" in spec:
@@ -227,14 +232,34 @@ def run_real_worker(a) -> None:
                 else:
                     rec = {**base, **run_real_once(bt, bridge, server, item, n, seed, out, scratch, a.confirm)}
                     write_page(out, rec)
+                time.sleep(1.0)  # the proxy writes a call's line when its response has been passed on
+                bad = model_check(out / "proxy.jsonl", t_run, time.time())
+                if bad:
+                    rec.update(valid=False, void=f"model check: {bad}")
                 append(out, rec)
-                print(json.dumps({k: rec.get(k) for k in ("label", "run", "seed", "wall_s", "ending", "ok", "valid", "asked")}),
+                print(json.dumps({k: rec.get(k) for k in ("label", "run", "seed", "wall_s", "ending", "ok", "valid", "asked", "void")}),
                       flush=True)
-                time.sleep(3)
+                if bad:
+                    sys.exit(MODEL_INVALID)
+                time.sleep(2)
     finally:
         bridge.close()
         server.close()
         shutil.rmtree(scratch, ignore_errors=True)
+
+
+def model_check(log: Path, t0: float, t1: float) -> str | None:
+    """None when every model call in [t0, t1] was answered by the model asked for (model_proxy.py's model_ok),
+    otherwise what was wrong."""
+    if not log.exists():
+        return None
+    calls = [json.loads(x) for x in log.read_text().splitlines() if x.strip()]
+    bad = [c for c in calls if t0 <= c.get("start", 0) <= t1 and c.get("model_ok") is False]
+    if not bad:
+        return None
+    c = bad[0]
+    return (f"{len(bad)} call(s); first: asked {c.get('model')!r}, answered {c.get('resp_model')!r}, "
+            f"served by {c.get('served_by')!r}" + (f", {c['refused']}" if c.get("refused") else ""))
 
 
 def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> dict:
@@ -299,14 +324,17 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
 
 
 def agent_env(agent: str, model: str, port: int, src: Path | None = None) -> dict:
-    """The environment of one configuration: qa/live's default agent through the recording proxy, plus
-    the jiuwen switches. NOT VERIFIED: the jiuwen switches follow feat/jiuwen-fast-path and
-    feat/local-model-* as read before they were merged."""
-    import run as live_run  # qa/live/run.py
+    """The environment of one configuration: the model through model_proxy.py to OpenRouter, plus the jiuwen
+    switches. NOT VERIFIED: the jiuwen switches follow feat/jiuwen-fast-path and feat/local-model-* as read
+    before they were merged."""
+    import run as live_run  # qa/live/run.py: driver_env (the computer-use driver's settings)
 
-    env = live_run.agent_env("default", model, port)
-    if model == BRIDGE_DEFAULT:
-        env.pop("OPENSKYDIVE_MODEL", None)
+    env = live_run.driver_env({"OPENSKYDIVE_MODEL": model})
+    for k in ("OPENSKYDIVE_AGENT", "OPENSKYDIVE_API_BASE", "OPENSKYDIVE_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY",
+              KEY_VARIABLE, "QA_ANTHROPIC_BASE", "OPENSKYDIVE_LOCATE", "OPENSKYDIVE_LOCATE_PRELOAD", "OPENSKYDIVE_LOCATE_BACKEND"):
+        env.pop(k, None)
+    env.update(OPENSKYDIVE_PROVIDER="custom", OPENSKYDIVE_API_BASE=f"http://127.0.0.1:{port}/api/v1",
+               OPENSKYDIVE_API_KEY=os.environ[KEY_VARIABLE])
     agent = base_agent(agent)
     if agent.startswith("jiuwen"):
         env["OPENSKYDIVE_AGENT"] = "jiuwen"
@@ -364,8 +392,8 @@ def drop_checkouts(found: dict) -> None:
 
 def preflight(a, agents) -> list[str]:
     problems = []
-    if not os.environ.get("ANTHROPIC_API_KEY"):  # presence only, never the value
-        problems.append("ANTHROPIC_API_KEY is not set")
+    if not os.environ.get(KEY_VARIABLE):  # presence only, never the value
+        problems.append(f"{KEY_VARIABLE} is not set")
     if not Path(a.bridge_python).exists():
         problems.append(f"no bridge python at {a.bridge_python}")
     if not Path(CHROME).exists():
@@ -456,7 +484,7 @@ def run_real(a, agents, items, out: Path) -> int:
         return 2
     meta_path = out / "meta.json"
     meta = json.loads(meta_path.read_text())
-    meta["models"] = {ag: {"provider": PROVIDER, "model": a.model if a.model != BRIDGE_DEFAULT else None,
+    meta["models"] = {ag: {"provider": PROVIDER, "model": a.model, "upstream": a.pin or "any",
                            "bridge_default": a.bridge_defaults.get(ag)} for ag in agents}
     meta_path.write_text(json.dumps(meta, indent=1, ensure_ascii=False))
     problems = [] if a.no_desk_checks else desk_checks()
@@ -470,7 +498,8 @@ def run_real(a, agents, items, out: Path) -> int:
     front = bt.front_app()
 
     port = live_run.free_port()
-    proxy = subprocess.Popen([sys.executable, str(LIVE / "rec_proxy.py"), str(port), str(out / "proxy.jsonl")])
+    proxy = subprocess.Popen([sys.executable, str(HERE / "model_proxy.py"), str(port), str(out / "proxy.jsonl"), a.model,
+                              a.pin or ""])
     try:
         time.sleep(1.0)
         for agent in agents:
@@ -479,6 +508,10 @@ def run_real(a, agents, items, out: Path) -> int:
             rc = subprocess.run([a.bridge_python, str(Path(__file__)), "--worker", "--agent", agent, "--items", ",".join(items),
                                  "--runs", str(a.runs), "--seeds", a.seeds, "--confirm", a.confirm, "--out", str(out)],
                                 cwd=(src or REPO) / "bridge", env=agent_env(agent, a.model, port, src)).returncode
+            if rc == MODEL_INVALID:
+                print(f"{agent}: a run was not answered by {a.model}"
+                      f"{' via ' + a.pin if a.pin else ''}; that run is void and the suite stops here", file=sys.stderr)
+                return MODEL_INVALID
             if rc:
                 print(f"{agent}: worker exited {rc}", file=sys.stderr)
     finally:
@@ -525,10 +558,10 @@ def main() -> int:
     ap.add_argument("--no-desk-checks", action="store_true", help="skip the checks before taking the desktop (Chrome "
                                                                     "quit, nothing else running, you idle)")
     ap.add_argument("--informal", help="a label printed on top of the report (the tonight preset sets one)")
-    ap.add_argument("--model", help="the cloud model for every real configuration, given explicitly: a model id for "
-                                     "Anthropic's API (qa/live uses claude-sonnet-5-5), or bridge-default to leave "
-                                     "OPENSKYDIVE_MODEL unset (each bridge's own default, which is written for its "
-                                     "default provider openrouter and may not work through the recording proxy)")
+    ap.add_argument("--model", help="the cloud model for every real configuration, as OpenRouter names it, e.g. "
+                                     "anthropic/claude-haiku-5.5 (the bridge's own default). Required, no fallback")
+    ap.add_argument("--pin", default="anthropic", help="the OpenRouter upstream every call must be served by "
+                                                       "(provider.order, no fallbacks); '' lets OpenRouter choose")
     ap.add_argument("--confirm", choices=("allow", "skip", "off"), default="allow",
                     help="how questions are answered (qa/live's --confirm); every question is counted either way")
     ap.add_argument("--bridge-python", default=str(REPO / "bridge/.venv/bin/python"))
@@ -548,7 +581,7 @@ def main() -> int:
     if unknown:
         ap.error("unknown: " + ", ".join(unknown))
     if any(not x.startswith("fake") for x in agents) and not a.model:
-        ap.error("--model is required for real runs: a model id (qa/live uses claude-sonnet-5-5) or bridge-default")
+        ap.error("--model is required for real runs, e.g. anthropic/claude-haiku-5.5")
     out = Path(a.out) if a.out else HERE / "results" / stamp()
     if (out / "runs.jsonl").exists():
         ap.error(f"{out} already holds results")
@@ -564,6 +597,7 @@ def main() -> int:
                            for ag in agents}}
     meta["bridge_base"] = bases(meta["bridge_src"], agents)
     meta["provider"] = PROVIDER if real else None
+    meta["upstream"] = (a.pin or "any") if real else None
     (out / "meta.json").write_text(json.dumps(meta, indent=1, ensure_ascii=False))
     rc = 0
     for agent in agents:
@@ -574,6 +608,9 @@ def main() -> int:
             rc = run_real(a, real, items, out)
         finally:
             drop_checkouts(a.src_checkouts)
+    if not (out / "runs.jsonl").exists():
+        print(f"no runs recorded in {out}", file=sys.stderr)
+        return rc or 2
     rc2 = subprocess.run([sys.executable, str(HERE / "summarize_demo.py"), str(out)]).returncode
     return rc or rc2
 

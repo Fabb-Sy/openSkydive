@@ -12,8 +12,8 @@ That is what the comparison is about, and `selftest.mjs` proves it for every pag
 | `jiuwen+local` | `OPENSKYDIVE_AGENT=jiuwen` with the local model on: `locate` and `watch_and_click` too |
 | `fake`, `fake:sloppy` | offline only: a scripted agent drives the page in a headless Chrome, doing the task right or making one typical mistake |
 
-All three real configurations use the same provider, endpoint (qa/live's recording proxy) and model,
-and the same task text. The pages hold invented data only; nothing is fetched from the network.
+All three real configurations use the same provider (OpenRouter, the product's default), the same
+endpoint (`model_proxy.py`), the same model and upstream, and the same task text. The pages hold invented data only; nothing is fetched from the network.
 
 ## The items
 
@@ -81,19 +81,29 @@ Node 22 or later and Google Chrome (headless, a throwaway profile; `DEMO_CHROME`
 Preconditions are qa/live's (run `python3 qa/live/run.py --preflight-only` first), plus the local model's
 (`qa/local-model/README.md` b): `mlx-vlm` in the bridge venv, GUI-Actor-2B in the Hugging Face cache) for
 `jiuwen+local`. The runner checks the key's presence, the bridge python, Chrome, and that the bridge has
-`run_plan` and `locate`/`watch_and_click`; it stops otherwise.
+`run_plan` and `locate`/`watch_and_click`; it stops otherwise. The key is `OPENROUTER_API_KEY`, read from the
+environment only.
 
 ```sh
-python3 qa/demo/run_demo.py --preset full --model claude-sonnet-5-5   # every item, 1 cold + 2 warm, seeds 1,2,3
+python3 qa/demo/run_demo.py --preset full --model anthropic/claude-haiku-5.5   # every item, 1 cold + 2 warm, seeds 1,2,3
 ```
 
 ### The model, other commits, several sessions
 
-- `--model` is required for a real run and is the same for every configuration: a model id for Anthropic's API
-  (qa/live uses `claude-sonnet-5-5`), or `bridge-default` to leave `OPENSKYDIVE_MODEL` unset. Each bridge's own default
-  is written for its default provider (openrouter, `anthropic/claude-haiku-5.5` on these commits) and may not be
-  accepted through the recording proxy. The report lists, per configuration, the model asked for, the model names
-  the proxy saw, and the bridge's own default.
+- The model goes through OpenRouter, the bridge's default provider, via `model_proxy.py`: the bridge is set to
+  provider `custom` with the proxy as its address, which is the same OpenAI-compatible client and request as provider
+  `openrouter` on these commits (2fcaf06, the fast-path and locate commits: nothing else in the bridge depends on the
+  provider name). `--model` is required, given once, with no fallback: the OpenRouter id, e.g.
+  `anthropic/claude-haiku-5.5` (also each bridge's own default). `--pin anthropic` (the default) makes every call go
+  to the same upstream (`provider.order`, no fallbacks); `--pin ''` lets OpenRouter choose.
+- The proxy adds those two fields (`provider`, and `usage: {include: true}` for cached tokens and cost) only when the
+  request has none, refuses a request for another model, and logs per call the model that answered, the upstream
+  that served it and the cached tokens. After each run the runner checks that run's calls: one answered by another
+  model (a `-YYYYMMDD` snapshot of the same id counts as the same) or another upstream voids that run, and the suite
+  stops there. The report shows, per configuration, the model asked for and the one that answered, the upstream,
+  and cached / input tokens ("not reported" when the responses do not say).
+- Prompt caching: the bridge's OpenAI-compatible client sends no cache markers, so expect few or no cached tokens;
+  the report states what the responses said.
 - A label after `@` runs the same agent under another name, for another commit: `--agents default@pre18 --src
   default@pre18=2fcaf06` is the default agent before #18 (its bridge takes the same commands and events; it was
   set up with an unpinned computer-use checkout, and runs here with the one installed now).
@@ -113,7 +123,7 @@ imports it before the venv's editable install. Use one venv for all three (the o
 only the bridge code differs:
 
 ```sh
-python3 qa/demo/run_demo.py --preset tonight --model claude-sonnet-5-5 --bridge-python <venv with mlx-vlm>/bin/python \
+python3 qa/demo/run_demo.py --preset tonight --model anthropic/claude-haiku-5.5 --bridge-python <venv with mlx-vlm>/bin/python \
   --src default=<fast-path commit>,jiuwen=<fast-path commit>,jiuwen+local=<locate commit>
 ```
 
@@ -136,8 +146,11 @@ Estimated desk time for `full` (not measured): 2–3 hours, mostly the default a
 ## Not verified
 
 - Everything in "On the desktop": the runner's real-agent path has only run in its offline form.
-- The jiuwen switches (`OPENSKYDIVE_AGENT=jiuwen`, `OPENSKYDIVE_LOCATE=off`) and that `jiuwen` works with
-  qa/live's `custom` provider (line 2's qa/live uses the same) through the recording proxy.
+- The jiuwen switches (`OPENSKYDIVE_AGENT=jiuwen`, `OPENSKYDIVE_LOCATE=off`).
+- `model_proxy.py` against OpenRouter itself (checked against a local stand-in only): the response's `model` and
+  `provider` fields, that `anthropic` is the upstream's slug for `provider.order`, and whether cached tokens are
+  reported. If OpenRouter names the model differently from the request, the first run is voided and the suite stops,
+  with both names in the report.
 - Reading the page window's tree through the driver (`driver_tree`): the SDK calls follow qa/live and
   qa/local-model; the headless check in `selftest.mjs` is the offline proof.
 - `--src` with a real bridge: checked offline only (each checkout's bridge imports from its own tree).

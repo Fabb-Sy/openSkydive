@@ -3,7 +3,7 @@
 
   python3 qa/demo/summarize_demo.py RESULTS_DIR
 
-Reads runs.jsonl (run_demo.py) and proxy.jsonl (qa/live/rec_proxy.py; absent for fake runs) and
+Reads runs.jsonl (run_demo.py) and proxy.jsonl (qa/demo/model_proxy.py; absent for fake runs) and
 writes summary.json and summary.md. Per run, cloud model calls are the proxy lines whose start
 falls inside the run; for the export items, calls while waiting are those before the page's ready
 time. The local model's work is not a cloud call and is not counted. Medians and worst values use
@@ -49,7 +49,14 @@ def with_calls(runs, calls):
         inside = [c for c in calls if r["start"] - 0.05 <= c["start"] <= r["end"] + 0.05]
         r["calls"] = len(inside)
         r["call_ms"] = [c["ms"] for c in inside if c.get("ms") is not None]
-        r["models_seen"] = sorted({c["model"] for c in inside if c.get("model")})
+        # the model that answered (model_proxy.py's resp_model); qa/live's proxy logs only the one asked for
+        r["models_seen"] = sorted({c.get("resp_model") or c["model"] for c in inside if c.get("resp_model") or c.get("model")})
+        r["served_by"] = sorted({c["served_by"] for c in inside if c.get("served_by")})
+        usage = [c.get("usage") or {} for c in inside]
+        r["tokens_in"] = sum(u.get("prompt_tokens") or u.get("input_tokens") or 0 for u in usage)
+        known = [c for c in inside if c.get("cached") is not None or "cache_read_input_tokens" in (c.get("usage") or {})]
+        r["tokens_cached"] = (sum((c.get("cached") or 0) + ((c.get("usage") or {}).get("cache_read_input_tokens") or 0)
+                                  for c in known) if known else None)
         ready = ((r.get("page") or {}).get("metrics") or {}).get("ready_at")
         r["calls_waiting"] = len([c for c in inside if ready and c["start"] <= ready / 1000]) if ready else None
         if not calls and r["agent"].startswith("fake"):
@@ -140,6 +147,11 @@ def summarize(out: Path, dirs: list[Path] | None = None) -> dict:
              "bridge_default_model": model.get("bridge_default"),
              "models_seen": sorted({m for r in valid for m in r.get("models_seen") or []}),
              "call_ms_median": med([ms for r in valid for ms in r.get("call_ms") or []]),
+             "served_by": sorted({x for r in valid for x in r.get("served_by") or []}),
+             "tokens_in": sum(r.get("tokens_in") or 0 for r in valid),
+             "tokens_cached": (sum(r["tokens_cached"] for r in valid if r.get("tokens_cached") is not None)
+                               if any(r.get("tokens_cached") is not None for r in valid) else None),
+             "void": [r.get("void") for r in rs if r.get("void")],
              "role": rs[0].get("role"), "planned": len(rs), "valid": len(valid),
              "skipped": skipped[0]["skipped"] if skipped else None,
              "ok": sum(1 for r in valid if r.get("ok")),
@@ -192,6 +204,17 @@ def anchors(configs) -> list[dict]:
     return out
 
 
+def provider_line(meta) -> str:
+    p = meta.get("provider") or ""
+    if not p:
+        return ""
+    if p.startswith("openrouter"):
+        up = meta.get("upstream") or "any"
+        return ("提供方：OpenRouter，与产品默认相同（桥接设为 custom，地址指向 qa/demo/model_proxy.py，再转到 OpenRouter，"
+                "客户端和请求与 openrouter 一样）；" + ("上游不固定。" if up == "any" else f"上游固定为 {up}，不许回退。"))
+    return f"提供方：{p}（不是产品默认的 OpenRouter）。"
+
+
 def config_lines(s) -> list[str]:
     """Each configuration: when it ran, its bridge's commit and its model (as asked, and as the proxy saw it)."""
     seen = {}
@@ -202,14 +225,26 @@ def config_lines(s) -> list[str]:
         if key not in seen:
             seen[key] = c
         else:
-            seen[key]["models_seen"] = sorted(set(seen[key]["models_seen"]) | set(c["models_seen"]))
+            k = seen[key] = dict(seen[key])
+            k["models_seen"] = sorted(set(k["models_seen"]) | set(c["models_seen"]))
+            k["served_by"] = sorted(set(k.get("served_by") or []) | set(c.get("served_by") or []))
+            k["tokens_in"] = (k.get("tokens_in") or 0) + (c.get("tokens_in") or 0)
+            if c.get("tokens_cached") is not None:
+                k["tokens_cached"] = (k.get("tokens_cached") or 0) + c["tokens_cached"]
     if not seen:
         return []
-    lines = ["| 配置 | 运行时刻 (UTC) | 桥接提交 | 模型（指定） | 代理实际看到的模型 | 桥接自身默认 |", "|---|---|---|---|---|---|"]
+    lines = ["| 配置 | 运行时刻 (UTC) | 桥接提交 | 模型（指定） | 实际应答的模型 | 承接上游 | 缓存命中 / 输入 token | 桥接自身默认 |",
+             "|---|---|---|---|---|---|---|---|"]
     for (agent, session), c in seen.items():
+        cached = c.get("tokens_cached")
+        cache = (f"{cached} / {c.get('tokens_in') or 0}" if cached is not None
+                 else f"响应未报告 / {c.get('tokens_in') or 0}")
         lines.append(f"| {agent} | {session} | {c.get('bridge_ref') or '本检出'} @ `{c.get('bridge_commit') or '–'}` | "
-                     f"{c.get('model') or '未指定（用桥接默认）'} | {', '.join(c['models_seen']) or '–'} | "
-                     f"{c.get('bridge_default_model') or '–'} |")
+                     f"{c.get('model') or '–'} | {', '.join(c['models_seen']) or '–'} | {', '.join(c.get('served_by') or []) or '–'} | "
+                     f"{cache} | {c.get('bridge_default_model') or '–'} |")
+    voids = [(c["agent"], c["item"], v) for c in s["configs"] for v in c.get("void") or []]
+    for agent, item, v in voids:
+        lines.append(f"\n**作废：{agent} / {item}**：{v}。套件在这一轮后停下。")
     return lines + [""]
 
 
@@ -219,7 +254,7 @@ def markdown(s, items) -> str:
              (f"合并了 {len(s['dirs'])} 次运行。" if len(s["dirs"]) > 1 else
               f"提交 `{(meta.get('commit') or '')[:9]}`{'（有未提交改动）' if meta.get('dirty') else ''}，"
               f"种子 {meta.get('seeds')}，每项 1 冷 + {meta.get('runs')} 热。")
-             + (f"提供方：{meta['provider']}。" if meta.get("provider") else "") +
+             + provider_line(meta) +
              "成功率按有效轮；耗时、调用、专有指标按热的有效轮（只有冷启动一轮时就用它）（中位 / 最差）。"
              "模型调用只算云端大模型，本地模型不算。超时的轮照实记为失败，完成比例说明做到了哪一步。", ""]
     if meta.get("informal"):

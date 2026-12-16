@@ -5,6 +5,8 @@
 
 1. Unit checks: judge(), model calls counted per run and while waiting, the summary's numbers.
 2. The configuration switches (agent_env): what each agent value sets, with a placeholder key.
+   model_proxy.py against a local stand-in for OpenRouter: the pin, the logged model, upstream and cached
+   tokens, and the check that voids a run answered by another model or upstream.
 3. End to end: run_demo.py with the scripted agents `fake` (does each task right) and
    `fake:sloppy` (one typical mistake each) on every demo item; the table must say 100% and 0%,
    every run record must carry the page's result, and the controls are reported as skipped.
@@ -103,20 +105,22 @@ def merged():
 
 
 def switches():
-    saved = os.environ.get("ANTHROPIC_API_KEY")
-    os.environ["ANTHROPIC_API_KEY"] = "placeholder-not-a-key"
+    saved = os.environ.get(run_demo.KEY_VARIABLE)
+    os.environ[run_demo.KEY_VARIABLE] = "placeholder-not-a-key"
     try:
         envs = {a: run_demo.agent_env(a, "m", 4000) for a in run_demo.AGENTS_REAL}
         pre18 = run_demo.agent_env("default@pre18", "m", 4000)
-        unset = run_demo.agent_env("default", run_demo.BRIDGE_DEFAULT, 4000)
     finally:
         if saved is None:
-            del os.environ["ANTHROPIC_API_KEY"]
+            del os.environ[run_demo.KEY_VARIABLE]
         else:
-            os.environ["ANTHROPIC_API_KEY"] = saved
+            os.environ[run_demo.KEY_VARIABLE] = saved
     check("OPENSKYDIVE_AGENT" not in envs["default"], "env: default has no OPENSKYDIVE_AGENT")
     check("OPENSKYDIVE_AGENT" not in pre18 and pre18.get("OPENSKYDIVE_MODEL") == "m", "env: default@pre18 is the default agent")
-    check("OPENSKYDIVE_MODEL" not in unset, "env: --model bridge-default leaves OPENSKYDIVE_MODEL unset")
+    check(all(e.get("OPENSKYDIVE_PROVIDER") == "custom" and e.get("OPENSKYDIVE_API_BASE") == "http://127.0.0.1:4000/api/v1"
+              and e.get("OPENSKYDIVE_API_KEY") == "placeholder-not-a-key" and run_demo.KEY_VARIABLE not in e
+              and "ANTHROPIC_API_KEY" not in e for e in envs.values()),
+          "env: provider custom at the demo proxy, the OpenRouter key as OPENSKYDIVE_API_KEY, no other key passed on")
     check(envs["jiuwen"].get("OPENSKYDIVE_AGENT") == "jiuwen" and envs["jiuwen"].get("OPENSKYDIVE_LOCATE") == "off",
           "env: jiuwen = fast path with the local model off")
     check(envs["jiuwen+local"].get("OPENSKYDIVE_AGENT") == "jiuwen" and "OPENSKYDIVE_LOCATE" not in envs["jiuwen+local"],
@@ -125,7 +129,93 @@ def switches():
           "env: jiuwen+local preloads the model, jiuwen does not")
     same = {k for k in ("OPENSKYDIVE_PROVIDER", "OPENSKYDIVE_API_BASE", "OPENSKYDIVE_MODEL")
             if len({e.get(k) for e in envs.values()}) == 1}
-    check(len(same) == 3, "env: all three use the same provider, endpoint (the recording proxy) and model")
+    check(len(same) == 3, "env: all three use the same provider, endpoint (the demo proxy) and model")
+
+
+def proxy():
+    """model_proxy.py against a local stand-in for OpenRouter: what it forwards, logs and flags."""
+    import http.server, threading, time, urllib.request, urllib.error
+    from socketserver import ThreadingMixIn
+
+    want = "anthropic/claude-haiku-5.5"
+    seen = []
+    answer = {"model": want, "provider": "Anthropic"}
+
+    class Up(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+
+        def do_POST(self):
+            seen.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            chunks = [{**answer, "choices": [{"delta": {"content": "hi"}}]},
+                      {**answer, "choices": [{"delta": {}}], "usage": {"prompt_tokens": 1000, "completion_tokens": 5,
+                                                                      "prompt_tokens_details": {"cached_tokens": 800}}}]
+            data = b"".join(b"data: " + json.dumps(c).encode() + b"\n\n" for c in chunks) + b"data: [DONE]\n\n"
+            self.send_response(200); self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+
+    class S(ThreadingMixIn, http.server.HTTPServer):
+        daemon_threads = True
+
+    up = S(("127.0.0.1", 0), Up)
+    threading.Thread(target=up.serve_forever, daemon=True).start()
+    import socket
+    with socket.socket() as so:
+        so.bind(("127.0.0.1", 0)); port = so.getsockname()[1]
+    with tempfile.TemporaryDirectory() as d:
+        log = Path(d) / "proxy.jsonl"
+        env = {**os.environ, "DEMO_PROXY_TEST_UPSTREAM": f"127.0.0.1:{up.server_address[1]}"}
+        px = subprocess.Popen([sys.executable, str(HERE / "model_proxy.py"), str(port), str(log), want, "anthropic"], env=env,
+                              stdout=subprocess.DEVNULL)
+        try:
+            time.sleep(0.8)
+
+            def call(model):
+                req = urllib.request.Request(f"http://127.0.0.1:{port}/api/v1/chat/completions", method="POST",
+                                             data=json.dumps({"model": model, "stream": True, "messages": []}).encode(),
+                                             headers={"Content-Type": "application/json", "Authorization": "Bearer x"})
+                try:
+                    with urllib.request.urlopen(req, timeout=10) as r:
+                        return r.status, r.read()
+                except urllib.error.HTTPError as e:
+                    return e.code, e.read()
+
+            t0 = time.time()
+            st, body = call(want)
+            check(st == 200 and b"[DONE]" in body, "proxy: passes the stream through")
+            check(seen and seen[-1].get("provider") == {"order": ["anthropic"], "allow_fallbacks": False}
+                  and seen[-1].get("usage") == {"include": True}, "proxy: pins the upstream and asks for usage")
+            time.sleep(0.3)
+            check(run_demo.model_check(log, t0, time.time()) is None, "proxy: the right model and upstream pass the check")
+            rec = json.loads(log.read_text().splitlines()[-1])
+            check(rec.get("resp_model") == want and rec.get("served_by") == "Anthropic" and rec.get("cached") == 800,
+                  "proxy: logs the answering model, the upstream and the cached tokens", str(rec))
+            check("Bearer" not in log.read_text(), "proxy: the key is not logged")
+
+            t1 = time.time(); answer["model"] = "anthropic/claude-sonnet-5.5"
+            call(want); time.sleep(0.3)
+            check((run_demo.model_check(log, t1, time.time()) or "").find("claude-sonnet-5.5") > 0,
+                  "proxy: another model answering voids the run")
+            t2 = time.time(); answer.update(model=want + "-20261001", provider="Amazon Bedrock")
+            call(want); time.sleep(0.3)
+            check("Amazon Bedrock" in (run_demo.model_check(log, t2, time.time()) or ""),
+                  "proxy: another upstream voids the run (a dated snapshot of the model alone would pass)")
+            n = len(seen); t3 = time.time()
+            st, _ = call("anthropic/claude-opus-5.5"); time.sleep(0.3)
+            check(st == 400 and len(seen) == n and "requested model" in (run_demo.model_check(log, t3, time.time()) or ""),
+                  "proxy: a request for another model is not forwarded and voids the run")
+            check(model_ok_snapshot(), "proxy: a -YYYYMMDD snapshot of the asked model counts as the same model")
+        finally:
+            px.terminate(); px.wait(); up.shutdown()
+        calls = [json.loads(x) for x in log.read_text().splitlines()]
+        runs = summarize_demo.with_calls([{"start": t0, "end": t0 + 0.2, "agent": "default", "page": {}}], calls)
+        check(runs[0]["tokens_cached"] == 800 and runs[0]["tokens_in"] == 1000 and runs[0]["served_by"] == ["Anthropic"],
+              "summary: cached and input tokens and the upstream per run", str(runs[0]))
+
+
+def model_ok_snapshot():
+    import model_proxy
+    return (model_proxy.model_matches("a/m", "a/m-20261001") and model_proxy.model_matches("a/m", "a/m")
+            and not model_proxy.model_matches("a/m", "a/m-2") and not model_proxy.model_matches("a/m", None))
 
 
 def presets():
@@ -173,6 +263,7 @@ if __name__ == "__main__":
     unit()
     merged()
     switches()
+    proxy()
     presets()
     if "--no-e2e" not in sys.argv:
         end_to_end()
