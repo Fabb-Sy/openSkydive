@@ -2,6 +2,11 @@
 
 The desktop says how long it has been since its last input, from anyone. Input that came from
 sending the task or pressing Resume, or from the agent's own clicks, is not yours to count.
+
+Every one of the agent's own input spans that recent input could still fall in is kept, not only the
+last one: the desktop's last input may come from a step before the one that just ended (a step that
+sends no input of its own, such as a click through the accessibility API, leaves the earlier step's
+input as the last one), and that input is still the agent's.
 """
 
 import logging
@@ -22,7 +27,7 @@ class HandsOff:
         self._idle = idle
         self._clock = clock
         self._ignore_until = float("-inf")
-        self._own: tuple[float, float] | None = None
+        self._own: list[tuple[float, float]] = []  # the agent's own input spans, oldest first
         self._acting_since: float | None = None
 
     def started(self) -> None:
@@ -36,17 +41,24 @@ class HandsOff:
     def acted(self) -> None:
         """The agent's input is over."""
         if self._acting_since is not None:
-            self._own = (self._acting_since, self._clock())
+            self._own.append((self._acting_since, self._clock()))
             self._acting_since = None
+        self._forget_old()
+
+    def _forget_old(self) -> None:
+        """Drop spans that no input recent enough to count (ACTIVE_WITHIN) can fall in."""
+        oldest = self._clock() - ACTIVE_WITHIN
+        self._own = [span for span in self._own if span[1] + OWN_SLACK >= oldest]
 
     def user_active(self) -> bool:
+        self._forget_old()
         idle = self._read()
         if idle is None or idle >= ACTIVE_WITHIN:
             return False
         last_input = self._clock() - idle
         if last_input <= self._ignore_until:
             return False
-        if self._own is not None and self._own[0] - OWN_SLACK <= last_input <= self._own[1] + OWN_SLACK:
+        if any(start - OWN_SLACK <= last_input <= end + OWN_SLACK for start, end in self._own):
             return False
         if self._acting_since is not None and last_input >= self._acting_since - OWN_SLACK:
             return False

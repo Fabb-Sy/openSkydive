@@ -1,6 +1,6 @@
 """When your own mouse or keyboard should pause the agent, and when it should not."""
 
-from openskydive_bridge.hands_off import ACTIVE_WITHIN, GRACE, HandsOff
+from openskydive_bridge.hands_off import ACTIVE_WITHIN, GRACE, OWN_SLACK, HandsOff
 
 
 class Desk:
@@ -113,3 +113,65 @@ def test_input_while_the_agent_is_still_clicking_is_the_agents():
     desk.now += 0.3
     desk.last_input = desk.now
     assert not hands.user_active()
+
+
+# ---- the agent's earlier steps (live QA, form task: paused after Submit with nobody at the desk) ----
+
+
+def test_input_from_the_step_before_the_last_one_is_still_the_agents():
+    # Measured (live QA run 7, r2): the last input fell inside the step that filled the form; then
+    # "Submit" (a click that adds no input the desktop counts) ended 2.68 s after that input, and the
+    # next check, with that input under ACTIVE_WITHIN old, saw only Submit's span and paused.
+    desk = Desk()
+    hands = watching(desk)
+    desk.now = 1000.0
+    hands.acting()                       # fill the name, pick Banana, light the star
+    desk.last_input = 1000.49
+    desk.now = 1001.29
+    hands.acted()
+    desk.now = 1002.60
+    hands.acting()                       # submit: no input the desktop counts
+    desk.now = 1003.10
+    hands.acted()
+    desk.now = 1003.17                   # 2.68 s after the input
+    assert desk.now - desk.last_input < ACTIVE_WITHIN
+    assert not hands.user_active()
+
+
+def test_input_between_the_agents_steps_is_still_yours():
+    desk = Desk()
+    hands = watching(desk)
+    desk.now = 1000.0
+    hands.acting()
+    desk.now = 1001.0
+    hands.acted()
+    desk.now = 1003.0
+    hands.acting()
+    desk.now = 1003.5
+    hands.acted()
+    for at in (1001.0 + OWN_SLACK + 0.05, 1003.0 - OWN_SLACK - 0.05, 1003.5 + OWN_SLACK + 0.05):
+        desk.last_input = at
+        desk.now = max(at, 1003.5) + 0.2
+        assert hands.user_active(), at
+    for at in (1000.0 - OWN_SLACK, 1001.0 + OWN_SLACK, 1003.0 - OWN_SLACK, 1003.5 + OWN_SLACK):
+        desk.last_input = at
+        desk.now = 1004.2
+        assert not hands.user_active(), at
+
+
+def test_spans_too_old_to_matter_are_forgotten():
+    desk = Desk()
+    hands = watching(desk)
+    for start in (1000.0, 1001.0, 1002.0):
+        desk.now = start
+        hands.acting()
+        desk.now = start + 0.3
+        hands.acted()
+    assert len(hands._own) == 3
+    desk.now = 1002.3 + OWN_SLACK + ACTIVE_WITHIN - 0.01  # the last span can still hold counted input
+    hands.user_active()
+    assert hands._own == [(1002.0, 1002.3)]
+    desk.now += 0.02
+    hands.user_active()
+    assert hands._own == []
+
