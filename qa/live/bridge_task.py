@@ -85,6 +85,8 @@ class Bridge:
     def __init__(self, out, label, diag=False):
         self.err = open(out / f"{label}.bridge.stderr.log", "w")
         env, cmd = os.environ.copy(), [sys.executable, "-m", "openskydive_bridge", "--no-confirm"]
+        if env.get("QA_ANTHROPIC_BASE"):  # default:anthropic: the anthropic provider through the proxy
+            cmd = [sys.executable, str(Path(__file__).with_name("anthropic_proxy.py")), "--no-confirm"]
         self.tap = None
         if diag:  # log the pause check's decisions and every input event (diagnosis only)
             env["QA_DIAG_LOG"] = str(out / f"{label}.handsoff.jsonl")
@@ -178,7 +180,7 @@ def run_once(bridge, task, n, out, label, scratch, timeout):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", choices=TASKS, required=True)
-    ap.add_argument("--agent", choices=["default", "fast"], required=True)
+    ap.add_argument("--agent", choices=["default", "default:anthropic", "fast"], required=True)
     ap.add_argument("--runs", type=int, default=3, help="warm runs after the cold one")
     ap.add_argument("--timeout", type=float, default=180)
     ap.add_argument("--out", required=True)

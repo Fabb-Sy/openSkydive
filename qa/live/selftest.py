@@ -186,6 +186,22 @@ checks["e2e: the app gets a throwaway home, the proxy and only the custom key"] 
     and env["OPENSKYDIVE_API_KEY"] == "k" and "ANTHROPIC_API_KEY" not in env
     and e2e.settings("m")["model"] == {"provider": "custom", "model": "m"} and e2e.settings("m")["micOn"] is False)
 
+# run.py: which provider and address each agent value gets
+import run  # noqa: E402
+
+os.environ["ANTHROPIC_API_KEY"], saved_key = "k-test", os.environ.get("ANTHROPIC_API_KEY")
+e_custom, e_anth = run.agent_env("default", "m", 9), run.agent_env("default:anthropic", "m", 9)
+if saved_key is None:
+    del os.environ["ANTHROPIC_API_KEY"]
+else:
+    os.environ["ANTHROPIC_API_KEY"] = saved_key
+checks["run: default goes OpenAI-compatible through the proxy; default:anthropic uses provider anthropic, "
+       "its address replaced by the proxy only through QA_ANTHROPIC_BASE"] = (
+    e_custom["OPENSKYDIVE_PROVIDER"] == "custom" and e_custom["OPENSKYDIVE_API_BASE"] == "http://127.0.0.1:9/v1/"
+    and "QA_ANTHROPIC_BASE" not in e_custom
+    and e_anth["OPENSKYDIVE_PROVIDER"] == "anthropic" and e_anth["QA_ANTHROPIC_BASE"] == "http://127.0.0.1:9"
+    and e_anth["ANTHROPIC_API_KEY"] == "k-test" and "OPENSKYDIVE_API_BASE" not in e_anth)
+
 for k, v in checks.items():
     print(("PASS " if v else "FAIL ") + k)
 for k, why in skips.items():

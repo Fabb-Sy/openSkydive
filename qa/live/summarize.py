@@ -71,6 +71,8 @@ def task_runs(out):
                  local_s=round(r["wall_s"] - model_s, 2),
                  out_tok=sum(u(c, "output_tokens") or u(c, "completion_tokens") for c in cs),
                  in_tok=sum(u(c, "input_tokens") or u(c, "prompt_tokens") for c in cs),
+                 cache_read_tok=sum(u(c, "cache_read_input_tokens") for c in cs),
+                 cache_write_tok=sum(u(c, "cache_creation_input_tokens") for c in cs),
                  call_errors=sorted({c["status"] for c in cs if c["status"] >= 400}))
         rows.append(r)
     return rows
@@ -150,8 +152,10 @@ def main():
             "wall_s_med": med([r["wall_s"] for r in w]), "calls_med": med([r["calls"] for r in w]),
             "model_s_med": med([r["model_s"] for r in w]), "local_s_med": med([r["local_s"] for r in w]),
             "call_ms_med": med([x for r in w for x in r["call_ms"]]), "out_tok_med": med([r["out_tok"] for r in w]),
+            "cache_read_tok_med": med([r.get("cache_read_tok") for r in w]),
             "agent_said_done_but_failed": sum(1 for r in rs if r["agent_claimed_done"] and not r["ok"] and r["valid"]),
-            "warm": [{k: r[k] for k in ("run", "ok", "wall_s", "calls", "call_ms", "model_s", "local_s", "ending")} for r in w],
+            "warm": [{k: r.get(k) for k in ("run", "ok", "wall_s", "calls", "call_ms", "model_s", "local_s", "ending",
+                                             "in_tok", "cache_read_tok", "cache_write_tok")} for r in w],
             "failures": [{"run": r["run"], "ending": r["ending"], "end_event": r["end_event"], "oracle": r["oracle"]}
                          for r in rs if r["valid"] and not r["ok"]]})
     base_path = Path(a.baseline)

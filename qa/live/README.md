@@ -11,7 +11,7 @@ python3 qa/live/selftest.py               # offline check of the reset, success 
 python3 qa/live/e2e.py                    # two checks through the app's own window (needs the debug app)
 ```
 
-Options: `--tasks calc,form`, `--agents default`, `--model claude-sonnet-5-5`, `--warm 3`,
+Options: `--tasks calc,form`, `--agents default,default:anthropic`, `--model claude-sonnet-5-5`, `--warm 3`,
 `--bridge-python` (default: this repository's `bridge/.venv`), `--out DIR`, `--diag` (log the pause
 check's decisions next to each run). `python3 qa/live/summarize.py DIR` re-summarizes a results directory.
 
@@ -26,6 +26,15 @@ The `fast` agent value, the `click` benchmark task and the smoke checks `driver`
 reason printed (`SKIP ...`), the defaults are `--tasks calc,form --agents default`, and the self-test skips the
 two checks that need `openskydive` importable. Where `agent/` is present they run as before; its helpers
 (`agent/native/dist/`), the GUI-Actor-2B model and their permissions are then checked by the preflight.
+
+### Agent values
+
+- `default`: the default agent with provider `custom`, Anthropic's OpenAI-compatible endpoint through the
+  recording proxy (no prompt caching). The baseline's configs use this one.
+- `default:anthropic`: the default agent with provider `anthropic`, so the bridge uses openJiuwen's Anthropic
+  client with prompt caching; `anthropic_proxy.py` points that provider's address at the recording proxy for
+  the run (QA only). `summary.json` then shows each run's `cache_read_tok` and `cache_write_tok`.
+- `fast`: the fast agent, only where `agent/` is present.
 
 ## Preconditions (checked by the preflight; it stops on any)
 

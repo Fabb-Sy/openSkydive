@@ -10,6 +10,7 @@ The wrapper calls the original methods and returns their results unchanged.
 """
 import json, os, runpy, sys, threading, time
 
+from anthropic_proxy import point_anthropic_at_proxy
 from openskydive_bridge import hands_off as H
 
 LOG = open(os.environ["QA_DIAG_LOG"], "a", buffering=1)
@@ -53,5 +54,6 @@ def user_active(self):
 for name, f in (("started", started), ("acting", acting), ("acted", acted), ("_read", _read), ("user_active", user_active)):
     setattr(H.HandsOff, name, f)
 log("clock", note="mono and uptime_ns read together")
+point_anthropic_at_proxy()
 sys.argv = ["openskydive_bridge", *sys.argv[1:]]
 runpy.run_module("openskydive_bridge", run_name="__main__", alter_sys=True)

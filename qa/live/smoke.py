@@ -188,6 +188,7 @@ def check_click_model() -> Result:
 # environment); "driver": from its own process. calc-click rides on whichever driver check is listed.
 AGENT_CHECKS: dict[str, tuple[str, ...]] = {
     "default": ("driver@mcp-env",),
+    "default:anthropic": ("driver@mcp-env",),
     "fast": ("driver", "capture", "input-tap", "click-model"),
 }
 SHARED = ("driver@mcp-env", "driver")  # for an agent value the table does not know yet

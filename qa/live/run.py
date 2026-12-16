@@ -130,9 +130,12 @@ def free_port():
 def agent_env(agent, model, port):
     key = os.environ["ANTHROPIC_API_KEY"]
     env = driver_env({"OPENSKYDIVE_MODEL": model})
-    for k in ("OPENSKYDIVE_AGENT", "OPENSKYDIVE_API_BASE", "OPENSKYDIVE_API_KEY", "ANTHROPIC_BASE_URL", "OPENROUTER_API_KEY"):
+    for k in ("OPENSKYDIVE_AGENT", "OPENSKYDIVE_API_BASE", "OPENSKYDIVE_API_KEY", "ANTHROPIC_BASE_URL", "OPENROUTER_API_KEY",
+              "QA_ANTHROPIC_BASE"):
         env.pop(k, None)
-    if agent == "default":  # openJiuwen computer-use, OpenAI-compatible endpoint, through the recording proxy
+    if agent == "default:anthropic":  # the default agent with provider anthropic (its Anthropic client, prompt caching)
+        env.update(OPENSKYDIVE_PROVIDER="anthropic", ANTHROPIC_API_KEY=key, QA_ANTHROPIC_BASE=f"http://127.0.0.1:{port}")
+    elif agent == "default":  # openJiuwen computer-use, OpenAI-compatible endpoint, through the recording proxy
         env.update(OPENSKYDIVE_PROVIDER="custom", OPENSKYDIVE_API_BASE=f"http://127.0.0.1:{port}/v1/", OPENSKYDIVE_API_KEY=key)
     else:  # the PR #6 fast agent, Anthropic SDK, through the recording proxy
         env.update(OPENSKYDIVE_AGENT="fast", OPENSKYDIVE_PROVIDER="anthropic", ANTHROPIC_BASE_URL=f"http://127.0.0.1:{port}")
@@ -162,7 +165,9 @@ def run_cloud(a, out, task, agent, port):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tasks", default="click,calc,form" if FAST else "calc,form")
-    ap.add_argument("--agents", default="default,fast" if FAST else "default", help="for calc and form")
+    ap.add_argument("--agents", default="default,fast" if FAST else "default",
+                    help="for calc and form: default (provider custom, OpenAI-compatible), default:anthropic "
+                         "(provider anthropic, its Anthropic client with prompt caching), fast (needs agent/)")
     ap.add_argument("--model", default="claude-sonnet-5-5", help="the same cloud model for both agents")
     ap.add_argument("--warm", type=int, default=3, help="warm runs after the one cold run, per config")
     ap.add_argument("--engine", default="gui-actor-mlx", help="local click engine for the click benchmark")
