@@ -32,10 +32,18 @@ _PRESS_KEY = re.compile(r"\.press_key\s*\(")
 # which the agent's code reaches as ``computer``. App, Window and Element calls of the same names
 # go to one app in the background. A drag that Computer.begin_drag starts goes on in its gesture.
 GLOBAL_INPUT_METHODS = frozenset(("click", "scroll", "drag", "begin_drag", "type_text", "press_key", "paste"))
+# What code may take from Computer without being asked: its entry points that only look, mark a
+# spot or hand out an App (computer.app, list_apps, list_windows, read, point, Computer.document).
+# Anything else done with the object, such as passing it on or storing it, counts as taking over.
+COMPUTER_LOOKS = frozenset(("app", "list_apps", "list_windows", "read", "point", "document"))
 _COMPUTER_NAMES = frozenset(("computer", "Computer"))
-_GLOBAL_CALL = re.compile(
-    r"\b(?:computer|Computer)\b[\s\S]{0,40}?\b(?:" + "|".join(sorted(GLOBAL_INPUT_METHODS)) + r")\b"
+_COMPUTER_WORD = re.compile(r"\b(?:computer|Computer)\b")
+_LOOK_AFTER = re.compile(r"\s*\.\s*(?:" + "|".join(sorted(COMPUTER_LOOKS)) + r")\b")
+# Ways to reach an object without naming it.
+_INDIRECT = re.compile(
+    r"\b(?:globals|locals|vars|eval|exec|compile|__import__|__getattribute__)\s*\(|__dict__|__builtins__|\bsys\.modules\b"
 )
+_METHOD_NAME = re.compile("|".join(sorted(GLOBAL_INPUT_METHODS)))
 
 
 class Decision(Enum):
@@ -57,24 +65,75 @@ def is_input(code: str) -> bool:
 
 
 def takes_over_input(code: str) -> bool:
-    """Whether this code uses your mouse and keyboard rather than one app's own input.
+    """Whether this code may use your mouse and keyboard rather than one app's own input.
 
-    It errs towards yes: any use of a global input method on ``computer``, on a name that
-    holds it, or on a new Computer counts, called or not, and so does ``getattr`` on them.
-    Code that does not parse is matched by text. Input it cannot see, such as a drag held
-    over from an earlier step, is caught afterwards from the step's receipt.
+    It errs towards yes, because a page the agent reads may try to talk it into a way around
+    the question. ``computer`` or ``Computer`` counts unless it is only used for one of
+    COMPUTER_LOOKS, or given a plain name (``c = computer``, ``with Computer() as c``) that is
+    held to the same rule. So a global input method counts however it is reached, and so does
+    passing the object on, storing it, or ``getattr`` on it. Reaching objects without naming
+    them (``globals()``, ``eval``, ...) counts when a global input method's name is in the code.
+    Code that does not parse is read as text.
+
+    Best effort, not a security boundary: input it cannot see, such as a drag held over from an
+    earlier step, is only noticed afterwards from the step's receipt (used_global_input).
     """
+    if _INDIRECT.search(code) and _METHOD_NAME.search(code):
+        return True
     try:
         tree = ast.parse(code)
     except (SyntaxError, ValueError):
-        return bool(_GLOBAL_CALL.search(code))
-    names = _computer_names(tree)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and node.attr in GLOBAL_INPUT_METHODS and _is_computer(node.value, names):
-            return True
-        if _is_getattr_of_input(node, names):
-            return True
-    return False
+        return any(not _LOOK_AFTER.match(code, word.end()) for word in _COMPUTER_WORD.finditer(code))
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    names = _computer_names(tree, parents)
+    return any(
+        isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in names
+        and not _harmless(node, parents)
+        for node in ast.walk(tree)
+    )
+
+
+def _computer_names(tree: ast.AST, parents: dict) -> set[str]:
+    """``computer``, ``Computer`` and every plain name the code gives the object."""
+    names = set(_COMPUTER_NAMES)
+    grew = True
+    while grew:
+        grew = False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in names:
+                alias = _alias_bound(_object(node, parents), parents)
+                if alias is not None and alias not in names:
+                    names.add(alias)
+                    grew = True
+    return names
+
+
+def _object(name: ast.Name, parents: dict) -> ast.AST:
+    """The expression that is the Computer object: the name, or ``Computer(...)``."""
+    parent = parents.get(name)
+    if name.id == "Computer" and isinstance(parent, ast.Call) and parent.func is name:
+        return parent
+    return name
+
+
+def _alias_bound(expression: ast.AST, parents: dict) -> str | None:
+    """The plain name this expression is given, as in ``c = computer`` or ``with Computer() as c``."""
+    parent = parents.get(expression)
+    if isinstance(parent, ast.Assign) and parent.value is expression and len(parent.targets) == 1:
+        target = parent.targets[0]
+        return target.id if isinstance(target, ast.Name) else None
+    if isinstance(parent, ast.withitem) and parent.context_expr is expression:
+        target = parent.optional_vars
+        return target.id if isinstance(target, ast.Name) else None
+    return None
+
+
+def _harmless(name: ast.Name, parents: dict) -> bool:
+    expression = _object(name, parents)
+    parent = parents.get(expression)
+    if isinstance(parent, ast.Attribute) and parent.value is expression:
+        return parent.attr in COMPUTER_LOOKS
+    return _alias_bound(expression, parents) is not None
 
 
 def used_global_input(result: Any) -> bool:
@@ -92,52 +151,6 @@ def used_global_input(result: Any) -> bool:
     if isinstance(result, str):
         return "A desktop input event was sent." in result or "A desktop input event may have been sent." in result
     return False
-
-
-def _computer_names(tree: ast.AST) -> set[str]:
-    """``computer`` and every plain name the code gives it, ``c = computer`` or ``with Computer() as c``."""
-    names = set(_COMPUTER_NAMES)
-    grew = True
-    while grew:
-        grew = False
-        for node in ast.walk(tree):
-            for target, value in _bindings(node):
-                if isinstance(target, ast.Name) and target.id not in names and _is_computer(value, names):
-                    names.add(target.id)
-                    grew = True
-    return names
-
-
-def _bindings(node: ast.AST):
-    if isinstance(node, ast.Assign):
-        for target in node.targets:
-            yield target, node.value
-    elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
-        yield node.target, node.value
-    elif isinstance(node, (ast.With, ast.AsyncWith)):
-        for item in node.items:
-            if item.optional_vars is not None:
-                yield item.optional_vars, item.context_expr
-
-
-def _is_computer(node: ast.AST, names: set[str]) -> bool:
-    """The Computer object or class itself, or a new Computer; not something reached through it, such as an App."""
-    if isinstance(node, ast.Name):
-        return node.id in names
-    if isinstance(node, ast.Call):
-        return isinstance(node.func, ast.Name) and node.func.id == "Computer"
-    return False
-
-
-def _is_getattr_of_input(node: ast.AST, names: set[str]) -> bool:
-    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr"):
-        return False
-    if len(node.args) < 2 or not _is_computer(node.args[0], names):
-        return False
-    attribute = node.args[1]
-    if isinstance(attribute, ast.Constant) and isinstance(attribute.value, str):
-        return attribute.value in GLOBAL_INPUT_METHODS
-    return True  # a name chosen at run time may be any of them
 
 
 def presses_keys(code: str) -> bool:

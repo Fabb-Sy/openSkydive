@@ -146,6 +146,25 @@ def test_a_click_outside_the_shared_app_is_kept_from_running_when_acting():
         "for key in keys:\n    computer.press_key(key)",
         "def go():\n    computer.click(target=p)\ngo()",
         "computer.click(target=p",  # does not parse: matched by text
+        # Anything done with the object but looking counts, however indirect.
+        "getattr(computer, 'read')()",
+        "def f(c):\n    c.click(at=(1, 2))\nf(computer)",
+        "[computer][0].click(at=(1, 2))",
+        "x.c = computer\nx.c.click(at=(1, 2))",
+        "(lambda c: c.press_key('return'))(computer)",
+        "a, b = computer, 1\na.type_text('x')",
+        "c: Computer = computer",
+        "def f(c=computer):\n    pass",
+        "objects = {'c': computer}",
+        "print(computer)",
+        "computer._global_input('click', {}, ())",
+        "computer.close()",
+        # Reaching it without naming it, where a global input method's name is in the code.
+        "globals()['comp' + 'uter'].click(at=(1, 2))",
+        "eval('computer.type_text(\"x\")')",
+        "exec('computer.press_key(\"return\")')",
+        "__import__('builtins').getattr(g, 'click')",
+        "vars()['computer'].paste('x')",
     ],
 )
 def test_global_input_is_recognised_however_it_is_written(code):
@@ -166,12 +185,26 @@ def test_global_input_is_recognised_however_it_is_written(code):
         "computer.read()",
         "computer.point((10, 20))",
         "computer.list_apps()",
-        "getattr(computer, 'read')()",
         "print('computer.click')",
+        "c = computer\nc.app('Notes').element(3).click()",
+        "with Computer() as c:\n    print(c.list_apps())",
+        "Computer.document('compile')",
+        "computer.list_windows(app_name='Notes')",
+        "computer.app('Notes').read(view='tree')",
+        "f = computer.app\nf('Notes').click(at=(1, 2))",
+        "computer = None",
     ],
 )
 def test_one_app_input_and_looking_are_not_global(code):
     assert not takes_over_input(code)
+
+
+def test_the_unparsable_text_rule_lets_a_look_through():
+    assert not takes_over_input("print(computer.read(view='tree')")
+
+
+def test_reaching_objects_indirectly_without_an_input_method_name_is_not_taking_over():
+    assert not takes_over_input("print(vars(app).keys())")
 
 
 def test_global_input_asks_whatever_its_title():
