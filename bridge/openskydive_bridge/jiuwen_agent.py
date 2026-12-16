@@ -27,6 +27,7 @@ from .openjiuwen_shapes import AgentFailed
 from .plan_runner import PlanState, Reply
 from .plan_steps import PROMPT_SECTION
 from .real_agent import NOT_INSTALLED, RealAgent, _authorize_rail, send_openjiuwen_logs_to_root
+from .run_log import RunLog, folder
 
 AGENT_VARIABLE = "OPENSKYDIVE_AGENT"
 CHOICE = "jiuwen"
@@ -49,6 +50,35 @@ class JiuwenAgent(RealAgent):
     def __init__(self, env):
         super().__init__(env)
         self._plans = PlanState()
+        self._log_folder = folder(env)
+        self._run_log = RunLog.off()
+
+    async def run(self, query: str, conversation_id: str, on_event, authorize) -> str:
+        """As the default agent's run, with the run's timings written to the run log."""
+        log = self._run_log = RunLog.start(self._log_folder)
+        log.mark("task_received", query_len=len(query))
+        result = "failed"
+        try:
+            if self._agent is None:
+                started = log.now()
+                self._build()
+                log.mark("agent_built", ms=log.ms_since(started))
+            answer = await super().run(query, conversation_id, on_event, authorize)
+            result = "answered"
+            return answer
+        except asyncio.CancelledError:
+            result = "stopped"
+            raise
+        except Exception as error:
+            result = type(error).__name__
+            raise
+        finally:
+            log.mark("run_ended", result=result)
+            self._run_log = RunLog.off()
+
+    def _record_plan(self, outcome) -> None:
+        self._run_log.mark("plan", before=outcome.before, steps=outcome.records, complete=outcome.complete,
+                           finished=outcome.finished)
 
     def _build(self):
         settings = from_env(self._env)
@@ -71,7 +101,7 @@ class JiuwenAgent(RealAgent):
         desktop = ToolkitDesktop(toolkit, self._gated)
         options = {
             "card": card,
-            "tools": [*toolkit.tools, RunPlanTool(lambda: desktop, self._plans)],
+            "tools": [*toolkit.tools, RunPlanTool(lambda: desktop, self._plans, self._record_plan)],
             "system_prompt": toolkit.system_prompt + PROMPT_SECTION,
             "rails": self._rails(toolkit),
             "max_iterations": config.max_iterations,
@@ -88,14 +118,15 @@ class JiuwenAgent(RealAgent):
             "enable_model_anomaly_detection_rail": False,
         }
         apply_deep_agent_parts(deep, resolve_deep_agent_parts(model, **options))
-        self._agent = Assembled(deep, toolkit)
+        self._agent = Assembled(deep, toolkit, lambda: self._run_log)
         return self._agent
 
     def _rails(self, toolkit) -> list:
-        from .jiuwen_rails import HintRail
+        from .jiuwen_rails import HintRail, TimingRail
         from .jiuwen_tools import PlanRail
 
-        return [PlanRail(self._plans), _authorize_rail(self._gated), HintRail(toolkit)]
+        return [PlanRail(self._plans), _authorize_rail(self._gated), HintRail(toolkit),
+                TimingRail(lambda: self._run_log)]
 
     async def _gated(self, title: str, code: str) -> str | None:
         """The bridge's answer for one call; a call after a plan that ended the reply or the task is not asked about."""
@@ -135,11 +166,13 @@ class ToolkitDesktop:
 class Assembled:
     """The DeepAgent and the toolkit it uses, invoked and closed as ``ComputerUseAgent`` is."""
 
-    def __init__(self, deep: Any, toolkit: Any):
+    def __init__(self, deep: Any, toolkit: Any, log=RunLog.off):
         self.deep = deep
         self.toolkit = toolkit
+        self._log = log
 
     async def invoke(self, inputs: dict) -> Any:
+        await self._connect()
         # As ComputerUseAgent.invoke: the driver session belongs to this turn while it runs.
         try:
             async with self.toolkit.connection.activity_turn() as turn:
@@ -147,6 +180,20 @@ class Assembled:
         except asyncio.CancelledError:
             await self._abort()
             raise
+
+    async def _connect(self) -> None:
+        """Start the driver connection now, to time it; it starts on the first call otherwise.
+
+        A failure is left to that first call, which reports it to the model as before.
+        """
+        log = self._log()
+        started = log.now()
+        try:
+            await self.toolkit.connection.start()
+        except Exception as error:  # noqa: BLE001 - the first tool call meets it again and reports it
+            log.mark("driver_connect_failed", ms=log.ms_since(started), error=type(error).__name__)
+        else:
+            log.mark("driver_connected", ms=log.ms_since(started))
 
     async def _abort(self) -> None:
         """A stop: tell the framework's loop to end too, not only the task that awaited it."""

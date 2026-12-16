@@ -66,7 +66,9 @@ class ScriptedModel:
     @property
     def env(self) -> dict[str, str]:
         base = f"http://127.0.0.1:{self._server.server_port}/v1"
-        return {"OPENSKYDIVE_PROVIDER": "custom", "OPENSKYDIVE_API_BASE": base, "OPENSKYDIVE_MODEL": "m"}
+        # No run logs in the user's folder from tests; a test that wants them names a folder.
+        return {"OPENSKYDIVE_PROVIDER": "custom", "OPENSKYDIVE_API_BASE": base, "OPENSKYDIVE_MODEL": "m",
+                "OPENSKYDIVE_RUN_LOGS": "off"}
 
     def close(self) -> None:
         self._server.shutdown()
@@ -98,6 +100,9 @@ class Connection:
     @asynccontextmanager
     async def activity_turn(self):
         yield Turn()
+
+    async def start(self) -> None:
+        self.started = getattr(self, "started", 0) + 1
 
     async def cancel_current(self) -> None:
         return

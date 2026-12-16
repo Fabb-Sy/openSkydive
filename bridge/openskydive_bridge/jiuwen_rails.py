@@ -40,3 +40,42 @@ class HintRail(AgentRail):
         if changed:
             ctx.context.set_messages(messages)
             self.compacted_turns += 1
+
+
+class TimingRail(AgentRail):
+    """Each model call and tool call of a run, timed into the run log; names and times only, no content.
+
+    It runs after the other rails (lowest priority) so that a model call's time is the call's own,
+    not the compaction before it.
+    """
+
+    priority = 0
+
+    def __init__(self, log):
+        super().__init__()
+        self._log = log  # the run's RunLog, looked up at each call
+        self._model_calls = 0
+        self._model_started = 0.0
+        self._tool_started = 0.0
+
+    async def before_invoke(self, ctx):
+        self._model_calls = 0
+
+    async def before_model_call(self, ctx):
+        log = self._log()
+        self._model_calls += 1
+        self._model_started = log.now()
+        log.mark("model_call_started", n=self._model_calls)
+
+    async def after_model_call(self, ctx):
+        log = self._log()
+        log.mark("model_call_ended", n=self._model_calls, ms=log.ms_since(self._model_started))
+
+    async def before_tool_call(self, ctx):
+        self._tool_started = self._log().now()
+
+    async def after_tool_call(self, ctx):
+        log = self._log()
+        name = getattr(ctx.inputs, "tool_name", "") or ""
+        log.mark("tool_call", name=name, ms=log.ms_since(self._tool_started),
+                 skipped=bool(ctx.extra.get("_skip_tool")))

@@ -170,6 +170,8 @@ class PlanRun:
 
     async def _step(self, app: str, step: Step, records: list[dict]) -> str:
         record: dict = {"kind": step.kind, "expect": step.expect.kind}
+        if step.kind == "type" and step.text is not None:
+            record["text_len"] = len(step.text)  # the length only: typed text is the user's
         records.append(record)
         why = step.risk()
         if why is not None:

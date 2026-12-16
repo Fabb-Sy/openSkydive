@@ -325,3 +325,71 @@ async def test_a_stop_during_a_plan_returns_within_a_second(needs_computer_use):
         await agent.close()
         model.close()
     assert _acts(connection) == ['computer.app("Calculator").element(93).click()']
+
+
+# ---- the run log ----
+
+
+def _logged_agent(model: ScriptedModel, connection: Connection, folder) -> JiuwenAgent:
+    """Built by its first run, as in the app, with the stand-in connection put in once it is."""
+    agent = JiuwenAgent({**model.env, "OPENSKYDIVE_RUN_LOGS": str(folder)})
+    build = agent._build
+
+    def built():
+        assembled = build()
+        assembled.toolkit.connection = connection
+        return assembled
+
+    agent._build = built
+    return agent
+
+
+def _run_lines(folder) -> list[dict]:
+    import json
+
+    (path,) = list(folder.glob("*.jsonl"))
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+async def test_a_run_writes_its_timings_and_no_content(needs_computer_use, tmp_path):
+    typed = "Dear Ann, the keys are under the mat"
+    task = "Write the private note in TextEdit"
+    note = {"kind": "type", "title": "Type the note", "text": typed, "expect": {"kind": "tree_text", "text": "Dear"}}
+    model = ScriptedModel([tool_reply(("run_plan", {"app": "Calculator", "steps": [note]})), text_reply("Typed.")])
+    agent = _logged_agent(model, Connection(CalculatorDriver()), tmp_path)
+    try:
+        assert await agent.run(task, "l1", lambda kind, data: None, _allow) == "Typed."
+    finally:
+        await agent.close()
+        model.close()
+    log = _run_lines(tmp_path)
+    assert [line["event"] for line in log] == [
+        "task_received", "agent_built", "driver_connected",
+        "model_call_started", "model_call_ended", "plan", "tool_call",
+        "model_call_started", "model_call_ended", "run_ended",
+    ]
+    assert log[0]["query_len"] == len(task) and log[-1]["result"] == "answered"
+    assert [line["n"] for line in log if line["event"] == "model_call_ended"] == [1, 2]
+    (plan,) = [line for line in log if line["event"] == "plan"]
+    assert plan["steps"][0]["text_len"] == len(typed) and "execute_ms" in plan["steps"][0]
+    assert set(plan["before"]) == {"tree_ms", "window", "on_screen", "on_screen_ms"}
+    times = [line["t_ms"] for line in log]
+    assert times == sorted(times)
+    spent = sum(line["ms"] for line in log if line["event"] in ("agent_built", "driver_connected", "model_call_ended",
+                                                               "tool_call"))
+    assert spent <= log[-1]["t_ms"] + 1
+    text = (tmp_path / next(tmp_path.glob("*.jsonl")).name).read_text(encoding="utf-8")
+    assert typed not in text and "keys are under" not in text and task not in text and "Calculator\"" not in text
+
+
+async def test_a_stopped_run_says_so_in_its_log(needs_computer_use, tmp_path):
+    model = ScriptedModel([text_reply("late")], delay=5.0)
+    agent = _logged_agent(model, Connection(), tmp_path)
+    try:
+        assert await _stopped_within(agent, 0.5) < STOP_WITHIN
+    finally:
+        await agent.close()
+        model.close()
+    log = _run_lines(tmp_path)
+    assert log[-1] == {"event": "run_ended", "t_ms": log[-1]["t_ms"], "result": "stopped"}
+    assert "model_call_started" in [line["event"] for line in log]
