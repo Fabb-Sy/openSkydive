@@ -60,10 +60,15 @@ if [ ! -e "$CU_DIR/.git" ]; then
   mkdir -p "$CU_DIR"
   git init -q "$CU_DIR"
   if ! fetch_ref; then
-    # Leave nothing half made: an empty checkout would stop every later setup.
-    rm -rf "$CU_DIR/.git"
-    [ "$made_dir" = 1 ] && rmdir "$CU_DIR" 2>/dev/null
-    echo "Fetching computer-use ${CU_REF:0:7} from $CU_REPO failed." >&2
+    if git -C "$CU_DIR" rev-parse -q --verify HEAD >/dev/null; then
+      # Checked out, then failed (a hook, say): the next setup goes on from here.
+      echo "Checking out computer-use ${CU_REF:0:7} into $CU_DIR failed. Run setup again, or remove it to start over." >&2
+    else
+      # Nothing checked out: remove the empty repository, which would stop every later setup.
+      rm -rf "$CU_DIR/.git" || echo "Could not remove $CU_DIR/.git; remove it by hand." >&2
+      if [ "$made_dir" = 1 ]; then rmdir "$CU_DIR" 2>/dev/null || true; fi
+      echo "Fetching computer-use ${CU_REF:0:7} from $CU_REPO failed." >&2
+    fi
     exit 1
   fi
 elif ! git -C "$CU_DIR" rev-parse -q --verify HEAD >/dev/null; then

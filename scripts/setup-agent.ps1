@@ -34,9 +34,14 @@ if (-not (Test-Path "$CuDir\.git")) {
   New-Item -ItemType Directory -Force $CuDir | Out-Null
   git init -q $CuDir; if ($LASTEXITCODE) { throw "git init failed." }
   try { FetchRef } catch {
-    # Leave nothing half made: an empty checkout would stop every later setup.
-    Remove-Item -Recurse -Force "$CuDir\.git"
-    if ($madeDir) { Remove-Item -Force $CuDir -ErrorAction SilentlyContinue }
+    if (git -C $CuDir rev-parse -q --verify HEAD) {
+      # Checked out, then failed (a hook, say): the next setup goes on from here.
+      throw "Checking out computer-use $($CuRef.Substring(0, 7)) into $CuDir failed. Run setup again, or remove it to start over."
+    }
+    # Nothing checked out: remove the empty repository, which would stop every later setup.
+    try { Remove-Item -Recurse -Force "$CuDir\.git" } catch { throw "Could not remove $CuDir\.git; remove it by hand. $_" }
+    # Only a folder setup made and left empty; -Recurse is not needed, so nothing asks to confirm.
+    if ($madeDir -and -not (Get-ChildItem -Force $CuDir | Select-Object -First 1)) { Remove-Item -Force $CuDir -ErrorAction SilentlyContinue }
     throw
   }
 } elseif (-not (git -C $CuDir rev-parse -q --verify HEAD)) {

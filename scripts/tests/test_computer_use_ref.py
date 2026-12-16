@@ -71,9 +71,9 @@ class SetupFollowsTheRef(unittest.TestCase):
         self.home = self.tmp / "home"
         self.home.mkdir()
 
-    def setup(self, *args: str) -> subprocess.CompletedProcess:
+    def setup(self, *args: str, extra_env: "dict | None" = None) -> subprocess.CompletedProcess:
         env = {**os.environ, "HOME": str(self.home), "PATH": f"{self.bin}:{os.environ['PATH']}",
-               "COMPUTER_USE_PYTHON": "true"}  # the Linux AT-SPI check passes
+               "COMPUTER_USE_PYTHON": "true", **(extra_env or {})}  # the Linux AT-SPI check passes
         return subprocess.run(["bash", str(self.root / "scripts" / "setup-agent.sh"), *args], env=env,
                               capture_output=True, text=True)
 
@@ -227,6 +227,19 @@ class SetupFollowsTheRef(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(git("rev-parse", "HEAD", cwd=work / "cu"), self.v1)
         self.assertIn(f"-e {work.resolve() / 'cu'}[agent]", log.read_text())
+
+    def test_a_checkout_that_fails_after_writing_its_files_says_so_and_the_next_setup_goes_on(self):
+        hooks = self.tmp / "hooks"
+        hooks.mkdir()
+        (hooks / "post-checkout").write_text("#!/bin/sh\nexit 1\n")
+        (hooks / "post-checkout").chmod(0o755)
+        failing = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": str(hooks)}
+        r = self.setup(extra_env=failing)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("failed", r.stderr)
+        r = self.setup()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=self.default_dir), self.v1)
 
 
 if __name__ == "__main__":
