@@ -9,6 +9,7 @@ use crate::backend::{AgentBackend, Invocation, ProcessBackend};
 use crate::tracker::TaskTracker;
 
 pub type Sink = Arc<dyn Fn(String) + Send + Sync>;
+pub type ExitHook = Arc<dyn Fn() + Send + Sync>;
 
 struct Running {
     backend: ProcessBackend,
@@ -24,6 +25,8 @@ pub struct Agent {
     generation: Arc<AtomicU64>,
     /// Set when the bridge must be replaced once the task it is running is over.
     stale: AtomicBool,
+    /// Called when the current bridge process exits or its output closes, after any failure it left is sent.
+    exit_hook: Arc<Mutex<Option<ExitHook>>>,
 }
 
 impl Agent {
@@ -35,7 +38,13 @@ impl Agent {
             running: Mutex::new(None),
             generation: Arc::new(AtomicU64::new(0)),
             stale: AtomicBool::new(false),
+            exit_hook: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Calls `hook` each time the current bridge process exits or closes its output.
+    pub fn on_exit(&self, hook: ExitHook) {
+        *self.exit_hook.lock().unwrap() = Some(hook);
     }
 
     pub fn send(&self, line: &str) {
@@ -99,13 +108,19 @@ impl Agent {
         };
         let (sink, tracker, flag) = (self.sink.clone(), self.tracker.clone(), alive.clone());
         let current = self.generation.clone();
+        let hook = self.exit_hook.clone();
         let on_exit = move || {
             flag.store(false, Ordering::SeqCst);
             if current.load(Ordering::SeqCst) != mine {
                 return;
             }
-            if let Some(event) = tracker.lock().unwrap().failure("The agent stopped unexpectedly") {
+            let failure = tracker.lock().unwrap().failure("The agent stopped unexpectedly");
+            if let Some(event) = failure {
                 sink(event);
+            }
+            let hook = hook.lock().unwrap().clone();
+            if let Some(hook) = hook {
+                hook();
             }
         };
         let backend = ProcessBackend::spawn(&(self.invocation)(), on_line, on_exit)?;
@@ -199,6 +214,16 @@ mod tests {
             (Some("failed"), Some("t1"))
         );
         assert_eq!(event["reason"], "The agent stopped unexpectedly");
+    }
+
+    #[test]
+    fn the_exit_hook_runs_when_the_bridge_exits_even_with_no_task_running() {
+        let (agent, _rx) = agent("read line; exit 0");
+        let (tx, exits) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        agent.on_exit(Arc::new(move || tx.lock().unwrap().send(()).unwrap()));
+        agent.send(r#"{"dir":"command","type":"set_mode","mode":"act"}"#);
+        exits.recv_timeout(WAIT).unwrap();
     }
 
     #[test]

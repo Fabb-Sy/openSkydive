@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
+import { HANDS_BUSY, initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
 import { defaultBindings, keyLabels, NO_KEY_LABELS, type KeyLabels } from "../src/core/shortcuts";
 import { routeKey, routeShortcut } from "../src/core/shortcutRouter";
 import { createView, type Intent, type Seeing } from "../src/ui/view";
@@ -922,5 +922,28 @@ describe("a question's picture", () => {
     show(state([...working, ask(PNG), { type: "ui/close" }]));
     expect(inPanel?.isConnected).toBe(false);
     expect(inPanel?.hasAttribute("src")).toBe(false);
+  });
+});
+
+describe("an area agreement", () => {
+  const busy: OverlayInput = { type: "hands", task: "t1", state: "busy", agreement: "a1" };
+
+  it("shows the stop key on a pill with no buttons, which could not be clicked", () => {
+    show(state([...started, { type: "step", task: "t1", n: 1, title: "Clicking", dry: false }, busy]));
+    expect(text("[data-part=pill] [data-part=title]")).toBe(HANDS_BUSY);
+    expect(HANDS_BUSY).toBe("Clicking in the area: press Esc to stop (moving the mouse also stops it)");
+    expect(root.querySelectorAll("[data-part=pill] button")).toHaveLength(0);
+  });
+
+  it("shows the question, with its buttons, once one comes", () => {
+    show(state([...started, busy, { type: "confirm", task: "t1", id: "c1", question: "Send this reply?", allow: "Send" }]));
+    expect(text("[data-part=pill] [data-part=title]")).toBe("Send this reply?");
+    expect(button("Send")).toBeDefined();
+  });
+
+  it("shows a notice when the bar could not be made clickable again", () => {
+    const notice = "openSkydive could not be made clickable again: the bar may not take clicks. Restart it if it stays so.";
+    show(state([...started, busy, { type: "hands", task: "t1", state: "free", agreement: "a1", notice }]));
+    expect(text("[data-part=pill] [data-part=title]")).toBe(notice);
   });
 });

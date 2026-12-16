@@ -146,3 +146,40 @@ describe("serializeCommand", () => {
     expect(JSON.parse(serializeCommand(command as never))).toEqual(json);
   });
 });
+
+describe("hands", () => {
+  const hands = (fields: Record<string, unknown>): string =>
+    JSON.stringify({ dir: "event", type: "hands", task: "t1", agreement: "a1", ...fields });
+
+  it("keeps busy with its end", () => {
+    expect(parseEvent(hands({ state: "busy", until_ms: 1765900030000 }))).toEqual({
+      type: "hands",
+      task: "t1",
+      state: "busy",
+      agreement: "a1",
+      until_ms: 1765900030000,
+    });
+  });
+
+  it("reads any state it does not know as free, so the bar is never left unclickable", () => {
+    expect(parseEvent(hands({ state: "later" }))).toEqual({ type: "hands", task: "t1", state: "free", agreement: "a1" });
+  });
+
+  it("keeps the core's notice on a free", () => {
+    expect(parseEvent(hands({ state: "free", notice: "Could not" }))).toMatchObject({ state: "free", notice: "Could not" });
+  });
+
+  it("needs the agreement", () => {
+    expect(parseEvent(JSON.stringify({ dir: "event", type: "hands", task: "t1", state: "free" }))).toBeNull();
+  });
+
+  it("writes hands_ready as the bridge reads it", () => {
+    expect(JSON.parse(serializeCommand({ type: "hands_ready", task: "t1", agreement: "a1", ok: false }))).toEqual({
+      dir: "command",
+      type: "hands_ready",
+      task: "t1",
+      agreement: "a1",
+      ok: false,
+    });
+  });
+});

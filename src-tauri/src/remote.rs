@@ -423,6 +423,56 @@ mod tests {
     }
 
     #[test]
+    fn hands_events_reach_remote_clients_unchanged() {
+        for line in [
+            r#"{"dir":"event","type":"hands","task":"t1","state":"busy","agreement":"a1","until_ms":1765900000000}"#,
+            r#"{"dir":"event","type":"hands","task":"t1","state":"free","agreement":"a1"}"#,
+        ] {
+            assert_eq!(for_remote(line).as_deref(), Some(line));
+        }
+    }
+
+    #[test]
+    fn a_remote_client_can_send_only_the_closed_set_of_actions_and_never_hands_or_hands_ready() {
+        let accepted = [
+            r#"{"type":"run_task","text":"x"}"#,
+            r#"{"type":"begin","text":"x","mode":"dry"}"#,
+            r#"{"type":"step","task":"t1","id":"s1","title":"x","code":"print(1)"}"#,
+            r#"{"type":"finish","task":"t1","summary":"ok"}"#,
+            r#"{"type":"stop"}"#,
+            r#"{"type":"set_mode","mode":"guide"}"#,
+            // Extra fields that name the agreement change nothing about what goes out.
+            r#"{"type":"step","task":"t1","id":"s1","title":"x","code":"x","dir":"command","agreement":"a1","ok":true}"#,
+            r#"{"type":"stop","dir":"command","task":"t1","agreement":"a1","ok":true}"#,
+        ];
+        for line in accepted {
+            let action = parse_action(line).unwrap_or_else(|| panic!("refused {line}"));
+            if let Some(request) = action.overlay_request() {
+                let kind = request["type"].as_str().unwrap();
+                assert!(["run_task", "drive", "stop", "set_mode"].contains(&kind), "{line} -> {kind}");
+                assert!(request.get("agreement").is_none() && request.get("ok").is_none(), "{line}");
+            }
+            if let Some(command) = action.bridge_line() {
+                let command: Value = serde_json::from_str(&command).unwrap();
+                let kind = command["type"].as_str().unwrap();
+                assert!(["step", "finish"].contains(&kind), "{line} -> {kind}");
+                assert!(command.get("agreement").is_none() && command.get("ok").is_none(), "{line}");
+            }
+            assert!(action.overlay_request().is_some() != action.bridge_line().is_some(), "{line}");
+        }
+        for line in [
+            r#"{"type":"hands_ready","task":"t1","agreement":"a1","ok":true}"#,
+            r#"{"dir":"command","type":"hands_ready","task":"t1","agreement":"a1","ok":true}"#,
+            r#"{"type":"hands","task":"t1","state":"free","agreement":"a1"}"#,
+            r#"{"dir":"event","type":"hands","task":"t1","state":"busy","agreement":"a1","until_ms":1}"#,
+            r#"{"type":"keys_ready","task":"t1"}"#,
+            r#"{"type":"answer","task":"t1","id":"c1","allow":true}"#,
+        ] {
+            assert_eq!(parse_action(line), None, "{line}");
+        }
+    }
+
+    #[test]
     fn reads_a_run_task_with_its_mode() {
         assert_eq!(
             parse_action(r#"{"type":"run_task","text":"Export it","mode":"dry"}"#),

@@ -7,6 +7,8 @@
 {"dir":"event","type":"paused","task":"t1","reason":"You are using the window the agent needs","resumable":true}
 {"dir":"event","type":"resumed","task":"t1"}
 {"dir":"event","type":"keys","task":"t1","active":true}
+{"dir":"event","type":"hands","task":"t1","state":"busy","agreement":"a1","until_ms":1765900030000}
+{"dir":"event","type":"hands","task":"t1","state":"free","agreement":"a1"}
 {"dir":"event","type":"undone","task":"t1","summary":"Moved 3 files back to Downloads"}
 {"dir":"event","type":"done","task":"t1","summary":"Saved Q3-revenue.pdf to Desktop","steps":4}
 {"dir":"event","type":"failed","task":"t1","reason":"Couldn't find Export in Ledger","detail":"nothing changed"}
@@ -21,3 +23,4 @@
 {"dir":"command","type":"answer","task":"t1","id":"c1","allow":true}
 {"dir":"command","type":"set_mode","mode":"guide"}
 {"dir":"command","type":"keys_ready","task":"t1"}
+{"dir":"command","type":"hands_ready","task":"t1","agreement":"a1","ok":true}

@@ -601,3 +601,59 @@ describe("private mode", () => {
     expect(chosenIn({ defaultView: "panel", privateMode: true, privateApp: "Mail" }).defaultView).toBe("panel");
   });
 });
+
+describe("an area agreement, while the bar lets clicks through", () => {
+  const busy: OverlayInput = { type: "hands", task: "t1", state: "busy", agreement: "a1", until_ms: 0 };
+  const free: OverlayInput = { type: "hands", task: "t1", state: "free", agreement: "a1" };
+  const working = (): OverlayState =>
+    run([{ type: "step", task: "t1", n: 1, title: "Clicking", dry: false }, { type: "ui/open" }], submitted());
+
+  it("collapses to the pill, lets go of the keyboard and marks the agreement", () => {
+    const state = reduce(working(), busy);
+    expect(state).toMatchObject({ hands: "a1", view: "pill", focused: false, phase: "working" });
+  });
+
+  it("does not open over the area while it holds", () => {
+    const state = run([busy, { type: "ui/open" }], working());
+    expect(state.view).toBe("pill");
+  });
+
+  it("ends on free for the same agreement only", () => {
+    const state = run([busy, { ...free, agreement: "a2" }], working());
+    expect(state.hands).toBe("a1");
+    expect(reduce(state, free).hands).toBeNull();
+  });
+
+  it("ignores busy for another task or once the task is over", () => {
+    expect(reduce(working(), { ...busy, task: "t2" }).hands).toBeNull();
+    expect(reduce(initialState(), busy).hands).toBeNull();
+  });
+
+  it("never holds over a question", () => {
+    const asked = reduce(working(), { type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send" });
+    expect(reduce(asked, busy)).toBe(asked);
+  });
+
+  it("clears before a question is shown, so its buttons can be clicked", () => {
+    const state = run([busy, { type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send" }], working());
+    expect(state).toMatchObject({ hands: null, phase: "confirm" });
+  });
+
+  it.each<OverlayInput>([
+    { type: "failed", task: "t1", reason: "r", detail: "d" },
+    { type: "done", task: "t1", summary: "s", steps: 1 },
+    { type: "stopped", task: "t1" },
+    { type: "paused", task: "t1", reason: "You moved the mouse", resumable: true },
+  ])("clears on $type", (event) => {
+    expect(run([busy, event], working()).hands).toBeNull();
+  });
+
+  it("clears when the person stops or starts again", () => {
+    expect(run([busy, { type: "ui/stop" }], working()).hands).toBeNull();
+  });
+
+  it("keeps the core's notice when the bar could not be made clickable again", () => {
+    const state = run([busy, { ...free, notice: "openSkydive could not be made clickable again" }], working());
+    expect(state).toMatchObject({ hands: null, handsNotice: "openSkydive could not be made clickable again" });
+  });
+});

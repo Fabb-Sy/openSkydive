@@ -20,6 +20,7 @@ use crate::backend::Invocation;
 use crate::bar_spot::SpotFile;
 use crate::esc_esc::EscEsc;
 use crate::focus::{system_focus, SystemFocus};
+use crate::hands::{self, Hands, Received};
 use crate::history::{History, HistoryEntry};
 use crate::key_hold::{self, KeyLine};
 use crate::keys::{self, key_variable, SystemVault};
@@ -51,6 +52,10 @@ struct Core {
     escape_on: AtomicBool,
     /// Whether a step of the agent is pressing keys, so Esc is let go until it is over.
     agent_keys: AtomicBool,
+    /// Whether an area agreement holds Esc as its stop key.
+    hands_esc: AtomicBool,
+    /// The area agreement, while the bar lets the agent's clicks through. Used on the main thread only.
+    hands: Mutex<Hands>,
     store: FileStore,
     history: History,
     notes: NotesFile,
@@ -167,8 +172,11 @@ fn cover_screen(win: &WebviewWindow) {
 // ---- commands -------------------------------------------------------------
 
 #[tauri::command]
-fn send_command(core: tauri::State<'_, Core>, line: String) {
+fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
     let line = with_app_notes(&core, line);
+    // A new instruction ends any area agreement. Queued on the main thread ahead of anything the bridge answers.
+    let seen = line.clone();
+    on_main_with_hands(&app, move |hands, host| hands.sent(&seen, host));
     let _ = core.commands.lock().unwrap().send(line.clone());
     if let Some(task) = started_task(&line) {
         if let Some(reply) = core.pending_remote.lock().unwrap().take() {
@@ -327,17 +335,106 @@ fn set_escape(app: AppHandle, on: bool) {
     sync_escape(&app);
 }
 
+/// Whether Esc should be held: for a running task or an area agreement, unless a step presses keys.
+fn esc_wanted(core: &Core) -> bool {
+    key_hold::esc_wanted(
+        core.escape_on.load(Ordering::SeqCst) || core.hands_esc.load(Ordering::SeqCst),
+        core.agent_keys.load(Ordering::SeqCst),
+    )
+}
+
 /// Holds Esc or lets it go, as the task and the agent's current step need.
 fn sync_escape(app: &AppHandle) {
-    let core = app.state::<Core>();
-    let wanted = key_hold::esc_wanted(
-        core.escape_on.load(Ordering::SeqCst),
-        core.agent_keys.load(Ordering::SeqCst),
-    );
-    if wanted {
+    if esc_wanted(&app.state::<Core>()) {
         register_escape(app);
     } else if let Ok(shortcut) = ESCAPE.parse::<Shortcut>() {
         let _ = app.global_shortcut().unregister(shortcut);
+    }
+}
+
+/// The bar window and the Esc shortcut, as the area agreement uses them.
+struct HandsHost<'a>(&'a AppHandle);
+
+impl hands::Host for HandsHost<'_> {
+    fn hold_esc(&mut self) -> Result<(), String> {
+        let core = self.0.state::<Core>();
+        if core.agent_keys.load(Ordering::SeqCst) {
+            return Err("a step is pressing keys".into());
+        }
+        let shortcut = ESCAPE.parse::<Shortcut>().map_err(|e| e.to_string())?;
+        let registry = self.0.global_shortcut();
+        if !registry.is_registered(shortcut) {
+            registry.register(shortcut).map_err(|e| e.to_string())?;
+        }
+        core.bound.lock().unwrap().insert(shortcut.id(), "escape".into());
+        core.hands_esc.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn release_esc(&mut self) -> Result<(), String> {
+        let core = self.0.state::<Core>();
+        core.hands_esc.store(false, Ordering::SeqCst);
+        if esc_wanted(&core) {
+            return Ok(());
+        }
+        let shortcut = ESCAPE.parse::<Shortcut>().map_err(|e| e.to_string())?;
+        let registry = self.0.global_shortcut();
+        if registry.is_registered(shortcut) {
+            registry.unregister(shortcut).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    fn show(&mut self, line: &str) -> Result<(), String> {
+        self.0.emit_to(BAR, "agent-event", line).map_err(|e| e.to_string())
+    }
+
+    // ponytail: Tauri only queues this for the event loop, so an error here means the queue is gone; on Windows and
+    // Linux the call has not been tried on a real window.
+    fn click_through(&mut self, on: bool) -> Result<(), String> {
+        let bar = window(self.0, BAR).ok_or("the bar window is missing")?;
+        bar.set_ignore_cursor_events(on).map_err(|e| e.to_string())
+    }
+
+    fn send(&mut self, line: &str) {
+        let _ = self.0.state::<Core>().commands.lock().unwrap().send(line.to_string());
+    }
+
+    fn log(&mut self, message: &str) {
+        eprintln!("openSkydive: {message}");
+    }
+}
+
+/// Runs `act` on the area agreement. Only on the main thread, where window and shortcut changes happen: the
+/// shortcut calls wait for the main thread, so holding the lock anywhere else could deadlock.
+/// When it starts an agreement, a timer puts the bar back at its hard cap.
+fn with_hands<T>(app: &AppHandle, act: impl FnOnce(&mut Hands, &mut HandsHost<'_>) -> T) -> T {
+    let core = app.state::<Core>();
+    let mut hands = core.hands.lock().unwrap();
+    let before = hands.deadline_ms();
+    let result = act(&mut hands, &mut HandsHost(app));
+    let after = hands.deadline_ms();
+    drop(hands);
+    if let Some(deadline) = after.filter(|_| after != before) {
+        put_back_at(app, deadline);
+    }
+    result
+}
+
+/// Puts the bar back at `deadline` (Unix ms) if the agreement still holds then.
+fn put_back_at(app: &AppHandle, deadline: u64) {
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(deadline.saturating_sub(now_ms())));
+        on_main_with_hands(&handle, |hands, host| hands.tick(now_ms(), host));
+    });
+}
+
+/// Runs `act` on the area agreement on the main thread, from any thread.
+fn on_main_with_hands(app: &AppHandle, act: impl FnOnce(&mut Hands, &mut HandsHost<'_>) + Send + 'static) {
+    let handle = app.clone();
+    if let Err(error) = app.run_on_main_thread(move || with_hands(&handle, act)) {
+        eprintln!("openSkydive: could not reach the main thread for the area agreement: {error}");
     }
 }
 
@@ -915,6 +1012,10 @@ fn set_remote(app: &AppHandle, on: bool) {
             }
             *core.pending_remote.lock().unwrap() = Some(reply);
         }
+        // New work taken from another agent, or a stop, ends any area agreement; a task turned down leaves it.
+        if action.starts_task() || action == RemoteAction::Stop {
+            on_main_with_hands(&handle, |hands, host| hands.remote_instruction(host));
+        }
         if let Some(request) = action.overlay_request() {
             let _ = handle.emit_to(BAR, "remote", request);
         }
@@ -945,10 +1046,7 @@ fn bind_shortcuts(app: &AppHandle, settings: &Settings) {
         }
     }
     drop(bound);
-    if key_hold::esc_wanted(
-        core.escape_on.load(Ordering::SeqCst),
-        core.agent_keys.load(Ordering::SeqCst),
-    ) {
+    if esc_wanted(&core) {
         register_escape(app);
     }
 }
@@ -956,7 +1054,10 @@ fn bind_shortcuts(app: &AppHandle, settings: &Settings) {
 fn shortcut_fired(app: &AppHandle, action: &str) {
     match action {
         "escape" => {
-            if app.state::<Core>().esc.lock().unwrap().press(Instant::now()) {
+            let core = app.state::<Core>();
+            // While the bar lets clicks through, Esc is the stop key the pill names: one press stops.
+            let busy = core.hands.lock().unwrap().is_busy();
+            if busy || core.esc.lock().unwrap().press(Instant::now()) {
                 let _ = app.emit_to(BAR, "shortcut", "stop");
             }
         }
@@ -1047,10 +1148,25 @@ pub fn run() {
                     // The overlay alone may show a confirm's picture of the person's window.
                     hub.relay(&line);
                 }
+                if hands::concerns(&line) {
+                    // The bar takes clicks again before the overlay shows what ended the agreement. Both this and
+                    // a direct emit go through the event loop's one queue, so the order of lines is kept.
+                    let shown = sink_handle.clone();
+                    on_main_with_hands(&sink_handle, move |hands, host| {
+                        if hands.received(&line, now_ms(), host) == Received::Forward {
+                            let _ = shown.emit_to(BAR, "agent-event", line);
+                        }
+                    });
+                    return;
+                }
                 let _ = sink_handle.emit_to(BAR, "agent-event", line);
             });
             let invocation_handle = handle.clone();
             let agent = Arc::new(Agent::new(move || bridge_invocation(&invocation_handle), sink));
+            let exit_handle = handle.clone();
+            agent.on_exit(Arc::new(move || {
+                on_main_with_hands(&exit_handle, |hands, host| hands.bridge_gone(host));
+            }));
             let (commands, queue) = mpsc::channel::<String>();
             let worker = agent.clone();
             std::thread::spawn(move || queue.iter().for_each(|line| worker.send(&line)));
@@ -1061,6 +1177,8 @@ pub fn run() {
                 commands: Mutex::new(commands),
                 escape_on: AtomicBool::new(false),
                 agent_keys: AtomicBool::new(false),
+                hands_esc: AtomicBool::new(false),
+                hands: Mutex::new(Hands::new()),
                 store: FileStore::new(config.join("settings.json")),
                 history: History::new(data.join("history.jsonl")),
                 notes: NotesFile::new(data.join("app-notes.json")),

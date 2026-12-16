@@ -44,10 +44,19 @@ export type AgentEvent =
   | { type: "resumed"; task: string }
   /** A step is about to press keys (active) or is over. The core handles it; the overlay never sees it. */
   | { type: "keys"; task: string; active: boolean }
+  /**
+   * An area agreement holds (`busy`, until `until_ms`, Unix ms) or is over (`free`; any state the overlay does not
+   * know counts as free). While busy the bar lets the agent's clicks through. The core answers busy with
+   * `hands_ready` and hands the overlay its own hands lines; a `free` from the core may carry a `notice` when the
+   * bar could not be made clickable again.
+   */
+  | { type: "hands"; task: string; state: HandsState; agreement: string; until_ms?: number; notice?: string }
   | { type: "undone"; task: string; summary: string }
   | { type: "done"; task: string; summary: string; steps: number }
   | { type: "failed"; task: string; reason: string; detail: string }
   | { type: "stopped"; task: string };
+
+export type HandsState = "busy" | "free";
 
 /** What this overlay can show, sent with every request: it shows a confirm's picture, and allows none without it. */
 export type UiFeature = "confirm_picture";
@@ -70,7 +79,9 @@ export type AgentCommand =
   | { type: "resume"; task: string }
   | { type: "answer"; task: string; id: string; allow: boolean }
   | { type: "set_mode"; mode: Mode }
-  | { type: "keys_ready"; task: string };
+  | { type: "keys_ready"; task: string }
+  /** The core's answer to a `hands` busy: ok once the bar lets clicks through and Esc stops the task. */
+  | { type: "hands_ready"; task: string; agreement: string; ok: boolean };
 
 type FieldKind = "string" | "number" | "boolean";
 type EventType = AgentEvent["type"];
@@ -95,6 +106,7 @@ const EVENT_FIELDS: Record<EventType, Record<string, FieldKind>> = {
   paused: { task: "string", reason: "string", resumable: "boolean" },
   resumed: { task: "string" },
   keys: { task: "string", active: "boolean" },
+  hands: { task: "string", state: "string", agreement: "string" },
   undone: { task: "string", summary: "string" },
   done: { task: "string", summary: "string", steps: "number" },
   failed: { task: "string", reason: "string", detail: "string" },
@@ -159,6 +171,12 @@ export function parseEvent(line: string): AgentEvent | null {
   for (const [name, kind] of Object.entries(fields)) {
     if (typeof json[name] !== kind) return null;
     event[name] = json[name];
+  }
+  if (event["type"] === "hands") {
+    // An unknown state never leaves the bar unclickable: it is free.
+    if (event["state"] !== "busy") event["state"] = "free";
+    if (typeof json["until_ms"] === "number") event["until_ms"] = json["until_ms"];
+    if (typeof json["notice"] === "string") event["notice"] = json["notice"];
   }
   if (event["type"] === "confirm") {
     // A picture that was sent stays a picture question even when it may not be shown: "" marks it missing.

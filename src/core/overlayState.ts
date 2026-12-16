@@ -157,6 +157,13 @@ export interface OverlayState {
   sharing: Sharing;
   /** The one app the current task shares, kept as it was when the task was sent. */
   shared: string | null;
+  /**
+   * The area agreement in force, while the bar lets the agent's clicks through: only the pill shows, and it can
+   * be neither clicked nor opened. `null` when none holds.
+   */
+  hands: string | null;
+  /** Shown on the pill when the core could not make the bar clickable again after an agreement. */
+  handsNotice: string;
 }
 
 export type UiAction =
@@ -209,6 +216,8 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     resumable: true,
     sharing: { kind: "all" },
     shared: null,
+    hands: null,
+    handsNotice: "",
     ...preferences,
     view: defaultView,
     defaultView,
@@ -275,6 +284,8 @@ function finish(state: OverlayState, summary: string): OverlayState {
 function reduceUi(state: OverlayState, action: UiAction): OverlayState {
   switch (action.type) {
     case "ui/open":
+      // While the bar lets clicks through, nothing the person could not click may open over the area.
+      if (state.hands !== null) return state;
       if (state.phase === "idle") return { ...state, phase: "prompt", draft: "", view: "panel", focused: true };
       return { ...state, view: "panel", focused: true };
     case "ui/close":
@@ -400,6 +411,7 @@ function reduceTaskEvent(state: OverlayState, event: Exclude<AgentEvent, { type:
     case "resumed":
       return state.phase === "paused" ? { ...state, phase: state.resumeTo, message: "" } : state;
     case "keys":
+    case "hands":
       return state;
     case "undone":
       return { ...state, phase: "undone", message: event.summary };
@@ -414,11 +426,32 @@ function reduceTaskEvent(state: OverlayState, event: Exclude<AgentEvent, { type:
 
 const isUiAction = (input: OverlayInput): input is UiAction => input.type.startsWith("ui/");
 
+/** Text on the pill while the bar lets the agent's clicks through. */
+export const HANDS_BUSY = "Clicking in the area: press Esc to stop (moving the mouse also stops it)";
+
+/** Events of the task that end the agreement; the core puts the bar back before they come, and so does this. */
+const ENDS_HANDS: readonly AgentEvent["type"][] = ["confirm", "failed", "done", "stopped", "paused"];
+
+/** True while the open question is shown, or paused on. */
+const asking = (state: OverlayState): boolean =>
+  state.phase === "confirm" || (state.phase === "paused" && state.resumeTo === "confirm");
+
+function reduceHands(state: OverlayState, event: Extract<AgentEvent, { type: "hands" }>): OverlayState {
+  const noticed = event.notice === undefined ? state : { ...state, handsNotice: event.notice };
+  if (event.state === "free") return noticed.hands === event.agreement ? { ...noticed, hands: null } : noticed;
+  // Never over a question: its buttons could not be clicked.
+  if (event.task !== state.task || !isRunning(state.phase) || asking(state)) return noticed;
+  return { ...keepChosenView(noticed), hands: event.agreement, view: "pill", focused: false };
+}
+
 /** The whole behaviour of the overlay: what it shows after each thing that happens. */
 export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
   if (isUiAction(input)) return letGoOfPicture(reduceUi(state, input));
   if (input.type === "heard") return reduceHeard(state, input);
-  return letGoOfPicture(closeStaleConfirm(state.confirm, reduceTaskEvent(state, input)));
+  if (input.type === "hands") return letGoOfPicture(reduceHands(state, input));
+  // The bar takes clicks again before a question or an ending is shown.
+  const ready = ENDS_HANDS.includes(input.type) && input.task === state.task && state.hands !== null ? { ...state, hands: null } : state;
+  return letGoOfPicture(closeStaleConfirm(ready.confirm, reduceTaskEvent(ready, input)));
 }
 
 /**

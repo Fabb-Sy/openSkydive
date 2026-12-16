@@ -6,6 +6,7 @@ pub mod dev_home;
 pub mod doctor;
 pub mod esc_esc;
 pub mod focus;
+pub mod hands;
 pub mod history;
 pub mod key_hold;
 pub mod keys;

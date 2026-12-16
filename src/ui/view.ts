@@ -7,6 +7,7 @@ import {
   partsToSee,
   type AskPart,
   guideComplete,
+  HANDS_BUSY,
   isRunning,
   PICTURE_MAX_SIDE,
   type OverlayState,
@@ -363,6 +364,15 @@ function withSharing(line: PillLine, state: OverlayState): PillLine {
 }
 
 function pillLine(state: OverlayState): PillLine {
+  const line = phaseLine(state);
+  // A failed restore is shown over everything: the bar may not take clicks.
+  if (state.handsNotice !== "") return { ...line, title: state.handsNotice, meta: "" };
+  // The pill cannot be clicked while the bar lets clicks through: it offers no buttons, only the stop key.
+  if (state.hands !== null) return { title: HANDS_BUSY, meta: "", tag: "", buttons: [] };
+  return line;
+}
+
+function phaseLine(state: OverlayState): PillLine {
   const meta = state.step === null ? "" : stepMeta(state.step.n, state.elapsedMs);
   switch (state.phase) {
     case "idle":
