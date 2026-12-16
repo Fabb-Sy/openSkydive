@@ -9,7 +9,7 @@ import zlib
 
 import pytest
 
-from openskydive_bridge.pointer import Pointer, image_size, point_in, png_size, screen_size
+from openskydive_bridge.pointer import RULERS, Pointer, image_size, point_in, png_size, screen_box, screen_size
 
 
 def png(width: int, height: int) -> str:
@@ -114,6 +114,16 @@ def test_a_screen_described_with_numbers_too_large_is_not_used():
     pointer.saw("obs = computer.read()", described(1400, 900, f'"Display 1" ({huge}, 0, 1280, 720)'))
     x, y = pointer.place("computer.point((740, 410))")
     assert all(abs(n) < 10_000 for n in (x, y))
+
+
+@pytest.mark.parametrize("box", ["(0, 0, 0, 720)", "(0, 0, 1280, 0)"])
+def test_a_screen_described_with_no_width_or_height_is_not_used(box):
+    picture = (0.0, 0.0, float(1400 - RULERS[0]), float(900 - RULERS[1]))
+    assert screen_box("obs = computer.read()", described(1400, 900, f'"Display 1" {box}')) == picture
+
+
+def test_a_screen_one_pixel_wide_and_high_is_used():
+    assert screen_box("obs = computer.read()", described(1400, 900, '"Display 1" (5, 6, 1, 1)')) == (5, 6, 1, 1)
 
 
 def test_a_point_moved_with_at_is_read_at_its_new_place():
