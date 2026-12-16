@@ -280,24 +280,40 @@ class PlanRun:
             record["result"] = "failed"
             raise _Stop(f"failed: {_short(reply.text)}")
         started = self._clock()
-        held, detail = await self._check(app, step, reply)
+        try:
+            held, detail = await self._check(app, step, reply)
+        except _Stop as stop:
+            record["result"] = "ran, check unread"
+            raise _Stop(f"ran, but its check could not read the app: {stop}") from None
         record.update(check_ms=round((self._clock() - started) * 1000, 1), result="ok" if held else "check failed")
         if not held:
             raise _Stop(f"ran, but the check failed: {detail}")
         return f"ok: {detail} (run {record['execute_ms']:.0f} ms, check {record['check_ms']:.0f} ms)"
 
     async def _within_budget(self, call: Awaitable):
+        """The call, unless the plan's time runs out first (TimeoutError); a call that times out on its
+        own (the driver's limit for one call) raises _DriverTimeout instead."""
         left = self._deadline - self._clock()
         if left <= 0:
             call.close()
             raise TimeoutError
-        return await asyncio.wait_for(call, left)
+
+        async def own():
+            try:
+                return await call
+            except TimeoutError as error:
+                raise _DriverTimeout from error
+
+        return await asyncio.wait_for(own(), left)
 
     async def _act(self, step: Step, code: str, risky: bool, record: dict) -> Reply | str | Held:
         """The step through the bridge; a failure of any kind ends the plan here, saying so."""
         act = self._desktop.act(step.title, code, risky=True) if risky else self._desktop.act(step.title, code)
         try:
             return await self._within_budget(act)
+        except _DriverTimeout:
+            record["result"] = "timed out"
+            raise _Stop("failed: the driver did not answer in time; this step may or may not have run") from None
         except TimeoutError:
             record["result"] = "timed out"
             raise _Stop(f"stopped: the plan ran out of its time ({self._budget:g} s) here, waiting for an answer or "
@@ -375,6 +391,8 @@ class PlanRun:
     async def _read(self, app: str) -> str:
         try:
             reply = await self._within_budget(self._desktop.read(read_code(app)))
+        except _DriverTimeout:
+            raise _Stop(f"could not read {app}: the driver did not answer in time") from None
         except TimeoutError:
             raise _Stop(f"could not read {app}: the plan ran out of its time ({self._budget:g} s)") from None
         except Exception as error:  # noqa: BLE001 - as a failed read
@@ -404,6 +422,10 @@ class PlanRun:
             return f"{text}\n\n(The app could not be read again: {stop}.)"
         shown = tree if len(tree) <= SHOWN_TREE else tree[:SHOWN_TREE] + "\n... (cut; read the app for the rest)"
         return f"{text}\n\nThe app now:\n{shown}"
+
+
+class _DriverTimeout(Exception):
+    """One driver call took longer than the driver allows it, not the plan's own time running out."""
 
 
 _PARTIAL = re.compile(r"(?m)^Tree: (?:diff|unchanged)$")

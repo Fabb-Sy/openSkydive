@@ -677,7 +677,8 @@ async def test_a_read_that_raises_ends_the_plan_as_a_failed_read():
     desktop.read = broken
     outcome = await runner(desktop)(plan(press(9, "7", "7"), press(10, "8")))
     assert not outcome.complete
-    assert "1. Press 7 -> could not read Calculator: ConnectionError: the driver went away" in outcome.text
+    assert ("1. Press 7 -> ran, but its check could not read the app: could not read Calculator: "
+            "ConnectionError: the driver went away") in outcome.text
 
 
 async def test_a_plan_that_waits_past_its_budget_stops_and_says_how_far_it_got():
@@ -838,3 +839,44 @@ async def test_space_or_return_after_tab_is_asked_about():
         desktop = Calculator()
         outcome = await runner(desktop)(plan(calc_key(move), calc_key(press_)))
         assert desktop.risky == [False, True], (move, press_, outcome.text)
+
+
+# ---- review 2, item 6: what the model is told when a step ran but something after it failed -----------
+
+async def test_a_step_that_ran_but_whose_check_could_not_read_the_app_says_it_ran():
+    desktop = Calculator()
+    read = desktop.read
+
+    async def lost_after_the_step(code):
+        if any(kind == "act" for kind, _ in desktop.log) and not code.startswith("computer.list_windows("):
+            return Reply(False, "ConnectionError: the driver went away")
+        return await read(code)
+
+    desktop.read = lost_after_the_step
+    outcome = await runner(desktop)(plan(press(9, "7", "7"), press(10, "8", "78")))
+    assert "1. Press 7 -> ran, but its check could not read the app" in outcome.text, outcome.text
+    assert outcome.records[0]["result"] == "ran, check unread"
+    assert sum(1 for kind, _ in desktop.log if kind == "act") == 1
+
+
+async def test_one_driver_call_that_times_out_is_not_called_the_plan_running_out_of_time():
+    for where in ("act", "read"):
+        desktop = Calculator()
+        original = getattr(desktop, where)
+
+        async def times_out(*args, _original=original, **kwargs):
+            code = args[-1] if where == "read" else args[1]
+            if where == "act" or "list_windows" not in code and any(k == "act" for k, _ in desktop.log):
+                raise TimeoutError
+            return await _original(*args, **kwargs)
+
+        if where == "act":
+            async def act_times_out(title, code, *, risky=False):
+                desktop.log.append(("act", code))
+                raise TimeoutError
+            desktop.act = act_times_out
+        else:
+            desktop.read = times_out
+        outcome = await runner(desktop)(plan(press(9, "7", "7")))
+        assert "ran out of its time" not in outcome.text, (where, outcome.text)
+        assert "the driver did not answer in time" in outcome.text, (where, outcome.text)
