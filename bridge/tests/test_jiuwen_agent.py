@@ -478,3 +478,26 @@ async def test_a_pause_while_a_plan_step_is_asked_about_reads_the_app_again_firs
     assert _acts(connection) == ['computer.app("Calculator").element(93).click()']
     tool = [m for m in _messages(model.requests[1]) if m["role"] == "tool"][0]
     assert "2. Press 8 -> not run: the run was paused, and since then the app is not as it was" in tool["content"]
+
+
+async def test_run_plan_is_not_cut_by_the_frameworks_tool_timeout(needs_computer_use):
+    """Waiting for the user is not tool time: the plan keeps its own budget (PLAN_BUDGET) instead."""
+    from openskydive_bridge.jiuwen_tools import RunPlanTool
+    from openskydive_bridge.plan_runner import PlanState
+
+    card = RunPlanTool(lambda: None, PlanState()).card
+    assert card.properties["resilience"]["timeout_s"] is None
+
+
+async def test_a_run_plan_that_breaks_skips_the_rest_of_the_reply(needs_computer_use):
+    from openskydive_bridge.jiuwen_tools import RunPlanTool
+    from openskydive_bridge.plan_runner import PlanState
+
+    class Broken:
+        async def read(self, code):
+            raise asyncio.CancelledError()
+
+    state = PlanState()
+    with pytest.raises(asyncio.CancelledError):
+        await RunPlanTool(lambda: Broken(), state).invoke({"app": "Calculator", "steps": [_press(93, "7")]})
+    assert state.blocked() is not None and "did not finish" in state.blocked()

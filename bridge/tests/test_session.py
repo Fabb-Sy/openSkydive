@@ -1630,3 +1630,25 @@ async def test_a_follow_up_in_private_mode_keeps_the_rule_for_the_app():
     assert len(agent.instructions) == 1 and "TextEdit" in agent.instructions[0]
     assert agent.instructions[0].endswith("Use bold")
     await overlay.session.close()
+
+
+async def test_a_question_given_up_by_the_agent_leaves_the_bar_and_a_late_answer_does_nothing():
+    """A run_plan that gave up waiting withdraws its question: the bar goes back to thinking."""
+    clicked = []
+
+    async def gives_up(on_event, authorize):
+        try:
+            await asyncio.wait_for(authorize("Send the reply", "app.element(5).click()"), 0.05)
+        except TimeoutError:
+            clicked.append("gave up")
+        await asyncio.sleep(SLOW)
+
+    overlay = Overlay(Scripted(gives_up))
+    await overlay.start()
+    await overlay.until("confirm")
+    question = overlay.of("confirm")[0].fields["id"]
+    await overlay.until("thinking", 2)
+    assert clicked == ["gave up"] and overlay.events[-1] == event("thinking")
+    await overlay.send("answer", task="t1", id=question, allow=True)
+    assert overlay.events[-1] == event("thinking")
+    await overlay.session.close()

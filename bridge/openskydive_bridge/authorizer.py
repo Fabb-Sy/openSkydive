@@ -283,4 +283,11 @@ class Authorizer:
         else:
             question, allow = question_for(title), allow_label(title)
         self._run.say("confirm", id=request_id, question=question, allow=allow)
-        return await answer
+        try:
+            return await answer
+        except asyncio.CancelledError:
+            # Given up by whoever asked (a plan out of time) or by a stop. The answer is no longer
+            # awaited; while the run goes on, the bar leaves the question for "thinking".
+            if not self._run.ended:
+                self._run.say("thinking")
+            raise

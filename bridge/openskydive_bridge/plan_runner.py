@@ -61,6 +61,10 @@ log = logging.getLogger(__name__)
 
 # How long a check may take to hold, by kind; the tree is read again every POLL seconds until then.
 TIMEOUTS = {"tree_text": 2.5, "screen_change": 2.0, "none": 0.0}
+# How long one plan may take, waiting for the user's answers and pauses included. It ends itself
+# within this, with its result, before the framework's hard limit for a tool (3600 s) would cut it off
+# with none.
+PLAN_BUDGET = 3300.0
 POLL = 0.15
 SHOWN_TREE = 8000  # characters of the tree given back with a plan that did not finish
 
@@ -131,8 +135,11 @@ class PlanRun:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         timeouts: dict[str, float] | None = None,
         watch: Watch | None = None,
+        budget: float = PLAN_BUDGET,
     ):
         self._desktop = desktop
+        self._deadline = clock() + budget
+        self._budget = budget
         self._watch = watch or Unwatched()
         self._holds = self._watch.holds()  # the holds the tree last read has seen
         self._clock = clock
@@ -196,7 +203,10 @@ class PlanRun:
     async def _on_screen(self, app: str) -> str:
         """"no" only when the driver lists, with nothing held back, no window of the app on screen."""
         started = self._clock()
-        reply = await self._desktop.read(on_screen_code(app))
+        try:
+            reply = await self._within_budget(self._desktop.read(on_screen_code(app)))
+        except Exception as error:  # noqa: BLE001 - not knowing is "unknown", as a refusal is
+            reply = Reply(False, type(error).__name__)
         self._before["on_screen_ms"] = round((self._clock() - started) * 1000, 1)
         if isinstance(reply, str) or not reply.ok:
             # Refused (Private mode shares only computer.app), or the platform has no such list.
@@ -231,10 +241,8 @@ class PlanRun:
             if step.kind == "wait":
                 await self._sleep(step.seconds)
                 reply: Reply | str | Held = Reply(True, "")
-            elif why is not None:
-                reply = await self._desktop.act(step.title, step_code(app, step), risky=True)
             else:
-                reply = await self._desktop.act(step.title, step_code(app, step))
+                reply = await self._act(step, step_code(app, step), why is not None, record)
             if not isinstance(reply, Held):
                 break
         record["execute_ms"] = round((self._clock() - started) * 1000, 1)
@@ -251,6 +259,26 @@ class PlanRun:
         if not held:
             raise _Stop(f"ran, but the check failed: {detail}")
         return f"ok: {detail} (run {record['execute_ms']:.0f} ms, check {record['check_ms']:.0f} ms)"
+
+    async def _within_budget(self, call: Awaitable):
+        left = self._deadline - self._clock()
+        if left <= 0:
+            call.close()
+            raise TimeoutError
+        return await asyncio.wait_for(call, left)
+
+    async def _act(self, step: Step, code: str, risky: bool, record: dict) -> Reply | str | Held:
+        """The step through the bridge; a failure of any kind ends the plan here, saying so."""
+        act = self._desktop.act(step.title, code, risky=True) if risky else self._desktop.act(step.title, code)
+        try:
+            return await self._within_budget(act)
+        except TimeoutError:
+            record["result"] = "timed out"
+            raise _Stop(f"stopped: the plan ran out of its time ({self._budget:g} s) here, waiting for an answer or "
+                        "the driver; this step may or may not have run") from None
+        except Exception as error:  # noqa: BLE001 - whatever broke, the model must learn how far the plan got
+            record["result"] = "error"
+            raise _Stop(f"failed: {type(error).__name__}: {_short(str(error))}; it may or may not have run") from None
 
     async def _look_before(self, app: str, record: dict) -> None:
         """The tree a screen_change is seen against: read just before its step, not left from earlier steps."""
@@ -312,7 +340,12 @@ class PlanRun:
         return False, f"{expect.describe()} did not hold within {self._timeouts[expect.kind]:g} s"
 
     async def _read(self, app: str) -> str:
-        reply = await self._desktop.read(read_code(app))
+        try:
+            reply = await self._within_budget(self._desktop.read(read_code(app)))
+        except TimeoutError:
+            raise _Stop(f"could not read {app}: the plan ran out of its time ({self._budget:g} s)") from None
+        except Exception as error:  # noqa: BLE001 - as a failed read
+            raise _Stop(f"could not read {app}: {type(error).__name__}: {_short(str(error))}") from None
         if isinstance(reply, str):
             raise _Stop(reply)
         if not reply.ok:

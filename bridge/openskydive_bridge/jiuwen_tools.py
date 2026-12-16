@@ -21,7 +21,10 @@ class RunPlanTool(Tool):
                  watch: Callable[[], Watch] = Unwatched):
         super().__init__(
             ToolCard(id=f"openskydive.{TOOL}", name=TOOL, description=TOOL_DESCRIPTION, idempotent=False,
-                     input_params=TOOL_SCHEMA)
+                     input_params=TOOL_SCHEMA,
+                     # Out of the framework's 300 s tool timeout: a plan waits for the user's answers and
+                     # pauses, which are not tool time. It keeps its own budget instead (PLAN_BUDGET).
+                     properties={"resilience": {"timeout_s": None}})
         )
         self._desktop = desktop
         self._state = state
@@ -30,7 +33,13 @@ class RunPlanTool(Tool):
         self._watch = watch
 
     async def invoke(self, inputs, **kwargs):
-        outcome = await PlanRun(self._desktop(), watch=self._watch())(inputs)
+        try:
+            outcome = await PlanRun(self._desktop(), watch=self._watch())(inputs)
+        except BaseException:
+            # Cut off from outside (a stop, the framework's hard limit): the reply's later calls were
+            # written before it, so they do not run.
+            self._state.halted = "an earlier run_plan in this reply did not finish"
+            raise
         self.outcomes.append(outcome)
         self._record(outcome)
         self._state.ran(outcome)

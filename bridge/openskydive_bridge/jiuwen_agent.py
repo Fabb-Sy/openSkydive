@@ -38,6 +38,8 @@ NAME = "openskydive_agent"
 DESCRIPTION = "Operates desktop applications for the user through their user interfaces."
 # How long a stop waits for the framework to wind its loop down before the cancellation alone ends it.
 ABORT_WAIT = 0.5
+# How long one driver call of a plan may take; the bridge's question before it is not counted.
+DRIVER_TIMEOUT = 120.0
 
 _LOG = logging.getLogger(__name__)
 
@@ -184,7 +186,8 @@ class ToolkitDesktop:
             return note
         if self._holds() != holds:
             return HELD  # paused while asked about: the plan looks again before it runs the step
-        output = await self._toolkit.call("computer_use", {"title": title, "code": code})
+        output = await asyncio.wait_for(self._toolkit.call("computer_use", {"title": title, "code": code}),
+                                        DRIVER_TIMEOUT)
         data = output.data if isinstance(output.data, dict) else {}
         return Reply(bool(output.success), str(data.get("content") or output.error or ""))
 
@@ -193,7 +196,8 @@ class ToolkitDesktop:
         note = await self._authorize(title, code)
         if note is not None:
             return note
-        result = await self._toolkit.connection.call("computer_use", {"title": title, "code": code})
+        result = await asyncio.wait_for(self._toolkit.connection.call("computer_use", {"title": title, "code": code}),
+                                        DRIVER_TIMEOUT)
         text = "\n".join(block.text for block in result.content if getattr(block, "type", "") == "text")
         return Reply(not result.isError, text)
 

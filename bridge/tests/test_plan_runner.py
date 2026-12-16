@@ -599,3 +599,55 @@ async def test_screen_change_is_seen_against_the_tree_just_before_its_own_step()
         plan(press(93, "7"), no_op))
     assert not outcome.complete
     assert "2. Press multiply -> ran, but the check failed: screen_change did not hold" in outcome.text
+
+
+# ---- a step that breaks, and a plan that waits too long (review 1, item 2) ------------------------------
+
+async def test_a_step_that_raises_ends_the_plan_and_says_how_far_it_got():
+    desktop = Calculator()
+    act = desktop.act
+
+    async def broken(title, code, *, risky=False):
+        if title == "Press 8":
+            raise ConnectionError("the driver went away")
+        return await act(title, code, risky=risky)
+
+    desktop.act = broken
+    outcome = await runner(desktop)(plan(press(93, "7"), press(94, "8"), press(95, "9")))
+    assert not outcome.complete
+    assert "1. Press 7 -> ok" in outcome.text
+    assert "2. Press 8 -> failed: ConnectionError: the driver went away; it may or may not have run" in outcome.text
+    assert "Steps after 2 were not run." in outcome.text and outcome.records[-1]["result"] == "error"
+
+
+async def test_a_read_that_raises_ends_the_plan_as_a_failed_read():
+    desktop = Calculator()
+    read = desktop.read
+
+    async def broken(code):
+        if sum(1 for kind, _ in desktop.log if kind == "act") == 1:
+            raise ConnectionError("the driver went away")
+        return await read(code)
+
+    desktop.read = broken
+    outcome = await runner(desktop)(plan(press(93, "7", "7"), press(94, "8")))
+    assert not outcome.complete
+    assert "1. Press 7 -> could not read Calculator: ConnectionError: the driver went away" in outcome.text
+
+
+async def test_a_plan_that_waits_past_its_budget_stops_and_says_how_far_it_got():
+    """The user never answers the question about step 2: the plan ends inside its own time, with its result."""
+    desktop = Calculator()
+    act = desktop.act
+
+    async def never_answered(title, code, *, risky=False):
+        if title == "Press 8":
+            await asyncio.Event().wait()
+        return await act(title, code, risky=risky)
+
+    desktop.act = never_answered
+    outcome = await runner(desktop, budget=0.2)(plan(press(93, "7"), press(94, "8"), press(95, "9")))
+    assert not outcome.complete
+    assert "1. Press 7 -> ok" in outcome.text
+    assert "2. Press 8 -> stopped: the plan ran out of its time" in outcome.text
+    assert "Steps after 2 were not run." in outcome.text
