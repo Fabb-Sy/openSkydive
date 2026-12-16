@@ -7,6 +7,7 @@ let root: HTMLElement;
 let intents: Intent[];
 let show: (state: OverlayState) => void;
 
+const MIC_OFF = "Type what to do (mic is off, click the mic to turn it on)";
 const state = (inputs: OverlayInput[]): OverlayState => inputs.reduce(reduce, initialState());
 const started: OverlayInput[] = [
   { type: "ui/open" },
@@ -45,36 +46,33 @@ describe("prompt", () => {
 
   it("says the mic is off when it is", () => {
     show(state([{ type: "ui/open" }, { type: "ui/toggleMic" }]));
-    expect(root.querySelector("input")?.placeholder).toBe("Type what to do (mic is off)");
+    expect(root.querySelector("input")?.placeholder).toBe(MIC_OFF);
   });
 
-  describe("names the shortcut that turns the mic back on", () => {
-    const micOff = (labels: KeyLabels): string | undefined => {
-      createView(root, () => {}, () => labels)(state([{ type: "ui/open" }, { type: "ui/toggleMic" }]));
+  describe("says where to turn the mic on, whatever the shortcut", () => {
+    const placeholderWith = (labels: KeyLabels, inputs: OverlayInput[]): string | undefined => {
+      createView(root, () => {}, () => labels)(state(inputs));
       return root.querySelector("input")?.placeholder;
     };
+    const micOff: OverlayInput[] = [{ type: "ui/open" }, { type: "ui/toggleMic" }];
 
     it("on Windows", () => {
-      expect(micOff(keyLabels(defaultBindings("windows"), "windows"))).toBe(
-        "Type what to do (mic is off, Ctrl+D turns it on)",
-      );
+      expect(placeholderWith(keyLabels(defaultBindings("windows"), "windows"), micOff)).toBe(MIC_OFF);
     });
 
     it("on a Mac", () => {
-      expect(micOff(keyLabels(defaultBindings("mac"), "mac"))).toBe("Type what to do (mic is off, ⌘D turns it on)");
+      expect(placeholderWith(keyLabels(defaultBindings("mac"), "mac"), micOff)).toBe(MIC_OFF);
     });
 
     it("after the user rebinds it", () => {
-      expect(micOff(keyLabels({ ...defaultBindings("windows"), mic: "Ctrl+Shift+M" }, "windows"))).toBe(
-        "Type what to do (mic is off, Ctrl+Shift+M turns it on)",
-      );
+      const rebound = keyLabels({ ...defaultBindings("windows"), mic: "Ctrl+Shift+M" }, "windows");
+      expect(placeholderWith(rebound, micOff)).toBe(MIC_OFF);
     });
 
     it("but not while the mic is on", () => {
-      createView(root, () => {}, () => keyLabels(defaultBindings("windows"), "windows"))(
-        state([{ type: "ui/open" }]),
+      expect(placeholderWith(keyLabels(defaultBindings("windows"), "windows"), [{ type: "ui/open" }])).toBe(
+        "Say or type what to do",
       );
-      expect(root.querySelector("input")?.placeholder).toBe("Say or type what to do");
     });
   });
 
