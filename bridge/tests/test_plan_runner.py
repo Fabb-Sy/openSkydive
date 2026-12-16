@@ -1047,10 +1047,15 @@ async def test_a_step_that_fails_on_an_app_that_restarted_is_not_run_again():
 
 
 def test_the_prompt_says_what_to_do_when_an_app_restarted():
+    """Both agents are told the same words (preamble.py); run_plan's section adds only its own steps."""
     from openskydive_bridge.plan_steps import PROMPT_SECTION
+    from openskydive_bridge.preamble import mode_preamble
+    from openskydive_bridge.restart import PROMPT
+
+    assert "A read by name opens an app that is not running: if the task quit it, do not read it again" in PROMPT
+    assert all(mode_preamble(mode).endswith(PROMPT) for mode in ("act", "dry", "guide"))
     text = " ".join(PROMPT_SECTION.split())
-    assert "target process exited or changed" in text and "lists the apps once for you" in text
-    assert "A read by name opens an app that is not running: if the task quit it, do not read it again" in text
+    assert "did not run: the app quit or restarted, and run_plan listed the apps once" in text
 
 
 def test_the_stand_in_display_is_the_driver_s_own_while_a_sum_is_typed():

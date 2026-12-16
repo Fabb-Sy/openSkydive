@@ -115,10 +115,8 @@ screen will change in a way you cannot predict (a page loads, a menu or dialog o
 - When the last step's `tree_text` check proves the task is complete, always set `done: true` and a
   `summary`: once the check holds the task ends there, with no further call. Leave `done` out only
   when something is left to do after the plan.
-- If reading an app says `target process exited or changed` or that its instance selector expired,
-  the app quit or restarted: openSkydive then lists the apps once for you (so does run_plan), and a new
-  read finds it if it is running. A read by name opens an app that is not running: if the task quit
-  it, do not read it again. A step that failed that way did not run: read the app before you do it again.
+- A step that failed with `target process exited or changed` did not run: the app quit or restarted,
+  and run_plan listed the apps once. Read the app before you do it again.
 """
 
 # Key chords that do something hard to take back, recognised from the chord alone, on any of the three

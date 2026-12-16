@@ -40,6 +40,12 @@ NOT_LISTED_NOTE = ("\n(The app quit or restarted since it was last read, and lis
                    "here: it cannot be read again in this task.)")
 
 
+# What both agents are told up front (preamble.py puts it before every request): the same words on each path.
+PROMPT = ("If reading an app says `target process exited or changed`, the app quit or restarted: openSkydive "
+          "then lists the apps once for you, and a new read finds it if it is running. A read by name opens an "
+          "app that is not running: if the task quit it, do not read it again.")
+
+
 def restarted(text: str) -> bool:
     return bool(RESTARTED.search(text or ""))
 

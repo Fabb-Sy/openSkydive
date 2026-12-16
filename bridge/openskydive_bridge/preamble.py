@@ -1,6 +1,7 @@
 """What the model is told about a mode in which it must not act."""
 
 from .protocol import MODES
+from .restart import PROMPT as RESTART_PROMPT
 
 _GUIDE = (
     "You are guiding the user, so you must not act. Look at the screen first. Then perform each step "
@@ -36,7 +37,10 @@ _LANGUAGE = (
     "Write every title and reply in the same language as the request below, "
     "even where your other instructions use another language. "
 )
-_PREAMBLES = {"act": _LANGUAGE + _ACT, "dry": _LANGUAGE + _DRY, "guide": _LANGUAGE + _GUIDE}
+# Both agents keep one driver connection, which loses an app that quit or restarted (restart.py).
+_RESTART = " " + RESTART_PROMPT
+_PREAMBLES = {"act": _LANGUAGE + _ACT + _RESTART, "dry": _LANGUAGE + _DRY + _RESTART,
+              "guide": _LANGUAGE + _GUIDE + _RESTART}
 assert set(_PREAMBLES) == set(MODES)
 
 
