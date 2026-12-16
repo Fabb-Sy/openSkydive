@@ -175,3 +175,14 @@ def test_spans_too_old_to_matter_are_forgotten():
     hands.user_active()
     assert hands._own == []
 
+
+
+def test_a_press_a_second_after_the_start_is_yours():
+    """(desktop 12-16 22:23) Warm, the first step came 1.2 s after the start; a key pressed 0.7 s later,
+    while the model was thinking, fell in a 2 s grace and paused nothing."""
+    desk = Desk()
+    hands = watching(desk)
+    desk.now += 1.0
+    desk.last_input = desk.now
+    assert hands.user_active()
+    assert GRACE <= 0.5

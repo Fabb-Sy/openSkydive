@@ -1697,3 +1697,34 @@ async def test_private_mode_lets_the_bridge_list_no_apps():
     await overlay.start()
     await overlay.until("done")
     assert seen[0] is not None and "Private mode" in seen[0] and seen[1] is None
+
+
+class Desk:
+    """The desktop's clock and last input, as the test sets them (hands_off reads them)."""
+
+    def __init__(self):
+        self.now = 1000.0
+        self.last_input = 0.0
+
+    def clock(self):
+        return self.now
+
+    def idle(self):
+        return self.now - self.last_input
+
+
+async def test_a_key_pressed_a_second_after_the_start_while_the_model_thinks_pauses_the_run():
+    """(desktop 12-16 22:23, calc_keypause, a warm run) The real HandsOff, Authorizer and arbiter: a key
+    pressed while the model is thinking, a second after the start, pauses the run before its next click."""
+    from openskydive_bridge.hands_off import HandsOff
+
+    desk = Desk()
+    overlay = Overlay(FakeAgent([READ, CLICK], step_delay=0.2), confirm=False,
+                      hands_off=HandsOff(desk.idle, desk.clock))
+    await overlay.start()
+    await overlay.until("step")
+    desk.now += 1.0  # a second after the start, the agent thinking about its next step
+    desk.last_input = desk.now
+    await overlay.until("paused")
+    assert overlay.of("paused")[0] == event("paused", reason="Paused: you used the mouse or keyboard", resumable=True)
+    assert len(overlay.of("step")) == 1, "the click did not run"

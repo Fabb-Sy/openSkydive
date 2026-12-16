@@ -16,7 +16,12 @@ from typing import Callable
 log = logging.getLogger(__name__)
 
 ACTIVE_WITHIN = 3.0  # input this recent means you are using the desktop
-GRACE = 2.0  # input this soon after a start or a resume is the press that did it
+# Input this soon after a start, a resume or an answer is the press that did it: the release of the key or
+# button that sent it lands a few hundred ms after. Not longer: on a warm run the first step comes about a
+# second after the start, and a press of yours in the grace is never counted, however long it is held to.
+# At 2.0 s (12-16 22:23, calc_keypause) a key pressed 1.95 s after the start, while the model was thinking,
+# paused nothing, and the plan ran to its end.
+GRACE = 0.5
 OWN_SLACK = 0.5  # input this close to one of the agent's own steps is the agent's
 
 Idle = Callable[[], float | None]
