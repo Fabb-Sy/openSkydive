@@ -65,7 +65,10 @@ Runs the backend the machine has: MLX on Apple silicon, else PyTorch (`OPENSKYDI
 - The grid in b): PR #6's benchmark configuration (16×16, 640 px, "click the blue square") and the
   perf-roadmap thresholds it was measured against.
 - A Chrome of its own throwaway profile per run, as PR #6's `bridge_bench.py` did, so your own
-  Chrome, profile and windows are not touched.
+  Chrome, profile and windows are not touched. Your Chrome may stay open: the check's window has a
+  title unique to the run, found in `computer.list_windows` (only windows with exactly that title are
+  printed), and read by the app id the driver gives it, `computer.app(<id>)`, as `qa/live/plan_check.py`'s
+  focus case does. If no window or more than one has that title, nothing is done.
 
 Not reused: PR #6's ScreenCaptureKit display stream. The bridge reads pictures per window from the
 driver, and a) checks that path instead.

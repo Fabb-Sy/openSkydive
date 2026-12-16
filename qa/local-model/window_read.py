@@ -106,16 +106,16 @@ async def run(args) -> dict:
     else:
         connection = await common.real_driver()
         cleanup = [connection.close]
-        try:  # what is opened so far is closed if setting up fails (our_chrome raises when it cannot tell)
+        try:  # what is opened so far is closed if setting up fails (our_window raises when it cannot tell)
             call = connection.call
             read_resource = connection.session.read_resource
-            before = await common.chrome_instances(call)
+            await common.none_titled(call, title)
             server = common.PageServer({"animate": False})
             cleanup.append(server.close)
             window = common.ChromeWindow(server.url + "animate.html", title)
             cleanup.append(window.close)
             time.sleep(3)  # let the window open and draw
-            app = await common.our_chrome(call, before)
+            app = await common.our_window(call, title)
         except BaseException:
             await clean_up(cleanup)
             raise

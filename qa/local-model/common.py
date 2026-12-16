@@ -18,7 +18,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -153,7 +153,8 @@ class ChromeWindow:
     """
 
     def __init__(self, url: str, title: str, position=(80, 60), size=(720, 560)):
-        self.title = title
+        self.title = title  # the page takes it as its exact window title (``?title=``)
+        url += ("&" if "?" in url else "?") + "title=" + quote(title)
         self.profile = Path(tempfile.mkdtemp(prefix="osd-local-model-chrome-"))
         self.process = subprocess.Popen(
             [CHROME, f"--user-data-dir={self.profile}", f"--app={url}", "--no-first-run",
@@ -170,44 +171,49 @@ class ChromeWindow:
         shutil.rmtree(self.profile, ignore_errors=True)
 
 
-LIST_APPS = ('print(repr([(getattr(a, "id", None) or a.get("id"), getattr(a, "display_name", None) or '
-             'a.get("display_name"), getattr(a, "is_running", None) if not isinstance(a, dict) else '
-             'a.get("is_running")) for a in computer.list_apps()]))')
+IDS_MARK = "OSD-WINDOW-IDS"
 
 
-async def chrome_instances(call) -> set[str]:
-    """The ids the driver gives the running Google Chrome processes."""
+def titled_code(title: str) -> str:
+    """The app ids of the Chrome windows on screen whose title is exactly this one; only those are printed."""
+    return (f"print({IDS_MARK!r}, [w.app_id for w in computer.list_windows(app_name={json.dumps(CHROME_APP)}).windows "
+            f"if w.title == {json.dumps(title)}])")
+
+
+async def titled(call, title: str) -> list[int]:
+    """The driver's app ids of the windows titled exactly ``title`` (as plan_check's focus case finds its form)."""
     import ast
 
-    result = await call("computer_use", {"title": "List apps", "code": LIST_APPS})
+    result = await call("computer_use", {"title": "Find the check's window", "code": titled_code(title)})
     text = "\n".join(getattr(block, "text", "") or "" for block in result.content)
     for line in text.splitlines():
-        line = line.strip()
-        if line.startswith("[") and line.endswith("]"):
-            try:
-                apps = ast.literal_eval(line)
-            except (ValueError, SyntaxError):
-                continue
-            return {str(id_) for id_, name, running in apps if name == CHROME_APP and running}
-    raise RuntimeError("could not read the driver's app list: " + " ".join(text.split())[:300])
+        if line.strip().startswith(IDS_MARK):
+            return [int(value) for value in ast.literal_eval(line.strip()[len(IDS_MARK):].strip())]
+    raise RuntimeError("could not list the windows: " + " ".join(text.split())[:300])
 
 
-async def our_chrome(call, before: set[str], wait: float = 10.0) -> str:
-    """The selector of the benchmark's own Chrome: the one instance that was not running before it opened.
+async def none_titled(call, title: str) -> None:
+    """Before the check's window opens: no window may have its title, else the one found could be yours."""
+    found = await titled(call, title)
+    if found:
+        raise RuntimeError(f"a window titled {title!r} is already open (it may be yours): nothing was done")
 
-    With the user's Chrome running too, ``computer.app("Google Chrome")`` could reach either, so the
-    new instance's own id is used; if the driver does not tell them apart, the run stops here.
+
+async def our_window(call, title: str, wait: float = 10.0) -> int:
+    """The app id of the check's own window: the one window titled exactly ``title``.
+
+    An integer: the driver binds computer.app(<id>) to that one running app, so your own Chrome,
+    running too, is never reached. Never "Google Chrome", which the driver refuses as ambiguous.
     """
     import asyncio
 
     end = time.monotonic() + wait
     while True:
-        new = await chrome_instances(call) - before
-        if len(new) == 1:
-            return new.pop()
-        if time.monotonic() >= end:  # never the plain name: it could reach your own Chrome
-            raise RuntimeError(f"cannot tell the benchmark's Chrome from the others (before {sorted(before)}, "
-                               f"new {sorted(new)}); close your own Chrome and run again")
+        found = await titled(call, title)
+        if len(found) == 1:
+            return found[0]
+        if len(found) > 1 or time.monotonic() >= end:
+            raise RuntimeError(f"{len(found)} windows titled {title!r}: cannot tell the check's own; nothing was done")
         await asyncio.sleep(0.5)
 
 

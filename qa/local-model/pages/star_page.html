@@ -22,6 +22,8 @@
   <canvas id="star" width="90" height="90"></canvas>
 </div>
 <script>
+// The window's exact title, unique to this run, so the driver's list_windows finds this window alone.
+const osdTitle = new URLSearchParams(location.search).get("title"); if (osdTitle) document.title = osdTitle;
 const cv = document.getElementById("star");
 function drawStar() {
   const g = cv.getContext("2d");

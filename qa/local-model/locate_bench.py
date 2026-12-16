@@ -277,7 +277,7 @@ async def star(args, backend, rng) -> dict:
 
         connection = await common.real_driver()
         cleanup = [connection.close]
-        before = await common.chrome_instances(connection.call)
+        await common.none_titled(connection.call, title)
         server = common.PageServer({"round": 0, "x": 250, "y": 150})
         window = common.ChromeWindow(server.url + "star_page.html", title)
         cleanup += [window.close, server.close]
@@ -288,7 +288,7 @@ async def star(args, backend, rng) -> dict:
 
         frames = DeliveredFrames(connection.call, allow)
         frames.server = server
-    app = "star" if args.dry_run else await common.our_chrome(connection.call, before)
+    app = "star" if args.dry_run else await common.our_window(connection.call, title)
     try:
         for round_ in range(1, args.rounds + 1):
             x, y = rng.randrange(0, 510), rng.randrange(60, 330)

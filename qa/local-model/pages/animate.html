@@ -14,6 +14,8 @@
 <div class="word" id="first">Juniper</div>
 <div class="word" id="corner">Quokka</div>
 <script>
+// The window's exact title, unique to this run, so the driver's list_windows finds this window alone.
+const osdTitle = new URLSearchParams(location.search).get("title"); if (osdTitle) document.title = osdTitle;
 let animate = false, t = 0;
 async function poll() {
   try { animate = !!(await (await fetch("/state", {cache: "no-store"})).json()).animate; } catch (e) {}
