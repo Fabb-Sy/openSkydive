@@ -428,3 +428,9 @@ def test_a_printable_character_and_its_shift_form_are_typing_not_unreadable_chor
     for key in ("+", "*", "=", "shift+8", "shift+=", "Shift+A"):
         assert risky_chord(key) is None, key
     assert risky_chord("shift+f4") is not None and risky_chord("cmd+") is not None
+
+
+def test_a_window_title_with_a_semicolon_is_read():
+    """(review 3, item 3) A title may hold a semicolon; a window with no title is still read."""
+    assert window_state('App: "X".\nWindow 0: "a; b" (main, current); window=0\nTree: full\n').target == "0"
+    assert window_state(CHROME_FORM).target == "0"

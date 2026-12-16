@@ -916,3 +916,23 @@ async def test_a_tree_cut_short_says_to_read_it_whole_since_a_plain_read_now_giv
     assert "cut" in cut and 'computer.app("Calculator").read(view="tree", full=True)' in cut, cut
     # What the note says to run gives the rest: a plain read on this connection is only "unchanged".
     assert "Tree: unchanged" in (await desktop.read('computer.app("Calculator").read(view="tree")')).text
+
+
+# ---- review 3 ---------------------------------------------------------------------------------------------
+
+async def test_a_key_step_aimed_at_the_password_field_is_asked_about():
+    """(review 3, item 1) As typing into it is: a key step with the field's element."""
+    desktop = Form()
+    step = {**form_key("h"), "element": 17, "label": "安全文本栏 Password"}
+    outcome = await runner(desktop)(form_plan(step))
+    assert desktop.risky == [True], outcome.text
+
+
+def test_a_short_text_is_not_found_in_a_renumbered_element_at_the_start_of_a_line():
+    """(review 3, item 2) Calculator's display line `4 text ‎0`: its number starts the line."""
+    from openskydive_bridge.plan_runner import _shows_new
+    before = calculator("0")
+    after = renumbered(before, 4, 5)  # the display's own number, at the start of its line
+    assert not _shows_new("5", before, after)
+    in_line, at_start = renumbered(before, 8, 59), renumbered(before, 4, 59)
+    assert _shows_new("59", before, in_line) == _shows_new("59", before, at_start) is False

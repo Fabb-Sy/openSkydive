@@ -241,7 +241,7 @@ def risky_chord(chord: str) -> str | None:
 # An element number: at the start of a (tab-indented) line, maybe after a "Region: "-style prefix, or after
 # " | " inside an "Elements [...]" line; always followed by a space.
 _HEADING = r"[A-Za-z][A-Za-z ]*(?: \[[^\]\n]*\])?: "  # "Region: ", "Toolbar: ", "Elements [...]: "
-_ID = re.compile(rf"(?:^\t*(?:{_HEADING})?|\| )(\d+)(?= )")
+_ID = re.compile(rf"(?:^\t*(?:{_HEADING})?|\| )(\d+)(?= )", re.MULTILINE)
 _FIRST = re.compile(rf"^\t*(?:{_HEADING})?(\d+) (.*)$")
 _LATER = re.compile(r"^(\d+) (.*)$")
 # A password field as the driver writes it: its role (Chinese or English), or the driver's own attribute,
@@ -398,8 +398,9 @@ def is_toggle(tree: str, number: int | None) -> bool:
 _SINGLE = re.compile(r"^Window (\S+?)(?::.*)?, App: ")
 _DETAILED = re.compile(r"(?m)^Detailed observation: Window (\S+?);")
 # A window line, with its title or without one (`Window 0: (main, current, reports input); window=0`):
-# a title never starts with "(", so the flags are not taken for one.
-_MEMBER = re.compile(r"^Window (\S+?):(?: (?!\()[^;]*?)?(?: \(([^()]*)\))?; window=\S+")
+# a title is quoted, and may hold ";" or "(": unquoted words never start with "(", so the flags are not
+# taken for a title.
+_MEMBER = re.compile(r'^Window (\S+?):(?: (?:"(?:[^"\\]|\\.)*"|(?!\()[^;]*?))?(?: \(([^()]*)\))?; window=\S+')
 _BLOCKED = re.compile(r"^Blocked by: (.+)$")
 
 
@@ -641,7 +642,7 @@ def read_step(data: object, tree: str | None) -> Step:
     if kind in ("click", "double_click") and tree is not None and is_toggle(tree, element) and expect.kind != "tree_text":
         raise InvalidStep("a click on a checkbox, switch or radio button flips it each time: check it with tree_text "
                           "showing its new state")
-    if kind == "type" and tree is not None and is_secret_field(tree, element):
+    if kind in ("type", "key") and tree is not None and is_secret_field(tree, element):
         risky = True  # the user's policy: a password is typed only after the user said yes (gate.py)
     return Step(kind, title, expect, element, label, at, text, direction, pages, seconds, risky)
 
