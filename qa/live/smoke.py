@@ -62,23 +62,27 @@ with Computer() as c:
     if %(click)r:
         subprocess.run(["open", "-a", "Calculator"], check=True); time.sleep(1.5)
         app = c.app("Calculator")
-        tree = app.read(view="tree").text
-        m = None
-        for label in %(labels)r:
-            m = re.search(r"(\d+) button " + re.escape(label) + r"(?:\s|$|\|)", tree)
-            if m: break
-        def display():
+        def display(tree):
             texts = [t.replace("\u200e", "").replace("\u200f", "").strip()
-                     for t in re.findall(r"^\s*\d+ text (.*)$", app.read(view="tree").text, re.M)]
+                     for t in re.findall(r"^\s*\d+ text (.*)$", tree, re.M)]
             return texts[-1] if texts else None
+        def clear_button(tree):
+            for label in %(labels)r:  # after a digit, Calculator's All Clear turns into Clear
+                m = re.search(r"(\d+) button " + re.escape(label) + r"(?:\s|$|\|)", tree)
+                if m:
+                    return m
+        # a key and a click must each change the display: 7 typed, then (All) Clear back to 0.
+        # Element numbers expire with every read, so the button is looked up in the latest read.
+        app.read(view="tree")
+        app.press_key("escape"); time.sleep(0.2); app.press_key("7"); time.sleep(0.4)
+        tree = app.read(view="tree").text
+        typed, m = display(tree), clear_button(tree)
         if m is None:
-            out["click"] = {"error": "no All Clear button in the Calculator tree"}
+            out["click"] = {"error": "no (All) Clear button in the Calculator tree"}
         else:
-            # a key and a click must each change the display: 7 typed, then All Clear back to 0
-            app.press_key("escape"); time.sleep(0.2); app.press_key("7"); time.sleep(0.4)
-            typed = display()
             r = app.element(int(m.group(1))).click(); time.sleep(0.4)
-            out["click"] = {"typed": typed, "cleared": display(), "ref": m.group(1), "receipt": str(r)[:80]}
+            out["click"] = {"typed": typed, "cleared": display(app.read(view="tree").text), "ref": m.group(1),
+                            "receipt": str(r)[:80]}
 print("PROBE " + json.dumps(out))
 """
 
@@ -98,7 +102,8 @@ def driver_probe(env: dict, click: bool) -> dict:
     for line in r.stdout.splitlines():
         if line.startswith("PROBE "):
             return json.loads(line[6:])
-    return {"error": (r.stderr or r.stdout)[-400:]}
+    lines = [l for l in (r.stderr or r.stdout).splitlines() if l.strip() and not l.startswith(("  ", "Effect:"))]
+    return {"error": lines[-1][:300] if lines else f"exit {r.returncode}, no output"}  # the exception, not the stack
 
 
 def click_took_effect(c: dict) -> tuple[bool, str]:
@@ -107,7 +112,7 @@ def click_took_effect(c: dict) -> tuple[bool, str]:
     if "error" in c:
         return False, c["error"]
     ok = c.get("typed") == "7" and c.get("cleared") == "0"
-    return ok, f"key 7 -> display {c.get('typed')!r}; All Clear (element {c.get('ref')}) -> display {c.get('cleared')!r}"
+    return ok, f"key 7 -> display {c.get('typed')!r}; (All) Clear (element {c.get('ref')}) -> display {c.get('cleared')!r}"
 
 
 def driver_results(name: str, env: dict, click: bool, probe=driver_probe) -> list[Result]:
