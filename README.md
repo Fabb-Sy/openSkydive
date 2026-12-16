@@ -363,6 +363,45 @@ and step kinds, not your task, window titles, trees or code; typed text only by 
 Both agents list the running apps once before a task's first step, and again when an app quit or restarted
 since it was last read, so a read finds the app's new process. The list is not sent to the model.
 
+#### The local model: `locate` (off by default)
+
+The jiuwen agent can also find a described target ("the third star") in an app's window with a vision model
+that runs on this computer, GUI-Actor-2B, and click it there. It is off by default: openSkydive does not ship
+the model or its runtime, and the bridge never downloads anything. It turns on when all three are there:
+
+1. **The jiuwen agent**: `OPENSKYDIVE_AGENT=jiuwen` (above).
+2. **A backend** in the bridge's environment, after `scripts/start.sh` has set it up once. On Apple silicon:
+
+   ```bash
+   uv pip install --python bridge/.venv -e "bridge[local-mlx]"
+   ```
+
+   On Linux or Windows with an NVIDIA card it is PyTorch instead (`bridge[local-torch]`, after the CUDA build of
+   `torch` and `torchvision`): see [docs/local-model.md](docs/local-model.md#1-install-a-backend-into-the-bridges-environment).
+   About 780 MB.
+3. **The model's files**, about 4.5 GB, at the pinned revision, into the Hugging Face cache
+   (`~/.cache/huggingface/hub`):
+
+   ```bash
+   bridge/.venv/bin/hf download microsoft/GUI-Actor-2B-Qwen2-VL "model.safetensors" "config.json" "generation_config.json" "preprocessor_config.json" "chat_template.json" "tokenizer.json" "tokenizer_config.json" "vocab.json" "merges.txt" "added_tokens.json" "special_tokens_map.json" --revision 8f87b366d004425a9823502553e2097c71116ece
+   ```
+
+   The bridge checks each file's SHA-256 before it loads the model; to check the large one by hand, see
+   [docs/local-model.md](docs/local-model.md#3-what-the-bridge-checks).
+
+It needs about 5 GB of memory while loaded (Apple silicon, or an NVIDIA card; a CPU only when you ask for it).
+A call takes about 1 s. To see whether it is on, and why not:
+
+```bash
+cd bridge && .venv/bin/python -c "import os; from openskydive_bridge.locate_model import choose, Unavailable; b = choose(os.environ); print('locate is not offered: ' + b.reason if isinstance(b, Unavailable) else 'locate is offered')"
+```
+
+The bridge's log says the same line when the agent starts. `OPENSKYDIVE_LOCATE=off` turns it off again;
+`OPENSKYDIVE_LOCATE_PRELOAD=1` loads the model when the agent starts instead of at the first call. Settings,
+what `locate` answers and its known limits: [docs/local-model.md](docs/local-model.md). Licences: the model's
+weights are MIT, built on Qwen2-VL-2B-Instruct (Apache 2.0); the code adapted from GUI-Actor is MIT (see
+Acknowledgements).
+
 ## Appearance
 
 Settings → Appearance: **Top pill** (default), **Menu bar popover** (opens under the tray icon), or **Mascot**

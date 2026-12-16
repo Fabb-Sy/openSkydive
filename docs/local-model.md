@@ -37,10 +37,11 @@ Another version makes the backend unavailable, with that reason.
 ## 2. Download the files (about 4.5 GB), at the pinned revision
 
 ```bash
-hf download microsoft/GUI-Actor-2B-Qwen2-VL --revision 8f87b366d004425a9823502553e2097c71116ece --include "model.safetensors" "config.json" "generation_config.json" "preprocessor_config.json" "chat_template.json" "tokenizer.json" "tokenizer_config.json" "vocab.json" "merges.txt" "added_tokens.json" "special_tokens_map.json"
+hf download microsoft/GUI-Actor-2B-Qwen2-VL "model.safetensors" "config.json" "generation_config.json" "preprocessor_config.json" "chat_template.json" "tokenizer.json" "tokenizer_config.json" "vocab.json" "merges.txt" "added_tokens.json" "special_tokens_map.json" --revision 8f87b366d004425a9823502553e2097c71116ece
 ```
 
-`hf` comes with `huggingface_hub` (older versions call it `huggingface-cli download`). The files go
+`hf` comes with `huggingface_hub` (older versions call it `huggingface-cli download`). Name the files as above, not after `--include`: with `--include`, `hf` 2.x
+takes the first name as the pattern and the rest as files, and skips `model.safetensors`. The files go
 to the Hugging Face cache (`~/.cache/huggingface/hub`, or `HF_HUB_CACHE` / `HF_HOME`), where the
 bridge looks for them. Both backends use these same files.
 
@@ -91,6 +92,19 @@ shasum -a 256 ~/.cache/huggingface/hub/models--microsoft--GUI-Actor-2B-Qwen2-VL/
 
 It must print `63c798ba4fe73c9a92c4d15fa58ca9739774d83bfcd7911d5d2c58310fbd9146`.
 
+## 4. Check that it is on
+
+From the checkout, with the same environment variables the app has:
+
+```bash
+cd bridge && .venv/bin/python -c "import os; from openskydive_bridge.locate_model import choose, Unavailable; b = choose(os.environ); print('locate is not offered: ' + b.reason if isinstance(b, Unavailable) else 'locate is offered')"
+```
+
+It checks what the agent checks when it starts (a backend, the 11 files with their sizes, the settings below)
+and loads nothing. "locate is offered" means the jiuwen agent (`OPENSKYDIVE_AGENT=jiuwen`) offers the tool;
+otherwise the line gives the reason, the same line the bridge's log has when the agent starts. A file that
+fails its SHA-256 check is only found at the first call, which then answers "not available" with the reason.
+
 ## Settings
 
 | Variable | Effect |
@@ -136,3 +150,19 @@ CUDA card shared with other programs, what is free now); with too little, `locat
 available: only N GB free" and tries again at the next call. A load that fails for any other
 reason is not tried again until the bridge restarts. The load time is written to the run log
 (`load_ms`) with the call that loaded it.
+
+## Known limits
+
+- **The score does not say whether a target is there**: the model points at what looks most like the
+  description even when it is absent, so `locate` answers a candidate with the text under it to judge.
+- **Small targets in the whole picture**: a 22 px target in a 1944x1215 picture was hit 17 times in 100;
+  with a `region` around it, 99 in 100. Give `region` when the target is small.
+- **Memory**: about 5 GB from the first load until the bridge exits.
+- **The model's thread cannot be stopped**: past its time limit the call answers "not available", and later
+  calls answer "busy" until the thread ends.
+- **Linux has no text recognition** in the driver, so the check under the point says "unchecked" there.
+- **Windows**: where symbolic links cannot be made and the Hugging Face cache is on another drive, staging the
+  files fails ("not available"). Windows text recognition for the check is not yet verified on real hardware,
+  nor PyTorch on MPS.
+- **Window titles**: a title that contains `onScreen=false` or `Coordinate mapping: stale` makes the picture
+  wrongly unusable (cautious: never wrongly usable).
