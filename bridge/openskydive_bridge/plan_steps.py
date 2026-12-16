@@ -95,11 +95,14 @@ screen will change in a way you cannot predict (a page loads, a menu or dialog o
   coming to block its window, or its current window changing, after a step whose `expect` is not
   `screen_change`. Nothing runs while the app's window is minimized, on another desktop space or
   blocked by one of its dialogs.
-- Typing or a key with no `element` goes to whatever has the focus: it may not come straight after a
-  click whose `expect` is `none`.
+- Typing or a key with no `element` goes to whatever has the focus: since the last step with a
+  `tree_text` or `screen_change` check, no click, Return, Space, Escape or shortcut may have run with
+  `expect` `none`. After a
+  `screen_change` that opened a dialog, it is asked about.
 - Mark a step `risky` when it sends, submits, deletes, pays or is otherwise hard to undo: the user is
-  asked before it runs, and a "no" ends the plan. Typing into a password field and key chords that
-  close, quit or delete are asked about without the mark.
+  asked before it runs, and a "no" ends the plan. Typing where a password field is shown, and every
+  shortcut other than copy, cut, paste, undo, redo, select all, find and moving the cursor, are asked
+  about without the mark.
 - Set `done` (and `summary`) when the last step's `tree_text` check proves the task is complete:
   the task then ends without another turn.
 """
@@ -132,6 +135,16 @@ _RISKY_CHORDS = {
     "shift+delete": "deletes without the Recycle Bin",
 }
 _ORDER = ("super", "ctrl", "alt", "shift")
+# Chords with a modifier that only edit, select or move within what has the focus. Any other chord with
+# a modifier is asked about: a list of the dangerous ones is never complete (one more modifier, another
+# desktop's binding), a list of the harmless ones can be.
+_NAVIGATION = ("left", "right", "up", "down", "home", "end", "pageup", "pagedown")
+_SAFE_CHORDS = frozenset(
+    [f"{m}+{k}" for m in ("super", "ctrl") for k in ("a", "c", "x", "v", "z", "y", "f", "g", *_NAVIGATION)]
+    + [f"{m}+shift+{k}" for m in ("super", "ctrl") for k in ("z", "g", *_NAVIGATION)]
+    + [f"shift+{k}" for k in ("tab", *_NAVIGATION)]
+    + [f"alt+{k}" for k in _NAVIGATION] + [f"alt+shift+{k}" for k in _NAVIGATION]
+)
 
 
 class InvalidStep(ValueError):
@@ -197,19 +210,29 @@ def normalize_chord(chord: str) -> str:
 
 
 def risky_chord(chord: str) -> str | None:
+    """Why a key step needs the user's yes: a chord with a modifier that is not only editing or moving.
+
+    A key with no modifier (Return, Escape, a letter, Delete) is judged as typing is: by the step's
+    own risky mark and the gate. A chord that cannot be read is asked about.
+    """
     try:
         name = normalize_chord(chord)
     except ValueError:
+        return f"key {chord!r} is not a chord this can read"
+    if "+" not in name or name in _SAFE_CHORDS:
         return None
     why = _RISKY_CHORDS.get(name)
-    return None if why is None else f"key {name} {why}"
+    return f"key {name} {why}" if why is not None else f"key {name} is a shortcut not known to be harmless"
 
 
 # ---- the tree ------------------------------------------------------------------------------------
 
 # An element number: at the start of a (tab-indented) line, maybe after a "Region: "-style prefix, or after
 # " | " inside an "Elements [...]" line; always followed by a space.
-_ID = re.compile(r"(?:^\t*(?:[A-Za-z][A-Za-z ]*: )?|\| )(\d+)(?= )")
+_HEADING = r"[A-Za-z][A-Za-z ]*(?: \[[^\]\n]*\])?: "  # "Region: ", "Toolbar: ", "Elements [...]: "
+_ID = re.compile(rf"(?:^\t*(?:{_HEADING})?|\| )(\d+)(?= )")
+_FIRST = re.compile(rf"^\t*(?:{_HEADING})?(\d+) (.*)$")
+_LATER = re.compile(r"^(\d+) (.*)$")
 _SECRET = re.compile(r"Protected: true|安全文本栏|secure text|password", re.IGNORECASE)
 _TOGGLE = re.compile(
     r"(?:^|\s)\[[ xX✓-]?\](?:\s|$)|开关按钮|复选框|单选按钮|切换|\b(?:check ?box|switch|toggle|radio)\b", re.IGNORECASE
@@ -227,15 +250,30 @@ def tree_elements(tree: str) -> frozenset[int]:
     return frozenset(found)
 
 
+def _element(tree: str, number: int) -> tuple[str, str]:
+    """The line an element is on and its own words, found only where the tree writes element numbers:
+    at the start of a line (maybe after a heading such as "Region: ") or after " | " on it. A number
+    inside an element's text ("Total: 5 items") is not an element."""
+    for line in tree.splitlines():
+        for index, part in enumerate(line.split(" | ")):
+            match = (_FIRST if index == 0 else _LATER).match(part)
+            if match and int(match.group(1)) == number:
+                return line.strip(), match.group(2).strip()
+    return "", ""
+
+
 def element_line(tree: str, number: int) -> str:
-    match = re.search(rf"(?m)^.*(?:^|\t|: |\| ){number} [^|\n]*", tree)
-    return match.group(0).strip() if match else ""
+    return _element(tree, number)[0]
 
 
 def element_label(tree: str, number: int) -> str:
     """The words the tree shows after an element's number, up to the next element on that line."""
-    match = re.search(rf"(?m)(?:^|\t|: |\| ){number} ([^|\n]*)", tree)
-    return match.group(1).strip() if match else ""
+    return _element(tree, number)[1]
+
+
+def has_secret_field(tree: str | None) -> bool:
+    """Whether the tree shows a password field anywhere: the focus may be in it."""
+    return tree is not None and any(_SECRET.search(line) for line in tree.splitlines() if _ID.match(line.split(" | ")[0]))
 
 
 def is_secret_field(tree: str, number: int | None) -> bool:
@@ -539,13 +577,40 @@ def goes_to_focus(step: Step) -> bool:
     return step.kind in ("type", "key") and step.element is None
 
 
-def unchecked_click_then_focus(before: Step, step: Step) -> bool:
-    """A focus step straight after a click nothing checked.
+_PRESSES = frozenset({"return", "space", "escape"})  # press the focused or default button, or close a dialog
+
+
+def may_open_a_window(step: Step) -> bool:
+    """A step that can open a dialog or move the focus out of the window: a click; Return, Space or
+    Escape; a chord not known to only edit or move (cmd+o). A letter, a digit, Tab or an arrow stays
+    where it is, and so does typing (its text is one line)."""
+    if step.kind in ("click", "double_click"):
+        return True
+    if step.kind != "key":
+        return False
+    try:
+        name = normalize_chord(step.text or "")
+    except ValueError:
+        return True
+    return name in _PRESSES or ("+" in name and name not in _SAFE_CHORDS)
+
+
+def unchecked_then_focus(before: list[Step], step: Step) -> bool:
+    """A focus step while nothing has read the app since a step that may have opened a dialog.
 
     An element number keeps naming the one element it was read as (the driver's numbers are session
-    identities, never reused), so a numbered step cannot land on a dialog; a focus step can.
+    identities, never reused), so a numbered step cannot land on a dialog; a focus step can. A
+    tree_text or screen_change check reads the app (a dialog a screen_change opens is the runner's
+    to catch); a wait, a scroll or typing in between reads nothing.
     """
-    return goes_to_focus(step) and before.kind in ("click", "double_click") and before.expect.kind == "none"
+    if not goes_to_focus(step):
+        return False
+    for earlier in reversed(before):
+        if earlier.expect.kind != "none":
+            return False
+        if may_open_a_window(earlier):
+            return True
+    return False
 
 
 def read_plan(data: object, tree: str | None) -> Plan:
@@ -569,10 +634,10 @@ def read_plan(data: object, tree: str | None) -> Plan:
     for number, item in enumerate(raw, 1):
         try:
             step = read_step(item, tree)
-            if steps and unchecked_click_then_focus(steps[-1], step):
+            if unchecked_then_focus(steps, step):
                 raise InvalidStep(
-                    f"it {step.kind}s into whatever has the focus right after a click with no check, and that click "
-                    "may have opened a dialog: give the click an expect")
+                    f"it {step.kind}s into whatever has the focus, and since the last check a click or key may have "
+                    "opened a dialog: give that step an expect")
             steps.append(step)
         except InvalidStep as error:
             cut = f"step {number} was invalid ({error}); it and the steps after it were not run"

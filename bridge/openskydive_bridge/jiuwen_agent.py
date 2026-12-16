@@ -38,6 +38,8 @@ NAME = "openskydive_agent"
 DESCRIPTION = "Operates desktop applications for the user through their user interfaces."
 # How long a stop waits for the framework to wind its loop down before the cancellation alone ends it.
 ABORT_WAIT = 0.5
+# What a computer_use call of a reply gets in place of running once the user gave a new instruction.
+STEERED_NOTE = "Not run: the user gave a new instruction, which comes next. Read it before acting again."
 # How long one driver call of a plan may take; the bridge's question before it is not counted.
 DRIVER_TIMEOUT = 120.0
 
@@ -122,7 +124,7 @@ class JiuwenAgent(RealAgent):
         deep = DeepAgent(card)
         from .jiuwen_tools import RunPlanTool
 
-        desktop = ToolkitDesktop(toolkit, self._gated, self.holds)
+        desktop = ToolkitDesktop(toolkit, self._gated, self.holds, self.steered)
         options = {
             "card": card,
             "tools": [*toolkit.tools, RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self)],
@@ -161,9 +163,14 @@ class JiuwenAgent(RealAgent):
         blocked = self._plans.blocked()
         if blocked is not None:
             return blocked
+        if self.steered():
+            return STEERED_NOTE
         if risky:
-            return await self._authorize(title, code, risky=True)
-        return await self._authorize(title, code)
+            note = await self._authorize(title, code, risky=True)
+        else:
+            note = await self._authorize(title, code)
+        # An instruction that came while the call was asked about is read before the call runs.
+        return STEERED_NOTE if note is None and self.steered() else note
 
 
 class ToolkitDesktop:
@@ -174,14 +181,17 @@ class ToolkitDesktop:
     connection directly, so the overlay does not show it as a step.
     """
 
-    def __init__(self, toolkit: Any, authorize, holds=lambda: 0):
+    def __init__(self, toolkit: Any, authorize, holds=lambda: 0, steered=lambda: False):
         self._toolkit = toolkit
         self._authorize = authorize
         self._holds = holds  # the run's pauses so far
+        self._steered = steered  # a new instruction the model has not read yet
 
     async def act(self, title: str, code: str, *, risky: bool = False) -> Reply | str | Held:
         holds = self._holds()
         note = await self._authorize(title, code, risky=risky)
+        if self._steered():
+            return HELD  # a new instruction came while asked about: the plan stops at this boundary
         if note is not None:
             return note
         if self._holds() != holds:

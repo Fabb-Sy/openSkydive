@@ -7,6 +7,9 @@ import pytest
 from openskydive_bridge.gate import Decision, Gate, is_input, takes_over_input
 from openskydive_bridge.plan_steps import (
     InvalidStep,
+    element_label,
+    element_line,
+    is_secret_field,
     labels_match,
     names_elements,
     read_plan,
@@ -112,7 +115,8 @@ def test_typing_into_a_password_field_needs_the_users_yes():
 
 def test_chords_that_are_hard_to_undo_are_risky_on_every_desktop():
     assert risky_chord("Cmd+Q") and risky_chord("cmd+Return") and risky_chord("alt+F4") and risky_chord("ctrl+w")
-    assert risky_chord("cmd+a") is None and risky_chord("return") is None and risky_chord("nonsense+") is None
+    assert risky_chord("cmd+a") is None and risky_chord("return") is None
+    assert risky_chord("nonsense+")  # a chord it cannot read is asked about (review 1, item 7)
     key = read_plan(plan({"kind": "key", "title": "Quit", "text": "cmd+q", "expect": {"kind": "none"}}), None)
     assert key.steps[0].risk().startswith("key super+q")
 
@@ -269,7 +273,7 @@ def focus_after(click_expect: dict, focus: dict) -> dict:
 def test_typing_to_the_focus_right_after_an_unchecked_click_is_cut():
     plan = read_plan(focus_after({"kind": "none"}, {"kind": "type", "title": "Type", "text": "hi",
                                                     "expect": {"kind": "none"}}), None)
-    assert len(plan.steps) == 1 and "give the click an expect" in plan.cut
+    assert len(plan.steps) == 1 and "give that step an expect" in plan.cut
     plan = read_plan(focus_after({"kind": "none"}, {"kind": "key", "title": "Enter", "text": "tab",
                                                     "expect": {"kind": "tree_text", "text": "x"}}), None)
     assert len(plan.steps) == 1
@@ -317,3 +321,66 @@ def test_the_gate_asks_about_a_step_marked_risky_and_only_then():
     assert Gate("act", EveryApp(), confirm_all=True).check("Press 7", code) is Decision.CONFIRM
     assert Gate("dry", EveryApp()).check("Press 7", code, risky=True) is Decision.REFUSE
     assert Gate("act", EveryApp()).check("Look", "computer.app('X').read()", risky=True) is Decision.ALLOW
+
+
+# ---- review 1, items 4, 6 and 7 -----------------------------------------------------------------------
+
+def _plan_of(*steps):
+    return read_plan({"app": "Calculator", "steps": list(steps)}, None)
+
+
+_CLICK = {"kind": "click", "title": "Open", "element": 5, "label": "Open", "expect": {"kind": "none"}}
+_RETURN = {"kind": "key", "title": "Confirm", "text": "return", "expect": {"kind": "none"}}
+
+
+@pytest.mark.parametrize("between", [
+    {"kind": "wait", "title": "Wait", "seconds": 0.1, "expect": {"kind": "none"}},
+    {"kind": "scroll", "title": "Scroll", "element": 6, "label": "list", "direction": "down", "expect": {"kind": "none"}},
+    {"kind": "type", "title": "Type", "element": 7, "label": "Name", "text": "a", "expect": {"kind": "none"}},
+])
+def test_a_focus_step_is_cut_after_an_unchecked_click_with_steps_between(between):
+    """(4) Since the last checked read, a click may have opened a dialog; a wait or a scroll does not undo that."""
+    plan = _plan_of(_CLICK, between, _RETURN)
+    assert len(plan.steps) == 2 and "step 3 was invalid" in plan.cut
+
+
+def test_a_focus_step_after_an_unchecked_key_is_cut_too():
+    """(4) A key such as cmd+o opens a window as a click does."""
+    plan = _plan_of({**_RETURN, "text": "cmd+o", "title": "Open"}, _RETURN)
+    assert len(plan.steps) == 1 and "step 2 was invalid" in plan.cut
+
+
+def test_a_tree_text_check_confirms_the_focus_again():
+    checked = {**_CLICK, "expect": {"kind": "tree_text", "text": "Name"}}
+    plan = _plan_of(_CLICK, checked, _RETURN)
+    assert len(plan.steps) == 3 and not plan.cut
+
+
+def test_an_element_number_inside_text_is_not_that_element():
+    """(6) "Total: 5 items" is element 12's text, not element 5."""
+    tree = "Tree: full\n\t12 text Total: 5 items\n\t5 secure text field Password\n"
+    assert is_secret_field(tree, 5)
+    assert element_label(tree, 5) == "secure text field Password"
+    tree = "Tree: full\n\t12 text Total: 5 items\n"
+    assert element_line(tree, 5) == "" and 5 not in tree_elements(tree)
+
+
+def test_element_lines_with_a_heading_or_after_a_bar_are_found():
+    tree = "Tree: full\n\tRegion: 1 分离组\n\t\t9 button 7 | 10 button 8\n\tElements [标尺标记]: 38 Value: 0 | 39 Value: 2\n"
+    assert element_label(tree, 1) == "分离组" and element_label(tree, 10) == "button 8"
+    assert {1, 9, 10, 38, 39} <= tree_elements(tree)
+
+
+@pytest.mark.parametrize("chord", ["super+shift+w", "ctrl+shift+w", "ctrl+F4", "alt+shift+F4", "super+alt+q",
+                                   "ctrl+shift+q", "super+d", "super+shift+Delete", "super+shift+Return", "cmd+s",
+                                   "cmd+n", "ctrl+alt+t"])
+def test_a_chord_not_known_to_be_safe_is_asked_about(chord):
+    """(7) Not a list of the dangerous ones: any chord with a modifier outside a small safe list."""
+    assert risky_chord(chord) is not None
+
+
+@pytest.mark.parametrize("chord", ["cmd+a", "cmd+c", "cmd+v", "cmd+x", "cmd+z", "cmd+shift+z", "ctrl+a",
+                                   "shift+tab", "shift+left", "alt+left", "cmd+left", "return", "escape", "tab",
+                                   "a", "delete", "f5"])
+def test_a_safe_chord_or_a_plain_key_is_not(chord):
+    assert risky_chord(chord) is None

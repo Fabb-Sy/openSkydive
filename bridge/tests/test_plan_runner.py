@@ -651,3 +651,26 @@ async def test_a_plan_that_waits_past_its_budget_stops_and_says_how_far_it_got()
     assert "1. Press 7 -> ok" in outcome.text
     assert "2. Press 8 -> stopped: the plan ran out of its time" in outcome.text
     assert "Steps after 2 were not run." in outcome.text
+
+
+# ---- focus steps, password fields (review 1, items 3 and 4) -------------------------------------------
+
+async def test_typing_with_no_element_in_an_app_showing_a_password_field_is_asked_about():
+    """(3) The focus may be on the password field: a click there, or the app put it there."""
+    desktop = Calculator()
+    desktop.extra = PASSWORD_LINE
+    step = {"kind": "type", "title": "Type the password", "text": "hunter2", "expect": {"kind": "none"}}
+    outcome = await runner(desktop)(plan(step))
+    assert desktop.risky == [True], outcome.text
+    assert "password" in outcome.records[0]["risky"]
+
+
+async def test_a_key_with_no_element_after_a_screen_change_that_opened_a_dialog_is_asked_about():
+    """(4) The dialog is the step's expected change, but Return would now press its default button."""
+    desktop = Calculator()
+    desktop.after_press = opens_a_sheet
+    step = {**press(93, "7"), "expect": {"kind": "screen_change"}}
+    enter = {"kind": "key", "title": "Confirm", "text": "return", "expect": {"kind": "none"}}
+    outcome = await runner(desktop)(plan(step, enter))
+    assert desktop.risky == [False, True], outcome.text
+    assert "dialog" in outcome.records[1]["risky"]

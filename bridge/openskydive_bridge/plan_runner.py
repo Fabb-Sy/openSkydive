@@ -45,6 +45,8 @@ from typing import Awaitable, Callable, Protocol
 
 from .plan_steps import (
     InvalidStep,
+    goes_to_focus,
+    has_secret_field,
     Plan,
     Step,
     none_on_screen,
@@ -148,6 +150,7 @@ class PlanRun:
         self._tree: str | None = None  # the app's tree as last read, the base a screen_change is seen against
         self._fresh = False  # whether that tree was read after the last step
         self._before: dict = {}
+        self._dialog: str | None = None  # a dialog a screen_change step opened: focus steps go to it
 
     async def __call__(self, arguments: object) -> Outcome:
         try:
@@ -231,6 +234,10 @@ class PlanRun:
             record["text_len"] = len(step.text)  # the length only: typed text is the user's
         records.append(record)
         why = step.risk()
+        if why is None and step.kind == "type" and step.element is None and has_secret_field(self._tree):
+            why = "types into whatever has the focus in an app showing a password field"
+        if why is None and goes_to_focus(step) and self._dialog is not None:
+            why = f"goes to whatever has the focus, and {self._dialog}"
         if why is not None:
             record["risky"] = why  # the bridge asks the user before it runs; execute_ms includes the answer
         if step.expect.kind == "screen_change" and not self._fresh:
@@ -328,6 +335,8 @@ class PlanRun:
             self._tree, self._fresh = tree, True
             if odd is not None and expect.kind != "screen_change":
                 return False, f"{odd}, which this step did not expect"
+            if odd is not None:
+                self._dialog = odd
             if expect.kind == "tree_text" and _shows_new(expect.text, before, tree):
                 return True, f"the app shows {expect.text!r}"
             if expect.kind == "screen_change" and before is not None and _changed(before, tree):

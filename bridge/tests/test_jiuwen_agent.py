@@ -432,13 +432,13 @@ async def test_a_new_instruction_mid_plan_stops_it_and_is_read_at_the_next_model
         await agent.close()
         model.close()
     assert taken == [True] and answer == "Using 9 now."
-    assert _acts(connection) == ['computer.app("Calculator").element(93).click()',
-                                 'computer.app("Calculator").element(94).click()']
+    # Press 8 was being asked about when the instruction came: it does not run (review 1, item 8).
+    assert _acts(connection) == ['computer.app("Calculator").element(93).click()']
     first, second = (_messages(request) for request in model.requests)
     assert second[: len(first)] == first  # only appended to
     tool, steering = second[len(first) + 1:]
-    assert tool["role"] == "tool" and "3. Press 9 -> not run: the user gave a new instruction" in tool["content"]
-    assert "The user changed the instruction: 2 of 3 steps ran" in tool["content"]
+    assert tool["role"] == "tool" and "2. Press 8 -> not run: the user gave a new instruction" in tool["content"]
+    assert "The user changed the instruction: 1 of 3 steps ran" in tool["content"]
     assert steering["role"] == "user" and "Use 9 instead" in steering["content"]
 
 
@@ -501,3 +501,49 @@ async def test_a_run_plan_that_breaks_skips_the_rest_of_the_reply(needs_computer
     with pytest.raises(asyncio.CancelledError):
         await RunPlanTool(lambda: Broken(), state).invoke({"app": "Calculator", "steps": [_press(93, "7")]})
     assert state.blocked() is not None and "did not finish" in state.blocked()
+
+
+# ---- a new instruction while a step is asked about (review 1, item 8); no openJiuwen needed ----------
+
+class Toolkit:
+    def __init__(self):
+        self.calls = []
+
+    async def call(self, name, inputs):
+        self.calls.append(inputs["code"])
+        raise AssertionError("the step ran")
+
+
+async def test_a_step_asked_about_while_a_new_instruction_came_does_not_run():
+    from openskydive_bridge.jiuwen_agent import ToolkitDesktop
+    from openskydive_bridge.plan_runner import HELD
+    from openskydive_bridge.steering import Steering
+
+    steering = Steering()
+    steering.started()
+
+    async def answered_yes_after_a_new_instruction(title, code, risky=False):
+        steering.push("make it 9 instead")
+        return None
+
+    toolkit = Toolkit()
+    desktop = ToolkitDesktop(toolkit, answered_yes_after_a_new_instruction, steered=steering.pending)
+    assert await desktop.act("Send", "app.element(5).click()", risky=True) is HELD
+    assert toolkit.calls == []
+
+
+async def test_a_computer_use_call_after_a_new_instruction_is_not_run_or_asked_about():
+    agent = JiuwenAgent({})
+    asked = []
+
+    async def authorize(title, code, risky=False):
+        asked.append(title)
+        agent._steering.push("make it 9 instead")
+        return None
+
+    agent._authorize = authorize
+    agent._steering.started()
+    note = await agent._gated("Press 7", "app.element(93).click()")
+    assert asked == ["Press 7"] and note is not None and "new instruction" in note
+    note = await agent._gated("Press 8", "app.element(94).click()")
+    assert asked == ["Press 7"] and "new instruction" in note
