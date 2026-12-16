@@ -43,6 +43,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Protocol
 
+from .restart import LIST_APPS, restarted
 from .plan_steps import (
     InvalidStep,
     app_name,
@@ -278,7 +279,7 @@ class PlanRun:
         self._ran.append(step)
         if not reply.ok:
             record["result"] = "failed"
-            hint = RESTARTED_HINT if _RESTARTED.search(reply.text) else ""
+            hint = RESTARTED_HINT if restarted(reply.text) else ""
             raise _Stop(f"failed: {_short(reply.text)}{hint}")
         started = self._clock()
         try:
@@ -411,7 +412,7 @@ class PlanRun:
         reply = await self._read_once(app)
         if isinstance(reply, str):
             raise _Stop(reply)
-        if not reply.ok and _RESTARTED.search(reply.text):
+        if not reply.ok and restarted(reply.text):
             # The connection keeps the app's old process until the driver lists the apps (desktop, 12-16).
             await self._list_apps()
             reply = await self._read_once(app)
@@ -448,8 +449,6 @@ class PlanRun:
 
 
 # What the driver says when the app's process it knew on this connection is gone.
-_RESTARTED = re.compile(r"target process exited or changed|instance selector expired|stale_target")
-LIST_APPS = "print(computer.list_apps())"
 RESTARTED_HINT = (" (the app seems to have restarted: this step did not run; call computer.list_apps() once, "
                   "then read the app before you do it again)")
 

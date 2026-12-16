@@ -17,6 +17,7 @@ from .model_config import (
     from_env,
 )
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, as_sent, read_call
+from .restart import Refresher
 
 GATED_TOOL = "computer_use"
 KEYLESS = "not-needed"
@@ -47,10 +48,13 @@ class RealAgent:
         self._agent = None
         self._on_event: OnEvent = _ignore
         self._authorize: Authorize = _refuse
+        self._refresher: Refresher | None = None
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         agent = self._agent or self._build()
         self._on_event, self._authorize = on_event, authorize
+        if self._refresher is not None:
+            self._refresher.started()
         try:
             result = await agent.invoke({"query": query, "conversation_id": conversation_id})
         finally:
@@ -86,7 +90,19 @@ class RealAgent:
             on_event=lambda kind, data: self._on_event(kind, data),
             rails=[_authorize_rail(lambda title, code: self._authorize(title, code))],
         )
+        self._refresh_apps(getattr(self._agent, "toolkit", None))
         return self._agent
+
+    def _refresh_apps(self, toolkit, mark=lambda event, **fields: None, authorize=None) -> None:
+        """List the apps before a task's first computer_use call, and read again an app that restarted
+        (restart.py): the toolkit's computer_use goes through its ``call``."""
+        if toolkit is None or not hasattr(toolkit, "call") or not hasattr(toolkit, "connection"):
+            return
+        authorize = authorize or (lambda: self._authorize)
+        # The connection is looked up at each call: it is the toolkit's, which may replace it.
+        self._refresher = Refresher(toolkit.call, lambda name, inputs: toolkit.connection.call(name, inputs),
+                                    authorize, mark)
+        toolkit.call = self._refresher.call
 
     def _model(self, settings: ModelSettings):
         from computer_use_agent.resilience import install_stream_retry

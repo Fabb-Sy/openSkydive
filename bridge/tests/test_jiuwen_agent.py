@@ -74,7 +74,9 @@ async def test_each_model_call_only_adds_to_the_one_before(needs_computer_use):
         await agent.close()
         model.close()
     assert answer == "It shows 7."
-    assert len(connection.calls) == 3
+    # The model's three reads, after the apps listed once before the task's first computer_use call.
+    assert [inputs["code"] for _, inputs in connection.calls][0] == "print(computer.list_apps())"
+    assert len(connection.calls) == 4
     assert len(model.requests) == 4
     for before, after in zip(model.requests, model.requests[1:]):
         assert _messages(after)[: len(_messages(before))] == _messages(before)

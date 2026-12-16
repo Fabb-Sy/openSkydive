@@ -120,11 +120,13 @@ class JiuwenAgent(RealAgent):
         model = self._model(settings)
         config = self._config()
         toolkit = ComputerUseToolkit(config, on_event=lambda kind, data: self._on_event(kind, data))
+        plain_call = toolkit.call  # run_plan's steps: its own reads already handle an app that restarted
+        self._refresh_apps(toolkit, lambda event, **fields: self._run_log.mark(event, **fields), lambda: self._gated)
         card = AgentCard(name=NAME, description=DESCRIPTION)
         deep = DeepAgent(card)
         from .jiuwen_tools import RunPlanTool
 
-        desktop = ToolkitDesktop(toolkit, self._gated, self.holds, self.steered)
+        desktop = ToolkitDesktop(toolkit, self._gated, self.holds, self.steered, call=plain_call)
         options = {
             "card": card,
             "tools": [*toolkit.tools, RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self)],
@@ -181,8 +183,9 @@ class ToolkitDesktop:
     connection directly, so the overlay does not show it as a step.
     """
 
-    def __init__(self, toolkit: Any, authorize, holds=lambda: 0, steered=lambda: False):
+    def __init__(self, toolkit: Any, authorize, holds=lambda: 0, steered=lambda: False, call=None):
         self._toolkit = toolkit
+        self._call = call or toolkit.call
         self._authorize = authorize
         self._holds = holds  # the run's pauses so far
         self._steered = steered  # a new instruction the model has not read yet
@@ -196,7 +199,7 @@ class ToolkitDesktop:
             return note
         if self._holds() != holds:
             return HELD  # paused while asked about: the plan looks again before it runs the step
-        output = await asyncio.wait_for(self._toolkit.call("computer_use", {"title": title, "code": code}),
+        output = await asyncio.wait_for(self._call("computer_use", {"title": title, "code": code}),
                                         DRIVER_TIMEOUT)
         data = output.data if isinstance(output.data, dict) else {}
         return Reply(bool(output.success), str(data.get("content") or output.error or ""))
