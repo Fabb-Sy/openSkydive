@@ -27,7 +27,8 @@ export type AgentEvent =
    * `question` is the bridge's own words. `preview` is a picture of what is asked about: present whenever the
    * bridge sent one, and the empty string when what it sent may not be shown (see `isPreviewDataUrl`), so the
    * overlay can refuse to allow it. `screen_text` is text read from the person's window in the area, and
-   * `target` the assistant's own words for what it will click; each is left out when it breaks its limits.
+   * `target` the assistant's own words for what it will click; each is left out when it breaks its limits, and
+   * `preview` is then the empty string too, so the question cannot be allowed without what it says is shown.
    */
   | {
       type: "confirm";
@@ -162,6 +163,11 @@ export function parseEvent(line: string): AgentEvent | null {
   if (event["type"] === "confirm") {
     // A picture that was sent stays a picture question even when it may not be shown: "" marks it missing.
     if ("preview" in json) event["preview"] = isPreviewDataUrl(json["preview"]) ? json["preview"] : "";
+    // Text that was sent but breaks its limits is not "no text": the question says it is shown, so it is a
+    // picture question that cannot be shown in full, and cannot be allowed.
+    const textBroken = "screen_text" in json && !isScreenText(json["screen_text"]);
+    const targetBroken = "target" in json && !isTarget(json["target"]);
+    if (textBroken || targetBroken) event["preview"] = "";
     if (isScreenText(json["screen_text"])) event["screen_text"] = [...json["screen_text"]];
     if (isTarget(json["target"])) event["target"] = json["target"];
   }

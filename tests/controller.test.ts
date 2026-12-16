@@ -194,8 +194,15 @@ describe("Controller", () => {
     controller.handle({ type: "answer", allow: true });
     expect(transport.sent.map((c) => c.type)).toEqual(["start"]);
     controller.handle({ type: "picture", id: "c2", shown: true });
+    // Drawn is not enough: the picture and the question must have been in the panel's visible area too.
+    controller.handle({ type: "answer", allow: true });
+    expect(transport.sent.map((c) => c.type)).toEqual(["start"]);
+    controller.handle({ type: "seen", id: "c2", part: "picture" });
+    controller.handle({ type: "seen", id: "c2", part: "question" });
     controller.handle({ type: "answer", allow: true });
     expect(transport.sent.at(-1)).toEqual({ type: "answer", task: "t1", id: "c2", allow: true });
+    // The question opened the panel over the pill: answering it goes back to the pill.
+    expect(last().view).toBe("pill");
   });
 
   it("sends only a skip for a question whose picture could not be shown", () => {

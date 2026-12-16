@@ -90,6 +90,7 @@ describe("a confirm's preview", () => {
 });
 
 describe("a confirm's screen text and target", () => {
+  const PNG = "data:image/png;base64,iVBORw0KGgo=";
   const confirm = (extra: Record<string, unknown>): string =>
     JSON.stringify({ dir: "event", type: "confirm", task: "t1", id: "c1", question: "Allow clicks here?", allow: "Allow", ...extra });
 
@@ -107,9 +108,12 @@ describe("a confirm's screen text and target", () => {
     ["a string, not a list", "Row 3"],
     ["an object", { 0: "Row 3" }],
     ["null", null],
-  ])("drops screen text that is %s", (_name, screen_text) => {
+  ])("drops screen text that is %s, and marks the question's picture as one that cannot be shown", (_name, screen_text) => {
     expect(isScreenText(screen_text)).toBe(false);
     expect(parseEvent(confirm({ screen_text }))).not.toHaveProperty("screen_text");
+    // Never "no text": the question says the text is shown, so it cannot be allowed without it.
+    expect(parseEvent(confirm({ screen_text, preview: PNG }))).toMatchObject({ preview: "" });
+    expect(parseEvent(confirm({ screen_text }))).toMatchObject({ preview: "" });
   });
 
   it.each<[string, unknown]>([
@@ -117,9 +121,15 @@ describe("a confirm's screen text and target", () => {
     ["a number", 5],
     ["a list", ["the cell"]],
     ["null", null],
-  ])("drops a target of %s", (_name, target) => {
+  ])("drops a target of %s, and marks the question's picture as one that cannot be shown", (_name, target) => {
     expect(isTarget(target)).toBe(false);
     expect(parseEvent(confirm({ target }))).not.toHaveProperty("target");
+    expect(parseEvent(confirm({ target, preview: PNG }))).toMatchObject({ preview: "" });
+  });
+
+  it("leaves a question without screen text or a target as it was", () => {
+    expect(parseEvent(confirm({}))).not.toHaveProperty("preview");
+    expect(parseEvent(confirm({ preview: PNG, screen_text: ["Row 3"], target: "the cell" }))).toMatchObject({ preview: PNG });
   });
 
   it("is not taken from any other event", () => {

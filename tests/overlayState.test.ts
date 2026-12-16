@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canAllow, chosenIn, initialState, preferencesIn, reduce, type OverlayInput, type OverlayState, type Sharing } from "../src/core/overlayState";
+import { canAllow, chosenIn, initialState, partsToSee, preferencesIn, reduce, type OverlayInput, type OverlayState, type Sharing } from "../src/core/overlayState";
 
 const run = (inputs: OverlayInput[], from: OverlayState = initialState()): OverlayState =>
   inputs.reduce(reduce, from);
@@ -159,6 +159,11 @@ describe("a question's picture", () => {
   const ask = (preview?: unknown): OverlayInput =>
     ({ type: "confirm", task: "t1", id: "c1", question: "Allow clicks in this area?", allow: "Allow", preview }) as OverlayInput;
   const asked = (): OverlayState => reduce(working(), ask(PNG));
+  const SEE_ALL: OverlayInput[] = [
+    { type: "ui/partSeen", id: "c1", part: "picture" },
+    { type: "ui/partSeen", id: "c1", part: "question" },
+  ];
+  const seeAll = (state: OverlayState): OverlayState => run(SEE_ALL, state);
 
   it("is kept with the open question", () => {
     expect(asked()).toMatchObject({
@@ -200,8 +205,93 @@ describe("a question's picture", () => {
     expect(reduce(state, { type: "ui/answer", allow: true })).toBe(state);
     const shown = reduce(state, { type: "ui/pictureShown", id: "c1" });
     expect(shown.confirm?.picture).toBe("shown");
-    expect(canAllow(shown)).toBe(true);
-    expect(reduce(shown, { type: "ui/answer", allow: true })).toMatchObject({ phase: "thinking", confirm: null });
+    expect(canAllow(shown)).toBe(false);
+    const reviewed = seeAll(shown);
+    expect(canAllow(reviewed)).toBe(true);
+    expect(reduce(reviewed, { type: "ui/answer", allow: true })).toMatchObject({ phase: "thinking", confirm: null });
+  });
+
+  it("waits until the picture, the question with its limits and the window's text have each been in view", () => {
+    const withText = reduce(working(), { ...(ask(PNG) as object), screen_text: ["Row 3"] } as OverlayInput);
+    let state = reduce(withText, { type: "ui/pictureShown", id: "c1" });
+    for (const part of ["picture", "question"] as const) {
+      state = reduce(state, { type: "ui/partSeen", id: "c1", part });
+      expect(canAllow(state)).toBe(false);
+    }
+    state = reduce(state, { type: "ui/partSeen", id: "c1", part: "screenText" });
+    expect(state.confirm?.seen).toEqual(["picture", "question", "screenText"]);
+    expect(canAllow(state)).toBe(true);
+    // Without text in the area there is no text to see.
+    expect(partsToSee(asked().confirm as NonNullable<OverlayState["confirm"]>)).toEqual(["picture", "question"]);
+  });
+
+  it("counts a part as seen only for the open question, in the panel, once its picture is drawn", () => {
+    const pending = asked();
+    expect(reduce(pending, { type: "ui/partSeen", id: "c1", part: "picture" })).toBe(pending);
+    const shown = reduce(pending, { type: "ui/pictureShown", id: "c1" });
+    expect(reduce(shown, { type: "ui/partSeen", id: "c0", part: "picture" })).toBe(shown);
+    const inPill = { ...shown, view: "pill" as const };
+    for (const input of [{ type: "ui/partSeen", id: "c1", part: "picture" }, { type: "ui/pictureShown", id: "c1" }] as OverlayInput[]) {
+      expect(reduce(inPill, input).confirm).toMatchObject({ picture: "pending", seen: [] });
+    }
+  });
+
+  it.each<[string, OverlayInput]>([
+    ["the panel is collapsed", { type: "ui/close" }],
+    ["a pause interrupts the question", { type: "paused", task: "t1", reason: "You are using the mouse", resumable: true }],
+  ])("goes back to pending, with nothing seen, when %s, and must be drawn and seen again", (_name, input) => {
+    const reviewed = seeAll(reduce(asked(), { type: "ui/pictureShown", id: "c1" }));
+    const dropped = reduce(reviewed, input);
+    expect(dropped.confirm).toMatchObject({ picture: "pending", seen: [] });
+    expect(canAllow(dropped)).toBe(false);
+    const back = reduce(dropped, input.type === "ui/close" ? { type: "ui/open" } : { type: "resumed", task: "t1" });
+    expect(back).toMatchObject({ phase: "confirm", view: "panel", confirm: { picture: "pending", seen: [] } });
+    expect(canAllow(back)).toBe(false);
+    expect(canAllow(seeAll(reduce(back, { type: "ui/pictureShown", id: "c1" })))).toBe(true);
+  });
+
+  it("stays missing when the panel is collapsed and opened again", () => {
+    const failed = reduce(asked(), { type: "ui/pictureFailed", id: "c1" });
+    const again = run([{ type: "ui/close" }, { type: "ui/open" }, { type: "ui/pictureShown", id: "c1" }], failed);
+    expect(again.confirm?.picture).toBe("missing");
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["screen text of 9 lines", { screen_text: Array.from({ length: 9 }, () => "a") }],
+    ["a screen text line of 81 characters", { screen_text: ["x".repeat(81)] }],
+    ["screen text that is not a list", { screen_text: "Row 3" }],
+    ["a target of 201 characters", { target: "y".repeat(201) }],
+  ])("treats %s as a picture that cannot be shown, never as no text", (_name, extra) => {
+    for (const preview of [PNG, undefined]) {
+      const state = reduce(working(), { ...(ask(preview) as object), ...extra } as OverlayInput);
+      expect(state.confirm).toMatchObject({ picture: "missing", preview: null });
+      expect(canAllow(state)).toBe(false);
+      expect(reduce(state, { type: "ui/pictureShown", id: "c1" }).confirm?.picture).toBe("missing");
+    }
+  });
+
+  it.each<[string, OverlayInput[]]>([
+    ["it is allowed", [{ type: "ui/pictureShown", id: "c1" }, ...SEE_ALL, { type: "ui/answer", allow: true }]],
+    ["it is skipped", [{ type: "ui/answer", allow: false }]],
+    ["the agent moves on without an answer", [{ type: "thinking", task: "t1" }]],
+    ["the task fails", [{ type: "failed", task: "t1", reason: "The window closed", detail: "" }]],
+  ])("goes back to the pill the person had once %s", (_name, inputs) => {
+    expect(asked().view).toBe("panel");
+    expect(run(inputs, asked()).view).toBe("pill");
+  });
+
+  it("stays in the panel after it is answered when the panel was open before, or the person chose it since", () => {
+    const opened = reduce(working(), { type: "ui/open" });
+    expect(reduce(reduce(opened, ask(PNG)), { type: "ui/answer", allow: false }).view).toBe("panel");
+    const chosen = run([{ type: "ui/close" }, { type: "ui/open" }, { type: "ui/answer", allow: false }], asked());
+    expect(chosen.view).toBe("panel");
+    const collapsed = run([{ type: "ui/close" }, { type: "ui/answer", allow: false }], asked());
+    expect(collapsed.view).toBe("pill");
+  });
+
+  it("goes back to the pill after a second question that follows the first in the panel", () => {
+    const second = { ...(ask(PNG) as object), id: "c2" } as OverlayInput;
+    expect(run([second, { type: "ui/answer", allow: false }], asked()).view).toBe("pill");
   });
 
   it("cannot be allowed once its picture failed, even if a late load says shown", () => {

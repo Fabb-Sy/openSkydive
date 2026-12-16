@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
 import { defaultBindings, keyLabels, NO_KEY_LABELS, type KeyLabels } from "../src/core/shortcuts";
-import { routeShortcut } from "../src/core/shortcutRouter";
-import { createView, type Intent } from "../src/ui/view";
+import { routeKey, routeShortcut } from "../src/core/shortcutRouter";
+import { createView, type Intent, type Seeing } from "../src/ui/view";
 
 let root: HTMLElement;
 let intents: Intent[];
@@ -614,23 +614,81 @@ describe("a question's picture", () => {
     );
   const missing = (): HTMLElement | null => root.querySelector<HTMLElement>("[data-part=picture-missing]");
 
-  /** The view and the reducer together, as the controller joins them: the view's picture reports reach the state. */
-  function live(inputs: OverlayInput[]): { current: () => OverlayState } {
+  /**
+   * Where things are in the panel, as the test lays them out: every element has no height until placed, as in
+   * jsdom. `later` waits for `look()`, as the page waits for its next frame.
+   */
+  const sight = (() => {
+    let boxes = new Map<Element, { top: number; bottom: number }>();
+    let queued: (() => void)[] = [];
+    const seeing: Seeing = {
+      edges: (node) => boxes.get(node) ?? { top: 0, bottom: 0 },
+      later: (run) => void queued.push(run),
+    };
+    return {
+      seeing,
+      reset(): void {
+        boxes = new Map();
+        queued = [];
+      },
+      /** Places each part, by selector, at [top, bottom]; the panel's scroll area is `body`, its buttons `actions`. */
+      place(parts: Record<string, [number, number]>): void {
+        const selectors: Record<string, string> = {
+          body: "[data-part=panel-body]",
+          actions: "[data-part=ask] > .actions",
+          question: "[data-part=question]",
+          picture: "[data-part=ask] img",
+          screenText: "[data-part=screen-text]",
+        };
+        for (const [name, [top, bottom]] of Object.entries(parts)) {
+          const node = root.querySelector(selectors[name] ?? name);
+          if (node === null) throw new Error(`nothing to place for ${name}`);
+          boxes.set(node, { top, bottom });
+        }
+      },
+      /** Runs what waited for the page to be laid out. */
+      look(): void {
+        const now = queued;
+        queued = [];
+        for (const run of now) run();
+      },
+      /** The person scrolls the panel's body. */
+      scroll(): void {
+        root.querySelector("[data-part=panel-body]")?.dispatchEvent(new Event("scroll"));
+      },
+    };
+  })();
+
+  /** Everything in plain view: a tall scroll area with the question, the picture and the text in it. */
+  const allInView = (): void => {
+    sight.place({ body: [0, 1000], actions: [960, 1000], question: [10, 100], picture: [110, 400] });
+    if (root.querySelector("[data-part=screen-text]:not([hidden])") !== null) sight.place({ screenText: [410, 500] });
+    sight.look();
+  };
+
+  /** The view and the reducer together, as the controller joins them: the view's reports reach the state. */
+  function live(inputs: OverlayInput[]): { current: () => OverlayState; handle: (input: OverlayInput) => void } {
+    sight.reset();
     let current = state(inputs);
+    const handle = (input: OverlayInput): void => {
+      current = reduce(current, input);
+      draw(current);
+    };
     const draw = createView(
       root,
       (intent) => {
         intents.push(intent);
-        if (intent.type === "picture") {
-          current = reduce(current, { type: intent.shown ? "ui/pictureShown" : "ui/pictureFailed", id: intent.id });
-          draw(current);
-        }
+        if (intent.type === "picture") handle({ type: intent.shown ? "ui/pictureShown" : "ui/pictureFailed", id: intent.id });
+        if (intent.type === "seen") handle({ type: "ui/partSeen", id: intent.id, part: intent.part });
+        if (intent.type === "close" || intent.type === "open") handle({ type: `ui/${intent.type}` });
       },
       () => NO_KEY_LABELS,
+      true,
+      sight.seeing,
     );
     root.replaceChildren();
     draw(current);
-    return { current: () => current };
+    return { current: () => current, handle };
   }
 
   const load = (image: HTMLImageElement | undefined, width: number, height: number): void => {
@@ -652,6 +710,10 @@ describe("a question's picture", () => {
     expect(routeShortcut("allow", view.current())).toBeNull();
     load(image, 480, 300);
     expect(view.current().confirm?.picture).toBe("shown");
+    // Drawn, but not yet looked at in the panel.
+    expect(buttons()).not.toContain("Allow");
+    allInView();
+    expect(view.current().confirm?.seen).toEqual(["picture", "question"]);
     expect(routeShortcut("allow", view.current())).toEqual({ type: "answer", allow: true });
     expect(() => button("Allow")).not.toThrow();
     expect(missing()?.hidden).toBe(true);
@@ -696,6 +758,83 @@ describe("a question's picture", () => {
     expect(missing()?.hidden).toBe(false);
     expect(missing()?.textContent).toBe(MISSING);
     expect(buttons()).toEqual(["Skip"]);
+  });
+
+  describe("below the fold", () => {
+    const SCREEN = ["Invoices", "Row 3 · Paid"];
+    /** A scroll area 300 px tall whose bottom 40 px the question's buttons cover; `by` is how far it is scrolled. */
+    const layout = (by: number): void => {
+      sight.place({
+        body: [0, 300],
+        actions: [260, 300],
+        question: [10 - by, 120 - by],
+        picture: [130 - by, 430 - by],
+        screenText: [440 - by, 500 - by],
+      });
+    };
+
+    it("offers Allow only once the picture, the question and the window's text have each been in view", () => {
+      const view = live([...working, ask(PNG, { screen_text: SCREEN })]);
+      load(images()[0], 480, 600);
+      layout(0);
+      sight.look();
+      // The question is in view, the top of the picture too, but not its bottom, nor the window's text.
+      expect(view.current().confirm?.seen).toEqual(["question"]);
+      expect(buttons()).toEqual(["Skip"]);
+      expect(routeKey("Cmd+Enter", defaultBindings("mac"), view.current())).toBeNull();
+      // Scrolled so the window's text sits under the buttons: the picture's bottom is now in view, the text is not.
+      layout(205);
+      sight.scroll();
+      expect(view.current().confirm?.seen).toEqual(["question", "picture"]);
+      expect(buttons()).toEqual(["Skip"]);
+      // Scrolled further: the text is above the buttons.
+      layout(250);
+      sight.scroll();
+      expect(view.current().confirm?.seen).toEqual(["question", "picture", "screenText"]);
+      expect(buttons()).toEqual(["Allow", "Skip"]);
+      expect(routeKey("Cmd+Enter", defaultBindings("mac"), view.current())).toEqual({ type: "answer", allow: true });
+    });
+
+    it("never offers Allow while nothing has any height, as when the panel is not laid out", () => {
+      const view = live([...working, ask(PNG, { screen_text: SCREEN })]);
+      load(images()[0], 480, 300);
+      sight.look();
+      sight.scroll();
+      expect(view.current().confirm?.seen).toEqual([]);
+      expect(buttons()).toEqual(["Skip"]);
+    });
+
+    it("counts nothing seen before the picture is drawn", () => {
+      const view = live([...working, ask(PNG)]);
+      layout(0);
+      sight.look();
+      sight.scroll();
+      expect(view.current().confirm?.seen).toEqual([]);
+    });
+  });
+
+  it("must be drawn and seen again after the panel is collapsed and opened, and Cmd+Enter does nothing meanwhile", () => {
+    const view = live([...working, ask(PNG)]);
+    load(images()[0], 480, 300);
+    allInView();
+    expect(buttons()).toContain("Allow");
+    const first = images()[0];
+    button("Collapse").click();
+    expect(view.current().view).toBe("pill");
+    expect(view.current().confirm).toMatchObject({ picture: "pending", seen: [] });
+    expect(routeKey("Cmd+Enter", defaultBindings("mac"), view.current())).toBeNull();
+    expect(routeShortcut("allow", view.current())).toBeNull();
+    // A late load of the picture let go of says nothing.
+    load(first, 480, 300);
+    expect(view.current().confirm?.picture).toBe("pending");
+    button("Expand").click();
+    const second = images()[0];
+    expect(second).not.toBe(first);
+    expect(buttons()).toEqual(["Skip"]);
+    load(second, 480, 300);
+    expect(buttons()).toEqual(["Skip"]);
+    allInView();
+    expect(buttons()).toEqual(["Allow", "Skip"]);
   });
 
   it("is drawn at a picture of exactly 1024 px each way", () => {
@@ -754,8 +893,12 @@ describe("a question's picture", () => {
     }
   });
 
-  it("shows neither block when the screen text or the target broke their limits", () => {
-    live([...working, ask(PNG, { screen_text: ["x".repeat(81)], target: "y".repeat(201) })]);
+  it("shows neither block when the screen text or the target broke their limits, and cannot be allowed", () => {
+    const view = live([...working, ask(PNG, { screen_text: ["x".repeat(81)], target: "y".repeat(201) })]);
+    expect(missing()?.hidden).toBe(false);
+    expect(images()).toEqual([]);
+    expect(buttons()).toEqual(["Skip"]);
+    expect(routeShortcut("allow", view.current())).toBeNull();
     expect(root.querySelector<HTMLElement>("[data-part=screen-text]")?.hidden).toBe(true);
     expect(root.querySelector<HTMLElement>("[data-part=target]")?.hidden).toBe(true);
     expect(root.textContent).not.toContain("x".repeat(81));

@@ -65,6 +65,8 @@ export class Controller {
         return this.answer(intent.allow);
       case "picture":
         return this.apply({ type: intent.shown ? "ui/pictureShown" : "ui/pictureFailed", id: intent.id });
+      case "seen":
+        return this.apply({ type: "ui/partSeen", id: intent.id, part: intent.part });
       case "guideNext":
         return this.apply({ type: "ui/guideNext" });
       case "setPreferences":

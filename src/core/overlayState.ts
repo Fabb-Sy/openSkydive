@@ -62,9 +62,17 @@ export const PICK_APP = "Pick the app to share";
 /**
  * Where a question's picture is: `none` for a question sent without one; `pending` until the panel has drawn it;
  * `shown` once it has; `missing` when it was sent but may not, or could not, be shown.
- * A question sent with a picture can be allowed only once it is `shown`.
+ * A question sent with a picture can be allowed only once it is `shown`, and only while the panel shows it:
+ * once the panel lets go of it (collapsed, paused) it is `pending` again, to be drawn and seen anew.
  */
 export type Picture = "none" | "pending" | "shown" | "missing";
+
+/**
+ * The parts of a picture question the person must have had in the panel's visible scroll area before Allow
+ * appears: the picture, the question (which holds its limits: how many clicks, for how long), and the text read
+ * from the window when there is any.
+ */
+export type AskPart = "picture" | "question" | "screenText";
 
 /** The largest picture, in pixels each way, the overlay draws; a larger one is `missing`. */
 export const PICTURE_MAX_SIDE = 1024;
@@ -81,12 +89,28 @@ export interface ConfirmRequest {
   screenText: string[];
   /** What the assistant says it will click, in its own words. */
   target: string | null;
+  /** The parts of a picture question that have been within the panel's visible scroll area while it was open. */
+  seen: AskPart[];
+  /** The view the person had before this question opened the panel, to go back to once it is answered. */
+  returnTo: View | null;
 }
 
-/** True when the open question may be allowed now: it needs no picture, or its picture is on screen. */
+/** What of a picture question must be seen before it may be allowed. */
+export function partsToSee(confirm: ConfirmRequest): AskPart[] {
+  return confirm.screenText.length > 0 ? ["picture", "question", "screenText"] : ["picture", "question"];
+}
+
+/**
+ * True when the open question may be allowed now: it needs no picture, or the panel is on screen with its picture
+ * drawn and the picture, the question and the window's text have each been within its visible scroll area.
+ */
 export function canAllow(state: OverlayState): boolean {
-  const picture = state.phase === "confirm" ? state.confirm?.picture : undefined;
-  return picture === "none" || picture === "shown";
+  const confirm = state.phase === "confirm" ? state.confirm : null;
+  if (confirm === null) return false;
+  if (confirm.picture === "none") return true;
+  return (
+    confirm.picture === "shown" && state.view === "panel" && partsToSee(confirm).every((part) => confirm.seen.includes(part))
+  );
 }
 
 /** True when the open question came with a picture: it is answered in the panel, never in the pill. */
@@ -147,6 +171,8 @@ export type UiAction =
   /** The panel drew the question's picture, or could not. */
   | { type: "ui/pictureShown"; id: string }
   | { type: "ui/pictureFailed"; id: string }
+  /** A part of the question has been wholly within the panel's visible scroll area. */
+  | { type: "ui/partSeen"; id: string; part: AskPart }
   | { type: "ui/guideNext" }
   | { type: "ui/setPreferences"; chosen: Chosen }
   | { type: "ui/tick"; at: number };
@@ -254,7 +280,7 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
     case "ui/close":
       if (state.phase === "prompt") return toIdle(state);
       if (state.phase === "idle" || (state.view === "pill" && !state.focused)) return state;
-      return { ...state, view: "pill", focused: false };
+      return { ...keepChosenView(state), view: "pill", focused: false };
     case "ui/setPreferences":
       return { ...state, ...action.chosen };
     case "ui/submit":
@@ -268,10 +294,12 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
       return isRunning(state.phase) ? state : { ...state, mode: action.mode };
     case "ui/answer":
       if (state.phase !== "confirm" || (action.allow && !canAllow(state))) return state;
-      return { ...state, phase: "thinking", confirm: null };
+      return { ...state, phase: "thinking", confirm: null, view: state.confirm?.returnTo ?? state.view };
     case "ui/pictureShown":
     case "ui/pictureFailed":
       return pictureDrawn(state, action.id, action.type === "ui/pictureShown" ? "shown" : "missing");
+    case "ui/partSeen":
+      return partSeen(state, action.id, action.part);
     case "ui/guideNext":
       return nextGuide(state);
     case "ui/tick":
@@ -281,25 +309,57 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
   }
 }
 
+/** The person collapsed the panel a question opened: from then on the view is theirs, kept once it is answered. */
+const keepChosenView = (state: OverlayState): OverlayState =>
+  state.confirm?.returnTo == null ? state : { ...state, confirm: { ...state.confirm, returnTo: null } };
+
+/** True while the panel is on screen with the open question in it, so its picture can be in the page. */
+const panelShowsQuestion = (state: OverlayState): boolean => state.phase === "confirm" && state.view === "panel";
+
 /** Once missing, a picture stays missing: only a new question can bring the allow button back. */
 function pictureDrawn(state: OverlayState, id: string, picture: "shown" | "missing"): OverlayState {
   const { confirm } = state;
   if (confirm === null || confirm.id !== id || confirm.picture === "none" || confirm.picture === "missing") return state;
-  if (confirm.picture === picture) return state;
+  if (!panelShowsQuestion(state) || confirm.picture === picture) return state;
   return { ...state, confirm: { ...confirm, picture } };
 }
 
-function confirmOf(event: Extract<AgentEvent, { type: "confirm" }>): ConfirmRequest {
-  const sent = event.preview !== undefined;
-  const preview = sent && isPreviewDataUrl(event.preview) ? event.preview : null;
+/** A part counts as seen only for the open question, while the panel shows it with its picture drawn. */
+function partSeen(state: OverlayState, id: string, part: AskPart): OverlayState {
+  const { confirm } = state;
+  if (confirm === null || confirm.id !== id || confirm.picture !== "shown" || !panelShowsQuestion(state)) return state;
+  if (confirm.seen.includes(part)) return state;
+  return { ...state, confirm: { ...confirm, seen: [...confirm.seen, part] } };
+}
+
+/**
+ * A picture the panel no longer shows (collapsed to the pill, or the question paused) is let go of by the view:
+ * it goes back to `pending` and nothing of it counts as seen until it is drawn and seen again.
+ */
+function letGoOfPicture(state: OverlayState): OverlayState {
+  const { confirm } = state;
+  if (confirm === null || panelShowsQuestion(state)) return state;
+  if (confirm.picture !== "shown" && confirm.seen.length === 0) return state;
+  return { ...state, confirm: { ...confirm, picture: confirm.picture === "shown" ? "pending" : confirm.picture, seen: [] } };
+}
+
+function confirmOf(event: Extract<AgentEvent, { type: "confirm" }>, view: View): ConfirmRequest {
+  // Text sent but past its limits makes the question one whose parts cannot all be shown: never "no text".
+  const broken =
+    (event.screen_text !== undefined && !isScreenText(event.screen_text)) || (event.target !== undefined && !isTarget(event.target));
+  const sent = event.preview !== undefined || broken;
+  const preview = sent && !broken && isPreviewDataUrl(event.preview) ? event.preview : null;
+  const picture = !sent ? "none" : preview === null ? "missing" : "pending";
   return {
     id: event.id,
     question: event.question,
     allow: event.allow,
     preview,
-    picture: !sent ? "none" : preview === null ? "missing" : "pending",
+    picture,
     screenText: isScreenText(event.screen_text) ? [...event.screen_text] : [],
     target: isTarget(event.target) ? event.target : null,
+    seen: [],
+    returnTo: picture !== "none" && view !== "panel" ? view : null,
   };
 }
 
@@ -323,7 +383,9 @@ function reduceTaskEvent(state: OverlayState, event: Exclude<AgentEvent, { type:
       return addGuide(state, mark);
     }
     case "confirm": {
-      const confirm = confirmOf(event);
+      const asked = confirmOf(event, state.view);
+      // A question that follows one that opened the panel goes back to the same view.
+      const confirm = asked.picture === "none" ? asked : { ...asked, returnTo: asked.returnTo ?? state.confirm?.returnTo ?? null };
       // A question with a picture is answered in the panel, where the picture, its text and the whole question show.
       return { ...state, phase: "confirm", confirm, view: confirm.picture === "none" ? state.view : "panel" };
     }
@@ -354,14 +416,19 @@ const isUiAction = (input: OverlayInput): input is UiAction => input.type.starts
 
 /** The whole behaviour of the overlay: what it shows after each thing that happens. */
 export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
-  if (isUiAction(input)) return reduceUi(state, input);
+  if (isUiAction(input)) return letGoOfPicture(reduceUi(state, input));
   if (input.type === "heard") return reduceHeard(state, input);
-  return closeStaleConfirm(reduceTaskEvent(state, input));
+  return letGoOfPicture(closeStaleConfirm(state.confirm, reduceTaskEvent(state, input)));
 }
 
-/** A question is open only while it is asked, or paused on; once the task moves on, it and its picture go. */
-function closeStaleConfirm(state: OverlayState): OverlayState {
-  if (state.confirm === null || state.phase === "confirm") return state;
-  if (state.phase === "paused" && state.resumeTo === "confirm") return state;
-  return { ...state, confirm: null };
+/**
+ * A question is open only while it is asked, or paused on; once the task moves on, it and its picture go, and the
+ * view it opened goes back to the one the person had.
+ */
+function closeStaleConfirm(before: ConfirmRequest | null, state: OverlayState): OverlayState {
+  if (state.phase === "confirm" || (state.phase === "paused" && state.resumeTo === "confirm")) return state;
+  const returnTo = before?.returnTo ?? null;
+  const view = returnTo !== null && state.phase !== "idle" ? returnTo : state.view;
+  if (state.confirm === null && view === state.view) return state;
+  return { ...state, confirm: null, view };
 }

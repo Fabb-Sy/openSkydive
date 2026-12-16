@@ -4,6 +4,8 @@ import { elapsed, stepMeta } from "../core/format";
 import {
   asksWithPicture,
   canAllow,
+  partsToSee,
+  type AskPart,
   guideComplete,
   isRunning,
   PICTURE_MAX_SIDE,
@@ -19,6 +21,26 @@ export type { Intent };
 
 export type Emit = (intent: Intent) => void;
 export type Show = (state: OverlayState) => void;
+
+/**
+ * How the view tells what is within the panel's visible scroll area: where an element's top and bottom edges are,
+ * in one set of coordinates for every element, and a way to look again once the page is laid out.
+ */
+export interface Seeing {
+  edges(node: Element): { top: number; bottom: number };
+  later(run: () => void): void;
+}
+
+export const PAGE_SEEING: Seeing = {
+  edges: (node) => {
+    const { top, bottom } = node.getBoundingClientRect();
+    return { top, bottom };
+  },
+  later: (run) => {
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => run());
+    else queueMicrotask(run);
+  },
+};
 
 type Tone = "blue" | "amber" | "green" | "red";
 
@@ -179,7 +201,8 @@ const fitsOnScreen = (image: HTMLImageElement): boolean =>
  */
 class Preview {
   readonly node: HTMLElement;
-  private image: HTMLImageElement | null = null;
+  /** The picture drawn now, if any. */
+  image: HTMLImageElement | null = null;
   private shown = "";
 
   constructor(
@@ -203,14 +226,74 @@ class Preview {
       this.image?.removeAttribute("src");
       // A new image for each question, so a late answer from an earlier one names that one's id.
       const image = el("img", { alt: PREVIEW_ALT, "data-part": "preview", draggable: "false" });
-      image.addEventListener("load", () => this.report(id, fitsOnScreen(image)));
-      image.addEventListener("error", () => this.report(id, false));
+      // A picture let go of since says nothing: only the one in the page now can be shown.
+      image.addEventListener("load", () => this.image === image && this.report(id, fitsOnScreen(image)));
+      image.addEventListener("error", () => this.image === image && this.report(id, false));
       image.setAttribute("src", source);
       this.node.replaceChildren(image);
       this.image = image;
       this.shown = key;
     }
     if (this.node.parentNode !== this.parent) this.parent.insertBefore(this.node, this.before());
+  }
+}
+
+/**
+ * Which parts of a picture question have been within the panel's visible scroll area: a part counts once its top
+ * edge and its bottom edge have each been inside it, at the same time or as the person scrolled, so a part taller
+ * than the area counts once it was scrolled through. The question's buttons, which stay at the bottom of the area,
+ * cover what is under them. A part, or an area, with no height is not seen.
+ */
+class SeenParts {
+  private id = "";
+  private wanted: [AskPart, HTMLElement][] = [];
+  private readonly edges = new Map<AskPart, { top: boolean; bottom: boolean }>();
+  private waiting = false;
+
+  constructor(
+    private readonly scroller: HTMLElement,
+    private readonly cover: HTMLElement,
+    private readonly seeing: Seeing,
+    private readonly report: (id: string, part: AskPart) => void,
+  ) {
+    scroller.addEventListener("scroll", () => this.check(), { passive: true });
+    if (typeof ResizeObserver === "function") new ResizeObserver(() => this.check()).observe(scroller);
+  }
+
+  /** Watches these parts of the question `id`, those not seen yet; for another question, from the start. */
+  watch(id: string, parts: [AskPart, HTMLElement][]): void {
+    if (id !== this.id) this.edges.clear();
+    this.id = id;
+    this.wanted = parts;
+    if (id === "" || parts.length === 0 || this.waiting) return;
+    this.waiting = true;
+    this.seeing.later(() => {
+      this.waiting = false;
+      this.check();
+    });
+  }
+
+  /** The question left the panel: whatever was seen of it counts for nothing. */
+  forget(): void {
+    this.watch("", []);
+  }
+
+  private check(): void {
+    if (this.id === "" || this.wanted.length === 0) return;
+    const area = this.seeing.edges(this.scroller);
+    const cover = this.seeing.edges(this.cover);
+    const bottom = cover.bottom > cover.top && cover.top > area.top ? Math.min(area.bottom, cover.top) : area.bottom;
+    if (bottom - area.top <= 0) return;
+    const inside = (y: number): boolean => y >= area.top - 1 && y <= bottom + 1;
+    for (const [part, node] of this.wanted) {
+      const { top, bottom: end } = this.seeing.edges(node);
+      if (end - top <= 0) continue;
+      const seen = this.edges.get(part) ?? { top: false, bottom: false };
+      seen.top ||= inside(top);
+      seen.bottom ||= inside(end);
+      this.edges.set(part, seen);
+      if (seen.top && seen.bottom) this.report(this.id, part);
+    }
   }
 }
 
@@ -382,6 +465,7 @@ class Panel {
   private readonly screenText: AskBlock;
   private readonly target: AskBlock;
   private readonly askButtons: ButtonRow;
+  private readonly seenParts: SeenParts;
   private readonly result: HTMLElement;
   private readonly answer: HTMLElement;
   private readonly detail: HTMLElement;
@@ -393,6 +477,7 @@ class Panel {
   constructor(
     emit: Emit,
     private readonly voice: boolean,
+    seeing: Seeing,
   ) {
     this.dot = el("span", { class: "dot" });
     this.status = el("span", { class: "status", "data-part": "status" });
@@ -466,7 +551,8 @@ class Panel {
       this.ask,
       this.result,
     ]);
-    const body = el("div", { class: "panel-body" }, [this.turns, this.now]);
+    const body = el("div", { class: "panel-body", "data-part": "panel-body" }, [this.turns, this.now]);
+    this.seenParts = new SeenParts(body, this.askButtons.node, seeing, (id, part) => emit({ type: "seen", id, part }));
 
     this.node = el("div", { class: "glass panel", "data-part": "panel" }, [
       head,
@@ -493,6 +579,7 @@ class Panel {
   /** Lets go of a question's picture while the panel is not on screen. */
   dropPreview(): void {
     this.askPreview.update("", "");
+    this.seenParts.forget();
   }
 
   private updateInput(state: OverlayState): void {
@@ -600,6 +687,17 @@ class Panel {
     const target = confirm?.target ?? null;
     setText(this.target.body, target === null ? "" : `\u201c${target}\u201d`);
     setShown(this.target.node, target !== null);
+    this.watchSeen(state);
+  }
+
+  /** Once its picture is drawn, watches for the parts of a picture question the person has not yet had in view. */
+  private watchSeen(state: OverlayState): void {
+    const confirm = state.phase === "confirm" ? state.confirm : null;
+    const image = this.askPreview.image;
+    if (confirm === null || confirm.picture !== "shown" || image === null) return this.seenParts.forget();
+    const nodes: Record<AskPart, HTMLElement> = { picture: image, question: this.question, screenText: this.screenText.node };
+    const unseen = partsToSee(confirm).filter((part) => !confirm.seen.includes(part));
+    this.seenParts.watch(confirm.id, unseen.map((part) => [part, nodes[part]]));
   }
 
   private updateResult(state: OverlayState, labels: KeyLabels): void {
@@ -616,7 +714,13 @@ class Panel {
  * Draws the overlay for a state. All behaviour lives in the reducer; this only shows it. `keys` is read on every draw;
  * `voice` says whether speech recognition exists here, and without it the mic is greyed out.
  */
-export function createView(root: HTMLElement, emit: Emit, keys: () => KeyLabels, voice: boolean): Show {
+export function createView(
+  root: HTMLElement,
+  emit: Emit,
+  keys: () => KeyLabels,
+  voice: boolean,
+  seeing: Seeing = PAGE_SEEING,
+): Show {
   let pill: Pill | null = null;
   let panel: Panel | null = null;
   let focused = false;
@@ -630,7 +734,7 @@ export function createView(root: HTMLElement, emit: Emit, keys: () => KeyLabels,
       return;
     }
     if (state.phase === "prompt" || state.view === "panel") {
-      panel ??= new Panel(emit, voice);
+      panel ??= new Panel(emit, voice, seeing);
       if (root.firstChild !== panel.node) root.replaceChildren(panel.node);
       panel.update(state, keys());
       if (state.focused && !focused) panel.focus();
