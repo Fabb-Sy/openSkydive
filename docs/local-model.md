@@ -1,0 +1,90 @@
+# The local model (`locate`)
+
+With `OPENSKYDIVE_AGENT=jiuwen`, the agent can find a described target ("the third star") in an
+app's window with a vision model that runs on this machine: GUI-Actor-2B
+(`microsoft/GUI-Actor-2B-Qwen2-VL`). The bridge offers the `locate` tool only when a backend for
+that model is installed here. Otherwise it offers nothing extra, and the agent works from the
+app's tree as before.
+
+The bridge never downloads the model. To use it:
+
+## 1. Install a backend into the bridge's environment
+
+Neither is installed by default. Pick one:
+
+| Machine | Backend | Install |
+| --- | --- | --- |
+| Apple silicon | MLX | `uv pip install --python bridge/.venv -e "bridge[local-mlx]"` |
+| Linux or Windows with an NVIDIA card | PyTorch on CUDA | install the CUDA build of `torch` and `torchvision` for the machine, together (pytorch.org gives the command), then `uv pip install --python bridge/.venv -e "bridge[local-torch]"` |
+| Any other (CPU only) | PyTorch on the CPU, only when `OPENSKYDIVE_LOCATE_DEVICE=cpu` is set: about 1.9 s a frame on a 24-thread Xeon, so it is not offered unasked | the CPU build of `torch` and `torchvision`, then the same `local-torch` extra |
+
+With both installed, MLX is used; `OPENSKYDIVE_LOCATE_BACKEND=torch` picks PyTorch.
+
+Install `torchvision` from the same place as `torch`: the model's processor needs it, and a
+`torchvision` from elsewhere can replace your `torch` with another build. PyTorch needs transformers 4.52.4 or later, before 6 (openJiuwen asks for 4.52.4 or later, so an
+agent install brings a 5.x). Another version makes the backend unavailable, with that reason.
+
+## 2. Download the files (about 4.5 GB), at the pinned revision
+
+```bash
+hf download microsoft/GUI-Actor-2B-Qwen2-VL --revision 8f87b366d004425a9823502553e2097c71116ece --include "model.safetensors" "config.json" "generation_config.json" "preprocessor_config.json" "chat_template.json" "tokenizer.json" "tokenizer_config.json" "vocab.json" "merges.txt" "added_tokens.json" "special_tokens_map.json"
+```
+
+`hf` comes with `huggingface_hub` (older versions call it `huggingface-cli download`). The files go
+to the Hugging Face cache (`~/.cache/huggingface/hub`, or `HF_HUB_CACHE` / `HF_HOME`), where the
+bridge looks for them. Both backends use these same files.
+
+## 3. What the bridge checks
+
+- **When the agent starts**: that the 11 files are there with their pinned sizes. Nothing is read.
+- **When the model loads**: the SHA-256 of each file's content, against the list in
+  `bridge/openskydive_bridge/locate_weights.py` (`MANIFEST`), whether the file is a link into the
+  cache or a plain file. Hashing the 4.5 GB takes about 2 s; the result is kept per file (by its
+  path, size and modification time) in `~/.cache/openskydive/locate/verified.json`, so later loads
+  skip it until a file changes.
+- Then it links exactly those files into `~/.cache/openskydive/locate/staged/<revision>/` and
+  loads from there, so no other file next to them is read.
+
+Files that fail the check are not loaded; `locate` answers "not available" with the reason.
+
+The check is against the wrong files: another revision, a partial download, a file put in the
+wrong place. It is not protection against someone who can write to your files: they can also
+change the record of checked files, or swap a file between the check and the load.
+
+To check a file by hand:
+
+```bash
+shasum -a 256 ~/.cache/huggingface/hub/models--microsoft--GUI-Actor-2B-Qwen2-VL/snapshots/8f87b366d004425a9823502553e2097c71116ece/model.safetensors
+```
+
+It must print `63c798ba4fe73c9a92c4d15fa58ca9739774d83bfcd7911d5d2c58310fbd9146`.
+
+## Settings
+
+| Variable | Effect |
+| --- | --- |
+| `OPENSKYDIVE_LOCATE=off` | Never offer `locate`. |
+| `OPENSKYDIVE_LOCATE_BACKEND=mlx\|torch` | Use this backend (default: MLX where it can run, else PyTorch). |
+| `OPENSKYDIVE_LOCATE_WEIGHTS=<folder>` | Read the files from this folder instead of the cache. They must be the pinned ones. |
+| `OPENSKYDIVE_LOCATE_PRELOAD=1` | Load the model in the background when the agent starts. Off by default: the model then loads at the first `locate` call, which takes several seconds. |
+| `OPENSKYDIVE_LOCATE_DEVICE=cuda\|cuda:N\|mps\|cpu` | PyTorch only. Default: CUDA, then MPS, the first that is there; the CPU only when named (`cpu`), since a frame takes seconds there. A named device that is not there makes `locate` unavailable. |
+| `OPENSKYDIVE_LOCATE_DTYPE=float32\|float16\|bfloat16` | PyTorch only. Default: bfloat16 on CUDA cards that support it, else float16; float16 on MPS; float32 on the CPU. |
+| `OPENSKYDIVE_LOCATE_THREADS=<n>` | PyTorch only: at most this many CPU threads. |
+
+## What `locate` answers
+
+`locate` gives a candidate, not a finding: the model points at what looks most like the
+description even when it is not there, and its score does not tell (on two machines, targets
+that were not there scored 0.65 to 0.92, as high as those that were). So the answer also says what
+text the picture shows under the point (the driver's text recognition: macOS Vision, Windows
+OCR), for the agent's model to judge, or that it could not check (no text there, or no text
+recognition, as on Linux).
+
+## Memory
+
+Once loaded the model holds about 4.5 GB in 16-bit precision (about 9 GB in float32 on a CPU),
+plus about 1.5 GB to work. Before PyTorch loads it, the free memory on the device is checked (on a
+CUDA card shared with other programs, what is free now); with too little, `locate` answers "not
+available: only N GB free" and tries again at the next call. A load that fails for any other
+reason is not tried again until the bridge restarts. The load time is written to the run log
+(`load_ms`) with the call that loaded it.

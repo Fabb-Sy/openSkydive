@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OSD star</title>
+<!-- qa/local-model: the form's star from PR #6's planner dry page (dry_page.html), drawn at a new place
+     each round the harness asks for, among a few form controls that are not the star. -->
+<style>
+  html, body { margin: 0; background: #fff; font: 15px/1.4 -apple-system, "Segoe UI", sans-serif; color: #222; }
+  #stage { position: relative; width: 600px; height: 420px; }
+  .decoy { position: absolute; }
+  canvas { position: absolute; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <input class="decoy" style="left:20px; top:20px; width:200px" placeholder="Name">
+  <button class="decoy" style="left:260px; top:20px">Apple</button>
+  <button class="decoy" style="left:330px; top:20px">Banana</button>
+  <button class="decoy" style="left:410px; top:20px">Cherry</button>
+  <button class="decoy" style="left:20px; top:370px">Submit</button>
+  <canvas id="star" width="90" height="90"></canvas>
+</div>
+<script>
+const cv = document.getElementById("star");
+function drawStar() {
+  const g = cv.getContext("2d");
+  g.clearRect(0, 0, cv.width, cv.height);
+  g.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = Math.PI / 5 * i - Math.PI / 2, r = i % 2 ? 16 : 36;
+    g.lineTo(45 + r * Math.cos(a), 45 + r * Math.sin(a));
+  }
+  g.closePath();
+  g.fillStyle = "#ddd"; g.fill();
+  g.strokeStyle = "#a07000"; g.lineWidth = 2; g.stroke();
+}
+let round = -1;
+async function poll() {
+  try {
+    const s = await (await fetch("/state", {cache: "no-store"})).json();
+    if (s.round !== round) {
+      cv.style.left = s.x + "px"; cv.style.top = s.y + "px";
+      drawStar();
+      round = s.round;
+      requestAnimationFrame(() => requestAnimationFrame(() => fetch("/shown?round=" + round, {method: "POST"})));
+    }
+  } catch (e) {}
+  setTimeout(poll, 50);
+}
+poll();
+</script>
+</body>
+</html>

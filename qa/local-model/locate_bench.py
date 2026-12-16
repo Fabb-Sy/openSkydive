@@ -1,0 +1,360 @@
+"""b) The local model (GUI-Actor-2B): first-call time, time per frame, hits, and its score as a "not found" signal.
+
+Runs the backend this machine has (MLX on Apple silicon, else PyTorch; OPENSKYDIVE_LOCATE_BACKEND
+picks one). Needs it installed in the bridge venv and the pinned files (docs/local-model.md). It
+checks both first and stops with the reason if either is missing; it never installs or downloads.
+
+Five parts:
+1. first call, in two fresh processes: loading at the first call (the default) and
+   OPENSKYDIVE_LOCATE_PRELOAD=1 with ``--gap`` seconds between building and the first call. Recorded:
+   each one's first-call time (no threshold: it decides the default).
+2. grid (no desktop): ``--frames`` pictures of PR #6's 16x16 click benchmark drawn here (640 pt grid at
+   2x, one lit cell, instruction "click the blue square" as in PR #6). Judged: p50 time per frame
+   <= 716 ms and hits >= 98 % (perf-roadmap-v4.md T1).
+2b. absent (no desktop): ``--absent`` grid pictures with no lit cell, same instruction. The model
+   still points somewhere; its score is what tells. Judged with locate's threshold (MIN_SCORE): at
+   least 95 % of absent pictures below it, and at least 98 % of part 2's hits at or above it.
+   Recorded: both score distributions and the threshold that separates them best (to calibrate).
+2c. small (no desktop): ``--small`` pictures of a 1440x900 pt window as delivered on Retina
+   (1944x1215 px) with one 22 px blue square (16 pt). Each located twice: in the whole picture
+   (the model sees it at 448 px, the square at about 5 px) and with ``region`` 420x300 px around
+   it. Judged: hits with the region >= 98 %; the whole-picture hits are recorded.
+3. star (desktop, read only; skip with --no-desktop): a throwaway Chrome window with the form's star
+   (pages/star_page.html) moved to a new place ``--rounds`` times; each round one picture through the
+   driver and ``locate``'s path, target "the star". A hit is a point inside the star, found in the
+   picture by its outline colour. Judged as the grid. Nothing is clicked.
+
+Memory: about 4.5 GB once loaded (16-bit), in each process. The GPU runs flat out during parts 2 to 3.
+
+Usage: bridge/.venv/bin/python qa/local-model/locate_bench.py --real [--no-desktop] (or --dry-run)
+"""
+
+import asyncio
+import json
+import os
+import random
+import secrets
+import subprocess
+import sys
+import time
+from types import SimpleNamespace
+
+import common
+
+MAX_P50_MS = 716.0
+MIN_HITS = 0.98
+GRID, CELL_PT, SCALE = 16, 40, 2
+OUTLINE = (0xA0, 0x70, 0x00)
+
+
+def draw_grid(rng, lit_cell=True):
+    """A picture like the click benchmark's window: dark page, 16x16 grid, one lit cell. Returns it and the cell's box."""
+    from PIL import Image, ImageDraw
+
+    cell = CELL_PT * SCALE
+    side = GRID * cell
+    margin_x, margin_y = 48 * SCALE, 90 * SCALE
+    image = Image.new("RGB", (side + 2 * margin_x, side + margin_y + 160 * SCALE), (11, 13, 18))
+    draw = ImageDraw.Draw(image)
+    for row in range(GRID):
+        for column in range(GRID):
+            x0, y0 = margin_x + column * cell, margin_y + row * cell
+            draw.rectangle((x0 + 2, y0 + 2, x0 + cell - 3, y0 + cell - 3), fill=(27, 32, 48))
+    lit = rng.randrange(GRID * GRID)
+    x0, y0 = margin_x + (lit % GRID) * cell, margin_y + (lit // GRID) * cell
+    box = (x0 + 2, y0 + 2, x0 + cell - 3, y0 + cell - 3)
+    if lit_cell:
+        draw.rectangle(box, fill=(47, 107, 255))
+    return image, box
+
+
+def draw_small(rng):
+    """A large window as delivered on Retina with one small blue square; it, the square's box, and a region around it."""
+    from PIL import Image, ImageDraw
+
+    width, height, side = 1944, 1215, 22
+    image = Image.new("RGB", (width, height), (246, 246, 246))
+    draw = ImageDraw.Draw(image)
+    for row in range(40, height, 54):
+        draw.rectangle((90, row, 90 + rng.randrange(300, 900), row + 14), fill=(70, 70, 70))
+    x, y = rng.randrange(1000, width - 60), rng.randrange(40, height - 60)
+    box = (x, y, x + side, y + side)
+    draw.rectangle((x, y, x + side - 1, y + side - 1), fill=(47, 107, 255))
+    rx, ry = max(0, x - rng.randrange(40, 380)), max(0, y - rng.randrange(40, 260))
+    return image, box, (rx, ry, min(width, rx + 420), min(height, ry + 300))
+
+
+def suggest(present: list[float], absent: list[float]) -> dict:
+    """The score threshold that best separates present from absent targets, and how well."""
+    best = None
+    for step in range(1, 100):
+        threshold = step / 100
+        kept = sum(score >= threshold for score in present) / max(1, len(present))
+        refused = sum(score < threshold for score in absent) / max(1, len(absent))
+        if best is None or kept + refused > best["kept"] + best["refused"]:
+            best = {"threshold": threshold, "kept": round(kept, 3), "refused": round(refused, 3)}
+    return best
+
+
+def star_box(image):
+    """Where the star is in a picture of the star page: the box of its outline colour, or None."""
+    rgb = image.convert("RGB")
+    raw = rgb.tobytes()
+    width = rgb.width
+    xs, ys = [], []
+    for index in range(0, len(raw), 3):
+        r, g, b = raw[index], raw[index + 1], raw[index + 2]
+        if abs(r - OUTLINE[0]) < 30 and abs(g - OUTLINE[1]) < 30 and b < 40:
+            pixel = index // 3
+            xs.append(pixel % width)
+            ys.append(pixel // width)
+    return (min(xs), min(ys), max(xs) + 1, max(ys) + 1) if len(xs) > 20 else None
+
+
+def inside(point, box) -> bool:
+    return box[0] <= point.x < box[2] and box[1] <= point.y < box[3]
+
+
+def first_call(mode: str, gap: float) -> dict:
+    """In this process: build the backend the way the agent does, then time the first locate."""
+    import random as _random
+
+    from openskydive_bridge.locate_model import Unavailable, choose, preload
+
+    env = dict(os.environ, **({"OPENSKYDIVE_LOCATE_PRELOAD": "1"} if mode == "preload" else {}))
+    built = time.monotonic()
+    backend = choose(env)
+    if isinstance(backend, Unavailable):
+        return {"error": backend.reason}
+    preload(env, backend)
+    time.sleep(gap)
+    image, _ = draw_grid(_random.Random(1))
+    started = time.monotonic()
+    backend.locate(image, "click the blue square")
+    done = time.monotonic()
+    return {"mode": mode, "gap_s": gap, "first_call_ms": round((done - started) * 1000, 1),
+            "since_build_ms": round((done - built) * 1000, 1)}
+
+
+def ready() -> str | None:
+    """Why this machine cannot run the model now, or None."""
+    from openskydive_bridge.locate_model import Unavailable, choose
+
+    found = choose(os.environ)
+    return found.reason if isinstance(found, Unavailable) else None
+
+
+async def run(args) -> dict:
+    measured: dict = {}
+    rng = random.Random(args.seed)
+    if args.dry_run:
+        backend = DryModel()
+        measured["first_call"] = [{"mode": "lazy", "first_call_ms": 0.0, "dry": True},
+                                  {"mode": "preload", "first_call_ms": 0.0, "dry": True}]
+    else:
+        why = ready()
+        if why is not None:
+            return {"measured": {"not_ready": why}, "checks": {"ready": common.check(False, why)}}
+        measured["first_call"] = []
+        for mode in ("lazy", "preload"):
+            out = subprocess.run([sys.executable, __file__, "--first-call", mode, "--gap", str(args.gap)],
+                                 capture_output=True, text=True, timeout=600)
+            measured["first_call"].append(json.loads(out.stdout.strip().splitlines()[-1]) if out.returncode == 0
+                                          else {"mode": mode, "error": out.stderr[-500:]})
+        from openskydive_bridge.locate_model import choose
+
+        backend = choose(os.environ)
+        backend.load()
+
+    from openskydive_bridge.locate import MIN_SCORE
+
+    times, hits, present = [], 0, []
+    for _ in range(args.frames):
+        image, box = draw_grid(rng)
+        started = time.monotonic()
+        point = backend.locate(image, "click the blue square")
+        times.append((time.monotonic() - started) * 1000)
+        if inside(point, box):
+            hits += 1
+            present.append(point.confidence)
+    absent = [backend.locate(draw_grid(rng, lit_cell=False)[0], "click the blue square").confidence
+              for _ in range(args.absent)]
+    measured["grid"] = {"frames": args.frames, "hits": hits, "ms": common.percentiles(times)}
+    measured["scores"] = {"present_hits": common.percentiles(present), "absent": common.percentiles(absent),
+                          "threshold": MIN_SCORE, "best": suggest(present, absent)}
+    kept = sum(score >= MIN_SCORE for score in present)
+    refused = sum(score < MIN_SCORE for score in absent)
+    whole = region = 0
+    small_ms = []
+    for _ in range(args.small):
+        image, box, (rx, ry, rx1, ry1) = draw_small(rng)
+        whole += inside(backend.locate(image, "click the blue square"), box)
+        started = time.monotonic()
+        point = backend.locate(image.crop((rx, ry, rx1, ry1)), "click the blue square")
+        small_ms.append((time.monotonic() - started) * 1000)
+        region += inside(SimpleNamespace(x=point.x + rx, y=point.y + ry), box)
+    measured["small"] = {"pictures": args.small, "whole_hits": whole, "region_hits": region,
+                         "region_ms": common.percentiles(small_ms)}
+    checks = {
+        "grid_time": common.check(measured["grid"]["ms"]["p50"] <= MAX_P50_MS,
+                                  f"p50 {measured['grid']['ms']['p50']} ms per frame (<= {MAX_P50_MS:g})"),
+        "grid_hits": common.check(hits / args.frames >= MIN_HITS, f"{hits}/{args.frames} hits (>= {MIN_HITS:.0%})"),
+        "absent_refused": common.check(args.absent and refused / args.absent >= 0.95,
+                                       f"{refused}/{args.absent} absent targets scored below {MIN_SCORE:g} (>= 95%); "
+                                       f"best separating threshold {measured['scores']['best']}"),
+        "hits_kept": common.check(hits and kept / hits >= MIN_HITS,
+                                  f"{kept}/{hits} hits scored at least {MIN_SCORE:g} (>= {MIN_HITS:.0%})"),
+        "small_region_hits": common.check(args.small and region / args.small >= MIN_HITS,
+                                          f"{region}/{args.small} small targets hit with a region (>= {MIN_HITS:.0%});"
+                                          f" {whole}/{args.small} in the whole picture"),
+    }
+    if not args.no_desktop:
+        measured["star"] = await star(args, backend, rng)
+        star_result = measured["star"]
+        checks["star_time"] = common.check(star_result["ms"].get("p50", 1e9) <= MAX_P50_MS,
+                                           f"p50 {star_result['ms'].get('p50')} ms per picture, model only")
+        checks["star_hits"] = common.check(star_result["judged"] and star_result["hits"] / star_result["judged"]
+                                           >= MIN_HITS, f"{star_result['hits']}/{star_result['judged']} hits "
+                                                        f"({star_result['unjudged']} pictures without a visible star)")
+    return {"measured": measured, "checks": checks}
+
+
+async def star(args, backend, rng) -> dict:
+    from openskydive_bridge.locate import Locate
+    from openskydive_bridge.pixels import decode
+
+    title = f"OSD star {secrets.token_hex(3)}"
+    times, hits, judged, unjudged, reads = [], 0, 0, 0, []
+    if args.dry_run:
+        frames = DryStar()
+        cleanup = []
+    else:
+        from openskydive_bridge.window_frames import DeliveredFrames
+
+        connection = await common.real_driver()
+        cleanup = [connection.close]
+        before = await common.chrome_instances(connection.call)
+        server = common.PageServer({"round": 0, "x": 250, "y": 150})
+        window = common.ChromeWindow(server.url + "star_page.html", title)
+        cleanup += [window.close, server.close]
+        time.sleep(3)
+
+        async def allow(title_, code):
+            return None
+
+        frames = DeliveredFrames(connection.call, allow)
+        frames.server = server
+    app = "star" if args.dry_run else await common.our_chrome(connection.call, before)
+    try:
+        for round_ in range(1, args.rounds + 1):
+            x, y = rng.randrange(0, 510), rng.randrange(60, 330)
+            if args.dry_run:
+                frames.place(x, y)
+            else:
+                frames.server.set(round=round_, x=x, y=y)
+                common.wait_until(lambda: round_ in frames.server.shown, 3.0)
+            timed = Timed(backend)
+            found = await Locate(frames, timed, run=_inline)({"app": app, "target": "the star"})
+            reads.append(found.record.get("frame_ms"))
+            if found.frame is None:
+                unjudged += 1
+                continue
+            box = star_box(decode(found.frame.data))
+            if box is None:
+                unjudged += 1
+                continue
+            times.append(timed.ms)
+            judged += 1
+            hits += found.point is not None and inside(found.point, box)
+    finally:
+        for step in cleanup:
+            done = step()
+            if asyncio.iscoroutine(done):
+                await done
+    return {"rounds": args.rounds, "judged": judged, "unjudged": unjudged, "hits": hits,
+            "ms": common.percentiles(times), "picture_ms": common.percentiles([r for r in reads if r is not None])}
+
+
+async def _inline(function, *args):
+    return function(*args)
+
+
+class Timed:
+    """The backend, timing its own call (the model only, not the picture read)."""
+
+    def __init__(self, backend):
+        self.backend, self.ms = backend, None
+        self.name = getattr(backend, "name", "")
+
+    def locate(self, image, description):
+        started = time.monotonic()
+        try:
+            return self.backend.locate(image, description)
+        finally:
+            self.ms = (time.monotonic() - started) * 1000
+
+
+class DryModel:
+    """Stand-in for the model in --dry-run: finds the lit cell or the star by colour (a dry run checks the harness)."""
+
+    name = "dry"
+
+    def locate(self, image, description):
+        from openskydive_bridge.locate_model import Located
+
+        rgb = image.convert("RGB")
+        if "star" in description:
+            box = star_box(rgb)
+        else:
+            raw, width, xs, ys = rgb.tobytes(), rgb.width, [], []
+            for index in range(0, len(raw), 3 * 7):
+                if raw[index + 2] > 200 and raw[index] < 90:
+                    xs.append((index // 3) % width)
+                    ys.append((index // 3) // width)
+            box = (min(xs), min(ys), max(xs) + 1, max(ys) + 1) if xs else None
+        if box is None:
+            return Located(1, 1, 0.05)  # a guess, as a model's when the target is not there
+        return Located((box[0] + box[2]) / 2, (box[1] + box[3]) / 2, 0.9)
+
+
+class DryStar:
+    """Stand-in for the driver's pictures of the star page."""
+
+    def place(self, x, y):
+        self.x, self.y = x, y
+
+    async def latest(self, app):
+        from io import BytesIO
+
+        from PIL import Image, ImageDraw
+
+        from openskydive_bridge.window_frames import Frame
+
+        image = Image.new("RGB", (1200, 900), (255, 255, 255))
+        draw = ImageDraw.Draw(image)
+        x, y = 2 * self.x + 90, 2 * self.y + 90
+        draw.polygon([(x, y - 72), (x + 20, y - 20), (x + 72, y), (x + 20, y + 20), (x, y + 72), (x - 20, y + 20),
+                      (x - 72, y), (x - 20, y - 20)], fill=(221, 221, 221), outline=OUTLINE, width=4)
+        out = BytesIO()
+        image.save(out, "PNG")
+        return Frame(out.getvalue(), 1200, 900, time.monotonic(), on_screen=True)
+
+
+def extra(parser):
+    parser.add_argument("--frames", type=int, default=300, help="grid pictures (default 300)")
+    parser.add_argument("--rounds", type=int, default=50, help="star rounds on the desktop (default 50)")
+    parser.add_argument("--absent", type=int, default=100, help="grid pictures without a target (default 100)")
+    parser.add_argument("--small", type=int, default=100, help="large-window pictures with a small target")
+    parser.add_argument("--gap", type=float, default=5.0, help="seconds between building and the first call")
+    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--no-desktop", action="store_true", help="skip the star part (no window, no driver)")
+
+
+if __name__ == "__main__":
+    if "--first-call" in sys.argv:  # the child process of part 1
+        mode = sys.argv[sys.argv.index("--first-call") + 1]
+        gap = float(sys.argv[sys.argv.index("--gap") + 1])
+        print(json.dumps(first_call(mode, gap)))
+        sys.exit(0)
+    arguments = common.arguments(__doc__.splitlines()[0], extra)
+    common.write_result("locate_bench", arguments, asyncio.run(run(arguments)))

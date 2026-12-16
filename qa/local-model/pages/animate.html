@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OSD animate</title>
+<!-- qa/local-model: a square that moves every frame while /state says animate, for the preview stream's frame rate. -->
+<style>html, body { margin: 0; background: #f4f4f4; } #box { position: absolute; width: 60px; height: 60px; background: #2f6bff; }</style>
+</head>
+<body>
+<div id="box"></div>
+<script>
+let animate = false, t = 0;
+async function poll() {
+  try { animate = !!(await (await fetch("/state", {cache: "no-store"})).json()).animate; } catch (e) {}
+  setTimeout(poll, 100);
+}
+function frame() {
+  if (animate) { t += 1; const b = document.getElementById("box"); b.style.left = (20 + (t * 7) % 500) + "px"; b.style.top = (20 + (t * 3) % 300) + "px"; }
+  requestAnimationFrame(frame);
+}
+poll(); frame();
+</script>
+</body>
+</html>

@@ -1,0 +1,241 @@
+"""What the three local-model checks share: the page server, a throwaway Chrome window, the driver, results.
+
+Real runs use the driver exactly as the bridge does (``computer_use_agent``'s ``McpConnection``
+with ``AgentConfig().mcp_config()``): no other driver copy, no key, no model in the cloud.
+Dry runs (``--dry-run``) use stand-ins for the driver and the window and touch nothing.
+
+Run with the bridge's venv, from anywhere:  bridge/.venv/bin/python qa/local-model/<script>.py ...
+"""
+
+import argparse
+import json
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+sys.path.insert(0, str(ROOT / "bridge"))
+
+PAGES = HERE / "pages"
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+CHROME_APP = "Google Chrome"
+
+
+def arguments(description: str, extra=None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=description)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dry-run", action="store_true", help="stand-ins only: no driver, no window, no model")
+    mode.add_argument("--real", action="store_true", help="the real desktop (ask before running)")
+    parser.add_argument("--out", type=Path, default=None, help="result file (JSON); default under qa/local-model/results")
+    if extra:
+        extra(parser)
+    return parser.parse_args()
+
+
+def git_state() -> dict:
+    def git(*args):
+        return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True).stdout.strip()
+
+    return {"commit": git("rev-parse", "--short", "HEAD"), "dirty": bool(git("status", "--porcelain"))}
+
+
+def driver_version() -> str | None:
+    folder = Path.home() / ".openskydive" / "computer-use"
+    found = subprocess.run(["git", "-C", str(folder), "rev-parse", "--short", "HEAD"], capture_output=True, text=True)
+    return found.stdout.strip() or None
+
+
+def write_result(name: str, args, result: dict) -> Path:
+    """The result file: what ran, on what, the measurements, and each check's verdict."""
+    checks = result.get("checks", {})
+    result = {
+        "check": name,
+        "mode": "dry-run" if args.dry_run else "real",
+        "when": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "source": git_state(),
+        "driver": None if args.dry_run else driver_version(),
+        "machine": {"system": sys.platform, "machine": platform.machine(), "python": platform.python_version()},
+        **result,
+        "verdict": "PASS" if checks and all(c.get("pass") for c in checks.values()) else "FAIL",
+    }
+    out = args.out or HERE / "results" / f"{time.strftime('%Y%m%dT%H%M%S')}_{name}{'_dry' if args.dry_run else ''}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(result, indent=2, ensure_ascii=False))
+    for key, check in checks.items():
+        print(f"{'PASS' if check.get('pass') else 'FAIL'}  {key}: {check.get('detail', '')}")
+    print(f"{result['verdict']}  -> {out}")
+    return out
+
+
+def check(passed: bool, detail: str, **data) -> dict:
+    return {"pass": bool(passed), "detail": detail, **data}
+
+
+def percentiles(values: list[float]) -> dict:
+    if not values:
+        return {"n": 0}
+    ordered = sorted(values)
+
+    def rank(p):  # nearest rank, as the click benchmark page computes its p95
+        return ordered[max(0, min(len(ordered) - 1, -(-len(ordered) * p // 100) - 1))]
+
+    return {"n": len(ordered), "min": round(ordered[0], 1), "p50": round(rank(50), 1), "p90": round(rank(90), 1),
+            "p95": round(rank(95), 1), "max": round(ordered[-1], 1), "mean": round(sum(ordered) / len(ordered), 1)}
+
+
+class PageServer:
+    """Serves pages/ plus a little state: GET /state, POST /set (JSON merged in), POST /result, POST /shown."""
+
+    def __init__(self, state: dict | None = None):
+        self.state = dict(state or {})
+        self.results: list = []
+        self.shown: dict[int, float] = {}
+        self.lock = threading.Lock()
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                return
+
+            def _send(self, code, body=b"", kind="text/plain"):
+                self.send_response(code)
+                self.send_header("Content-Type", kind)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                path = urlsplit(self.path).path
+                if path == "/state":
+                    with owner.lock:
+                        return self._send(200, json.dumps(owner.state).encode(), "application/json")
+                page = PAGES / path.lstrip("/")
+                if page.parent == PAGES and page.suffix == ".html" and page.is_file():
+                    return self._send(200, page.read_bytes(), "text/html; charset=utf-8")
+                self._send(404)
+
+            def do_POST(self):
+                parts = urlsplit(self.path)
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                with owner.lock:
+                    if parts.path == "/set":
+                        owner.state.update(json.loads(body or b"{}"))
+                    elif parts.path == "/result":
+                        owner.results.append(json.loads(body or b"null"))
+                    elif parts.path == "/shown":
+                        owner.shown[int(parse_qs(parts.query)["round"][0])] = time.monotonic()
+                self._send(204)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def set(self, **values):
+        with self.lock:
+            self.state.update(values)
+
+    def close(self):
+        self.server.shutdown()
+
+
+class ChromeWindow:
+    """One Chrome window of its own profile (a separate Chrome process), closed and deleted afterwards.
+
+    The user's own Chrome, profile and windows are not touched. Opening it brings it to the front once.
+    """
+
+    def __init__(self, url: str, title: str, position=(80, 60), size=(720, 560)):
+        self.title = title
+        self.profile = Path(tempfile.mkdtemp(prefix="osd-local-model-chrome-"))
+        self.process = subprocess.Popen(
+            [CHROME, f"--user-data-dir={self.profile}", f"--app={url}", "--no-first-run",
+             "--no-default-browser-check", f"--window-position={position[0]},{position[1]}",
+             f"--window-size={size[0]},{size[1]}"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def close(self):
+        self.process.terminate()
+        try:
+            self.process.wait(10)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+        shutil.rmtree(self.profile, ignore_errors=True)
+
+
+LIST_APPS = ('print(repr([(getattr(a, "id", None) or a.get("id"), getattr(a, "display_name", None) or '
+             'a.get("display_name"), getattr(a, "is_running", None) if not isinstance(a, dict) else '
+             'a.get("is_running")) for a in computer.list_apps()]))')
+
+
+async def chrome_instances(call) -> set[str]:
+    """The ids the driver gives the running Google Chrome processes."""
+    import ast
+
+    result = await call("computer_use", {"title": "List apps", "code": LIST_APPS})
+    text = "\n".join(getattr(block, "text", "") or "" for block in result.content)
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("[") and line.endswith("]"):
+            try:
+                apps = ast.literal_eval(line)
+            except (ValueError, SyntaxError):
+                continue
+            return {str(id_) for id_, name, running in apps if name == CHROME_APP and running}
+    raise RuntimeError("could not read the driver's app list: " + " ".join(text.split())[:300])
+
+
+async def our_chrome(call, before: set[str], wait: float = 10.0) -> str:
+    """The selector of the benchmark's own Chrome: the one instance that was not running before it opened.
+
+    With the user's Chrome running too, ``computer.app("Google Chrome")`` could reach either, so the
+    new instance's own id is used; if the driver does not tell them apart, the run stops here.
+    """
+    import asyncio
+
+    end = time.monotonic() + wait
+    while True:
+        new = await chrome_instances(call) - before
+        if len(new) == 1:
+            return new.pop()
+        if time.monotonic() >= end:
+            if not before and not new:
+                return CHROME_APP
+            raise RuntimeError(f"cannot tell the benchmark's Chrome from the others (before {sorted(before)}, "
+                               f"new {sorted(new)}); close your own Chrome and run again")
+        await asyncio.sleep(0.5)
+
+
+async def real_driver():
+    from computer_use_agent import AgentConfig
+    from computer_use_agent.connection import McpConnection
+
+    connection = McpConnection(AgentConfig().mcp_config())
+    await connection.start()
+    return connection
+
+
+def front_app() -> str | None:
+    from openskydive_bridge.foreground import MacForeground
+
+    pid = MacForeground().front()
+    if pid is None:
+        return None
+    name = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True).stdout.strip()
+    return name.rsplit("/", 1)[-1] or str(pid)
+
+
+def wait_until(condition, timeout: float, every: float = 0.05) -> bool:
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if condition():
+            return True
+        time.sleep(every)
+    return condition()
