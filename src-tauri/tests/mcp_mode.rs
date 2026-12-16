@@ -2,9 +2,10 @@
 #![cfg(unix)]
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
+
+mod common;
 
 const APP: &str = env!("CARGO_BIN_EXE_openskydive");
 
@@ -13,8 +14,7 @@ fn bridge_with_python(script: &str) -> tempfile::TempDir {
     let bin = dir.path().join(".venv").join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let python = bin.join("python");
-    std::fs::write(&python, format!("#!/bin/sh\n{script}\n")).unwrap();
-    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::write_script(&python, &format!("#!/bin/sh\n{script}\n"));
     dir
 }
 

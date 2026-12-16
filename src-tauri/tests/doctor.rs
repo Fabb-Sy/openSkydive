@@ -264,8 +264,11 @@ fn the_probe_line_is_found_among_other_output() {
 }
 
 #[cfg(unix)]
+mod common;
+
+#[cfg(unix)]
 mod binary {
-    use std::os::unix::fs::PermissionsExt;
+    use super::common::write_script;
     use std::path::Path;
     use std::process::{Command, Output};
 
@@ -284,8 +287,7 @@ mod binary {
              echo '{probe}';;\n*) echo '{GRANTED}';;\nesac\n",
             seen.display()
         );
-        std::fs::write(bin.join("python"), script).unwrap();
-        std::fs::set_permissions(bin.join("python"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&bin.join("python"), &script);
         dir
     }
 

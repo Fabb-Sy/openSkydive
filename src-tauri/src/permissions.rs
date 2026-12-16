@@ -186,10 +186,26 @@ mod tests {
         assert_eq!(args.len(), 5);
     }
 
+    /// Writes an executable script at `path` through a child shell, so no handle to it is ever open for
+    /// writing in this process. Written here, the handle could be carried into a process another test
+    /// thread forks at that moment, and running the script before that process execs fails on Linux
+    /// with "Text file busy" (ETXTBSY). The shell and its children have exited when this returns.
+    #[cfg(unix)]
+    fn write_script(path: &Path, script: &str) {
+        use std::io::Write;
+        let mut shell = Command::new("/bin/sh")
+            .args(["-c", "cat > \"$0\" && chmod 755 \"$0\""])
+            .arg(path)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        shell.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+        assert!(shell.wait().unwrap().success(), "couldn't write {}", path.display());
+    }
+
     /// A bridge whose Python prints a granted status, and records `--request` in a file when asked.
     #[cfg(target_os = "macos")]
     fn fake_bridge() -> tempfile::TempDir {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join(".venv").join("bin");
         std::fs::create_dir_all(&bin).unwrap();
@@ -197,8 +213,7 @@ mod tests {
             "#!/bin/sh\ncase \"$*\" in *--request) touch '{}';; esac\necho '{{\"accessibility\":true,\"screenCapture\":true}}'\n",
             dir.path().join("requested").display()
         );
-        std::fs::write(bin.join("python"), script).unwrap();
-        std::fs::set_permissions(bin.join("python"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&bin.join("python"), &script);
         dir
     }
 
@@ -221,14 +236,12 @@ mod tests {
     /// A tccutil that logs its arguments, one call per line, and fails with `exit`.
     #[cfg(unix)]
     fn fake_tccutil(exit: i32) -> tempfile::TempDir {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let script = format!(
             "#!/bin/sh\necho \"$*\" >> '{}'\necho 'tccutil: Failed to reset' >&2\nexit {exit}\n",
             dir.path().join("calls").display()
         );
-        std::fs::write(dir.path().join("tccutil"), script).unwrap();
-        std::fs::set_permissions(dir.path().join("tccutil"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&dir.path().join("tccutil"), &script);
         dir
     }
 
