@@ -143,8 +143,8 @@ fn work_area(win: &WebviewWindow) -> Option<(Area, f64)> {
     Some((logical_work_area(&monitor), monitor.scale_factor()))
 }
 
-// ponytail: each monitor's area is divided by its own scale, so screens with different scales can leave
-// gaps or overlaps in logical space; a placement in physical pixels would fix that.
+// ponytail: exact on macOS, where tao scales each screen's points by its own factor; on Windows and Linux,
+// screens with different scales leave gaps or overlaps in this space. Placing in physical pixels fixes that.
 fn work_areas(win: &WebviewWindow) -> Vec<Area> {
     win.available_monitors()
         .map(|monitors| monitors.iter().map(logical_work_area).collect())
@@ -225,6 +225,10 @@ fn begin_bar_drag(core: tauri::State<'_, Core>) {
 fn drag_bar(app: AppHandle, dx: f64, dy: f64) {
     let Some(bar) = window(&app, BAR) else { return };
     let core = app.state::<Core>();
+    // The style can switch to the popover mid-drag; the popover stays under the tray icon.
+    if core.store.load().appearance == Appearance::Popover {
+        return;
+    }
     let from = *core.drag_from.lock().unwrap();
     let placed = *core.placed.lock().unwrap();
     let (Some(from), Some((_, _, w, h))) = (from, placed) else {
@@ -249,7 +253,12 @@ fn reset_bar_spot(app: AppHandle) {
     let core = app.state::<Core>();
     *core.spot.lock().unwrap() = None;
     save_spot(&core);
-    let placed = *core.placed.lock().unwrap();
+    place_again(&app);
+}
+
+/// Places the bar again at its current size, after something other than its size changed where it goes.
+fn place_again(app: &AppHandle) {
+    let placed = *app.state::<Core>().placed.lock().unwrap();
     if let Some((_, _, w, h)) = placed {
         place_bar(app.clone(), w, h);
     }
@@ -388,6 +397,7 @@ fn save_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
     }
     if before.appearance != settings.appearance {
         show_mascot(&app, settings.appearance == Appearance::Mascot);
+        place_again(&app);
     }
     if before.mcp_enabled != settings.mcp_enabled {
         set_remote(&app, settings.mcp_enabled);

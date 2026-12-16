@@ -10,8 +10,9 @@ let calls: Call[];
 let frames: (() => void)[];
 let movable: boolean;
 const nextFrame = (): void => frames.splice(0).forEach((run) => run());
-const pointer = (target: Element, type: string, screenX: number, screenY: number): void => {
-  target.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, screenX, screenY }));
+/** A pointer event; a move reports the main button held unless `buttons` says otherwise. */
+const pointer = (target: Element, type: string, screenX: number, screenY: number, buttons = type === "pointermove" ? 1 : 0): void => {
+  target.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, buttons, pointerId: 1, screenX, screenY }));
 };
 const names = (): string[] => calls.map(([name]) => name);
 
@@ -79,6 +80,36 @@ describe("dragging the bar", () => {
     pointer(root, "pointermove", 160, 100);
     nextFrame();
     expect(calls).toEqual([]);
+  });
+
+  it("ends the drag where it last was when the button was let go outside the window", () => {
+    pointer(empty, "pointerdown", 100, 100);
+    pointer(root, "pointermove", 130, 100);
+    nextFrame();
+    pointer(root, "pointermove", 400, 300, 0);
+    pointer(root, "pointermove", 420, 300);
+    nextFrame();
+    expect(calls).toEqual([["begin_bar_drag", undefined], ["drag_bar", { dx: 30, dy: 0 }], ["end_bar_drag", undefined]]);
+  });
+
+  it("ends a cancelled drag where it last was, without the cancel's position", () => {
+    pointer(empty, "pointerdown", 100, 100);
+    pointer(root, "pointermove", 130, 100);
+    nextFrame();
+    pointer(root, "pointermove", 150, 100);
+    pointer(root, "pointercancel", 0, 0);
+    nextFrame();
+    expect(calls).toEqual([["begin_bar_drag", undefined], ["drag_bar", { dx: 30, dy: 0 }], ["end_bar_drag", undefined]]);
+  });
+
+  it("ends the drag when the bar loses the pointer", () => {
+    pointer(empty, "pointerdown", 100, 100);
+    pointer(root, "pointermove", 130, 100);
+    nextFrame();
+    pointer(root, "lostpointercapture", 0, 0);
+    pointer(root, "pointermove", 200, 100);
+    nextFrame();
+    expect(names()).toEqual(["begin_bar_drag", "drag_bar", "end_bar_drag"]);
   });
 
   it("does nothing in a style that cannot move", () => {

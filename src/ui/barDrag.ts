@@ -45,10 +45,16 @@ class Press {
   }
 
   release(event: PointerEvent): void {
-    if (!this.dragging) return;
-    this.pending = this.offset(event);
+    if (this.dragging) this.pending = this.offset(event);
     this.flush();
-    void this.shell.invoke("end_bar_drag");
+    this.abandon();
+  }
+
+  /** Ends the drag at the last spot sent, for a press whose end position cannot be trusted. */
+  abandon(): void {
+    this.pending = null;
+    if (this.dragging) void this.shell.invoke("end_bar_drag");
+    this.dragging = false;
   }
 }
 
@@ -65,13 +71,18 @@ export function attachBarDrag(root: HTMLElement, shell: Invoker, movable: () => 
     press = new Press(shell, schedule, event.screenX, event.screenY);
     root.setPointerCapture(event.pointerId);
   });
-  root.addEventListener("pointermove", (event) => press?.move(event));
-  const release = (event: PointerEvent): void => {
-    press?.release(event);
+  const abandon = (): void => {
+    press?.abandon();
     press = null;
   };
-  root.addEventListener("pointerup", release);
-  root.addEventListener("pointercancel", release);
+  // A button let go outside the window sends no pointerup here; the next move shows no button held.
+  root.addEventListener("pointermove", (event) => ((event.buttons & 1) === 0 ? abandon() : press?.move(event)));
+  root.addEventListener("pointerup", (event) => {
+    press?.release(event);
+    press = null;
+  });
+  root.addEventListener("pointercancel", abandon);
+  root.addEventListener("lostpointercapture", abandon);
   root.addEventListener("dblclick", (event) => {
     if (takes(event)) void shell.invoke("reset_bar_spot");
   });

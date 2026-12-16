@@ -15,10 +15,19 @@ impl SpotFile {
         Self { path }
     }
 
-    /// The saved spot; none when nothing was saved or the file cannot be read as one.
+    /// The saved spot; none when nothing was saved or the file cannot be read as one, which is logged.
     pub fn load(&self) -> Option<Spot> {
-        let text = fs::read_to_string(&self.path).ok()?;
-        serde_json::from_str(&text).ok()
+        let text = match fs::read_to_string(&self.path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+            Err(error) => return self.unreadable(&error),
+        };
+        serde_json::from_str(&text).unwrap_or_else(|error| self.unreadable(&error))
+    }
+
+    fn unreadable(&self, error: &dyn std::fmt::Display) -> Option<Spot> {
+        eprintln!("openSkydive: ignoring {}: {error}", self.path.display());
+        None
     }
 
     /// Saves the spot, or forgets it so the bar goes back to its default place.
