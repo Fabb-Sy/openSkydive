@@ -39,6 +39,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Protocol
 
+from .app_selector import ambiguous, explain
 from .plan_steps import app_handle
 
 TITLE = "Look at the app"
@@ -92,7 +93,7 @@ class FrameSource(Protocol):
         """A fresh picture of the app's window, or why there is none."""
 
 
-def image_code(app: str) -> str:
+def image_code(app: str | int) -> str:
     return f"{app_handle(app)}.read(view=\"image\")"
 
 
@@ -111,13 +112,20 @@ class DeliveredFrames:
         self._authorize = authorize
         self._clock = clock
 
-    async def latest(self, app: str) -> Frame | str:
+    async def latest(self, app: str | int) -> Frame | str:
         code = image_code(app)
         note = await self._authorize(TITLE, code)
         if note is not None:
             return note
         result = await self._call("computer_use", {"title": TITLE, "code": code})
+        if getattr(result, "isError", False) and ambiguous(_caption(result)):
+            return await explain(self._call, self._authorize, app)
         return frame_from_result(result, self._clock())
+
+
+def _caption(result: Any) -> str:
+    return "\n".join(_field(block, "text") or "" for block in getattr(result, "content", None) or []
+                     if _field(block, "type") == "text")
 
 
 def frame_from_result(result: Any, taken_at: float) -> Frame | str:

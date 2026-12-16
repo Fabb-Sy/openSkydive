@@ -46,6 +46,8 @@ from typing import Any, Awaitable, Callable
 
 from .locate_model import Backend, BackendError, Located
 from .pixels import Unreadable, decode
+from .app_selector import DESCRIPTION as APP_DESCRIPTION
+from .app_selector import selector
 from .plan_steps import app_handle
 from .window_frames import Frame, FrameSource, unusable  # noqa: F401 - unusable is also locate's
 
@@ -57,7 +59,7 @@ TOOL_SCHEMA = {
     "additionalProperties": False,
     "required": ["app", "target"],
     "properties": {
-        "app": {"type": "string", "description": "The selector you pass to computer.app(...) for this app."},
+        "app": {"type": "string", "description": APP_DESCRIPTION},
         "target": {
             "type": "string",
             "description": "What to find, as you would tell a person: 'the Submit button', 'the third star'.",
@@ -129,7 +131,7 @@ class Locate:
     async def __call__(self, arguments: object) -> Found:
         app, target = _read(arguments)
         if app is None or target is None:
-            return Found("Not run: locate needs `app` and `target`, both non-empty text.")
+            return Found("Not run: locate needs `app` (a name, or an app_id number) and a non-empty `target`.")
         region = arguments.get("region")
         if region is not None and not (isinstance(region, list) and len(region) == 4 and all(
                 isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in region)):
@@ -262,10 +264,9 @@ def min_score(env) -> float:
     return value if 0 <= value <= 1 else MIN_SCORE
 
 
-def _read(arguments: object) -> tuple[str | None, str | None]:
+def _read(arguments: object) -> tuple[str | int | None, str | None]:
     if not isinstance(arguments, dict):
         return None, None
-    app, target = arguments.get("app"), arguments.get("target")
-    app = app.strip() if isinstance(app, str) and app.strip() else None
+    app, target = selector(arguments.get("app")), arguments.get("target")
     target = target.strip() if isinstance(target, str) and target.strip() else None
     return app, target
