@@ -5,6 +5,7 @@ import pytest
 
 from openskydive_bridge.fake_agent import FakeAgent
 from openskydive_bridge.protocol import parse_command
+from openskydive_bridge.scope import EveryApp, OneApp
 
 from .test_session import SEND, Overlay, acting
 
@@ -28,8 +29,12 @@ class Listening:
 
 
 async def asked(text, **fields):
+    return await asked_in(EveryApp(), text, **fields)
+
+
+async def asked_in(scope, text, **fields):
     agent = Listening()
-    overlay = Overlay(agent)
+    overlay = Overlay(agent, scope=scope)
     await overlay.send("start", task="t1", text=text, mode="act", **fields)
     await overlay.until("done")
     return agent.queries[-1]
@@ -104,3 +109,14 @@ def test_the_notes_fixture_reaches_the_agent_as_the_core_writes_it():
 def test_a_start_with_malformed_notes_is_not_a_command(fields):
     line = json.dumps({"dir": "command", "type": "start", "task": "t1", "text": "x", "mode": "act", **fields})
     assert parse_command(line) is None
+
+
+async def test_in_private_mode_only_the_shared_apps_notes_reach_the_agent():
+    notes = {**MAIL, "Safari": ["Use a private window"]}
+    query = await asked_in(OneApp("Mail"), "Compare Safari with Mail", notes=notes, front_app="Safari")
+    assert "Best, Sam" in query
+    assert "private window" not in query and "Notes for Safari" not in query
+
+
+async def test_in_private_mode_the_shared_apps_notes_apply_without_naming_it():
+    assert "Best, Sam" in await asked_in(OneApp("Mail"), "Reply to this one", notes=MAIL, front_app="Finder")

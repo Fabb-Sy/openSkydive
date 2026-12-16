@@ -130,7 +130,6 @@ fn finish(value: &Value) -> Option<RemoteAction> {
     })
 }
 
-/// 32 random bytes as hex.
 const NO_SHARED_APP: &str = "Private mode is on and no app is picked. Pick one in Settings → Privacy and safety.";
 
 /// The reply that turns a task from another agent down before the overlay sees it; none when it may start.
@@ -143,6 +142,7 @@ pub fn rejection(busy: bool, shared_app: Option<&str>) -> Option<String> {
     Some(serde_json::json!({ "type": "rejected", "reason": reason }).to_string())
 }
 
+/// 32 random bytes as hex.
 pub fn new_token() -> String {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).expect("the system has no source of randomness");

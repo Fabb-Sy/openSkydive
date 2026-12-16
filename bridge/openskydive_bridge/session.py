@@ -6,7 +6,7 @@ from typing import Callable
 from uuid import uuid4
 
 from .agent_port import AgentPort
-from .app_notes import notes_for, with_app_notes
+from .app_notes import with_app_notes
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
 from .driver import NO_TASK, Driver, Driving
@@ -38,10 +38,10 @@ def _with_recap(command: Command, text: str) -> str:
     return RECAP.format(request=request.strip(), summary=summary) + "\n\n" + text
 
 
-def _with_notes(command: Command, text: str) -> str:
+def _with_notes(command: Command, text: str, scope: Scope) -> str:
     """The request with the notes of the apps it is for, from those the app sent with it."""
     notes = command.fields.get("notes", {})
-    return with_app_notes(notes_for(notes, text, command.fields.get("front_app", "")), text)
+    return with_app_notes(scope.notes_for(notes, text, command.fields.get("front_app", "")), text)
 
 
 def _shown_when_refused(mode: str, run: Run) -> Callable[[str, str], None]:
@@ -110,7 +110,7 @@ class Session:
     async def _start(self, command: Command) -> None:
         self._mode = command.mode
         self._conversations[command.task] = uuid4().hex
-        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, command.text))), self._agent)
+        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, command.text, self._scope))), self._agent)
 
     async def _follow_up(self, command: Command) -> None:
         text = command.text
@@ -119,7 +119,7 @@ class Session:
             # has no memory of it, so the app says what came before.
             self._conversations[command.task] = uuid4().hex
             text = _with_recap(command, text)
-        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, text))), self._agent)
+        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, text, self._scope))), self._agent)
 
     async def _drive_task(self, command: Command) -> None:
         """Start a task whose steps come from another agent, one step command at a time."""

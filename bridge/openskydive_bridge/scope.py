@@ -3,6 +3,10 @@
 import ast
 import json
 from dataclasses import dataclass
+from typing import Sequence
+
+from . import app_notes
+from .app_notes import AppNotes
 
 COMPUTER = "computer"
 # Builtins that reach code, globals or attributes the check cannot read in the text.
@@ -29,6 +33,9 @@ class EveryApp:
     def instructions(self, request: str) -> str:
         return request
 
+    def notes_for(self, notes: AppNotes, request: str, front_app: str) -> dict[str, Sequence[str]]:
+        return app_notes.notes_for(notes, request, front_app)
+
 
 @dataclass(frozen=True)
 class OneApp:
@@ -45,6 +52,10 @@ class OneApp:
 
     def instructions(self, request: str) -> str:
         return _RULE.format(app=json.dumps(self.name)) + "\n\n" + request
+
+    def notes_for(self, notes: AppNotes, request: str, front_app: str) -> dict[str, Sequence[str]]:
+        """Only the shared app's notes: the agent works in no other app, whatever is in front."""
+        return {app: texts for app, texts in notes.items() if texts and app.casefold() == self.name.casefold()}
 
     def _keeps_to_app(self, code: str) -> bool:
         try:
