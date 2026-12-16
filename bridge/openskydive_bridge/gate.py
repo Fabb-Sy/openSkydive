@@ -497,7 +497,8 @@ class Gate:
         return self._mode
 
     def check(self, title: str, code: str, takes_over: bool = False, *, risky: bool = False,
-              label: str = "") -> Decision | OutOfScope:
+              label: str = "", always_ask: bool = False) -> Decision | OutOfScope:
+        """``always_ask``: ask even with confirmations off (repeated clicking that holds your mouse a while)."""
         # Input never runs outside act mode, so it is shown as the plan or the guide whatever it reaches.
         if is_input(code) and self._mode != "act":
             return Decision.REFUSE
@@ -506,6 +507,8 @@ class Gate:
             return OutOfScope(outside)
         if not is_input(code):
             return Decision.ALLOW
+        if always_ask:
+            return Decision.CONFIRM
         if self._confirm_all or (self._confirm and (risky or needs_confirmation(title, code, takes_over, label))):
             return Decision.CONFIRM
         return Decision.ALLOW

@@ -4,6 +4,7 @@ YOU_MOVED = "Paused: you used the mouse or keyboard"
 
 import asyncio
 import logging
+import re
 import time
 from typing import Any, Callable, Mapping
 
@@ -42,6 +43,15 @@ NOT_RUN = {
     "dry": "Not run: this is a dry run. The step was added to the plan shown to the user.",
     "guide": "Not run: the user is being guided. The step was shown to the user to do themselves.",
 }
+
+
+REPEAT_ENDED = ("Not run: the repeated clicking the user agreed to has ended (a pause, a stop, or a step of "
+                "another kind); it is not asked about again here.")
+
+
+def click_form(code: str) -> str:
+    """The code with its numbers left out: the shape a repeated click keeps from one point to the next."""
+    return re.sub(r"-?\d+(?:\.\d+)?", "#", code)
 
 
 class Authorizer:
@@ -94,23 +104,57 @@ class Authorizer:
         self._drags: set[str] = set()  # names of drags begun through computer in a step that took over
         self._may_still_send = False  # a step that took over was cancelled: its input may still be going
         self._give_back_after_step = False  # paused with Pause while a step that took over ran
+        # Repeated clicking the user agreed to: token -> (the run's hold count then, the click's form).
+        self._repeats: dict[int, tuple[object, int, str]] = {}
 
-    async def __call__(self, title: str, code: str, *, risky: bool = False) -> str | None:
+    async def __call__(
+        self,
+        title: str,
+        code: str,
+        *,
+        risky: bool = False,
+        always_ask: bool = False,
+        repeat: object | None = None,
+        probe: bool = False,
+    ) -> str | None:
         """Why this call may not run, told to the model, or None once it may.
 
         ``risky`` is the caller's own word that the step is hard to take back (run_plan marks such
-        steps); the gate then asks as it does for a risky title.
+        steps); the gate then asks as it does for a risky title. ``always_ask`` asks even with
+        confirmations off: repeated clicking holds your mouse and keyboard for a while, once agreed.
+
+        ``repeat`` is a caller's token for repeated clicking. With ``always_ask``, a yes records it;
+        later clicks of the same form (only the numbers differ) with that token are not asked about
+        again, and everything else applies as to any step: the gate's mode and scope, a pause, your
+        hands, and the note of the step that takes over, so its input is not taken for input nobody
+        asked about. The agreement ends with any pause or stop, even one waited out inside this
+        call, and with the task. ``probe`` only asks the gate whether the code could run at all
+        (mode and scope), without asking you, waiting, or noting anything.
         """
+        taking_over = takes_over_input(code) or (self._missed and is_input(code))
+        if probe:
+            match self._gate.check(title, code, taking_over, risky=risky, always_ask=always_ask):
+                case OutOfScope(note=note):
+                    return note
+                case Decision.REFUSE:
+                    return NOT_RUN[self._gate.mode]
+            return None
         await self._arbiter.admit()
+        agreed = repeat is not None and not always_ask
+        if agreed and not self._agreed(repeat, code):
+            return REPEAT_ENDED
         continuing = continues_drag(code, self._drags)  # the same drag, asked about when it began
         taking_over = takes_over_input(code) or (self._missed and is_input(code) and not continuing)
-        decision = self._gate.check(title, code, taking_over, risky=risky, label=self._labels.of(code))
+        decision = self._gate.check(title, code, taking_over, risky=risky, label=self._labels.of(code),
+                                    always_ask=always_ask)
         match decision:
             case OutOfScope(note=note):
                 return note
             case Decision.REFUSE:
                 self._on_refused(title, code)
                 return NOT_RUN[self._gate.mode]
+        if agreed and decision is Decision.CONFIRM:
+            decision = Decision.ALLOW  # asked when the repeated clicking began
         keys = keys_to_front(code)  # through computer only: App and Element input is never held to the aim rule
         aimed_here = aims_its_keys(code)
         if taking_over and self._user_app is None:
@@ -123,6 +167,8 @@ class Authorizer:
         await self._arbiter.admit()
         if is_input(code):
             await self._hands_off_first()
+        if agreed and not self._agreed(repeat, code):
+            return REPEAT_ENDED  # paused or stopped while it waited: the agreement does not outlast that
         if keys and not aimed_here and not await self._in_front(self._keys_go_to, settle=asked):
             return self._keys_not_run(self._front(), moved=True)
         # A click, scroll or drag at a point lands on whatever is there: after a question, the bar may have
@@ -135,6 +181,8 @@ class Authorizer:
         self._step = code if taking_over or continuing else None
         self._drags |= drags_held(code) if taking_over else set()
         self._on_allowed(title, code)
+        if repeat is not None and always_ask:
+            self._repeats[id(repeat)] = (repeat, self.holds, click_form(code))
         return None
 
     def saw(self, result) -> None:
@@ -153,6 +201,10 @@ class Authorizer:
         if isinstance(decision, OutOfScope):
             return decision.note
         return None if decision is Decision.ALLOW else NOT_RUN[self._gate.mode]
+
+    def _agreed(self, repeat: object, code: str) -> bool:
+        kept = self._repeats.get(id(repeat))
+        return kept is not None and kept[0] is repeat and kept[1] == self.holds and kept[2] == click_form(code)
 
     @property
     def holds(self) -> int:
@@ -196,6 +248,7 @@ class Authorizer:
 
     def ended(self, stopped: bool) -> None:
         """The task is over. Stopped inside a step that took over, its input may still be going: leave the front app."""
+        self._repeats.clear()
         if stopped and (self._step is not None or self._may_still_send):
             log.info("Stopped while a step used the mouse and keyboard: your app is not brought back under it")
             return
