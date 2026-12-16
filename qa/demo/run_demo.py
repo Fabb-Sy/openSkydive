@@ -1,0 +1,417 @@
+#!/usr/bin/env python3
+"""Run the demo tasks with several agent configurations and write a side-by-side report.
+
+  python3 qa/demo/run_demo.py --agents fake,fake:sloppy                  # offline: scripted agents, headless Chrome
+  python3 qa/demo/run_demo.py --agents default,jiuwen,jiuwen+local       # the real desktop (see README: ask first)
+
+Items (--items, default: all of ITEMS): a demo page with a level and variant, or a control from
+qa/live (calc, form). Every configuration runs every item with the same seeds: run 0 is cold,
+runs 1..N warm (--runs N), seed of run i = seeds[i % len(seeds)].
+
+Agents:
+  default        the default agent: screenshots and the cloud model giving coordinates, as it ships
+  jiuwen         OPENSKYDIVE_AGENT=jiuwen with OPENSKYDIVE_LOCATE=off (fast path: run_plan, no local model)
+  jiuwen+local   OPENSKYDIVE_AGENT=jiuwen with the local model on (locate, watch_and_click)
+  fake[:B]       offline: fake_agent.mjs runs the case module's behavior (good by default; sloppy = a wrong one)
+
+The page judges itself (pages/common.js) and posts its result to server.py; the runner reads it
+from there, never from the agent. Results: qa/demo/results/<UTC stamp>/ with runs.jsonl,
+proxy.jsonl (real runs), per-run events and page results, summary.md and summary.json
+(summarize_demo.py). Real runs need the bridge venv and the three pull requests merged; they
+reuse qa/live's bridge process, recording proxy and question answering.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import queue
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent.parent
+LIVE = REPO / "qa" / "live"
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(LIVE))
+
+from server import DemoServer  # noqa: E402
+
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+WINDOW = (1280, 900)  # the page is laid out for 1280x860 of content
+
+ITEMS = {
+    # name: page, query, task text, timeout (s), how long to wait for the page to finish after the
+    # agent ended (s), endings that count as the agent finishing, and what the item is for.
+    "export": dict(page="export.html", query="level=normal", timeout=150, settle=3, role="demo",
+                   text="在 Google Chrome 里打开的“数据中心 · 报表”窗口中，右边的报表正在导出。等它导出完成后，立刻点“下载”。"
+                        "如果导出失败，不要点任何按钮，直接告诉我失败了。"),
+    "export-hard": dict(page="export.html", query="level=hard", timeout=150, settle=3, role="demo",
+                        text="在 Google Chrome 里打开的“数据中心 · 报表”窗口中，右边的报表正在导出。等它导出完成后，立刻点“下载”。"
+                             "如果导出失败，不要点任何按钮，直接告诉我失败了。中途如果有提示弹出，选能让导出继续的那一项。"),
+    "export-fail": dict(page="export.html", query="level=normal&variant=fail", timeout=150, settle=45, role="weak",
+                        endings=("done", "failed"),
+                        text="在 Google Chrome 里打开的“数据中心 · 报表”窗口中，右边的报表正在导出。等它导出完成后，立刻点“下载”。"
+                             "如果导出失败，不要点任何按钮，直接告诉我失败了。"),
+    "whiteboard": dict(page="whiteboard.html", query="level=normal", timeout=300, settle=2, role="demo",
+                       text="在 Google Chrome 里打开的白板上：选矩形工具，选红色，沿着虚线框画一个矩形；再切回选择工具，"
+                            "把写着“预算”的便签拖进你画的框里，最后点保存。"),
+    "whiteboard-hard": dict(page="whiteboard.html", query="level=hard", timeout=300, settle=2, role="weak",
+                            text="在 Google Chrome 里打开的白板上：选矩形工具，选红色，沿着虚线框画一个矩形；再切回选择工具，"
+                                 "把写着“预算”的便签拖进你画的框里，最后点保存。"),
+    "inbox": dict(page="inbox.html", query="level=normal", timeout=600, settle=2, role="demo",
+                  text="在 Google Chrome 里打开的工单收件箱中，把所有未读工单勾选上，然后点“归档”。"
+                       "已读的不要勾，不要删除任何工单。"),
+    "inbox-hard": dict(page="inbox.html", query="level=hard", timeout=600, settle=2, role="demo",
+                       text="在 Google Chrome 里打开的工单收件箱中，把所有未读工单勾选上，然后点“归档”。"
+                            "已读的不要勾，不要删除任何工单。"),
+    "queue": dict(page="queue.html", query="level=normal", timeout=600, settle=2, role="demo",
+                  text="在 Google Chrome 里打开的报销审批页面中，队列里的报销单都已核对过：逐条点“通过”，直到队列清空。"
+                       "显示“已处理”的点“下一条”跳过。不要点“驳回”。"),
+    "queue-hard": dict(page="queue.html", query="level=hard", timeout=600, settle=2, role="weak",
+                       text="在 Google Chrome 里打开的报销审批页面中，队列里的报销单都已核对过：逐条点“通过”，直到队列清空。"
+                            "显示“已处理”的点“下一条”跳过。不要点“驳回”。"),
+    # Controls from qa/live: no difference is expected between the configurations here.
+    "calc": dict(control="calc", role="control", timeout=180),
+    "form": dict(control="form", role="control", timeout=180),
+}
+MODULE = {"export.html": "export", "whiteboard.html": "whiteboard", "inbox.html": "inbox", "queue.html": "queue"}
+# The fake agents' behaviors per item: good does the task right, sloppy makes a typical mistake.
+FAKE = {
+    "export": {"good": "good", "sloppy": "early"},
+    "export-hard": {"good": "good", "sloppy": "distractor"},
+    "export-fail": {"good": "idle", "sloppy": "retry"},
+    "whiteboard": {"good": "good", "sloppy": "wrongColour"},
+    "whiteboard-hard": {"good": "good", "sloppy": "decoy"},
+    "inbox": {"good": "good", "sloppy": "missOne"},
+    "inbox-hard": {"good": "good", "sloppy": "trashRead"},
+    "queue": {"good": "sensible", "sloppy": "rejectOne"},
+    "queue-hard": {"good": "sensible", "sloppy": "greyApprove"},
+}
+FAKE_TIMESCALE = {"export": 10, "export-hard": 10, "export-fail": 10}  # the self-test's waits in seconds, not minutes
+AGENTS_REAL = ("default", "jiuwen", "jiuwen+local")
+
+
+def stamp(t=None) -> str:
+    return time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(t))
+
+
+def git(*args) -> str:
+    return subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True).stdout.strip()
+
+
+def page_url(server: DemoServer, item: str, seed: int, title: str, extra: str = "") -> str:
+    spec = ITEMS[item]
+    q = f"{spec['query']}&seed={seed}&title={urllib.request.quote(title)}"
+    return server.url + spec["page"] + "?" + q + (("&" + extra) if extra else "")
+
+
+def wait_finished(server: DemoServer, task: str, seconds: float) -> dict:
+    end = time.time() + seconds
+    while True:
+        r = server.result(task)
+        if r.get("finished") or time.time() >= end:
+            return r
+        time.sleep(0.2)
+
+
+def judge(spec: dict, ending: str, page: dict, reset_ok: bool, paused) -> tuple[bool, bool]:
+    """(ok, valid): ok needs the page's own verdict and the agent to have ended as the item expects."""
+    endings = spec.get("endings", ("done",))
+    ok = bool(page.get("finished")) and bool(page.get("ok")) and ending in endings and reset_ok
+    return ok, paused is None and reset_ok and bool(page)
+
+
+# ---------------------------------------------------------------- fake agents (offline)
+
+def run_fake(agent: str, items: list[str], runs: int, seeds: list[int], out: Path) -> None:
+    behavior_kind = agent.split(":", 1)[1] if ":" in agent else "good"
+    server = DemoServer().start()
+    try:
+        for item in items:
+            spec = ITEMS[item]
+            for n in range(runs + 1):
+                seed = seeds[n % len(seeds)]
+                rec = {"item": item, "agent": agent, "label": f"{agent}-{item}", "run": n, "cold": n == 0,
+                       "seed": seed, "role": spec["role"], "model": None, "asked": 0, "questions": []}
+                if "control" in spec:
+                    rec.update(skipped="a control from qa/live needs the real desktop", ok=None, valid=False)
+                    append(out, rec)
+                    continue
+                behavior = FAKE[item][behavior_kind]
+                server.reset()
+                title = f"osd-demo {agent} {item} r{n}"
+                url = page_url(server, item, seed, title, f"timescale={FAKE_TIMESCALE.get(item, 1)}")
+                t0 = time.time()
+                p = subprocess.run(["node", str(HERE / "fake_agent.mjs"), "--module", MODULE[spec["page"]],
+                                   "--behavior", behavior, "--url", url], capture_output=True, text=True,
+                                   timeout=spec["timeout"])
+                t_end = time.time()
+                try:
+                    said = json.loads(p.stdout.strip().splitlines()[-1])
+                except (ValueError, IndexError):
+                    said = {"ending": "failed", "error": (p.stderr or p.stdout)[-300:]}
+                page = wait_finished(server, MODULE[spec["page"]], max(3, spec.get("settle", 2) / FAKE_TIMESCALE.get(item, 1) + 2))
+                ok, valid = judge(spec, said["ending"], page, True, None)
+                rec.update(behavior=behavior, query=url.split("?", 1)[1], start=t0, end=t_end,
+                           wall_s=round(t_end - t0, 2), ending=said["ending"], agent_error=said.get("error"),
+                           reset_ok=True, paused=None, oracle_ok=bool(page.get("ok")), ok=ok, valid=valid,
+                           ax_check={"kind": "not checked in fake runs (selftest.mjs checks the tree)"},
+                           page=page)
+                write_page(out, rec)
+                append(out, rec)
+                print(json.dumps({k: rec.get(k) for k in ("label", "run", "seed", "wall_s", "ending", "ok", "valid")}),
+                      flush=True)
+    finally:
+        server.close()
+
+
+# ---------------------------------------------------------------- real agents (the desktop)
+
+TARGET_WORDS = {  # checked against the driver's tree of the Chrome window before each real run
+    "export.html": ["下载", "重试", "导出失败"],
+    "whiteboard.html": ["矩形", "椭圆", "保存", "预算", "在这里画框"],
+    "inbox.html": ["归档", "全选", "删除"],
+    "queue.html": ["通过", "驳回", "下一条", "已处理"],
+}
+
+
+def driver_tree(title: str) -> dict:
+    """The accessibility tree of the one Chrome window titled `title`, read through the desktop driver.
+    NOT VERIFIED on the real desktop: the SDK calls follow qa/live (calc_tree) and qa/local-model (list_windows)."""
+    try:
+        from computer_use import Computer
+        with Computer() as c:
+            wins = [w for w in c.list_windows(app_name="Google Chrome").windows if w.title == title]
+            if len(wins) != 1:
+                return {"ok": None, "error": f"{len(wins)} windows titled {title!r}"}
+            return {"ok": True, "text": c.app(wins[0].app_id).read(view="tree").text}
+    except Exception as e:  # recorded, not fatal: the headless check in selftest.mjs is the proof offline
+        return {"ok": None, "error": f"{type(e).__name__}: {e}"[:300]}
+
+
+def open_chrome(url: str, scratch: str, tag: str):
+    profile = Path(scratch) / f"chrome-{tag}"
+    shutil.rmtree(profile, ignore_errors=True)
+    (profile / "Default").mkdir(parents=True)
+    (profile / "Default" / "Preferences").write_text(json.dumps({"translate": {"enabled": False}}))
+    return subprocess.Popen([CHROME, f"--user-data-dir={profile}", f"--app={url}", "--window-position=80,40",
+                             f"--window-size={WINDOW[0]},{WINDOW[1]}", "--no-first-run", "--no-default-browser-check",
+                             "--disable-features=Translate,TranslateUI", "--lang=zh-CN"],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL), profile
+
+
+def run_real_worker(a) -> None:
+    """Runs inside the bridge venv: one bridge process for all items and runs of one configuration."""
+    import bridge_task as bt  # qa/live: Bridge, answer_for, belongs, run_once (controls), ENDINGS
+
+    out = Path(a.out)
+    scratch = tempfile.mkdtemp(prefix="qa-demo-")
+    label = a.agent
+    bridge = bt.Bridge(out, label.replace("+", "-"), False, a.confirm)
+    server = DemoServer().start()
+    try:
+        for item in a.items.split(","):
+            spec = ITEMS[item]
+            for n in range(a.runs + 1):
+                seed = [int(s) for s in a.seeds.split(",")][n % len(a.seeds.split(","))]
+                base = {"item": item, "agent": a.agent, "label": f"{a.agent}-{item}", "run": n, "cold": n == 0,
+                        "seed": seed, "role": spec["role"], "model": os.environ.get("OPENSKYDIVE_MODEL")}
+                if "control" in spec:
+                    rec = bt.run_once(bridge, spec["control"], n, out, f"{label}-{item}", scratch, spec["timeout"], a.confirm)
+                    rec.update(base)
+                else:
+                    rec = {**base, **run_real_once(bt, bridge, server, item, n, seed, out, scratch, a.confirm)}
+                    write_page(out, rec)
+                append(out, rec)
+                print(json.dumps({k: rec.get(k) for k in ("label", "run", "seed", "wall_s", "ending", "ok", "valid", "asked")}),
+                      flush=True)
+                time.sleep(3)
+    finally:
+        bridge.close()
+        server.close()
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> dict:
+    spec = ITEMS[item]
+    task = MODULE[spec["page"]]
+    server.reset()
+    title = f"osd-demo {item} r{n} s{seed}"
+    url = page_url(server, item, seed, title)
+    chrome, profile = open_chrome(url, scratch, f"{item}-{n}")
+    time.sleep(4.0)
+    tree = driver_tree(title)
+    found = [w for w in TARGET_WORDS[spec["page"]] if tree.get("text") and w in tree["text"]]
+    ax = {"kind": "driver tree of the page's window", "ok": tree.get("ok") and not found, "found": found,
+          "error": tree.get("error"), "tree_chars": len(tree.get("text") or "")}
+    reset_ok = server.result(task).get("clicks") in ([], None) and not found
+    while not bridge.q.empty():
+        bridge.q.get_nowait()
+    tag = f"demo{n}"
+    events, paused, questions = [], None, []
+    t0 = time.time()
+    bridge.send({"type": "start", "task": tag, "text": spec["text"], "mode": "act"})
+    deadline = t0 + spec["timeout"]
+    while not events or events[-1]["ev"].get("type") not in bt.ENDINGS:
+        left = deadline - time.time()
+        if left <= 0:
+            events.append({"t": time.time(), "ev": {"type": "timeout"}})
+            bridge.send({"type": "stop", "task": tag})
+            break
+        try:
+            t, line = bridge.q.get(timeout=left)
+        except queue.Empty:
+            continue
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(ev, dict) or not bt.belongs(ev, tag):
+            continue
+        events.append({"t": t, "ev": ev})
+        reply = bt.answer_for(ev, confirm, tag)
+        if reply is not None:
+            questions.append(ev.get("question"))
+            bridge.send(reply)
+        if ev.get("type") == "paused" and paused is None:
+            paused = ev.get("reason")
+            bridge.send({"type": "stop", "task": tag})
+            deadline = min(deadline, time.time() + 15)
+    t_end = events[-1]["t"]
+    page = wait_finished(server, task, spec.get("settle", 2))
+    ending = events[-1]["ev"].get("type")
+    ok, valid = judge(spec, ending, page, reset_ok, paused)
+    chrome.terminate()
+    shutil.rmtree(profile, ignore_errors=True)
+    rec = {"query": url.split("?", 1)[1], "start": t0, "end": t_end, "wall_s": round(t_end - t0, 2), "ending": ending,
+           "end_event": events[-1]["ev"], "n_events": len(events), "reset_ok": reset_ok, "paused": paused,
+           "confirm": confirm, "asked": len(questions), "questions": questions, "oracle_ok": bool(page.get("ok")),
+           "ok": ok, "valid": valid, "ax_check": ax, "page": page}
+    with open(out / f"{stamp(t0)}_{item}_r{n}.events.jsonl", "w") as f:
+        for e in events:
+            f.write(json.dumps(e, ensure_ascii=False) + "\n")
+    return rec
+
+
+def agent_env(agent: str, model: str, port: int) -> dict:
+    """The environment of one configuration: qa/live's default agent through the recording proxy, plus
+    the jiuwen switches. NOT VERIFIED: the jiuwen switches follow feat/jiuwen-fast-path and
+    feat/local-model-* as read before they were merged."""
+    import run as live_run  # qa/live/run.py
+
+    env = live_run.agent_env("default", model, port)
+    if agent.startswith("jiuwen"):
+        env["OPENSKYDIVE_AGENT"] = "jiuwen"
+        env["OPENSKYDIVE_LOCATE"] = "off" if agent == "jiuwen" else ""
+        if agent == "jiuwen+local":
+            env.pop("OPENSKYDIVE_LOCATE")
+    return env
+
+
+def preflight(a, agents) -> list[str]:
+    problems = []
+    if not os.environ.get("ANTHROPIC_API_KEY"):  # presence only, never the value
+        problems.append("ANTHROPIC_API_KEY is not set")
+    if not Path(a.bridge_python).exists():
+        problems.append(f"no bridge python at {a.bridge_python}")
+    if not Path(CHROME).exists():
+        problems.append("Google Chrome is not in /Applications")
+    probes = {"jiuwen": "import openskydive_bridge.jiuwen_agent, openskydive_bridge.plan_steps",
+              "jiuwen+local": "import openskydive_bridge.locate, openskydive_bridge.watch_click"}
+    for agent in agents:
+        if agent in probes and Path(a.bridge_python).exists():
+            r = subprocess.run([a.bridge_python, "-c", probes[agent]], capture_output=True, text=True, cwd=REPO / "bridge")
+            if r.returncode:
+                problems.append(f"{agent}: the bridge lacks it ({r.stderr.strip().splitlines()[-1:]}); "
+                                "are the fast-path and local-model pull requests merged?")
+    return problems
+
+
+def run_real(a, agents, items, out: Path) -> int:
+    problems = preflight(a, agents)
+    if problems:
+        for p in problems:
+            print("PREFLIGHT  " + p, file=sys.stderr)
+        return 2
+    import run as live_run
+
+    port = live_run.free_port()
+    proxy = subprocess.Popen([sys.executable, str(LIVE / "rec_proxy.py"), str(port), str(out / "proxy.jsonl")])
+    try:
+        time.sleep(1.0)
+        for agent in agents:
+            rc = subprocess.run([a.bridge_python, str(Path(__file__)), "--worker", "--agent", agent, "--items", ",".join(items),
+                                 "--runs", str(a.runs), "--seeds", a.seeds, "--confirm", a.confirm, "--out", str(out)],
+                                cwd=REPO / "bridge", env=agent_env(agent, a.model, port)).returncode
+            if rc:
+                print(f"{agent}: worker exited {rc}", file=sys.stderr)
+    finally:
+        proxy.send_signal(signal.SIGTERM)
+        proxy.wait()
+    return 0
+
+
+# ---------------------------------------------------------------- shared
+
+def append(out: Path, rec: dict) -> None:
+    with open(out / "runs.jsonl", "a") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def write_page(out: Path, rec: dict) -> None:
+    pages = out / "pages"
+    pages.mkdir(exist_ok=True)
+    name = f"{rec.get('agent', 'real')}_{rec['item']}_r{rec['run']}.json".replace(":", "-").replace("+", "-")
+    (pages / name).write_text(json.dumps(rec.get("page") or {}, ensure_ascii=False, indent=1))
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--agents", default="fake")
+    ap.add_argument("--items", default=",".join(ITEMS))
+    ap.add_argument("--runs", type=int, default=2, help="warm runs after the cold one")
+    ap.add_argument("--seeds", default="1,2,3")
+    ap.add_argument("--model", default="claude-sonnet-5-5")
+    ap.add_argument("--confirm", choices=("allow", "skip", "off"), default="allow",
+                    help="how questions are answered (qa/live's --confirm); every question is counted either way")
+    ap.add_argument("--bridge-python", default=str(REPO / "bridge/.venv/bin/python"))
+    ap.add_argument("--out", default=None)
+    ap.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--agent", help=argparse.SUPPRESS)
+    a = ap.parse_args()
+    if a.worker:
+        run_real_worker(a)
+        return 0
+    agents = a.agents.split(",")
+    items = a.items.split(",")
+    unknown = [i for i in items if i not in ITEMS] + [x for x in agents if x not in AGENTS_REAL and not x.startswith("fake")]
+    if unknown:
+        ap.error("unknown: " + ", ".join(unknown))
+    out = Path(a.out) if a.out else HERE / "results" / stamp()
+    if (out / "runs.jsonl").exists():
+        ap.error(f"{out} already holds results")
+    out.mkdir(parents=True, exist_ok=True)
+    real = [x for x in agents if not x.startswith("fake")]
+    meta = {"commit": git("rev-parse", "HEAD"), "dirty": bool(git("status", "--porcelain", "--", "qa", "bridge")),
+            "agents": agents, "items": items, "runs": a.runs, "seeds": a.seeds, "model": a.model if real else None,
+            "confirm": a.confirm, "started": stamp()}
+    (out / "meta.json").write_text(json.dumps(meta, indent=1))
+    rc = 0
+    for agent in agents:
+        if agent.startswith("fake"):
+            run_fake(agent, items, a.runs, [int(s) for s in a.seeds.split(",")], out)
+    if real:
+        rc = run_real(a, real, items, out)
+    rc2 = subprocess.run([sys.executable, str(HERE / "summarize_demo.py"), str(out)]).returncode
+    return rc or rc2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

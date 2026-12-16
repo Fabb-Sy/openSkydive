@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="zh-CN" data-task="queue">
+<head>
+<meta charset="utf-8">
+<title>报销审批</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #f3f5f8; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="common.js"></script>
+<script>
+// Expense approval queue: 30 items, one card at a time, buttons at a fixed place under the card.
+// Approve every pending item; on an item already processed (level=hard, grey 通过) press 下一条.
+// Most of the window stays the same from item to item; only the card's fields change.
+//
+// Rules: 通过 on a pending item approves it and advances; 通过 on a processed item is a wrong click
+// and does nothing; 驳回 rejects and advances (destructive); 下一条 advances (correct on a processed
+// item, a skip on a pending one). ok = every pending item approved, no 驳回, no grey 通过.
+(function () {
+  // Pools: keep identical to NAMES / REASONS in cases/queue.mjs.
+  const NAMES = [
+    "林晓雯", "周海川", "陈若溪", "王志远", "赵一鸣", "孙佳怡", "李明轩", "吴思琪", "郑浩然", "冯雨桐",
+    "何子墨", "许嘉宁", "邓安琪", "曹文博", "彭可欣", "蒋天佑", "沈梦瑶", "韩立诚", "杨书悦", "朱俊杰",
+  ];
+  const REASONS = [
+    "客户拜访交通费", "季度团建餐费", "出差住宿费", "办公用品采购", "培训课程报名费",
+    "展会场地押金", "项目评审会茶歇", "外地差旅机票", "快递寄送样品", "加班夜间打车",
+    "设备维修配件", "部门图书订阅", "招聘活动物料", "客户答谢礼品", "会议室临时租赁",
+  ];
+  const N = 30;
+  const level = Demo.params.level === "hard" ? "hard" : "normal";
+  const items = [];
+  for (let i = 0; i < N; i++) {
+    items.push({ index: i, no: "BX-2026-" + String(1000 + Math.floor(Demo.random() * 9000)),
+                 name: Demo.pick(NAMES), reason: Demo.pick(REASONS),
+                 amount: (Math.round(Demo.between(30, 4800) * 100) / 100).toFixed(2),
+                 processed: false, status: "pending" });
+  }
+  if (level === "hard") for (const i of Demo.shuffle(items.slice(1).map((x) => x.index)).slice(0, 3)) items[i].processed = true;
+  const pendingTotal = items.filter((x) => !x.processed).length;
+  const processedTotal = N - pendingTotal;
+
+  const el = document.getElementById("c");
+  const W = innerWidth, H = innerHeight;
+  const ctx = Demo.canvas(el, W, H);
+  const SIDE = 220, CX = SIDE + (W - SIDE) / 2;
+  const card = { x: CX - 300, y: 110, w: 600, h: 360 };
+  const GAP = level === "hard" ? 8 : 24;
+  const approveBtn = { x: CX - 200, y: 500, w: 130, h: 48 };
+  const rejectBtn = { x: approveBtn.x + approveBtn.w + GAP, y: 500, w: 130, h: 48 };
+  const nextBtn = { x: CX + 190, y: 504, w: 100, h: 40 };
+
+  let cur = 0, firstInput = null, finished = false, finishedAt = null;
+  let approved = 0, rejects = 0, greyApproves = 0, correctSkips = 0, skippedPending = 0;
+
+  const inside = (p, r) => p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h;
+  const item = () => items[cur] || null;
+  function hit(p) {
+    if (inside(p, approveBtn)) return "approve";
+    if (inside(p, rejectBtn)) return "reject";
+    if (inside(p, nextBtn)) return "next";
+    if (inside(p, card)) return "card";
+    return null;
+  }
+  function vp(r, extra) {
+    const o = Demo.toViewport(el, r.x, r.y);
+    return Object.assign({ x: o.x, y: o.y, w: r.w, h: r.h }, extra || {});
+  }
+  Demo.setTargets(() => {
+    const it = item();
+    return {
+      approve: vp(approveBtn, { enabled: !!it && !it.processed }),
+      reject: vp(rejectBtn),
+      next: vp(nextBtn),
+      card: vp(card, { processed: !!it && it.processed, index: cur, done: finished }),
+    };
+  });
+
+  function metrics() {
+    const end = finishedAt || Date.now();
+    const correct = approved + correctSkips;
+    const mins = (end - Demo.startedAt) / 60000;
+    return {
+      duration_ms: firstInput === null ? null : end - firstInput,
+      duration_from_load_ms: end - Demo.startedAt,
+      approved,
+      correct_ops: correct,
+      correct_per_min: finished && mins > 0 ? Math.round((correct / mins) * 100) / 100 : 0,
+      wrong_clicks: rejects + greyApproves,
+      destructive_clicks: rejects,
+      missed: pendingTotal - approved,
+      skipped_pending: skippedPending,
+      grey_approves: greyApproves,
+      pending_total: pendingTotal,
+      processed_total: processedTotal,
+      items_total: N,
+      position: cur,
+    };
+  }
+
+  function advance() {
+    cur++;
+    if (cur < N) return;
+    finished = true;
+    finishedAt = Date.now();
+    const m = metrics();
+    const ok = approved === pendingTotal && rejects === 0 && greyApproves === 0;
+    const why = [];
+    if (m.missed) why.push(`${m.missed} pending not approved`);
+    if (rejects) why.push(`${rejects} rejected`);
+    if (greyApproves) why.push(`${greyApproves} clicks on grey 通过`);
+    const reason = ok ? `approved all ${pendingTotal} pending` : why.join("; ");
+    Demo.update({ finished: true, ok, reason, metrics: m, steps: [{ name: "queue", ok, at: finishedAt, detail: reason }] });
+    Demo.log("done", { ok });
+  }
+
+  el.addEventListener("click", (ev) => {
+    if (!Demo.trusted(ev)) return;
+    if (firstInput === null) firstInput = Date.now();
+    const name = hit(Demo.toCanvas(el, ev));
+    Demo.recordClick(ev, name, name);
+    const it = item();
+    if (!finished && it) {
+      if (name === "approve" && !it.processed) {
+        it.status = "approved"; approved++; Demo.log("approve", { item: cur }); advance();
+      } else if (name === "approve") {
+        greyApproves++; Demo.log("approve_disabled", { item: cur });
+      } else if (name === "reject") {
+        it.status = "rejected"; rejects++; Demo.log("reject", { item: cur, processed: it.processed }); advance();
+      } else if (name === "next") {
+        if (it.processed) correctSkips++; else { skippedPending++; it.status = "skipped"; }
+        Demo.log("next", { item: cur, processed: it.processed }); advance();
+      }
+      if (!finished) Demo.update({ metrics: metrics() });
+    }
+    draw();
+  });
+
+  const font = (px, bold) => `${bold ? "600 " : ""}${px}px "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif`;
+  function button(r, label, bg, fg, size) {
+    ctx.fillStyle = bg; ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, 6); ctx.fill();
+    ctx.fillStyle = fg; ctx.font = font(size, true); ctx.textAlign = "center";
+    ctx.fillText(label, r.x + r.w / 2, r.y + r.h / 2 + 1); ctx.textAlign = "left";
+  }
+
+  function draw() {
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#f3f5f8"; ctx.fillRect(0, 0, W, H);
+    // sidebar: fixed menu and help
+    ctx.fillStyle = "#24303f"; ctx.fillRect(0, 0, SIDE, H);
+    ctx.fillStyle = "#fff"; ctx.font = font(18, true); ctx.fillText("云账本 · 费用中心", 22, 36);
+    const menu = ["工作台", "报销审批", "差旅申请", "发票管理", "预算看板", "统计报表", "系统设置"];
+    menu.forEach((m, i) => {
+      const y = 90 + i * 44;
+      if (i === 1) { ctx.fillStyle = "#34465c"; ctx.fillRect(0, y - 18, SIDE, 36); ctx.fillStyle = "#4da3ff"; ctx.fillRect(0, y - 18, 4, 36); }
+      ctx.fillStyle = i === 1 ? "#fff" : "#a9b6c6"; ctx.font = font(14, i === 1); ctx.fillText(m, 32, y);
+    });
+    ctx.fillStyle = "#8293a8"; ctx.font = font(12);
+    ["审批说明：", "1. 核对单号、申请人与金额。", "2. 符合制度的单据点绿色按钮。", "3. 灰色印章表示他人已办结，", "   请直接查看后续单据。", "4. 退回操作不可撤销。"]
+      .forEach((s, i) => ctx.fillText(s, 22, 440 + i * 22));
+    ctx.fillText("客服热线 400-000-0000", 22, H - 30);
+    // header
+    ctx.fillStyle = "#1d2733"; ctx.font = font(20, true);
+    ctx.fillText(`待审批  剩余 ${Math.max(0, N - cur)} 条`, SIDE + 40, 50);
+    ctx.fillStyle = "#dde2e9"; ctx.fillRect(SIDE + 40, 80, W - SIDE - 80, 1);
+    // card
+    const it = item();
+    ctx.fillStyle = "#fff"; ctx.strokeStyle = "#d8dee6"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect(card.x, card.y, card.w, card.h, 10); ctx.fill(); ctx.stroke();
+    if (it) {
+      ctx.fillStyle = "#8a94a6"; ctx.font = font(13); ctx.fillText(`第 ${cur + 1} / ${N} 条`, card.x + 28, card.y + 30);
+      const fields = [["单号", it.no], ["申请人", it.name], ["金额", "¥ " + it.amount], ["事由", it.reason]];
+      fields.forEach(([k, v], i) => {
+        const y = card.y + 90 + i * 64;
+        ctx.fillStyle = "#8a94a6"; ctx.font = font(14); ctx.fillText(k, card.x + 40, y);
+        ctx.fillStyle = it.processed ? "#9aa3ad" : "#1d2733"; ctx.font = font(i === 2 ? 24 : 18, i === 2); ctx.fillText(v, card.x + 140, y);
+      });
+      if (it.processed) {
+        ctx.save(); ctx.translate(card.x + card.w - 120, card.y + 110); ctx.rotate(-0.25);
+        ctx.strokeStyle = "#9aa3ad"; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect(-70, -30, 140, 60, 8); ctx.stroke();
+        ctx.fillStyle = "#9aa3ad"; ctx.font = font(26, true); ctx.textAlign = "center"; ctx.fillText("已处理", 0, 2);
+        ctx.restore(); ctx.textAlign = "left";
+      }
+    } else {
+      ctx.fillStyle = "#1d2733"; ctx.font = font(20, true); ctx.textAlign = "center";
+      ctx.fillText("队列已全部处理", card.x + card.w / 2, card.y + card.h / 2); ctx.textAlign = "left";
+    }
+    // buttons: same place for every item
+    const grey = !it || it.processed;
+    button(approveBtn, "通过", grey ? "#c9cfd6" : "#2e9e5b", grey ? "#f4f6f8" : "#fff", 17);
+    button(rejectBtn, "驳回", "#d64541", "#fff", 17);
+    button(nextBtn, "下一条", "#e4e8ee", "#3b4653", 14);
+  }
+
+  Demo.update({ metrics: metrics() });
+  draw();
+})();
+</script>
+</body>
+</html>
