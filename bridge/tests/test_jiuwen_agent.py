@@ -556,3 +556,29 @@ async def test_run_plan_keeps_nothing_of_a_plan_after_returning_it(needs_compute
 
     tool = RunPlanTool(lambda: None, PlanState())
     assert not hasattr(tool, "outcomes")
+
+
+async def test_an_instruction_while_the_run_starts_is_read_first_and_refuses_nothing(needs_computer_use):
+    """(review 2, item 1) It came before the framework's queue was bound (the driver was connecting): the
+    first model call reads it, and the reply's calls run as usual."""
+    model = ScriptedModel([
+        tool_reply(("computer_use", {"title": "Read", "code": 'computer.app("Calculator").read(view="tree")'})),
+        text_reply("Done."),
+    ])
+    agent = None
+
+    class SteeredWhileConnecting(Connection):
+        async def start(self):
+            await super().start()
+            assert agent.steer("Use 9 instead")
+
+    connection = SteeredWhileConnecting(CalculatorDriver())
+    agent = _agent(model, connection)
+    try:
+        answer = await asyncio.wait_for(agent.run("Type 789", "s1", lambda kind, data: None, _allow), 10)
+    finally:
+        await agent.close()
+        model.close()
+    assert answer == "Done."
+    assert any("Use 9 instead" in str(m.get("content")) for m in _messages(model.requests[0]))
+    assert [name for name, _ in connection.calls if name == "computer_use"]  # the read ran

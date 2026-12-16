@@ -9,7 +9,9 @@ through its task loop, which this agent does not use, so the queue is taken from
 (``SteeringRail``).
 
 Between invokes, and when an invoke ends with instructions still queued (one came after the
-last model call), they wait here; the agent runs them as the next turn of the same run.
+last model call), they wait here; the agent runs them as the next turn of the same run. One that
+comes before an invoke binds its queue (the run starting, the driver connecting) is put on that
+queue when it is bound, and read at the invoke's first model call.
 """
 
 import asyncio
@@ -28,7 +30,14 @@ class Steering:
         self._live, self._queue, self._waiting = False, None, []
 
     def bind(self, queue: asyncio.Queue | None) -> None:
+        """The invoke's queue. Instructions that came before it (while the run started, or between
+        invokes) go onto it, so the invoke's first model call reads them: until then they are no
+        instruction this invoke's model has not read, and nothing is refused for them."""
         self._queue = queue
+        if queue is not None:
+            waiting, self._waiting = self._waiting, []
+            for text in waiting:
+                queue.put_nowait(text)
 
     def unbind(self) -> None:
         """The invoke is over: what it left queued waits for the next one."""

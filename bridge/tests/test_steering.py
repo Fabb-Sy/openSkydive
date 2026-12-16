@@ -35,3 +35,13 @@ def test_a_run_that_ended_forgets_its_instructions():
     steering.push("Use 9")
     steering.ended()
     assert not steering.pending() and steering.push("Late") is False
+
+
+def test_an_instruction_from_before_the_invoke_goes_to_its_queue_when_bound():
+    """(review 2, item 1) It came while the run started (the driver connecting): the invoke reads it first,
+    and until then nothing counts it as unread by this invoke's model."""
+    steering, queue = Steering(), asyncio.Queue()
+    steering.started()
+    assert steering.push("Use 9")
+    steering.bind(queue)
+    assert queue.get_nowait() == "Use 9" and not steering.pending()
