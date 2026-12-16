@@ -7,6 +7,9 @@ The stand-in desktops in the tests build their trees from these; they are not wr
   through the bridge's own driver connection (`ComputerUseDesktop`), 2026-12-16 16:17, the first read
   of it on that connection, so the whole tree. The display is `4 text ‎0`: a U+200E before the value
   and no quotes.
+- `calculator_typing.txt`: Calculator while a sum is typed, as run_plan's report wrote it after the
+  steps AC, 1, x, 7 (QA plan_check, 2026-12-16 20:28): the display shows the whole sum,
+  `4 text ‎1‎×‎7`, a U+200E before each number and operator, and AC has become 清除 (C).
 - `chrome_form.txt`: the QA suite's local test form ("Planner test page", served on 127.0.0.1) in a
   Chrome window, as the default agent's first read of it, 2026-12-16 08:58 (the bridge's run log of
   the form task). The image section after the tree is left out. Name and password fields share one

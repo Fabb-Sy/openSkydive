@@ -7,7 +7,7 @@ import time
 from openskydive_bridge.plan_runner import HELD, Outcome, PlanRun, PlanState, Reply
 
 from .driver_delivery import Delivery
-from .driver_fixtures import CALC_KEYS, CHROME_FORM, LRM, calculator, split
+from .driver_fixtures import CALC_KEYS, CALCULATOR_TYPING, CHROME_FORM, LRM, calculator, shown, split
 
 # Calculator as the driver at 8f79c0b wrote it on a real desktop (tests/fixtures/driver-8f79c0b), with its
 # display set; its window listed, and a TextEdit window minimized (its listing, below), from the same desktop.
@@ -52,10 +52,10 @@ class Calculator:
         if title in self.fail:
             return Reply(False, "ComputerUseError: element_unavailable")
         if not self.stuck:
-            for key in ("7", "8", "9"):
+            for key in ("7", "8", "9", "1", "2", "0", "x", "="):
                 number = CALC_KEYS[key][0]
                 if f".element({number})." in code:
-                    self.display = key if self.display == "0" else self.display + key
+                    self.display = press_calculator(self.display, key)
                     if self.after_press:
                         self.after_press(self)
         return Reply(True, self.delivery.receipt(title, "click", self.tree()))
@@ -590,6 +590,19 @@ class Form(Calculator):
         return await super().read(code)
 
 
+def press_calculator(display: str, key: str) -> str:
+    """The display after a key, as on the desktop: the whole sum while it is typed (12×7), its result
+    after = (calculator_typing.txt)."""
+    if key == "=":
+        if "×" not in display:
+            return display
+        a, b = display.split("×", 1)
+        return str(int(a or 0) * int(b or 0))
+    if key == "x":
+        return display + "×"
+    return key if display == "0" else display + key
+
+
 def form_plan(*steps) -> dict:
     return {"app": "Google Chrome", "steps": list(steps)}
 
@@ -658,6 +671,7 @@ async def test_tree_text_already_shown_before_the_step_proves_nothing():
 async def test_screen_change_is_seen_against_the_tree_just_before_its_own_step():
     """(9) The step before changed the app and read nothing; that change is not this step's."""
     desktop = Calculator()
+    desktop.after_press = lambda d: setattr(d, "stuck", True)  # 乘 after it does nothing on screen
     no_op = {"kind": "click", "title": "Press 乘", "element": 12, "label": "乘",
              "expect": {"kind": "screen_change"}}
     outcome = await runner(desktop, timeouts={"tree_text": 0.05, "screen_change": 0.05, "none": 0})(
@@ -1024,3 +1038,23 @@ async def test_a_step_that_fails_on_an_app_that_restarted_is_not_run_again():
 def test_the_prompt_says_what_to_do_when_an_app_restarted():
     from openskydive_bridge.plan_steps import PROMPT_SECTION
     assert "target process exited or changed" in PROMPT_SECTION and "computer.list_apps()" in PROMPT_SECTION
+
+
+def test_the_stand_in_display_is_the_driver_s_own_while_a_sum_is_typed():
+    """(desktop 12-16) After 1, x, 7 the display shows 1×7 as the driver writes it, not 7; the plan checks
+    the models wrote for 7 alone never held."""
+    real = next(line for line in CALCULATOR_TYPING.splitlines() if line.strip().startswith("4 text"))
+    display = "0"
+    for key in ("1", "x", "7"):
+        display = press_calculator(display, key)
+    assert f"\t\t\t\t4 text {shown(display)}" == real
+    assert press_calculator(display, "=") == "7"
+
+
+async def test_a_check_for_the_last_number_alone_fails_while_the_sum_is_shown_and_the_result_holds():
+    desktop = Calculator()
+    outcome = await runner(desktop)(plan(press(17, "1"), press(12, "乘"), press(9, "7", "7")))
+    assert outcome.records[-1]["result"] == "check failed", outcome.text
+    desktop = Calculator()
+    outcome = await runner(desktop)(plan(press(17, "1"), press(12, "乘"), press(9, "7"), press(24, "等于", "7")))
+    assert outcome.complete, outcome.text
