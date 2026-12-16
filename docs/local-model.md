@@ -118,7 +118,15 @@ where nothing stands out. Any other point is a candidate. Near a given floor, de
 differently: the same absent target scored 0.48 on a Linux GPU and 0.57 on a Windows CPU. For a
 small target in a large window, give `region` around where it should be: in a 1944x1215 picture a
 22 px target was hit 16 times in 100 in the whole picture, 100 in 100 with a region. Below 0.5 and
-without a region, the answer suggests looking again with one around the candidate.
+without a region, the answer suggests looking again with one around the candidate. A "not found"
+gives no point at all, not even the model's guess.
+
+A call takes about 1 s once the model is loaded: one read of the window's picture, the model, and
+a second read with text recognition for the check. Nothing in it waits for ever: the picture read
+gives up after 10 s, keeping the point after 10 s, the check after 15 s (the candidate is then
+given unchecked), and the model after 60 s (300 s on the call that also loads it). The model's
+thread cannot be stopped, so until it ends, later calls answer "not available" rather than run
+beside it.
 
 ## Memory
 

@@ -10,7 +10,7 @@ tell the two apart: on a real machine (Windows, CPU) absent targets scored 0.66 
 as high as present ones (0.69 to 0.996), each at the element most like the description. So a
 point is said to be where the target, or what looks most like it, is, never proof that it is
 there. Below ``MIN_SCORE`` (``OPENSKYDIVE_LOCATE_MIN_SCORE``) the answer is "not found with
-enough confidence", with the best guess named as a guess and no point to click: that catches a
+enough confidence", with its score and no point at all (not even as a guess): that catches a
 spread with nothing standing out, not an absent target. The score is the
 model's probability inside the region it points at (``gui_actor.point_from_logits``), so it does
 not change with the picture's or the target's size; an even spread scores 0. It is not
@@ -84,9 +84,15 @@ MIN_SCORE = 0.1  # a floor for "nothing stands out" (an even spread scores 0), n
 LOW_SCORE = 0.5  # below it, without a region, the answer suggests a region around the candidate
 SCORE_SETTING = "OPENSKYDIVE_LOCATE_MIN_SCORE"
 MIN_REGION = 112  # px: 4 image tokens, so a target can be less than half of what the model sees
+# Limits, so that no call of locate waits for ever. A timed-out driver call answers as a failed one; the
+# model's thread cannot be stopped, so until it ends later calls answer "busy" rather than run beside it.
+BIND_TIMEOUT = 10.0  # keeping the point in the driver (the picture read and the text check have their own)
+MODEL_TIMEOUT = 60.0  # one inference on a loaded model: measured 0.07 s (GB10) to 1.9 s (24-thread CPU)
+LOAD_TIMEOUT = 300.0  # the call that also loads the model: measured 10 to 30 s, plus hashing the files once
 TOOL_DESCRIPTION = (
     "Find a described target in an app's window with a local vision model, from a fresh picture of the "
-    "window, in about 0.3 s once the model is loaded (the first call loads it, which takes seconds). Answers "
+    "window, in about 1 s once the model is loaded (two reads of the window and the model; the first call also "
+    "loads it, which takes seconds). Answers "
     "with a point in that picture's pixels, which computer.app(...).click(at=(x, y)) and run_plan's `at` take "
     "as they are, or 'not found' when nothing stands out. The point is a candidate: what looks most like the "
     "description, given even when it is not there. The answer says what text the picture shows under it, or that "
@@ -101,8 +107,8 @@ PROMPT_SECTION = """
 
 `locate(app, target)` reads a fresh picture of the app's window and returns where the target is, in that
 picture's pixels, and a name that keeps that point (`osd_locate_N`): click it as the answer says. When it
-says "not found", do not click its guess. Its point is a candidate: what looks most like the target, given
-even when it is not there. The answer says what text the picture shows under the point (or that it could not
+says "not found", it gives no point: do not click anything for it. Its point is a candidate: what looks most
+like the target, given even when it is not there. The answer says what text the picture shows under the point (or that it could not
 check): if that is not your target, do not click it.
 For a small target in a large window, pass `region=[x0, y0, x1, y1]` around where it should be from the first
 call, a few times the target's size each way (at least 112 px; it is seen at its own pixels, up to 448): in the
@@ -137,6 +143,7 @@ class Locate:
         self._min_score = min_score
         self._bind = bind
         self._check = check  # what is under a candidate point (point_check), or None
+        self._busy: asyncio.Future | None = None  # an inference that outlived its limit and still runs
 
     async def __call__(self, arguments: object) -> Found:
         app, target = _read(arguments)
@@ -171,7 +178,11 @@ class Locate:
             image, offset = image.crop(box), box[:2]
             record["region"] = [box[2] - box[0], box[3] - box[1]]  # its size only
         started = self._clock()
-        point = await locate_with(self._backend, image, target, self._run, record)
+        if self._busy is not None and not self._busy.done():
+            record["result"] = "model busy"
+            return Found("Not available: the local model is still working on an earlier picture that took too "
+                         "long. Try again in a while, or go on without it.", frame=frame, record=record)
+        point = await locate_with(self._backend, image, target, self._limited, record)
         record["model_ms"] = round((self._clock() - started) * 1000, 1)
         if isinstance(point, str):
             return Found(point, frame=frame, record=record)
@@ -186,10 +197,11 @@ class Locate:
         size = f"{frame.width}x{frame.height} px"
         if point.confidence < self._min_score:
             record["result"] = "low score"
-            text = (f"Not found with enough confidence: the model's best guess for {target!r} is ({x}, {y}) in "
-                    f"the app's latest picture ({size}), score {point.confidence:.2f}, below the "
-                    f"{self._min_score:g} it needs. The target may not be in the window. Do not click the guess "
-                    "on this alone: check the app's tree, or look again with `region` around where it should be.")
+            # No coordinates: a point in the answer is one the model may click (review 4, N6).
+            text = (f"Not found with enough confidence: nothing in the app's latest picture ({size}) stands out "
+                    f"as {target!r}; the model's best score was {point.confidence:.2f}, below the "
+                    f"{self._min_score:g} it needs. The target may not be in the window. Check the app's tree, or "
+                    "look again with `region` around where it should be.")
             return Found(text, None, frame, record)
         record["result"] = "found"
         name = await self._bind(app, x, y) if self._bind is not None else None
@@ -212,6 +224,26 @@ class Locate:
             text += f"If it is the target, click it with computer.app(...).click(at=({x}, {y})) or a run_plan step's `at`."
         return Found(text, Located(x, y, point.confidence), frame, record)
 
+    async def _limited(self, function, *args):
+        """``run(function, *args)``, at most MODEL_TIMEOUT (LOAD_TIMEOUT while the model is not loaded yet)."""
+        limit = MODEL_TIMEOUT if getattr(self._backend, "loaded", True) else LOAD_TIMEOUT
+        work = asyncio.ensure_future(self._run(function, *args))
+        try:
+            return await asyncio.wait_for(asyncio.shield(work), limit)
+        except TimeoutError:
+            self._busy = work
+            work.add_done_callback(_quiet)
+            raise ModelTimeout(f"the local model did not answer within {limit:g} s") from None
+
+
+class ModelTimeout(Exception):
+    """The model took longer than its limit; its thread goes on until it ends."""
+
+
+def _quiet(work: asyncio.Future) -> None:
+    if not work.cancelled():
+        work.exception()  # read, so a late failure is not logged as never retrieved
+
 
 async def locate_with(backend: Backend, image, target: str, run: Run, record: dict) -> Located | str:
     """The backend's point, or the sentence for the model when it cannot give one. Notes in ``record``.
@@ -225,6 +257,10 @@ async def locate_with(backend: Backend, image, target: str, run: Run, record: di
     except BackendError as error:
         record.update(result="model unavailable", error=type(error).__name__)
         return f"Not available: the local model cannot run now: {error}."
+    except ModelTimeout as error:
+        log.warning("locate: %s", error)
+        record.update(result="model timed out", error="timeout")
+        return f"Not available: {error}."
     except Exception as error:  # noqa: BLE001 - a model failure is told to the model, not raised into the agent
         log.warning("locate: the model failed: %s", type(error).__name__)
         record.update(result="model failed", error=type(error).__name__)
@@ -248,8 +284,9 @@ def point_binder(call: Callable[[str, dict], Awaitable], authorize) -> Bind:
         if await authorize("Keep the point", code) is not None:
             return None
         try:
-            result = await call("computer_use", {"title": "Keep the point", "code": code})
-        except Exception:  # noqa: BLE001 - the bare point is still given
+            result = await asyncio.wait_for(call("computer_use", {"title": "Keep the point", "code": code}),
+                                            BIND_TIMEOUT)
+        except Exception:  # noqa: BLE001 - the bare point is still given (a timeout too)
             log.warning("locate: could not keep the point in the driver")
             return None
         return None if getattr(result, "isError", False) else name

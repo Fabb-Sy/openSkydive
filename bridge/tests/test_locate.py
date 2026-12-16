@@ -166,9 +166,9 @@ async def test_a_low_score_is_not_found_and_its_guess_is_not_given_as_a_point():
     found = await Locate(Frames(frame(on_screen=True)), Model(Located(120.4, 80.6, 0.08)))(
         {"app": "A", "target": "the star"})
     assert found.point is None and found.record["result"] == "low score"
-    assert found.text.startswith("Not found with enough confidence: the model's best guess for 'the star' is "
-                                 "(120, 81)")
-    assert "may not be in the window" in found.text and "Do not click" in found.text
+    assert found.text.startswith("Not found with enough confidence: nothing in the app's latest picture")
+    assert "'the star'" in found.text and "0.08" in found.text and "may not be in the window" in found.text
+    assert "120" not in found.text and "81" not in found.text, "no coordinates the model could click"
 
 
 async def test_the_threshold_comes_from_the_setting():
@@ -288,3 +288,44 @@ async def test_a_low_score_is_a_candidate_above_the_floor_with_a_region_suggeste
     assert regional.point is not None and "look again with `region`" not in regional.text
     high = await Locate(Frames(frame(on_screen=True)), Model(Located(120, 80, 0.7)))({"app": "A", "target": "the star"})
     assert "look again with `region`" not in high.text
+
+
+# Review 4, N3: no call of locate waits for ever on the model or the driver.
+
+async def test_a_model_that_does_not_answer_in_time_is_not_available_and_later_calls_wait_for_it(monkeypatch):
+    from openskydive_bridge import locate as module
+
+    monkeypatch.setattr(module, "MODEL_TIMEOUT", 0.01)
+    release = asyncio.Event()
+
+    async def run(function, *args):
+        await release.wait()
+        return function(*args)
+
+    locate = Locate(Frames(frame()), Model(), run=run)
+    first = await locate({"app": "A", "target": "x"})
+    assert first.point is None and "did not answer within 0.01 s" in first.text
+    assert first.record["result"] == "model timed out"
+    second = await locate({"app": "A", "target": "x"})
+    assert second.point is None and "still working on an earlier picture" in second.text
+    release.set()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    third = await locate({"app": "A", "target": "x"})
+    assert third.point is not None and third.record["result"] == "found"
+
+
+async def test_keeping_the_point_that_does_not_answer_in_time_gives_the_bare_point(monkeypatch):
+    from openskydive_bridge import locate as module
+    from openskydive_bridge.locate import point_binder
+
+    monkeypatch.setattr(module, "BIND_TIMEOUT", 0.01)
+
+    async def allow(title, code):
+        return None
+
+    async def hangs(name, arguments):
+        await asyncio.Event().wait()
+
+    found = await Locate(Frames(frame()), Model(), bind=point_binder(hangs, allow))({"app": "A", "target": "x"})
+    assert found.point is not None and found.record["bound"] is False and "click(at=(120, 81))" in found.text

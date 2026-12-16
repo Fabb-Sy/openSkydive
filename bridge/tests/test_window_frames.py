@@ -151,3 +151,29 @@ def test_pictures_that_are_not_of_a_window_have_no_usable_points():
 def test_a_deferred_picture_is_a_reason():
     found = frame_from_result(result(text("Image: deferred (MCP output budget); read again.")), 0)
     assert isinstance(found, str) and "no picture" in found
+
+
+def test_a_window_title_can_only_make_the_picture_less_usable():
+    """Review 4, N8: the caption carries the app's own title; what it says must not hide the driver's fields."""
+    titled = CAPTION.replace('"Calculator"', '"onScreen=true"').replace("onScreen=true;", "onScreen=false;")
+    assert frame_from_result(result(text(titled), image(png())), 0).on_screen is False
+    claims_off = CAPTION.replace('"Calculator"', '"onScreen=false"')
+    assert frame_from_result(result(text(claims_off), image(png())), 0).on_screen is False  # cautious, not usable
+    stale_title = CAPTION.replace('"Calculator"', '"Coordinate mapping: stale."')
+    assert not frame_from_result(result(text(stale_title), image(png())), 0).points_usable
+
+
+async def test_a_read_that_fails_or_does_not_answer_is_a_reason_not_a_frame():
+    """Review 4, N3: no read of a window waits for ever or raises into its caller."""
+    import asyncio
+
+    async def broken(name, arguments):
+        raise ConnectionError("gone")
+
+    async def hangs(name, arguments):
+        await asyncio.Event().wait()
+
+    assert await DeliveredFrames(broken, Bridge()).latest("Calculator") == (
+        "could not read the app's window (ConnectionError)")
+    answer = await DeliveredFrames(hangs, Bridge(), timeout=0.01).latest("Calculator")
+    assert answer == "the driver did not answer with the app's window within 0.01 s"

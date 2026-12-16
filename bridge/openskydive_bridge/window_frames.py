@@ -31,6 +31,7 @@ What the driver does with these reads (driver ``8f79c0b``, read from its source 
   under separate keys) and keeps element numbers resolvable.
 """
 
+import asyncio
 import base64
 import binascii
 import re
@@ -43,6 +44,9 @@ from .app_selector import ambiguous, explain
 from .plan_steps import app_handle
 
 TITLE = "Look at the app"
+# The most one driver read of a window's picture may take, after the bridge's yes; the read takes about
+# 0.2 s (desktop, 12-16: p50 179 ms). A read that does not answer, or raises, is a reason, never a frame.
+READ_TIMEOUT = 10.0
 _SIZE = re.compile(r"^Image: window (\d+)x(\d+) px", re.MULTILINE)
 _ON_SCREEN = re.compile(r"onScreen=(true|false|unknown)")
 _NO_MAPPING = re.compile(r"Coordinate mapping: (?:stale|unavailable)|coordinate mapping=unavailable")
@@ -107,17 +111,25 @@ class DeliveredFrames:
     ``call`` is the connection's ``call(name, arguments)``; it answers with the MCP tool result.
     """
 
-    def __init__(self, call: Call, authorize: Authorize, clock: Callable[[], float] = time.monotonic):
+    def __init__(self, call: Call, authorize: Authorize, clock: Callable[[], float] = time.monotonic,
+                 timeout: float = READ_TIMEOUT):
         self._call = call
         self._authorize = authorize
         self._clock = clock
+        self._timeout = timeout
 
     async def latest(self, app: str | int) -> Frame | str:
         code = image_code(app)
         note = await self._authorize(TITLE, code)
         if note is not None:
             return note
-        result = await self._call("computer_use", {"title": TITLE, "code": code})
+        try:
+            result = await asyncio.wait_for(self._call("computer_use", {"title": TITLE, "code": code}),
+                                            self._timeout)
+        except TimeoutError:
+            return f"the driver did not answer with the app's window within {self._timeout:g} s"
+        except Exception as error:  # noqa: BLE001 - a failed read is a reason, as a refused one is
+            return f"could not read the app's window ({type(error).__name__})"
         if getattr(result, "isError", False) and ambiguous(_caption(result)):
             return await explain(self._call, self._authorize, app)
         return frame_from_result(result, self._clock())
@@ -152,18 +164,34 @@ def frame_from_result(result: Any, taken_at: float) -> Frame | str:
         if found is None:
             return "the driver's picture has no size"
         size = int(found.group(1)), int(found.group(2))
-    on_screen = _ON_SCREEN.search(caption)
+    on_screen = _on_screen(caption)
     return Frame(
         data,
         size[0],
         size[1],
         taken_at,
-        on_screen=None if on_screen is None or on_screen.group(1) == "unknown" else on_screen.group(1) == "true",
+        on_screen=on_screen,
         points_usable=_NO_MAPPING.search(caption) is None and _WINDOW.search(caption) is not None,
         caption=caption,
         image_id=_image_id(image),
         margins=RULERS if size[0] > RULERS[0] and size[1] > RULERS[1] else (0, 0),
     )
+
+
+def _on_screen(caption: str) -> bool | None:
+    """The driver's ``onScreen`` sample, judged so that other text in the caption can only make it worse.
+
+    The caption also carries the window's title, which the app chooses: a title saying ``onScreen=true``
+    must not hide the driver's ``false``. Every ``onScreen=`` in it counts; if any says false, or they
+    disagree, the window is taken as not on screen. (Likewise a title saying ``Coordinate mapping: stale``
+    marks the picture unusable: wrongly cautious, never wrongly usable.)
+    """
+    seen = set(_ON_SCREEN.findall(caption))
+    if not seen or seen == {"unknown"}:
+        return None
+    if seen == {"true"}:
+        return True
+    return False
 
 
 def _image_id(block: Any) -> str | None:

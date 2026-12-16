@@ -1,3 +1,4 @@
+import asyncio
 """locate's check of a candidate point: the text under it, from the driver's text recognition.
 
 The driver code is run here against stand-ins shaped as the driver's objects (8f79c0b):
@@ -193,5 +194,9 @@ async def test_the_check_is_asked_about_and_any_failure_leaves_it_unchecked():
     async def failed(name, arguments):
         return SimpleNamespace(isError=True, content=[])
 
-    for checker in (text_checker(call, refuse), text_checker(broken, allow), text_checker(failed, allow)):
+    async def hangs(name, arguments):
+        await asyncio.Event().wait()
+
+    for checker in (text_checker(call, refuse), text_checker(broken, allow), text_checker(failed, allow),
+                    text_checker(hangs, allow, timeout=0.01)):
         assert (await checker("Settings", RETINA, *CANCEL)).result == "unchecked"

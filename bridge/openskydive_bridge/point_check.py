@@ -23,6 +23,7 @@ picture, without the rulers the driver adds on the right and at the bottom.
 """
 
 import ast
+import asyncio
 import json
 import logging
 import secrets
@@ -40,6 +41,8 @@ MARGIN = 6  # px of the picture around a text line that still count as on it
 # nearest line within NEAR px of the picture is given with its distance, so the model still reads what is there.
 NEAR = 24
 LABEL = 80  # characters of a recognised line given to the model
+# The most the check's one driver read (with text recognition) may take; past it the candidate is unchecked.
+CHECK_TIMEOUT = 15.0
 _PNG = [137, 80, 78, 71, 13, 10, 26, 10]
 
 Call = Callable[[str, dict], Awaitable[Any]]
@@ -160,8 +163,9 @@ def text_at(found: dict, frame: Frame, x: float, y: float) -> Checked:
                    "the target before clicking.", "text", label)
 
 
-def text_checker(call: Call, authorize: Authorize) -> Callable[[str, Frame, int, int], Awaitable[Checked]]:
-    """The check as locate takes it: asked about as any read, then one driver call."""
+def text_checker(call: Call, authorize: Authorize,
+                 timeout: float = CHECK_TIMEOUT) -> Callable[[str, Frame, int, int], Awaitable[Checked]]:
+    """The check as locate takes it: asked about as any read, then one driver call (at most ``timeout`` s)."""
 
     async def check(app: str, frame: Frame, x: int, y: int) -> Checked:
         mark = new_mark()
@@ -170,8 +174,9 @@ def text_checker(call: Call, authorize: Authorize) -> Callable[[str, Frame, int,
         if note is not None:
             return Checked("Not checked: reading the window again was not allowed.", "unchecked")
         try:
-            result = await call("computer_use", {"title": "Check the point", "code": code})
-        except Exception:  # noqa: BLE001 - the candidate is still given, unchecked
+            result = await asyncio.wait_for(call("computer_use", {"title": "Check the point", "code": code}),
+                                            timeout)
+        except Exception:  # noqa: BLE001 - the candidate is still given, unchecked (a timeout too)
             log.warning("locate: could not read the window again to check the point")
             return Checked("Not checked: the window could not be read again.", "unchecked")
         found = None if getattr(result, "isError", False) else parse(result, mark)

@@ -15,6 +15,8 @@ it is not evidence that the step did nothing either: the model should look, not 
 ``told`` says each of the three to the model (a step that cannot be told is said to have run,
 with "do not repeat it, read the app once"), and ``logged`` names it for the run log (ok,
 unchanged, cannot tell); run_plan ends the plan after a step that did not change or cannot tell.
+The reads after the step are held to ``TIMEOUT`` plus ``READ_TIMEOUT`` and to the plan's own time:
+a read that raises or does not answer is "cannot tell" too, so the model hears the step ran.
 """
 
 import asyncio
@@ -28,6 +30,9 @@ from .window_frames import Frame, FrameSource, unusable
 KIND = "region_change"
 TIMEOUT = 1.5  # PR #6's figure for this check
 POLL = 0.1
+# The most the reads after a step may take beyond TIMEOUT, in all: a read that hangs or fails there is
+# "cannot tell", never a failed step (the step ran). One read of a window takes about 0.2 s (desktop, 12-16).
+READ_TIMEOUT = 10.0
 
 
 CHANGED, UNCHANGED, UNKNOWN = "changed", "unchanged", "cannot tell"

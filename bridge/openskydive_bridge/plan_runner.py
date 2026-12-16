@@ -48,8 +48,9 @@ from .authorizer import NOT_RUN
 from .element_labels import tree_labels
 from .gate import risky_element
 from .pixel_check import KIND as REGION_CHANGE
+from .pixel_check import READ_TIMEOUT as REGION_READ_TIMEOUT
 from .pixel_check import TIMEOUT as REGION_TIMEOUT
-from .pixel_check import CHANGED, NoPicture, logged, picture, region_verdict, told
+from .pixel_check import CHANGED, UNKNOWN, NoPicture, Verdict, logged, picture, region_verdict, told
 from .restart import LIST_APPS, restarted
 from .plan_steps import (
     InvalidStep,
@@ -513,8 +514,18 @@ class PlanRun:
         (``pixel_check.told``), recorded as ``unchanged`` or ``cannot tell``, not as a failed check.
         """
         timeout = self._timeouts.get(REGION_CHANGE, REGION_TIMEOUT)
-        verdict = await region_verdict(self._frames, app, before, step.at, timeout=timeout,
-                                       clock=self._clock, sleep=self._sleep)
+        reads = self._timeouts.get("region_read", REGION_READ_TIMEOUT)
+        verdict_call = region_verdict(self._frames, app, before, step.at, timeout=timeout,
+                                      clock=self._clock, sleep=self._sleep)
+        try:
+            # The step ran: whatever happens to the reads after it, the model hears that, never a failure.
+            verdict = await self._within_budget(asyncio.wait_for(verdict_call, timeout + reads))
+        except (TimeoutError, _DriverTimeout):
+            verdict = Verdict(UNKNOWN, "the picture after it did not come in time")
+        except Exception as error:  # noqa: BLE001 - as no picture after the step
+            verdict = Verdict(UNKNOWN, f"the picture after it could not be read ({type(error).__name__})")
+        finally:
+            verdict_call.close()  # not started when the plan's time had already run out
         if verdict.state != CHANGED:
             record["result"] = logged(verdict)
             raise _Told(told(verdict))

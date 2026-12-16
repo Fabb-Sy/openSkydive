@@ -1,5 +1,6 @@
 """run_plan's region_change check: pixels around the step's point, before and after, through the same path."""
 
+import asyncio
 from io import BytesIO
 
 from PIL import Image
@@ -9,6 +10,7 @@ from openskydive_bridge.window_frames import Frame
 
 from .test_plan_runner import Calculator, instant, plan, press
 
+HANG = object()  # a picture source that never answers
 FAST = {"tree_text": 0.05, "screen_change": 0.05, "region_change": 0.05, "none": 0.0}
 
 
@@ -47,6 +49,10 @@ class Pictures:
         self.canvas.log.append(("picture", app))
         if self.answers:
             answer = self.answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            if answer is HANG:
+                await asyncio.Event().wait()
             if answer is not None:
                 return answer
         image = Image.new("RGB", (200, 120), (255, 255, 255))
@@ -149,3 +155,24 @@ async def test_tree_checks_are_unchanged_by_a_picture_source():
     canvas = Canvas()
     outcome = await runner(canvas)(plan(press(9, "7", shows="7")))
     assert outcome.complete and "picture" not in kinds(canvas.log)
+
+
+# Review 4, N3: the step ran, so a read after it that raises or never answers is "cannot tell", told as
+# such: the model hears that it ran and must not repeat it, and the plan ends.
+
+async def test_a_picture_after_the_step_that_raises_cannot_tell_and_says_it_ran():
+    canvas = Canvas()
+    outcome = await runner(canvas, answers=[None, ConnectionError("gone")])(plan(tap(), tap(120, 60, "Next")))
+    assert "1. Tap the star -> ran; whether it took effect cannot be told" in outcome.text
+    assert "could not be read (ConnectionError)" in outcome.text and "Do not repeat this step" in outcome.text
+    assert outcome.records[0]["result"] == "cannot tell" and kinds(canvas.log).count("act") == 1
+    assert canvas.painted == [(40, 30)] and not outcome.complete
+
+
+async def test_a_picture_after_the_step_that_never_comes_cannot_tell_and_says_it_ran():
+    canvas = Canvas()
+    run = PlanRun(canvas, sleep=instant, timeouts={**FAST, "region_read": 0.05}, frames=Pictures(canvas, [None, HANG]))
+    outcome = await asyncio.wait_for(run(plan(tap(), tap(120, 60, "Next"))), 5)
+    assert "1. Tap the star -> ran; whether it took effect cannot be told: the picture after it did not come in " \
+           "time" in outcome.text and "Do not repeat this step" in outcome.text
+    assert outcome.records[0]["result"] == "cannot tell" and kinds(canvas.log).count("act") == 1
