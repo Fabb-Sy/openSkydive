@@ -1,6 +1,6 @@
 """Which agent the bridge drives: the computer-use one, unless the fast one is asked for.
 
-OPENSKYDIVE_AGENT=fast chooses the fast agent (fast-agent/, macOS only); `computer-use` or nothing
+OPENSKYDIVE_AGENT=fast chooses the fast agent (agent/, macOS only); `computer-use` or nothing
 keeps the existing one. A fast agent that cannot work here is not swapped for the other one; its
 run fails and says why.
 """

@@ -8,7 +8,5 @@ build/
 .DS_Store
 *.jsonl
 .build/
-benchmarks/models/data/
-benchmarks/models/results/raw/
 planner-dry-runs/
 task-runs/

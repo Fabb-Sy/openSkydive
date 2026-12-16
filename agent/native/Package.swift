@@ -12,8 +12,6 @@ let package = Package(
         .executableTarget(name: "skydive-flipwin", path: "Sources/skydive-flipwin"),
         // Listen-only event tap for the executor's stop rules (user mouse / Esc).
         .executableTarget(name: "skydive-input", dependencies: ["CShim"], path: "Sources/skydive-input"),
-        // Test-only blank window that counts the clicks it receives (executor measurements).
-        .executableTarget(name: "skydive-clickpad", path: "Sources/skydive-clickpad"),
     ],
     swiftLanguageModes: [.v5]
 )
