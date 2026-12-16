@@ -11,14 +11,15 @@ It loads from the staged folder ``locate_weights`` prepared (the pinned files on
 checked), with ``local_files_only``: nothing is downloaded. Device, precision and threads come
 from ``locate_torch.settings``. The head runs in float32 whatever the model's precision.
 
-Written for transformers 4.52.4 (openJiuwen's floor) to 5.x, through the inner ``Qwen2VLModel``
-(``model.model``), which both keep with the same methods. Where they differ the code goes by what
-it is given, not by the version number: 5.x returns the image features inside an output object
-(``pooler_output``) rather than as a tuple, and its processor returns ``mm_token_type_ids``,
-which its 3D rope index needs (``get_rope_index`` is called by keyword: 5.x moved its second
-positional argument). Only the loading argument for the precision goes by version (``dtype``
-from 4.56, ``torch_dtype`` before). Checked against the 5.27.1 source; 4.x from its release
-notes only. It has not run with the real weights yet.
+It goes through the inner ``Qwen2VLModel`` (``model.model``), which transformers 4.52 and 5.x
+keep with the same methods. Where they differ the code goes by what it is given, not by the
+version number: 5.x returns the image features inside an output object (``pooler_output``)
+rather than as a tuple, and its processor returns ``mm_token_type_ids``, which its 3D rope index
+needs (``get_rope_index`` is called by keyword: 5.x moved its second positional argument). Only
+the loading argument for the precision goes by version (``dtype`` from 4.56, ``torch_dtype``
+before). It has run with the real weights on 5.27.1 (CUDA on a GB10, the CPU on a Xeon), and
+only that is offered (``locate_model.TRANSFORMERS``); the 4.x paths passed the tests with a tiny
+random model on 4.57.6 only.
 """
 
 import math

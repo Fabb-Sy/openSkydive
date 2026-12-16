@@ -280,15 +280,15 @@ def test_out_of_memory_while_loading_is_not_now_and_tried_again():
     assert backend.locate(None, "x") == Located(1, 2, 0.5) and attempts == [1, 1]
 
 
-def test_pytorch_is_available_only_with_a_transformers_it_was_written_for(tmp_path):
+def test_pytorch_is_available_only_with_a_transformers_it_has_run_the_model_on(tmp_path):
     env = {**snapshot(tmp_path), "OPENSKYDIVE_LOCATE_BACKEND": "torch"}
-    for good in ("4.52.4", "4.57.1", "5.0.0", "5.27.1", "5.27.1.dev0"):
+    for good in ("5.27.1", "5.28.0", "5.99.0"):
         assert pick(env, "linux", "aarch64", version=lambda name, v=good: v).name == "gui-actor-2b-torch", good
-    for bad in ("4.49.0", "4.52.3", "6.0.0", None, "nonsense"):
+    for bad in ("4.49.0", "4.52.4", "4.57.6", "5.0.0", "5.27.0", "6.0.0", None, "nonsense"):
         found = pick(env, "linux", "aarch64", version=lambda name, v=bad: v)
         assert isinstance(found, Unavailable) and "transformers" in found.reason, bad
-    found = pick(env, "linux", "aarch64", version=lambda name: "4.49.0")
-    assert found.reason.endswith("PyTorch backend needs transformers 4.52.4 or later before 6 (4.49.0 is installed)")
+    found = pick(env, "linux", "aarch64", version=lambda name: "4.57.6")
+    assert found.reason.endswith("PyTorch backend needs transformers 5.27.1 or later before 6 (4.57.6 is installed)")
 
 
 def test_running_out_of_memory_on_mps_or_the_cpu_is_tried_again_later():

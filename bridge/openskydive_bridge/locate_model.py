@@ -94,9 +94,10 @@ def _installed(name: str) -> bool:
     return importlib.util.find_spec(name) is not None
 
 
-# transformers releases gui_actor_torch was written against: from openJiuwen's own floor (the
-# inner model as ``model.model`` with ``get_image_features``) to 5.x (``mm_token_type_ids``).
-TRANSFORMERS = ((4, 52, 4), (6,))
+# The transformers releases the PyTorch backend is offered with: those it has run on with the real
+# weights (5.27.1, on CUDA and the CPU), before 6. gui_actor_torch also has the 4.x paths (4.57.6 passed
+# its tests with a tiny random model), but no 4.x has run the real model, so none is offered.
+TRANSFORMERS = ((5, 27, 1), (6,))
 
 
 def _version(name: str) -> str | None:

@@ -234,6 +234,9 @@ class ToolkitDesktop:
             return HELD  # paused while asked about: the plan looks again before it runs the step
         if ready is not None:
             await ready()  # after the yes, just before the step: run_plan's picture for region_change
+            # That read is asked about too and may wait out a pause: the window may have changed meanwhile.
+            if self._steered() or self._holds() != holds:
+                return HELD
         output = await asyncio.wait_for(self._call("computer_use", {"title": title, "code": code}),
                                         DRIVER_TIMEOUT)
         data = output.data if isinstance(output.data, dict) else {}

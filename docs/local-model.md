@@ -21,8 +21,10 @@ Neither is installed by default. Pick one:
 With both installed, MLX is used; `OPENSKYDIVE_LOCATE_BACKEND=torch` picks PyTorch.
 
 Install `torchvision` from the same place as `torch`: the model's processor needs it, and a
-`torchvision` from elsewhere can replace your `torch` with another build. PyTorch needs transformers 4.52.4 or later, before 6 (openJiuwen asks for 4.52.4 or later, so an
-agent install brings a 5.x). Another version makes the backend unavailable, with that reason.
+`torchvision` from elsewhere can replace your `torch` with another build. PyTorch needs
+transformers 5.27.1 or later, before 6: the model has run with the real weights on 5.27.1 only
+(openJiuwen asks for 4.52.4 or later, so an agent install may bring an older one; upgrade it).
+Another version makes the backend unavailable, with that reason.
 
 ## 2. Download the files (about 4.5 GB), at the pinned revision
 

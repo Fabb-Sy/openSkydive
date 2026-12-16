@@ -605,6 +605,20 @@ async def test_the_steps_ready_hook_runs_after_a_yes_just_before_the_step_and_ne
         assert await desktop(authorize).act("Tap", "code", ready=ready) == answer
         assert log == ["asked"]
 
+    # The picture read itself is asked about and may wait out a pause or a new instruction: the step is not run.
+    for change in ("pause", "steer"):
+        async def paused_while_reading():
+            log.append("ready")
+            if change == "pause":
+                holds[0] += 1
+            else:
+                steered[0] = True
+
+        log.clear()
+        steered[0] = False
+        assert await desktop(answering()).act("Tap", "code", ready=paused_while_reading) == HELD
+        assert log == ["asked", "ready"]
+
 
 async def test_a_computer_use_call_after_a_new_instruction_is_not_run_or_asked_about():
     agent = JiuwenAgent({})
