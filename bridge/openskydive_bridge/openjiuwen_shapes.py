@@ -36,7 +36,7 @@ def read_call(arguments: object) -> Call | None:
 
 def as_sent(call: Call, sent: object) -> object:
     """The call's checked arguments in the form they were sent: JSON text or a mapping."""
-    return json.dumps(dict(call.arguments)) if isinstance(sent, str) else dict(call.arguments)
+    return json.dumps(dict(call.arguments), ensure_ascii=False) if isinstance(sent, str) else dict(call.arguments)
 
 
 def answer_text(result: Any) -> str:

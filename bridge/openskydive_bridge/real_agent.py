@@ -4,6 +4,7 @@ Nothing here can run without the computer-use library, so it is kept to
 wiring: every decision lives in a module that is tested without it.
 """
 
+import logging
 from typing import Any, Mapping
 
 from .agent_port import Authorize, OnEvent
@@ -17,6 +18,9 @@ NOT_INSTALLED = "The computer-use agent is not installed"
 OPENJIUWEN_LOGS = {"output": [], "interface_output": [], "performance_output": []}
 NO_RUN = "Not run: no task is running."
 UNREADABLE = "Not run: the arguments were not one JSON object with a code string. Send the call again."
+CHECK_FAILED = "Not run: openSkydive could not check this step. Write it another way, or finish."
+
+_LOG = logging.getLogger(__name__)
 
 
 def _ignore(kind: str, data: dict[str, Any]) -> None:
@@ -101,10 +105,15 @@ def send_openjiuwen_logs_to_root() -> None:
 
 async def screen(arguments: object, authorize: Authorize) -> Call | str:
     """The call to run, as it was checked, or the note the model is told in its place."""
-    call = read_call(arguments)
-    if call is None:
-        return UNREADABLE
-    note = await authorize(call.title, call.code)
+    try:
+        call = read_call(arguments)
+        if call is None:
+            return UNREADABLE
+        note = await authorize(call.title, call.code)
+    # openJiuwen logs a rail's error and runs the call anyway, so a check that fails must refuse it here.
+    except Exception:
+        _LOG.exception("The check before a computer_use call failed")
+        return CHECK_FAILED
     return call if note is None else note
 
 

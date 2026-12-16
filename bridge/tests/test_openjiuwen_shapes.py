@@ -28,6 +28,11 @@ def test_checked_arguments_go_back_in_the_form_they_came():
     assert as_sent(call, dict(call.arguments)) == {"title": "Reading", "code": "app.read()"}
 
 
+def test_checked_text_keeps_its_letters_as_written():
+    call = read_call({"title": "Café", "code": 'app.type_text("Grüße")'})
+    assert call is not None and "Grüße" in as_sent(call, "{}")
+
+
 @pytest.mark.parametrize(
     "arguments",
     [None, "", "not json", "[]", {"code": 3}, {"title": None}, '{"title": "Read", "code": "computer.read()"'],

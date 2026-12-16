@@ -1,5 +1,5 @@
 from openskydive_bridge.openjiuwen_shapes import Call
-from openskydive_bridge.real_agent import UNREADABLE, screen
+from openskydive_bridge.real_agent import CHECK_FAILED, UNREADABLE, screen
 from openskydive_bridge.scope import OneApp
 
 UNCLOSED = '{"title": "Read Notes", "code": "print(computer.list_apps())"'
@@ -30,3 +30,10 @@ async def test_an_allowed_call_runs_as_the_arguments_that_were_checked():
 async def test_a_refused_call_gives_the_note_for_the_model():
     note = await screen({"title": "Look", "code": "computer.read()"}, await asks([]))
     assert note == OneApp("Mail").refusal("computer.read()")
+
+
+async def test_a_check_that_fails_refuses_the_call():
+    async def broken(title, code):
+        raise OverflowError("cannot convert float infinity to integer")
+
+    assert await screen({"title": "Type", "code": 'computer.app("Mail").type_text("hi")'}, broken) == CHECK_FAILED

@@ -9,6 +9,7 @@ import base64
 import binascii
 import ctypes
 import logging
+import math
 import re
 import struct
 import sys
@@ -34,8 +35,15 @@ Size = tuple[float, float]
 
 def point_in(code: str) -> tuple[float, float] | None:
     """The spot a step names in screenshot pixels, when it is written out as numbers."""
-    matches = _POINT.findall(code)
-    return (float(matches[-1][0]), float(matches[-1][1])) if matches else None
+    if not (matches := _POINT.findall(code)):
+        return None
+    spot = (float(matches[-1][0]), float(matches[-1][1]))
+    return spot if _finite(spot) else None
+
+
+def _finite(numbers: tuple[float, ...]) -> bool:
+    # Hundreds of digits read as infinity, which no later sum or round can use.
+    return all(math.isfinite(n) for n in numbers)
 
 
 def png_size(data: str) -> tuple[int, int] | None:
@@ -109,7 +117,7 @@ def screen_box(code: str, result: Any) -> Box | None:
         match = _DISPLAY.search(text)
         if match:
             x, y, width, height = (float(value) for value in match.groups())
-            if width > 0 and height > 0:
+            if width > 0 and height > 0 and _finite((x, y, width, height)):
                 return (x, y, width, height)
     return (0.0, 0.0, float(size[0] - RULERS[0]), float(size[1] - RULERS[1]))
 

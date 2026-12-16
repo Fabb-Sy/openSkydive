@@ -33,6 +33,10 @@ def test_a_point_held_in_variables_cannot_be_read():
     assert point_in("app.element(3).click()") is None
 
 
+def test_a_point_too_large_to_be_a_number_cannot_be_read():
+    assert point_in("computer.point((" + "9" * 400 + ", 0))") is None
+
+
 def test_the_size_of_a_png_is_read_from_its_header():
     assert png_size(png(1980, 1114)) == (1980, 1114)
     assert png_size("not an image") is None
@@ -102,6 +106,14 @@ def test_a_screen_offset_in_the_picture_is_taken_off():
     pointer = Pointer(screen=(2560, 1440))
     pointer.saw("obs = computer.read()", described(1400, 900, '"Display 1" (100, 50, 1280, 720)'))
     assert pointer.place("computer.click(at=computer.point((740, 410)))") == (1280, 720)
+
+
+def test_a_screen_described_with_numbers_too_large_is_not_used():
+    pointer = Pointer(screen=(2560, 1440))
+    huge = "9" * 400
+    pointer.saw("obs = computer.read()", described(1400, 900, f'"Display 1" ({huge}, 0, 1280, 720)'))
+    x, y = pointer.place("computer.point((740, 410))")
+    assert all(abs(n) < 10_000 for n in (x, y))
 
 
 def test_a_point_moved_with_at_is_read_at_its_new_place():
