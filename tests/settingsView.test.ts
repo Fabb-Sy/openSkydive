@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { defaultBindings } from "../src/core/shortcuts";
-import type { HistoryItem, Settings, SettingsApi } from "../src/settings/api";
+import type { AppNotes, HistoryItem, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
 
 const DEFAULTS: Settings = {
@@ -16,6 +16,7 @@ const DEFAULTS: Settings = {
   mcpEnabled: false,
   shortcuts: {},
   showShortcutHints: true,
+  checkUpdates: true,
 };
 
 class FakeApi implements SettingsApi {
@@ -51,6 +52,41 @@ class FakeApi implements SettingsApi {
   }
   async keyStatus() {
     return { variable: "OPENROUTER_API_KEY", found: this.keyFound };
+  }
+  update: UpdateStatus = { current: "0.1.0", available: null };
+  opened = 0;
+  openFails: string | null = null;
+  async updateStatus() {
+    return this.update;
+  }
+  async openUpdate() {
+    if (this.openFails !== null) throw new Error(this.openFails);
+    this.opened += 1;
+  }
+  notes: AppNotes = { neverSend: false, apps: [] };
+  refuseNote: string | null = null;
+  unreadableNotes: string | null = null;
+  async appNotes() {
+    if (this.unreadableNotes !== null) throw new Error(this.unreadableNotes);
+    return structuredClone(this.notes);
+  }
+  async addAppNote(app: string, note: string) {
+    if (this.refuseNote !== null) throw new Error(this.refuseNote);
+    const entry = this.notes.apps.find((a) => a.app === app);
+    if (entry === undefined) this.notes.apps.push({ app, notes: [note] });
+    else entry.notes.push(note);
+    return structuredClone(this.notes);
+  }
+  async removeAppNote(app: string, index: number) {
+    const entry = this.notes.apps.find((a) => a.app === app);
+    entry?.notes.splice(index, 1);
+    this.notes.apps = this.notes.apps.filter((a) => a.notes.length > 0);
+    return structuredClone(this.notes);
+  }
+  async setNeverSendNotes(on: boolean) {
+    if (this.refuseNote !== null) throw new Error(this.refuseNote);
+    this.notes.neverSend = on;
+    return structuredClone(this.notes);
   }
 }
 
@@ -91,7 +127,7 @@ describe("navigation", () => {
   it("lists every pane and marks the open one", async () => {
     await open("models");
     const items = [...root.querySelectorAll("nav button")].map((b) => b.textContent);
-    expect(items).toEqual(["Models", "Appearance", "Shortcuts", "Privacy and safety", "History"]);
+    expect(items).toEqual(["Models", "Appearance", "Shortcuts", "Privacy and safety", "Notes for one app", "History", "Updates"]);
     expect(root.querySelector("nav [aria-current=page]")?.textContent).toBe("Models");
   });
 
@@ -111,6 +147,42 @@ describe("navigation", () => {
   it("falls back to Models for an unknown pane", async () => {
     await open("nonsense");
     expect(root.querySelector("h1")?.textContent).toBe("Models");
+  });
+});
+
+describe("updates", () => {
+  it("shows the running version when no newer release was found", async () => {
+    await open("updates");
+    expect(text()).toContain("openSkydive 0.1.0");
+    expect(text()).not.toContain("Update available");
+    expect(root.querySelector("[data-part=update] button")).toBeNull();
+  });
+
+  it("says a newer release is available and opens its download", async () => {
+    api.update = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" } };
+    await open("updates");
+    expect(text()).toContain("Update available: v0.2.0");
+    button("Download").click();
+    await flush();
+    expect(api.opened).toBe(1);
+  });
+
+  it("says when the download could not be opened", async () => {
+    api.update = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" } };
+    api.openFails = "could not open https://github.com/x.dmg";
+    await open("updates");
+    button("Download").click();
+    await flush();
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("could not open https://github.com/x.dmg");
+  });
+
+  it("checks for updates until switched off", async () => {
+    await open("updates");
+    const input = byLabel<HTMLInputElement>("Check for updates");
+    expect(input.checked).toBe(true);
+    change(input, false);
+    await flush();
+    expect(api.saved.at(-1)?.checkUpdates).toBe(false);
   });
 });
 
@@ -385,3 +457,83 @@ describe("history", () => {
   });
 });
 
+
+describe("notes for one app", () => {
+  const notesList = () => root.querySelector("[data-part=app-notes]")?.textContent ?? "";
+  const addNote = async (app: string, note: string) => {
+    change(byLabel("App"), app);
+    change(byLabel("Note"), note);
+    button("Add note").click();
+    await flush();
+  };
+
+  it("says when there are no notes yet", async () => {
+    await open("notes");
+    expect(notesList()).toContain("No notes yet.");
+  });
+
+  it("lists each app with its notes", async () => {
+    api.notes.apps = [{ app: "Mail", notes: ["Sign emails with 'Best, Sam'"] }];
+    await open("notes");
+    expect(notesList()).toContain("Mail");
+    expect(notesList()).toContain("Sign emails with 'Best, Sam'");
+  });
+
+  it("adds a note for an app and clears the note field", async () => {
+    await open("notes");
+    await addNote("Mail", "Sign emails with 'Best, Sam'");
+    expect(api.notes.apps).toEqual([{ app: "Mail", notes: ["Sign emails with 'Best, Sam'"] }]);
+    expect(notesList()).toContain("Sign emails with 'Best, Sam'");
+    expect(byLabel<HTMLInputElement>("Note").value).toBe("");
+  });
+
+  it("shows why a note was refused and keeps what was typed", async () => {
+    api.refuseNote = "Mail has 5 notes, the most one app can have. Remove one to add another.";
+    await open("notes");
+    await addNote("Mail", "One more");
+    expect(root.querySelector("[role=alert]")?.textContent).toBe(api.refuseNote);
+    expect(byLabel<HTMLInputElement>("Note").value).toBe("One more");
+  });
+
+  it("removes a note", async () => {
+    api.notes.apps = [{ app: "Mail", notes: ["Be brief", "Sign emails"] }];
+    await open("notes");
+    root.querySelector<HTMLButtonElement>("[data-part=app-notes] button")?.click();
+    await flush();
+    expect(api.notes.apps).toEqual([{ app: "Mail", notes: ["Sign emails"] }]);
+    expect(notesList()).not.toContain("Be brief");
+  });
+
+  it("sends notes unless switched off", async () => {
+    await open("notes");
+    const never = byLabel<HTMLInputElement>("Never send notes");
+    expect(never.checked).toBe(false);
+    change(never, true);
+    await flush();
+    expect(api.notes.neverSend).toBe(true);
+  });
+
+  it("shows why the notes cannot be read", async () => {
+    api.unreadableNotes = "Your app notes could not be read: expected value at line 1 column 3";
+    await open("notes");
+    expect(root.querySelector("h1")?.textContent).toBe("Notes for one app");
+    expect(root.querySelector("[role=alert]")?.textContent).toBe(api.unreadableNotes);
+    expect(byLabel<HTMLInputElement>("Never send notes").disabled).toBe(true);
+    expect(button("Add note").disabled).toBe(true);
+  });
+
+  it("puts the switch back when turning it on was refused", async () => {
+    await open("notes");
+    api.refuseNote = "Your app notes could not be saved: disk full";
+    const never = byLabel<HTMLInputElement>("Never send notes");
+    change(never, true);
+    await flush();
+    expect(never.checked).toBe(false);
+    expect(root.querySelector("[role=alert]")?.textContent).toBe(api.refuseNote);
+  });
+
+  it("says notes go to the model provider only with requests for that app", async () => {
+    await open("notes");
+    expect(text()).toContain("only with a request for that app");
+  });
+});

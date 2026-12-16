@@ -167,7 +167,7 @@ fn own_process_group(command: &mut Command) {
 
 // A console program started by a GUI program gets a console window of its own unless this flag is set.
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[cfg(windows)]
 fn own_process_group(command: &mut Command) {

@@ -2,7 +2,8 @@ import { formatModelRef, parseModelRef } from "../core/modelRef";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, type Action, type Bindings, type Platform } from "../core/shortcuts";
 import { el } from "../ui/dom";
 import type { View } from "../core/overlayState";
-import type { Appearance, HistoryItem, KeyStatus, Settings, SettingsApi } from "./api";
+import type { Appearance, HistoryItem, KeyStatus, Settings, SettingsApi, UpdateStatus } from "./api";
+import { notesPane } from "./notesPane";
 
 export interface SettingsView {
   show(pane: string): Promise<void>;
@@ -13,7 +14,9 @@ const PANES = [
   ["appearance", "Appearance"],
   ["shortcuts", "Shortcuts"],
   ["privacy", "Privacy and safety"],
+  ["notes", "Notes for one app"],
   ["history", "History"],
+  ["updates", "Updates"],
 ] as const;
 
 type Pane = (typeof PANES)[number][0];
@@ -59,6 +62,19 @@ function keyLine(status: KeyStatus): HTMLElement {
   return el("p", { class: "warn" }, [
     `${status.variable} is not set. Add it to your shell profile (export ${status.variable}=…) and restart openSkydive.`,
   ]);
+}
+
+/** The running version, and the newer release with its Download button when there is one. */
+function updateLine(status: UpdateStatus, download: () => Promise<void>): HTMLElement {
+  const line = el("div", { "data-part": "update" }, [el("p", {}, [`openSkydive ${status.current}`])]);
+  if (status.available === null) return line;
+  const button = el("button", { type: "button", class: "btn primary" }, ["Download"]);
+  button.addEventListener("click", () => {
+    line.querySelector("[role=alert]")?.remove();
+    download().catch((error: unknown) => line.append(alert(error instanceof Error ? error.message : String(error))));
+  });
+  line.append(el("p", { class: "ok" }, [`Update available: ${status.available.version}`]), button);
+  return line;
 }
 
 /** Why these keys cannot be bound to the action, or `null` when they can. */
@@ -125,7 +141,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     }
   };
 
-  type Switch = "confirmRisky" | "confirmAll" | "pauseOnInput" | "privateMode" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints";
+  type Switch = "confirmRisky" | "confirmAll" | "pauseOnInput" | "privateMode" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
   const toggle = (label: string, key: Switch, hint: string, where: HTMLElement) => {
     const input = el("input", { type: "checkbox" });
     input.checked = settings[key];
@@ -231,6 +247,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         toggle("Let other agents use openSkydive (MCP)", "mcpEnabled", "Lets tools like Claude Code start tasks here.", into),
       );
     },
+    notes: (into) => notesPane(into, api),
     async history(into) {
       const list = el("ul", { "data-part": "history", class: "history" });
       const fill = (entries: HistoryItem[]) => {
@@ -252,6 +269,12 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       });
       fill(await api.history());
       into.append(list, clear);
+    },
+    async updates(into) {
+      into.append(
+        updateLine(await api.updateStatus(), () => api.openUpdate()),
+        toggle("Check for updates", "checkUpdates", "Asks GitHub once a day for the latest release. It never installs anything.", into),
+      );
     },
   };
 
