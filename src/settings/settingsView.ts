@@ -1,6 +1,7 @@
 import { formatModelRef, parseModelRef } from "../core/modelRef";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, type Action, type Bindings, type Platform } from "../core/shortcuts";
 import { el } from "../ui/dom";
+import { VOICE_UNAVAILABLE } from "../ui/view";
 import type { View } from "../core/overlayState";
 import type { Appearance, HistoryItem, KeyStatus, Settings, SettingsApi, UpdateStatus } from "./api";
 import { notesPane } from "./notesPane";
@@ -104,16 +105,21 @@ function keyRecorder(action: Action, shown: string, pressed: (keys: string) => v
   return button;
 }
 
-/** One action's row: its name, its keys to record, and Reset when it was changed. */
+/** One action's row: its name, its keys to record, and Reset when it was changed; `unavailable` greys it out and says why. */
 function shortcutRow(
   action: Action,
   shown: string,
   changed: boolean,
+  unavailable: string | null,
   record: (action: Action, keys: string) => void,
   reset: (action: Action) => void,
 ): HTMLElement {
-  const parts: HTMLElement[] = [el("span", { class: "label" }, [ACTION_LABELS[action]]), keyRecorder(action, shown, (keys) => record(action, keys))];
-  if (changed) {
+  const recorder = keyRecorder(action, shown, (keys) => record(action, keys));
+  const parts: HTMLElement[] = [el("span", { class: "label" }, [ACTION_LABELS[action]]), recorder];
+  if (unavailable !== null) {
+    recorder.disabled = true;
+    parts.push(el("span", { class: "hint" }, [unavailable]));
+  } else if (changed) {
     const button = el("button", { type: "button", class: "btn link" }, ["Reset"]);
     button.addEventListener("click", () => reset(action));
     parts.push(button);
@@ -164,8 +170,11 @@ function sharedAppField(
   return field("Shared app", select, "Running apps are listed. Steps that reach another app or the whole screen are refused.");
 }
 
-/** The Settings window. It reads and writes through the api and holds no rules of its own beyond checking input. */
-export async function createSettingsView(root: HTMLElement, api: SettingsApi, initial: string): Promise<SettingsView> {
+/**
+ * The Settings window. It reads and writes through the api and holds no rules of its own beyond checking input.
+ * `voice` says whether speech recognition exists here, and without it the mic options are greyed out.
+ */
+export async function createSettingsView(root: HTMLElement, api: SettingsApi, initial: string, voice: boolean): Promise<SettingsView> {
   let settings = await api.load();
   let pane: Pane = isPane(initial) ? initial : "models";
   const body = el("section", { class: "pane" });
@@ -191,6 +200,14 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     input.addEventListener("change", () => void save({ ...settings, [key]: input.checked }, where));
     return field(label, input, hint);
   };
+
+  /** A switch shown off and greyed out, which saves nothing. */
+  const unavailableToggle = (label: string, why: string) => {
+    const input = el("input", { type: "checkbox" });
+    input.disabled = true;
+    return field(label, input, why);
+  };
+  const voiceUnavailable = `${VOICE_UNAVAILABLE}.`;
 
   const keyEntry = (variable: string, statusLine: HTMLElement): HTMLElement[] => {
     const key = el("input", { type: "password", autocomplete: "off", spellcheck: "false" });
@@ -240,7 +257,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         input.addEventListener("change", () => input.checked && void save({ ...settings, defaultView: value }, into));
         into.append(field(label, input, hint));
       }
-      into.append(toggle("Microphone on when the bar opens", "micOn", "You can always type instead.", into));
+      const micLabel = "Microphone on when the bar opens";
+      into.append(voice ? toggle(micLabel, "micOn", "You can always type instead.", into) : unavailableToggle(micLabel, voiceUnavailable));
     },
     async shortcuts(into) {
       const bindings = (await api.bindings()) as Bindings;
@@ -259,7 +277,14 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         void store(rest);
       };
       const row = (action: Action): HTMLElement =>
-        shortcutRow(action, keysLabel(bindings[action], platform), action in settings.shortcuts, record, reset);
+        shortcutRow(
+          action,
+          keysLabel(bindings[action], platform),
+          action in settings.shortcuts,
+          action === "mic" && !voice ? voiceUnavailable : null,
+          record,
+          reset,
+        );
       into.append(
         el("h3", {}, ["Anywhere"]),
         ...ACTIONS.filter(isGlobal).map(row),

@@ -9,6 +9,8 @@ import { NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts";
 export type { Intent };
 
 export type Emit = (intent: Intent) => void;
+
+export const VOICE_UNAVAILABLE = "Voice is not available here";
 export type Show = (state: OverlayState) => void;
 
 type Tone = "blue" | "amber" | "green" | "red";
@@ -319,7 +321,7 @@ class Panel {
     if (voice) this.hinted.push([this.mic, "mic"]);
     else {
       this.mic.disabled = true;
-      this.mic.title = "Voice is not available here";
+      this.mic.title = VOICE_UNAVAILABLE;
     }
     this.run = el("button", { type: "button", class: "btn primary" }, ["Run"]);
     this.run.addEventListener("click", () => emit({ type: "submit", text: this.input.value }));

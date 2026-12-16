@@ -125,7 +125,7 @@ function startMascot(): void {
 
 async function startSettings(): Promise<void> {
   const platform = (await tauriShell.invoke("platform")) as Platform;
-  const view = await createSettingsView(root, tauriSettingsApi(platform), params.get("pane") ?? "models");
+  const view = await createSettingsView(root, tauriSettingsApi(platform), params.get("pane") ?? "models", new WebSpeechSource().available);
   listenJson<string>("show-pane", (pane) => void view.show(pane));
 }
 
