@@ -204,8 +204,9 @@ least 0.1 s apart, and none is sent more than 0.6 s after its picture was asked 
 Every click of either mode goes through the bridge with the agreement: it is not asked about again,
 but Private mode, the mode, a pause and your hands still apply. Its clicks are the agent's own input,
 so they do not pause the run, and it never brings an app to the front itself (the first click does,
-as the question says). The run log keeps the number of clicks, why it stopped and each cycle's times;
-not the target's words (only their length), and never the question's picture.
+as the question says). The run log keeps the number of clicks, why it stopped and each cycle's times
+(for a picture without a target, a reason code such as `text_on_block`); not the target's words (only
+their length), never the window's text, and never the question's picture.
 
 ### How to stop it
 
@@ -229,7 +230,9 @@ the window and the point from the click's own code:
 - **Asked every time it starts**, even with confirmations off. Nothing is read for a click Private mode
   would refuse. The area mode's question is never asked without its picture, and the overlay offers
   Allow only once it has shown the whole picture; remote clients get the question without the picture
-  or the window's text.
+  or the window's text. The control mode's question does quote the text recognised under the point and
+  your target as the model was given it (each cut to 80 characters), and remote clients get that
+  question as it is (keys scrubbed, as in everything the bridge sends).
 - **Every click lands where you agreed**: in the control mode, inside the control's box (with 8 px
   around it) in the window asked about; in the area mode, inside the area (4 px in from its edge) in
   that window. A click outside, in another window or another app, beyond the number of clicks or past
@@ -272,6 +275,19 @@ the window and the point from the click's own code:
   tap that falls on one of its clicks can go unnoticed.
 
 ### Known limits of `watch_and_click`
+
+- **The half second after your yes**: input there is taken for your answer's own (the release of the
+  click or key that said yes) when only the desktop's idle time shows it. In the control mode that is
+  any input; in the area mode on macOS only a short left click where the pointer already is (the
+  pointer, keys, the wheel, the other buttons and a held left button are read by kind); on Windows also
+  keys, the wheel and the other buttons. Esc stops the area mode whenever it is pressed.
+- **Area mode, small icons**: an icon of a few pixels on a block (under about 1% of it, such as 2x2 px
+  on a 32 px block) leaves it even enough to pass as the agreed kind, and it is clicked.
+- **Area mode, a look-alike that shows only after your yes**: a block of the same colour and size,
+  without text, that appears in the area after the question cannot be told from the target.
+- **A window number passing to another window is not verified**: every look and click names the window
+  asked about by its number and stops when its title or size changed; whether the driver can give that
+  number to another window of the app (after the first closes) has not been checked.
 
 - **Pointer tolerance (area mode) is 0 px until measured on the desktop**: where the driver leaves the
   pointer after a click is not yet measured, so for now any pointer position other than where the last
