@@ -1,11 +1,6 @@
 """Answers the agent's question before each tool call: may this run?"""
 
 YOU_MOVED = "Paused: you used the mouse or keyboard"
-NOT_RUN = {
-    "act": "Not run: the user chose Skip. Do something else, or finish.",
-    "dry": "Not run: this is a dry run. The step was added to the plan shown to the user.",
-    "guide": "Not run: the user is being guided. The step was shown to the user to do themselves.",
-}
 
 import asyncio
 from typing import Callable
@@ -14,6 +9,12 @@ from .confirmation import Confirmations, allow_label, question_for
 from .gate import Decision, Gate, OutOfScope, is_input, presses_keys
 from .hands_off import HandsOff
 from .run import Run
+
+NOT_RUN = {
+    "act": "Not run: the user chose Skip. Do something else, or finish.",
+    "dry": "Not run: this is a dry run. The step was added to the plan shown to the user.",
+    "guide": "Not run: the user is being guided. The step was shown to the user to do themselves.",
+}
 
 
 class Authorizer:
