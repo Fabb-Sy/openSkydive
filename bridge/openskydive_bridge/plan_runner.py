@@ -47,6 +47,9 @@ from .app_selector import Selector, ambiguity_note, ambiguous, candidates, candi
 from .authorizer import NOT_RUN
 from .element_labels import tree_labels
 from .gate import risky_element
+from .pixel_check import KIND as REGION_CHANGE
+from .pixel_check import TIMEOUT as REGION_TIMEOUT
+from .pixel_check import CHANGED, NoPicture, logged, picture, region_verdict, told
 from .restart import LIST_APPS, restarted
 from .plan_steps import (
     InvalidStep,
@@ -72,10 +75,12 @@ from .plan_steps import (
     window_state,
 )
 
+from .window_frames import FrameSource
+
 log = logging.getLogger(__name__)
 
 # How long a check may take to hold, by kind; the tree is read again every POLL seconds until then.
-TIMEOUTS = {"tree_text": 2.5, "screen_change": 2.0, "none": 0.0}
+TIMEOUTS = {"tree_text": 2.5, "screen_change": 2.0, REGION_CHANGE: REGION_TIMEOUT, "none": 0.0}
 # How long one plan may take, waiting for the user's answers and pauses included. It ends itself
 # within this, with its result, before the framework's hard limit for a tool (3600 s) would cut it off
 # with none.
@@ -99,7 +104,10 @@ HELD = Held()
 
 class Desktop(Protocol):
     # risky: the step is hard to take back, so the bridge asks the user first (when confirmations are on).
-    async def act(self, title: str, code: str, *, risky: bool = False) -> Reply | str | Held: ...
+    async def act(self, title: str, code: str, *, risky: bool = False,
+                  ready: Callable[[], Awaitable[None]] | None = None) -> Reply | str | Held:
+        """Ask the bridge, then (only on a yes, not paused or steered meanwhile) await ``ready`` and run it."""
+        ...
 
     async def read(self, code: str) -> Reply | str: ...
 
@@ -170,6 +178,10 @@ class _Stop(Exception):
     """The plan ends here; the message says why."""
 
 
+class _Told(_Stop):
+    """A check's own words for how the step went (region_change: unchanged, cannot tell), passed on as they are."""
+
+
 class PlanRun:
     def __init__(
         self,
@@ -180,10 +192,12 @@ class PlanRun:
         timeouts: dict[str, float] | None = None,
         watch: Watch | None = None,
         budget: float = PLAN_BUDGET,
+        frames: FrameSource | None = None,
     ):
         self._desktop = desktop
         self._deadline = clock() + budget
         self._budget = budget
+        self._frames = frames  # pictures of the window, for region_change
         self._watch = watch or Unwatched()
         self._holds = self._watch.holds()  # the holds the tree last read has seen
         self._clock = clock
@@ -332,13 +346,23 @@ class PlanRun:
                 return "shown to the user, not run"
             record["result"] = "refused"
             raise _Stop(reply if isinstance(reply, str) else "stopped")
+        picture_before = None
+
+        async def ready() -> None:
+            # The picture a region_change compares with: after the bridge's yes, just before the step runs,
+            # so a change while the question was open is not taken for the step's.
+            nonlocal picture_before
+            picture_before = await self._picture_before(app, step, record)
+
         while True:
             await self._boundary(app, record)
             if step.kind == "wait":
+                await ready()
                 await self._sleep(step.seconds)
                 reply: Reply | str | Held = Reply(True, "")
             else:
-                reply = await self._act(step, step_code(app, step), why is not None, record)
+                hook = ready if step.expect.kind == REGION_CHANGE else None
+                reply = await self._act(step, step_code(app, step), why is not None, record, hook)
             if not isinstance(reply, Held):
                 break
         record["execute_ms"] = round((self._clock() - started) * 1000, 1)
@@ -365,8 +389,18 @@ class PlanRun:
                 hint = RESTARTED_HINT if await self._list_apps() else RESTARTED_UNLISTED_HINT
             raise _Stop(f"failed: {_short(reply.text)}{hint}")
         started = self._clock()
+        if step.expect.kind == REGION_CHANGE and picture_before is None:
+            # The desktop ran the step without taking the picture first.
+            record["result"] = "cannot tell"
+            raise _Stop("ran; whether it took effect cannot be told: no picture was taken before it. Do not "
+                        "repeat this step because of this: read the app once to see what it did.")
         try:
-            held, detail = await self._check(app, step, reply)
+            if step.expect.kind == REGION_CHANGE:
+                held, detail = await self._region_check(app, step, picture_before, record)
+            else:
+                held, detail = await self._check(app, step, reply)
+        except _Told:
+            raise  # region_change's own words for "unchanged" and "cannot tell"
         except _Stop as stop:
             record["result"] = "ran, check unread"
             raise _Stop(f"ran, but its check could not read the app: {stop}") from None
@@ -391,15 +425,20 @@ class PlanRun:
 
         return await asyncio.wait_for(own(), left)
 
-    async def _act(self, step: Step, code: str, risky: bool, record: dict) -> Reply | str | Held:
+    async def _act(self, step: Step, code: str, risky: bool, record: dict, ready=None) -> Reply | str | Held:
         """The step through the bridge; a failure of any kind ends the plan here, saying so."""
         title = f"{step.title} ({self._named})" if self._named else step.title
         if step.kind == "key" and step.text and unreadable_chord(step.text):
             # The user is asked about keys this cannot read: the question shows them, as they will be sent.
             title = f"{title}: press {step.text!r} as written"
-        act = self._desktop.act(title, code, risky=True) if risky else self._desktop.act(title, code)
+        options: dict = {"risky": True} if risky else {}
+        if ready is not None:
+            options["ready"] = ready
+        act = self._desktop.act(title, code, **options)
         try:
             return await self._within_budget(act)
+        except _Stop:
+            raise  # from ``ready``: the step did not run, and says why
         except _DriverTimeout:
             record["result"] = "timed out"
             raise _Stop("failed: the driver did not answer in time; this step may or may not have run") from None
@@ -450,6 +489,45 @@ class PlanRun:
             record["result"] = "changed while paused"
             raise _Stop(f"not run: the run was paused, and since then {odd or f'its window {why}'}. "
                         "Decide from the app as it is now")
+
+    async def _picture_before(self, app: Selector, step: Step, record: dict):
+        """For region_change: the window's picture just before the step; the step does not run without one."""
+        if step.expect.kind != REGION_CHANGE:
+            return None
+        try:
+            before = await picture(self._frames, app)
+        except NoPicture as error:
+            record["result"] = "no picture"
+            raise _Stop(f"not run: region_change needs a picture of the window to compare with, and {error}") from None
+        frame = before[0]
+        if not frame.holds(*step.at):
+            record["result"] = "outside"
+            raise _Stop(f"not run: the point ({step.at[0]:g}, {step.at[1]:g}) is outside the window's picture "
+                        f"({frame.width}x{frame.height} px)")
+        return before
+
+    async def _region_check(self, app: Selector, step: Step, before, record: dict) -> tuple[bool, str]:
+        """The pixels around the step's point; once they changed, the tree is read as for any check.
+
+        Not changed, or no way to tell, ends the plan with what the model is told for each
+        (``pixel_check.told``), recorded as ``unchanged`` or ``cannot tell``, not as a failed check.
+        """
+        timeout = self._timeouts.get(REGION_CHANGE, REGION_TIMEOUT)
+        verdict = await region_verdict(self._frames, app, before, step.at, timeout=timeout,
+                                       clock=self._clock, sleep=self._sleep)
+        if verdict.state != CHANGED:
+            record["result"] = logged(verdict)
+            raise _Told(told(verdict))
+        detail = verdict.detail
+        # The same read as the tree checks: a dialog that came to block the window, or a new current window,
+        # ends the plan here too, and the tree the next step and the report work from is fresh.
+        tree_before = self._tree
+        tree = await self._read(app)
+        odd = None if tree_before is None else surprise(window_state(tree_before), window_state(tree))
+        self._tree, self._fresh = tree, True
+        if odd is not None:
+            return False, f"{odd}, which this step did not expect"
+        return True, detail
 
     async def _check(self, app: Selector, step: Step, reply: Reply) -> tuple[bool, str]:
         expect = step.expect

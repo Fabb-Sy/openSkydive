@@ -31,6 +31,7 @@ from .plan_steps import PROMPT_SECTION
 from .real_agent import NOT_INSTALLED, RealAgent, _authorize_rail, send_openjiuwen_logs_to_root
 from .run_log import RunLog, folder
 from .steering import Steering
+from .window_frames import DeliveredFrames
 
 AGENT_VARIABLE = "OPENSKYDIVE_AGENT"
 CHOICE = "jiuwen"
@@ -140,9 +141,12 @@ class JiuwenAgent(RealAgent):
         from .jiuwen_tools import RunPlanTool
 
         desktop = ToolkitDesktop(toolkit, self._gated, self.holds, self.steered, call=plain_call, saw=self._saw)
+        call = lambda name, arguments: toolkit.connection.call(name, arguments)  # noqa: E731
+        frames = DeliveredFrames(call, self._gated)  # pictures of the window, for region_change
         options = {
             "card": card,
-            "tools": [*toolkit.tools, RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self)],
+            "tools": [*toolkit.tools,
+                      RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self, lambda: frames)],
             "system_prompt": toolkit.system_prompt + PROMPT_SECTION,
             "rails": self._rails(toolkit),
             "max_iterations": config.max_iterations,
@@ -212,7 +216,7 @@ class ToolkitDesktop:
         self._steered = steered  # a new instruction the model has not read yet
         self._saw = saw or (lambda text: None)  # the labels in what a read shows, for the bridge's gate
 
-    async def act(self, title: str, code: str, *, risky: bool = False) -> Reply | str | Held:
+    async def act(self, title: str, code: str, *, risky: bool = False, ready=None) -> Reply | str | Held:
         holds = self._holds()
         note = await self._authorize(title, code, risky=risky)
         if self._steered():
@@ -221,6 +225,8 @@ class ToolkitDesktop:
             return note
         if self._holds() != holds:
             return HELD  # paused while asked about: the plan looks again before it runs the step
+        if ready is not None:
+            await ready()  # after the yes, just before the step: run_plan's picture for region_change
         output = await asyncio.wait_for(self._call("computer_use", {"title": title, "code": code}),
                                         DRIVER_TIMEOUT)
         data = output.data if isinstance(output.data, dict) else {}

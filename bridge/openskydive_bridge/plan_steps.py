@@ -23,7 +23,7 @@ from .app_selector import MAX_CANDIDATES, Selector, candidates, selector
 
 TOOL = "run_plan"
 KINDS = ("click", "double_click", "type", "key", "scroll", "wait")
-EXPECT_KINDS = ("tree_text", "screen_change", "none")
+EXPECT_KINDS = ("tree_text", "screen_change", "region_change", "none")
 DIRECTIONS = ("up", "down", "left", "right")
 MAX_STEPS = 12
 MAX_WAIT = 10.0
@@ -95,7 +95,9 @@ screen will change in a way you cannot predict (a page loads, a menu or dialog o
   line, as the tree writes it, that it cannot match something already there: for a display line
   `4 text 84`, write `text 84`, not `84` (marks such as U+200E around values are ignored); it holds
   only if the text shows more often than before the step), `screen_change`
-  (the app's tree changes) or `none`. A click on a checkbox, switch or radio button needs `tree_text`.
+  (the app's tree changes), `region_change` (the pixels around the step's `at` change; only for a click,
+  double_click or scroll at a point, for what the tree does not show) or `none`. A click on a checkbox,
+  switch or radio button needs `tree_text`.
 - Check only text that will show exactly so once the step is done. While a number or sum is typed a
   display often shows the whole entry (`text 12×7`), not the key just pressed: give those steps `none`
   and check the result on the last one (`text 84` after =). A failed check says what the app shows
@@ -695,6 +697,9 @@ def read_step(data: object, tree: str | None) -> Step:
         raise InvalidStep(f"{kind} takes no at")
     if kind == "type" and at is not None:
         raise InvalidStep("type goes to an element or to the app's focused field, not to a point")
+    if expect.kind == "region_change" and (at is None or kind not in ("click", "double_click", "scroll")):
+        raise InvalidStep("region_change checks the pixels around `at`: only a click, double_click or scroll at a "
+                          "point has one; use tree_text or screen_change")
     if kind in ("type", "key") and not text:
         raise InvalidStep(f"{kind} needs text")
     if kind == "type" and any(ord(c) < 32 for c in data["text"]):

@@ -46,11 +46,13 @@ class Calculator:
         return (self.head + "Tree: full\n" + self.part + self.blocked + split(calculator(self.display))[1]
                 + self.extra)
 
-    async def act(self, title: str, code: str, *, risky: bool = False):
+    async def act(self, title: str, code: str, *, risky: bool = False, ready=None):
         self.log.append(("act", code))
         self.risky.append(risky)
         if title in self.refuse:
             return self.refuse[title]
+        if ready is not None:  # after the yes, before the step: as ToolkitDesktop
+            await ready()
         if title in self.fail:
             return Reply(False, "ComputerUseError: element_unavailable")
         if not self.stuck:

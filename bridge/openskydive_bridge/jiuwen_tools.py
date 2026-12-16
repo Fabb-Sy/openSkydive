@@ -13,12 +13,13 @@ from openjiuwen.core.single_agent.rail.base import AgentRail, ToolCallInputs
 
 from .plan_runner import Desktop, Outcome, PlanRun, PlanState, Unwatched, Watch
 from .plan_steps import TOOL, TOOL_DESCRIPTION, TOOL_SCHEMA
+from .window_frames import FrameSource
 
 
 class RunPlanTool(Tool):
     def __init__(self, desktop: Callable[[], Desktop], state: PlanState,
                  record: Callable[[Outcome], None] = lambda outcome: None,
-                 watch: Callable[[], Watch] = Unwatched):
+                 watch: Callable[[], Watch] = Unwatched, frames: Callable[[], FrameSource | None] = lambda: None):
         super().__init__(
             ToolCard(id=f"openskydive.{TOOL}", name=TOOL, description=TOOL_DESCRIPTION, idempotent=False,
                      input_params=TOOL_SCHEMA,
@@ -30,10 +31,11 @@ class RunPlanTool(Tool):
         self._state = state
         self._record = record
         self._watch = watch
+        self._frames = frames  # pictures of the window, for region_change checks
 
     async def invoke(self, inputs, **kwargs):
         try:
-            outcome = await PlanRun(self._desktop(), watch=self._watch())(inputs)
+            outcome = await PlanRun(self._desktop(), watch=self._watch(), frames=self._frames())(inputs)
         except BaseException:
             # Cut off from outside (a stop, the framework's hard limit): the reply's later calls were
             # written before it, so they do not run.

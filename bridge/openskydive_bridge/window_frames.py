@@ -67,6 +67,15 @@ class Frame:
         return 0 <= x < self.width and 0 <= y < self.height
 
 
+def unusable(frame: Frame) -> str | None:
+    """Why a picture cannot be used to point at anything in the window, or None if it can."""
+    if frame.on_screen is False:
+        return "the app's window is not on screen (minimized, hidden or on another desktop space)"
+    if not frame.points_usable:
+        return "the driver says the coordinates of the window's picture cannot be used now"
+    return None
+
+
 class FrameSource(Protocol):
     async def latest(self, app: str) -> Frame | str:
         """A fresh picture of the app's window, or why there is none."""

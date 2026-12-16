@@ -135,7 +135,9 @@ def test_chords_that_are_hard_to_undo_are_risky_on_every_desktop():
     ({"kind": "wait", "seconds": 30}, "seconds"),
     ({"kind": "click", "at": [-1, 2]}, "inside the screenshot"),
     ({"kind": "click", "at": [1, 2], "expect": {"kind": "tree_text"}}, "tree_text needs text"),
-    ({"kind": "click", "at": [1, 2], "expect": {"kind": "region_change"}}, "expect.kind"),
+    ({"kind": "click", "at": [1, 2], "expect": {"kind": "pixel_change"}}, "expect.kind"),
+    ({"kind": "key", "text": "a", "expect": {"kind": "region_change"}}, "only a click"),
+    ({"kind": "click", "element": 3, "label": "7", "expect": {"kind": "region_change"}}, "only a click"),
     ({"kind": "drag", "at": [1, 2]}, "kind must be"),
     ({"kind": "click", "at": [1, 2], "code": "x"}, "unknown fields"),
 ])
