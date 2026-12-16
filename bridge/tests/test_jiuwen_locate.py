@@ -109,9 +109,11 @@ async def test_a_locate_call_reads_the_window_through_the_bridge_and_answers_a_p
         model.close()
     code = 'computer.app("Calculator").read(view="image")'
     keep = 'osd_locate_1 = computer.app("Calculator").point((40, 30))'
-    from openskydive_bridge.point_check import check_code
+    from openskydive_bridge.point_check import MARK, check_code
 
-    check = check_code("Calculator")
+    mark = asked[-1][1].split("print(")[1].split("'")[1]  # a new random marker each check
+    assert mark.startswith(MARK) and len(mark) == len(MARK) + 32
+    check = check_code("Calculator", mark)
     assert asked == [("Look at the app", code), ("Keep the point", keep), ("Check the point", check)]
     assert connection.calls == [("computer_use", {"title": "Look at the app", "code": code}),
                                 ("computer_use", {"title": "Keep the point", "code": keep}),

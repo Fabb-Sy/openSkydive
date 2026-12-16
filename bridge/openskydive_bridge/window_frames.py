@@ -47,6 +47,10 @@ _ON_SCREEN = re.compile(r"onScreen=(true|false|unknown)")
 _NO_MAPPING = re.compile(r"Coordinate mapping: (?:stale|unavailable)|coordinate mapping=unavailable")
 _WINDOW = re.compile(r"^Image: window \d+x\d+ px", re.MULTILINE)
 _PNG = b"\x89PNG\r\n\x1a\n"
+# The driver frames every delivered window picture with rulers this wide on the right and this tall at the
+# bottom (computer_use_engine/visual/rulers.py MARGINS at 8f79c0b; a 1280x800 window arrives as 1344x838).
+# A point on them is refused ("coordinates are in the screenshot ruler margin").
+RULERS = (64, 38)
 
 
 @dataclass(frozen=True)
@@ -61,10 +65,17 @@ class Frame:
     points_usable: bool = True  # False when the driver says its coordinate mapping is stale or unavailable
     caption: str = field(default="", repr=False)
     image_id: str | None = None  # the driver's id for this delivery (``Image 3.1``), when it gives one
+    margins: tuple[int, int] = (0, 0)  # the rulers on the right and at the bottom, not part of the window
+
+    @property
+    def content(self) -> tuple[int, int]:
+        """The window's part of the picture, from its top-left corner: the picture without the rulers."""
+        return self.width - self.margins[0], self.height - self.margins[1]
 
     def holds(self, x: float, y: float) -> bool:
-        """Whether (x, y), in this frame's pixels, is inside the window's picture."""
-        return 0 <= x < self.width and 0 <= y < self.height
+        """Whether (x, y), in this frame's pixels, is on the window's part of the picture (not on a ruler)."""
+        width, height = self.content
+        return 0 <= x < width and 0 <= y < height
 
 
 def unusable(frame: Frame) -> str | None:
@@ -143,6 +154,7 @@ def frame_from_result(result: Any, taken_at: float) -> Frame | str:
         points_usable=_NO_MAPPING.search(caption) is None and _WINDOW.search(caption) is not None,
         caption=caption,
         image_id=_image_id(image),
+        margins=RULERS if size[0] > RULERS[0] and size[1] > RULERS[1] else (0, 0),
     )
 
 

@@ -245,7 +245,8 @@ def point_binder(call: Callable[[str, dict], Awaitable], authorize) -> Bind:
 def _box(region: list, frame: Frame) -> tuple[int, int, int, int] | str:
     """The region as a crop box inside the picture, or why it cannot be one."""
     x0, y0, x1, y1 = (round(v) for v in region)
-    x0, y0, x1, y1 = max(0, x0), max(0, y0), min(frame.width, x1), min(frame.height, y1)
+    width, height = frame.content  # not into the driver's rulers
+    x0, y0, x1, y1 = max(0, x0), max(0, y0), min(width, x1), min(height, y1)
     if x1 - x0 < MIN_REGION or y1 - y0 < MIN_REGION:
         return (f"`region` must be at least {MIN_REGION} px each way inside the picture "
                 f"({frame.width}x{frame.height} px)")

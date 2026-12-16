@@ -64,7 +64,16 @@ def test_a_window_picture_and_its_facts_are_read_from_the_reply():
     frame = frame_from_result(result(text(CAPTION), image(png())), 12.5)
     assert (frame.width, frame.height, frame.taken_at) == (300, 200, 12.5)
     assert frame.on_screen is True and frame.points_usable
-    assert frame.holds(0, 0) and frame.holds(299.5, 199) and not frame.holds(300, 10) and not frame.holds(-1, 5)
+    # The delivered picture is the window's 236x162 px and the driver's rulers (64 right, 38 below).
+    assert frame.margins == (64, 38) and frame.content == (236, 162)
+    assert frame.holds(0, 0) and frame.holds(235.5, 161) and not frame.holds(-1, 5)
+    assert not frame.holds(236, 10) and not frame.holds(10, 162) and not frame.holds(299, 199)  # on a ruler
+
+
+def test_a_real_delivery_is_the_window_and_the_rulers():
+    """Line 4's Linux run: a 1280x800 window delivered by the driver at 8f79c0b as 1344x838 px."""
+    frame = frame_from_result(result(text(CAPTION.replace("300x200", "1344x838")), image(png(1344, 838))), 0)
+    assert frame.content == (1280, 800) and frame.holds(1279, 799) and not frame.holds(1300, 400)
 
 
 def test_the_size_comes_from_the_picture_itself_before_the_caption():
