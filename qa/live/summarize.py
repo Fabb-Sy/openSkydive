@@ -113,6 +113,21 @@ def qally_record(r, kind, meta, out):
             "notes": ("cold run" if r.get("cold") else "warm run") + (f"; invalid: {r.get('paused') or r.get('stop')}" if not r["valid"] else "")}
 
 
+def click_config(clicks, engine):
+    """The summary config of the click benchmark. "cold" has the shape the verdict reads for every task."""
+    w = [r for r in clicks if not r["cold"] and r["valid"]]
+    return {"config": f"click / fast-agent local path / {engine}",
+            "key": "click/fast", "task": "click", "agent": "fast",
+            "cold_ok": [r["ok"] for r in clicks if r["cold"]],
+            "cold": [{"ok": r["ok"], "valid": r["valid"]} for r in clicks if r["cold"]], "warm_valid": len(w),
+            "warm_ok": sum(r["ok"] for r in w), "invalid": [r["label"] for r in clicks if not r["valid"]],
+            "clicks_per_min_med": med([r.get("clicks_per_min") for r in w]),
+            "reaction_mean_ms_med": med([r.get("reaction_mean_ms") for r in w]),
+            "accuracy_pct_med": med([r.get("accuracy_pct") for r in w]),
+            "warm": [{k: r.get(k) for k in ("seed", "clicks_per_min", "reaction_mean_ms", "accuracy_pct", "stop")} for r in w],
+            "cloud_calls": 0}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
@@ -128,16 +143,7 @@ def main():
     summary = {"commit": meta["preflight"]["repo"]["commit"], "dirty": meta["preflight"]["repo"]["dirty"],
                "model": meta["model"], "engine": meta["engine"], "configs": []}
     if clicks:
-        w = [r for r in clicks if not r["cold"] and r["valid"]]
-        summary["configs"].append({"config": f"click / fast-agent local path / {meta['engine']}",
-                                   "key": "click/fast", "task": "click", "agent": "fast",
-                                   "cold_ok": [r["ok"] for r in clicks if r["cold"]], "warm_valid": len(w),
-                                   "warm_ok": sum(r["ok"] for r in w), "invalid": [r["label"] for r in clicks if not r["valid"]],
-                                   "clicks_per_min_med": med([r.get("clicks_per_min") for r in w]),
-                                   "reaction_mean_ms_med": med([r.get("reaction_mean_ms") for r in w]),
-                                   "accuracy_pct_med": med([r.get("accuracy_pct") for r in w]),
-                                   "warm": [{k: r.get(k) for k in ("seed", "clicks_per_min", "reaction_mean_ms", "accuracy_pct", "stop")} for r in w],
-                                   "cloud_calls": 0})
+        summary["configs"].append(click_config(clicks, meta["engine"]))
     g = defaultdict(list)
     for r in tasks:
         g[r["label"]].append(r)

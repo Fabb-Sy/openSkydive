@@ -316,6 +316,16 @@ with tempfile.TemporaryDirectory() as td:
     checks["run: an --out that holds an earlier run's results is refused before anything runs"] = (
         refused_before_preflight("--out", td))
 
+import summarize  # noqa: E402
+_click = lambda run, ok: {"run": run, "cold": run == 0, "ok": ok, "valid": True, "label": f"r{run}", "seed": run,
+                          "clicks_per_min": 147, "reaction_mean_ms": 397.0, "accuracy_pct": 98.7, "stop": None}
+try:
+    click_cfg = summarize.click_config([_click(0, False), _click(1, True), _click(2, True), _click(3, True)], "e")
+except AttributeError:
+    click_cfg = None
+checks["verdict: a click benchmark whose cold run failed is not a PASS (summarize's keys are the ones the verdict reads)"] = (
+    click_cfg is not None and overall(summ(click_cfg), base, 3) == "FAIL")
+
 for k, v in checks.items():
     print(("PASS " if v else "FAIL ") + k)
 for k, why in skips.items():
