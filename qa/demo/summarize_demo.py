@@ -177,7 +177,7 @@ def summarize(out: Path, dirs: list[Path] | None = None) -> dict:
                 "informal": "；".join(sorted({m.get("informal") for m in metas.values() if m.get("informal")}))}
     out.mkdir(parents=True, exist_ok=True)
     summary = {"dir": str(out), "dirs": [str(d) for d in dirs], "runs": len(runs), "configs": configs, "meta": meta,
-               "anchors": anchors(configs)}
+               "anchors": anchors(configs), "metas": metas}
     (out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1))
     (out / "summary.md").write_text(markdown(summary, items))
     return summary
@@ -260,6 +260,12 @@ def markdown(s, items) -> str:
     if meta.get("informal"):
         lines[0:0] = [f"> **{meta['informal']}**", ""]
     lines += config_lines(s)
+    for d, m in s.get("metas", {}).items():
+        load = m.get("load") or {}
+        if load:
+            parts = [f"{when} {v.get('at', '')}：load average {v.get('loadavg')}（{v.get('cpus')} 核），CPU 最高："
+                     + "、".join(v.get("top_cpu") or []) for when, v in (("开跑前", load.get("before")), ("结束后", load.get("after"))) if v]
+            lines += [f"系统负载（会话 {d}，后台进程会拉长耗时，数字照实）：" + "；".join(parts) + "。", ""]
     for log in sorted(p for d in s["dirs"] for p in Path(d).glob("*.bridge.stderr.log")):
         text = log.read_text(errors="replace")
         if "locate is not offered" in text:  # the bridge's own words when the local model could not be offered

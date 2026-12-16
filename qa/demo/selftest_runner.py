@@ -132,6 +132,32 @@ def switches():
     check(len(same) == 3, "env: all three use the same provider, endpoint (the demo proxy) and model")
 
 
+def desk_rule():
+    """Who counts as using the desktop: what a process runs, not what its command line mentions."""
+    me = 900
+    table = [
+        (1, 0, "/sbin/launchd"), (800, 1, "/bin/zsh"), (me, 800, "python3 qa/demo/run_demo.py --preset tonight --agents default"),
+        (901, me, "/venv/bin/python /x/qa/demo/run_demo.py --worker --agent default"),  # this suite's own worker
+        (100, 1, "/bin/zsh -c source snap.sh; python - <<EOF s=open('tests/test_always_ask.py') # openskydive_bridge EOF"),
+        (101, 1, "/venv/bin/python -m pytest tests/test_always_ask.py -k openskydive_bridge"),
+        (102, 1, "/venv/bin/python -m openskydive_bridge --stdio"),
+        (103, 102, "/venv/bin/python -c import worker"),
+        (104, 1, "/Users/x/.openskydive/computer-use/os_adapter/macos/.build/Jiuwen CUA.app/Contents/MacOS/computer-use-driver --serve"),
+        (105, 1, "/usr/bin/python3 /repo/qa/local-model/locate_bench.py --runs 3"),
+        (106, 1, "python3 qa/demo/run_demo.py --agents fake,fake:sloppy --runs 1"),
+        (107, 1, "/usr/bin/grep computer-use-driver"),
+        (108, 1, "/opt/bin/openskydive run click --grid 16"),
+        (109, 1, "/Applications/Visual Studio Code.app/Contents/MacOS/Electron qa/live/run.py"),
+    ]
+    found = {int(x.split(" ", 1)[0]) for x in run_demo.busy_in(table, me)}
+    check(found == {102, 103, 104, 105, 108}, "desk rule: a bridge and its children, the driver, desk scripts and "
+          "`openskydive run` count; shells, pytest, offline runs, an editor and this suite's own processes do not",
+          str(sorted(found)))
+    load = run_demo.system_load()
+    check(load.get("loadavg") and load.get("top_cpu") and load.get("cpus"), "system load: load average and top CPU names",
+          str(load))
+
+
 def proxy():
     """model_proxy.py against a local stand-in for OpenRouter: what it forwards, logs and flags."""
     import http.server, threading, time, urllib.request, urllib.error
@@ -263,6 +289,7 @@ if __name__ == "__main__":
     unit()
     merged()
     switches()
+    desk_rule()
     proxy()
     presets()
     if "--no-e2e" not in sys.argv:

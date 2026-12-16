@@ -26,6 +26,7 @@ import argparse
 import json
 import os
 import queue
+import re
 import shutil
 import signal
 import subprocess
@@ -415,8 +416,16 @@ def preflight(a, agents) -> list[str]:
     return problems
 
 
-# Processes that mean someone else is using the desktop right now (another check, another bridge).
-BUSY = r"openskydive_bridge|bridge_task\.py|click_bench\.py|locate_bench\.py|window_read\.py|qa/live/run\.py|qa/live/e2e\.py"
+# What means someone else is using the desktop right now, judged by what a process runs, not by what its command
+# line mentions (a shell or a test that only names the bridge does not count):
+#   a running bridge (python -m openskydive_bridge) and every process under it,
+#   a desk script below run by python, or the openskydive CLI's `run` (qa/live's click benchmark),
+#   the computer-use driver itself (an active driver session).
+DESK_SCRIPTS = ("qa/live/run.py", "qa/live/e2e.py", "qa/live/smoke.py", "qa/live/diag_bridge.py", "qa/live/bridge_task.py",
+                "qa/local-model/locate_bench.py", "qa/local-model/window_read.py", "qa/local-model/click_bench.py",
+                "qa/demo/run_demo.py")
+DRIVER = "/Contents/MacOS/computer-use-driver"
+_PYTHON = re.compile(r"^(python[0-9.]*|Python)$")
 IDLE_NEEDED = 8.0  # s without mouse or keyboard before the first run
 SETTLE_MAX = 60.0  # s to wait for that before giving up
 
@@ -433,10 +442,82 @@ def idle_seconds() -> float | None:
     return None
 
 
+def desk_user(cmd: str) -> str | None:
+    """Why this command line uses the desktop by itself (see DESK_SCRIPTS), or None."""
+    at = re.search(re.escape(DRIVER) + r"(\s|$)", cmd)
+    if at and cmd.startswith("/") and " -" not in cmd[:at.start()]:  # the driver's own executable, not a mention
+        return "computer-use driver"
+    tokens = cmd.split()
+    if not tokens:
+        return None
+    exe = tokens[0].rsplit("/", 1)[-1]
+    if exe == "openskydive" and len(tokens) > 1 and tokens[1] == "run":
+        return "openskydive run"
+    if not _PYTHON.match(exe):
+        return None  # a shell, an editor, pytest's own runner...: mentioning a name is not using the desktop
+    rest = tokens[1:]
+    for i, t in enumerate(rest):
+        if t == "-m":
+            return "bridge" if i + 1 < len(rest) and rest[i + 1] == "openskydive_bridge" else None
+        if t.startswith("-"):
+            continue
+        script = next((d for d in DESK_SCRIPTS if t == d or t.endswith("/" + d)), None)
+        if script == "qa/demo/run_demo.py":  # offline (fake agents only) or a worker of this very suite: not the desktop
+            agents = rest[rest.index("--agents") + 1] if "--agents" in rest[:-1] else ""
+            if agents and all(x.startswith("fake") for x in agents.split(",")):
+                return None
+        return script
+    return None
+
+
+def busy_in(table: list[tuple[int, int, str]], me: int) -> list[str]:
+    """Processes in (pid, ppid, command) that use the desktop, without this process, its ancestors and its own
+    children; a process under a running bridge counts with it."""
+    parent = {pid: ppid for pid, ppid, _ in table}
+
+    def ancestors(pid):
+        seen = []
+        while pid in parent and pid not in seen and pid > 1:
+            seen.append(pid)
+            pid = parent[pid]
+        return seen
+
+    mine = set(ancestors(me))
+    found, bridges = [], set()
+    for pid, _, cmd in table:
+        why = desk_user(cmd)
+        if why == "bridge":
+            bridges.add(pid)
+    for pid, _, cmd in table:
+        up = ancestors(pid)
+        if pid in mine or me in up:
+            continue
+        why = desk_user(cmd) or ("under a bridge" if bridges & set(up[1:]) else None)
+        if why:
+            found.append(f"{pid} ({why}) {cmd}")
+    return found
+
+
 def busy_processes() -> list[str]:
-    r = subprocess.run(["pgrep", "-lf", BUSY], capture_output=True, text=True)
-    me = {str(os.getpid()), str(os.getppid())}
-    return [l for l in r.stdout.splitlines() if l.split(" ", 1)[0] not in me and "pgrep" not in l]
+    r = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,command="], capture_output=True, text=True)
+    table = []
+    for line in r.stdout.splitlines():
+        parts = line.strip().split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            table.append((int(parts[0]), int(parts[1]), parts[2]))
+    return busy_in(table, os.getpid())
+
+
+def system_load() -> dict:
+    """Load average and the processes using the most CPU right now (names only), for the report."""
+    load = subprocess.run(["sysctl", "-n", "vm.loadavg"], capture_output=True, text=True).stdout.strip().strip("{} ")
+    r = subprocess.run(["ps", "-axr", "-o", "pcpu=,comm="], capture_output=True, text=True)
+    top = []
+    for line in r.stdout.splitlines()[:6]:
+        parts = line.strip().split(None, 1)
+        if len(parts) == 2:
+            top.append(f"{parts[1].rsplit('/', 1)[-1]} {parts[0]}%")
+    return {"at": stamp(), "loadavg": load, "top_cpu": top, "cpus": os.cpu_count()}
 
 
 def chrome_running() -> bool:
@@ -495,6 +576,8 @@ def run_real(a, agents, items, out: Path) -> int:
     import bridge_task as bt
     import run as live_run
 
+    meta["load"] = {"before": system_load()}
+    meta_path.write_text(json.dumps(meta, indent=1, ensure_ascii=False))
     front = bt.front_app()
 
     port = live_run.free_port()
@@ -518,6 +601,9 @@ def run_real(a, agents, items, out: Path) -> int:
         proxy.send_signal(signal.SIGTERM)
         proxy.wait()
         give_back(front)
+        meta = json.loads(meta_path.read_text())
+        meta.setdefault("load", {})["after"] = system_load()
+        meta_path.write_text(json.dumps(meta, indent=1, ensure_ascii=False))
     return 0
 
 

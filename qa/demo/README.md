@@ -132,7 +132,11 @@ limit (export 150 s, whiteboard 300 s, inbox 360 s, calc 180 s); a run that reac
 reported with how far it got (完成比例). Estimated desk time: 15–25 minutes.
 
 Before it takes the desktop it checks, and stops otherwise: Google Chrome has quit, no other check or bridge is
-running (`BUSY` in `run_demo.py`), and nobody has used the mouse or keyboard for 8 s (it waits up to 60 s for that).
+running (judged by what a process runs, not by what its command line mentions: a running bridge
+`python -m openskydive_bridge` and the processes under it, a desk script in `DESK_SCRIPTS` run by python, `openskydive run`,
+or the computer-use driver itself; a shell or a pytest that only names the bridge does not count), and nobody has used the
+mouse or keyboard for 8 s (it waits up to 60 s for that). It records the load average and the busiest processes before
+and after, and the report prints them: background work makes the times longer.
 After the last run it brings back the app that was in front and prints `DESKTOP RETURNED`. The report also says how
 each configuration's bridge commit relates to the first one's (the same, or it plus N commits).
 
