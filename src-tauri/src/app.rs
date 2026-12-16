@@ -555,17 +555,26 @@ fn round_corners(window: &WebviewWindow) {
         return;
     }
     // SAFETY: Tauri hands back this window's live NSWindow, setup runs on the main thread, and a
-    // window always has a content view, which is layer-backed once wantsLayer is set.
+    // window always has a content view.
     unsafe {
         let view: *mut objc2::runtime::AnyObject = objc2::msg_send![ns_window, contentView];
-        let _: () = objc2::msg_send![view, setWantsLayer: true];
-        let layer: *mut objc2::runtime::AnyObject = objc2::msg_send![view, layer];
-        if layer.is_null() {
-            return;
-        }
-        let _: () = objc2::msg_send![layer, setCornerRadius: BAR_RADIUS];
-        let _: () = objc2::msg_send![layer, setMasksToBounds: true];
+        clip_view(view);
     }
+}
+
+/// Makes the view layer-backed and clips it, and everything drawn inside it, to `BAR_RADIUS`.
+///
+/// # Safety
+/// `view` must be a live NSView.
+#[cfg(target_os = "macos")]
+unsafe fn clip_view(view: *mut objc2::runtime::AnyObject) {
+    let _: () = objc2::msg_send![view, setWantsLayer: true];
+    let layer: *mut objc2::runtime::AnyObject = objc2::msg_send![view, layer];
+    if layer.is_null() {
+        return;
+    }
+    let _: () = objc2::msg_send![layer, setCornerRadius: BAR_RADIUS];
+    let _: () = objc2::msg_send![layer, setMasksToBounds: true];
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -863,4 +872,24 @@ pub fn run() {
         ])
         .run(context)
         .expect("openSkydive failed to start");
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use objc2::runtime::AnyObject;
+
+    #[test]
+    fn a_clipped_view_draws_inside_the_bar_radius() {
+        // SAFETY: the view is created here, used only here and released at the end.
+        unsafe {
+            let view: *mut AnyObject = objc2::msg_send![objc2::class!(NSView), new];
+            clip_view(view);
+            let layer: *mut AnyObject = objc2::msg_send![view, layer];
+            let radius: f64 = objc2::msg_send![layer, cornerRadius];
+            let clipped: bool = objc2::msg_send![layer, masksToBounds];
+            let _: () = objc2::msg_send![view, release];
+            assert_eq!((radius, clipped), (BAR_RADIUS, true));
+        }
+    }
 }
