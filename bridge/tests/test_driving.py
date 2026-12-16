@@ -5,6 +5,7 @@ import json
 
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.protocol import Event, StepAnswer, encode_reply, parse_command
+from openskydive_bridge.redact import Redactor
 from openskydive_bridge.scope import EveryApp, OneApp
 from openskydive_bridge.session import Session
 
@@ -262,7 +263,7 @@ async def test_starting_a_new_task_stops_the_driven_one():
 
 
 def test_a_step_answer_is_a_reply_line_the_overlay_does_not_take_for_an_event():
-    line = json.loads(encode_reply(StepAnswer("s1", "not_run", note="Shown only")))
+    line = json.loads(encode_reply(StepAnswer("s1", "not_run", note="Shown only"), Redactor(()).scrub))
     assert line == {
         "dir": "reply", "type": "step_result", "id": "s1", "outcome": "not_run",
         "content": [], "is_error": False, "note": "Shown only",

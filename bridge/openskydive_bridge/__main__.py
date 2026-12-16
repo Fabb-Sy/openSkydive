@@ -68,7 +68,7 @@ async def _run(args, redactor: Redactor) -> None:
         print(encode_event(event, redactor.scrub), file=events, flush=True)
 
     def answer(step: StepAnswer) -> None:
-        print(encode_reply(step), file=events, flush=True)
+        print(encode_reply(step, redactor.scrub), file=events, flush=True)
 
     agent = _agent(args)
     desktop = _desktop(args)

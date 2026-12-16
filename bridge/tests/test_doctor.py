@@ -10,6 +10,7 @@ import pytest
 
 from openskydive_bridge import doctor
 from openskydive_bridge.doctor import Ping, Probe, probe
+from openskydive_bridge.redact import Redactor
 
 OPENROUTER = {"OPENSKYDIVE_PROVIDER": "openrouter", "OPENSKYDIVE_MODEL": "a/b", "OPENROUTER_API_KEY": "sk-secret"}
 ANSWER = json.dumps({"choices": [{"message": {"content": "OK"}}]}).encode()
@@ -130,18 +131,21 @@ def test_an_answer_without_choices_fails_the_ping() -> None:
 
 def test_the_probe_prints_one_json_line_without_the_key(capsys: pytest.CaptureFixture[str]) -> None:
     _, send = answers(ANSWER)
-    doctor.report(probe(True, OPENROUTER, READY, send))
+    doctor.report(probe(True, OPENROUTER, READY, send), Redactor.from_env(OPENROUTER))
     line = capsys.readouterr().out
     assert json.loads(line) == {"runtime": None, "model": None, "ping": {"ok": True, "reason": ""}}
     assert "sk-secret" not in line
 
 
-def run_probe(*arguments: str) -> subprocess.CompletedProcess[str]:
-    # Port 9 on loopback refuses at once, so the ping fails without the network.
-    env = {**os.environ, "OPENSKYDIVE_PROVIDER": "custom", "OPENSKYDIVE_MODEL": "m",
-           "OPENSKYDIVE_API_BASE": "http://127.0.0.1:9/v1"}
+def run_module(model: dict[str, str], *arguments: str) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, "OPENSKYDIVE_PROVIDER": "custom", "OPENSKYDIVE_MODEL": "m", **model}
     command = [sys.executable, "-m", "openskydive_bridge.doctor", *arguments]
     return subprocess.run(command, env=env, cwd=Path(__file__).parents[1], capture_output=True, text=True, timeout=60)
+
+
+def run_probe(*arguments: str) -> subprocess.CompletedProcess[str]:
+    # Port 9 on loopback refuses at once, so the ping fails without the network.
+    return run_module({"OPENSKYDIVE_API_BASE": "http://127.0.0.1:9/v1"}, *arguments)
 
 
 def test_the_module_pings_only_when_asked() -> None:
@@ -153,3 +157,11 @@ def test_the_module_pings_only_when_asked() -> None:
 def test_the_module_refuses_an_unknown_argument() -> None:
     result = run_probe("--pong")
     assert result.returncode == 2 and result.stdout == ""
+
+
+def test_the_module_prints_a_failed_ping_without_the_key_it_echoes() -> None:
+    key = "c7-41d9e8b2f06a35"  # no generic shape matches it: only its variable's value can catch it
+    endpoint = {"OPENSKYDIVE_API_BASE": f"http://127.0.0.1:9/{key}/v1", "OPENSKYDIVE_API_KEY": key}
+    line = run_module(endpoint, "--ping").stdout
+    assert key not in line
+    assert json.loads(line)["ping"]["reason"].startswith("Couldn't reach http://127.0.0.1:9/[redacted]/v1")
