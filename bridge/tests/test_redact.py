@@ -2,6 +2,7 @@ import io
 import json
 import logging
 import sys
+import time
 
 import pytest
 
@@ -151,3 +152,11 @@ def test_keys_the_app_does_not_know_are_scrubbed_by_their_shape(text, secret, ke
 )
 def test_ordinary_titles_and_summaries_are_left_alone(text):
     assert Redactor.from_env({}).scrub(text) == text
+
+
+@pytest.mark.parametrize("unit", ["a-", "key=", "Bearer ", "sk-", "://u:"])
+def test_long_key_like_text_is_scrubbed_in_linear_time(unit):
+    text = unit * (200_000 // len(unit))
+    started = time.perf_counter()
+    Redactor.from_env(ENV).scrub(text)
+    assert time.perf_counter() - started < 1.0
