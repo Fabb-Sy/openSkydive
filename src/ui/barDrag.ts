@@ -54,7 +54,6 @@ class Press {
   abandon(): void {
     this.pending = null;
     if (this.dragging) void this.shell.invoke("end_bar_drag");
-    this.dragging = false;
   }
 }
 
@@ -76,7 +75,11 @@ export function attachBarDrag(root: HTMLElement, shell: Invoker, movable: () => 
     press = null;
   };
   // A button let go outside the window sends no pointerup here; the next move shows no button held.
-  root.addEventListener("pointermove", (event) => ((event.buttons & 1) === 0 ? abandon() : press?.move(event)));
+  root.addEventListener("pointermove", (event) => {
+    if (press === null) return;
+    if ((event.buttons & 1) === 0) abandon();
+    else press.move(event);
+  });
   root.addEventListener("pointerup", (event) => {
     press?.release(event);
     press = null;

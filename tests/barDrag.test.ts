@@ -112,6 +112,23 @@ describe("dragging the bar", () => {
     expect(names()).toEqual(["begin_bar_drag", "drag_bar", "end_bar_drag"]);
   });
 
+  it("lets the capture go quietly after a drag that ended normally", () => {
+    const errors: unknown[] = [];
+    const record = (event: ErrorEvent): void => {
+      event.preventDefault();
+      errors.push(event.error);
+    };
+    window.addEventListener("error", record);
+    pointer(empty, "pointerdown", 100, 100);
+    pointer(root, "pointermove", 130, 100);
+    pointer(root, "pointerup", 130, 100);
+    pointer(root, "lostpointercapture", 0, 0);
+    pointer(root, "pointermove", 160, 100, 0);
+    window.removeEventListener("error", record);
+    expect(errors).toEqual([]);
+    expect(names()).toEqual(["begin_bar_drag", "drag_bar", "end_bar_drag"]);
+  });
+
   it("does nothing in a style that cannot move", () => {
     movable = false;
     pointer(empty, "pointerdown", 100, 100);

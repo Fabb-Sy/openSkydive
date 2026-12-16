@@ -15,19 +15,13 @@ impl SpotFile {
         Self { path }
     }
 
-    /// The saved spot; none when nothing was saved or the file cannot be read as one, which is logged.
-    pub fn load(&self) -> Option<Spot> {
+    /// The saved spot, or none when nothing was saved; an unreadable or damaged file is an error.
+    pub fn load(&self) -> io::Result<Option<Spot>> {
         let text = match fs::read_to_string(&self.path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
-            Err(error) => return self.unreadable(&error),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            read => read?,
         };
-        serde_json::from_str(&text).unwrap_or_else(|error| self.unreadable(&error))
-    }
-
-    fn unreadable(&self, error: &dyn std::fmt::Display) -> Option<Spot> {
-        eprintln!("openSkydive: ignoring {}: {error}", self.path.display());
-        None
+        Ok(Some(serde_json::from_str(&text)?))
     }
 
     /// Saves the spot, or forgets it so the bar goes back to its default place.
@@ -58,7 +52,7 @@ mod tests {
     #[test]
     fn nothing_saved_means_the_default_place() {
         let (_dir, file) = file();
-        assert_eq!(file.load(), None);
+        assert_eq!(file.load().unwrap(), None);
     }
 
     #[test]
@@ -69,7 +63,7 @@ mod tests {
             top: 64.0,
         };
         file.save(Some(spot)).unwrap();
-        assert_eq!(file.load(), Some(spot));
+        assert_eq!(file.load().unwrap(), Some(spot));
     }
 
     #[test]
@@ -81,16 +75,23 @@ mod tests {
         }))
         .unwrap();
         file.save(None).unwrap();
-        assert_eq!(file.load(), None);
+        assert_eq!(file.load().unwrap(), None);
         file.save(None).unwrap();
     }
 
     #[test]
-    fn a_damaged_file_means_the_default_place() {
+    fn a_damaged_file_is_an_error() {
         let (_dir, file) = file();
         fs::create_dir_all(file.path.parent().unwrap()).unwrap();
         fs::write(&file.path, "{\"centreX\": \"left\"}").unwrap();
-        assert_eq!(file.load(), None);
+        assert_eq!(file.load().unwrap_err().kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_an_error() {
+        let (_dir, file) = file();
+        fs::create_dir_all(&file.path).unwrap();
+        assert!(file.load().is_err());
     }
 
     #[test]

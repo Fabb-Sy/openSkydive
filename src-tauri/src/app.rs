@@ -882,7 +882,10 @@ pub fn run() {
                 pending_steps: Mutex::new(HashMap::new()),
                 tray_icon: Mutex::new(None),
                 placed: Mutex::new(None),
-                spot: Mutex::new(spot_file.load()),
+                spot: Mutex::new(spot_file.load().unwrap_or_else(|error| {
+                    eprintln!("openSkydive: ignoring the saved bar spot: {error}");
+                    None
+                })),
                 drag_from: Mutex::new(None),
                 spot_file,
                 mcp_file: std::env::var_os("OPENSKYDIVE_MCP_FILE")
