@@ -157,11 +157,15 @@ class JiuwenAgent(RealAgent):
         # the bridge takes its input as the agent's own and does not pause the run for it.
         step = lambda name, arguments: toolkit.call(name, arguments)  # noqa: E731
         from .foreground import front_reader
+        from .hands import no_overlay
 
         local, local_prompt = local_tools(
             self._env, call, self._gated, self._record_local, step=step, holds=self.holds, front=front_reader(),
             revoke=lambda agreement: getattr(self._authorize, "revoke", lambda _: None)(agreement),
-            user_moved=lambda: getattr(self._authorize, "user_moved", lambda: None)())
+            user_moved=lambda: getattr(self._authorize, "user_moved", lambda: None)(),
+            hands_busy=lambda agreement, seconds: getattr(self._authorize, "hands_busy", no_overlay)(
+                agreement, seconds),
+            hands_free=lambda agreement: getattr(self._authorize, "hands_free", lambda _: None)(agreement))
         options = {
             "card": card,
             "tools": [*toolkit.tools,

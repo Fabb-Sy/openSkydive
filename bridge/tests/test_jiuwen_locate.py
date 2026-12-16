@@ -16,6 +16,7 @@ from openskydive_bridge.locate import PROMPT_SECTION as LOCATE_SECTION  # noqa: 
 from openskydive_bridge.locate_model import Located, Unavailable  # noqa: E402
 from openskydive_bridge.plan_steps import PROMPT_SECTION as PLAN_SECTION  # noqa: E402
 
+from .desk_fakes import StillDesk  # noqa: E402
 from .jiuwen_stand_ins import Connection, ScriptedModel, text_reply, tool_reply  # noqa: E402
 
 FAST_PATH_TOOLS = ["computer_use", "computer_use_reset", "run_plan"]
@@ -96,11 +97,24 @@ async def test_where_input_can_be_read_watch_and_click_is_offered_too(monkeypatc
     monkeypatch.setattr(jiuwen_local_tools, "desktop_idle", lambda: lambda: 5.0)
     monkeypatch.setattr(jiuwen_local_tools.sys, "platform", "darwin")
     monkeypatch.setattr(foreground, "front_reader", lambda: lambda: 5)
+    monkeypatch.setattr(jiuwen_local_tools, "desk_input", lambda system=None: StillDesk())
     request = await _first_request({"OPENSKYDIVE_LOCATE": ""}, Model(), monkeypatch)
     assert [t["function"]["name"] for t in request["tools"]] == [*FAST_PATH_TOOLS, "locate", "watch_and_click"]
     system = _system(request)
     assert WATCH_SECTION.strip() in system and system.index("## watch_and_click") > system.index("## locate")
     assert "region" in request["tools"][-1]["function"]["parameters"]["properties"]
+
+
+async def test_where_the_pointer_and_input_by_kind_cannot_be_read_region_is_not_offered(monkeypatch):
+    from openskydive_bridge import foreground
+
+    monkeypatch.setattr(jiuwen_local_tools, "desktop_idle", lambda: lambda: 5.0)
+    monkeypatch.setattr(jiuwen_local_tools.sys, "platform", "darwin")
+    monkeypatch.setattr(foreground, "front_reader", lambda: lambda: 5)
+    monkeypatch.setattr(jiuwen_local_tools, "desk_input", lambda system=None: None)
+    request = await _first_request({"OPENSKYDIVE_LOCATE": ""}, Model(), monkeypatch)
+    tool = request["tools"][-1]["function"]
+    assert tool["name"] == "watch_and_click" and "region" not in tool["parameters"]["properties"]
 
 
 async def test_where_the_app_in_front_cannot_be_read_region_is_not_offered(monkeypatch):

@@ -21,6 +21,7 @@ from openjiuwen.core.foundation.tool import Tool, ToolCard
 from openjiuwen.core.foundation.tool.schema import ToolOutput
 
 from . import watch_click
+from .desk_input import desk_input
 from .hands_off import desktop_idle
 from .locate import PROMPT_SECTION, TOOL, TOOL_DESCRIPTION, TOOL_SCHEMA, Found, Locate, min_score, point_binder
 from .locate_model import Unavailable, choose, cpu_named, preload
@@ -92,7 +93,7 @@ def reported(step: Callable[[str, dict], Any]) -> Callable[[str, dict], Any]:
 def local_tools(env: Mapping[str, str], call: Callable[[str, dict], Any], authorize,
                 record: Callable[[str, dict], None], *, step: Callable[[str, dict], Any] | None = None,
                 holds: Callable[[], int] | None = None, system: str | None = None, front=None, revoke=None,
-                user_moved=None) -> tuple[list, str]:
+                user_moved=None, hands_busy=None, hands_free=None) -> tuple[list, str]:
     """The local-model tools this machine can offer, and the prompt text that goes with them.
 
     ``call`` reaches the agent's one driver connection; ``authorize`` is the bridge's answer for a call.
@@ -100,7 +101,8 @@ def local_tools(env: Mapping[str, str], call: Callable[[str, dict], Any], author
     watch_and_click clicks through it, and is offered only with it, ``holds`` (the run's pauses so far),
     a readable idle time, text recognition (``system``) and a model not on the CPU. ``front`` reads the
     app in front (``foreground.front_reader()``): its area mode (``region``) is offered only with it, ``revoke`` ends an agreement when a loop ends, ``user_moved``
-    pauses the run when a loop stopped for your input.
+    pauses the run when a loop stopped for your input. The area mode is offered only where the input by kind can
+    be read too (``desk_input``); ``hands_busy`` and ``hands_free`` step the overlay's bar aside for it.
     """
     backend = choose(env)
     if isinstance(backend, Unavailable):
@@ -123,12 +125,15 @@ def local_tools(env: Mapping[str, str], call: Callable[[str, dict], Any], author
     if not watch.readable():
         log.info("watch_and_click is not offered: the desktop's idle time cannot be read here")
         return tools, prompt
+    desk = desk_input(system) if front is not None else None
     loop = WatchAndClick(TextFrames(call, authorize), backend, reported(step), authorize, watch=watch, holds=holds,
                          min_score=min_score(env), front=front, revoke=revoke or (lambda agreement: None),
-                         user_moved=user_moved)
-    region = front is not None
-    if not region:
+                         user_moved=user_moved, desk=desk, hands_busy=hands_busy, hands_free=hands_free)
+    region = front is not None and desk is not None
+    if front is None:
         log.info("watch_and_click is offered without `region`: the app in front cannot be read here")
+    elif desk is None:
+        log.info("watch_and_click is offered without `region`: the pointer and input by kind cannot be read here")
     _, _, section = watch_click.offered(region)
     tools.append(WatchAndClickTool(loop, lambda done: record(watch_click.TOOL, done.record), region=region))
     return tools, prompt + section

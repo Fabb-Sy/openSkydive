@@ -15,6 +15,8 @@ from openskydive_bridge.watch_click import WatchAndClick, click_code
 from openskydive_bridge.window_frames import RULERS, Frame
 from openskydive_bridge.locate_model import Located
 
+from .desk_fakes import StillDesk, overlay_freed, overlay_ready
+
 SIZE = (600, 500)
 REGION = [100, 100, 420, 420]  # 8 x 8 cells of 40 px, 32 px of colour each
 GREY, BLUE = (200, 200, 200), (47, 107, 255)
@@ -140,7 +142,7 @@ def loop(desk, *, front=lambda: 5, holds=lambda: 0, hands=None, revoked=None, mo
     return WatchAndClick(desk.read, Model(desk), desk.step, desk.authorize, watch=hands or Hands(), holds=holds,
                          sleep=nap, clock=desk.clock, run=inline, front=front,
                          revoke=(revoked.append if revoked is not None else (lambda agreement: None)),
-                         user_moved=moved)
+                         user_moved=moved, desk=StillDesk(), hands_busy=overlay_ready, hands_free=overlay_freed)
 
 
 def go(clicker, region=REGION, seconds=30, most=20):

@@ -20,6 +20,7 @@ from openskydive_bridge.watch_click import WatchAndClick, click_code
 
 from .area_scenes import (AREA, WHOLE_WINDOW, Board, buy_a_life, cell_box, cell_centre, other_size, render,
                           with_text)
+from .desk_fakes import StillDesk
 from .test_always_ask import authorizer_for
 
 APP = "Board"
@@ -169,6 +170,8 @@ async def play(game, aim=None, *, think=THINK_S, max_clicks=200, max_seconds=30,
         if event.type == "confirm":
             confirms.append(dict(event.fields))
         shown_to(event)
+        if event.type == "hands" and event.fields["state"] == "busy":  # the core steps the bar aside
+            authorizer._run.hands.ready(event.fields["agreement"], True)  # noqa: SLF001
 
     authorizer._run._emit = emit  # noqa: SLF001
 
@@ -191,7 +194,8 @@ async def play(game, aim=None, *, think=THINK_S, max_clicks=200, max_seconds=30,
 
     tool = WatchAndClick(game.read, Pointer(game, aim, think), step, authorize, watch=Hands(),
                          holds=lambda: authorizer.holds, run=inline, clock=game.clock, sleep=game.clock.sleep,
-                         front=lambda: 1, revoke=authorizer.revoke, preview=preview)
+                         front=lambda: 1, revoke=authorizer.revoke, preview=preview, desk=StillDesk(),
+                         hands_busy=authorizer.hands_busy, hands_free=authorizer.hands_free)
     done = await tool({"app": APP, "target": "the lit cell", "region": list(AREA), "max_clicks": max_clicks,
                        "max_seconds": max_seconds})
     return Played(done, game, questions, agreements, authorizer, seen_during, confirms)

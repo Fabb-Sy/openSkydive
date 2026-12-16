@@ -10,6 +10,7 @@ import re
 import time
 from dataclasses import KW_ONLY, dataclass, field
 from typing import Any, Callable, Mapping
+from uuid import uuid4
 
 from .arbiter import Arbiter, user_input
 from .confirmation import TAKE_OVER_ALLOW, Confirmations, allow_label, question_for, take_over_question
@@ -133,7 +134,8 @@ class Agreement:
     of them after the question (whose code names the first point, and is not a click), before ``until``
     on ``clock``. The Authorizer reads the click's app, window and point from the code itself, so a loop
     that goes wrong still clicks nowhere else: a click with no window, or another one, is not covered.
-    It ends with any pause or stop, a new instruction, ``revoke``, or the task.
+    It ends with any pause or stop, a new instruction, ``revoke``, or the task. ``id`` names it to the app
+    (``hands`` busy and free, ``hands_ready``).
     """
 
     app: str | int
@@ -144,6 +146,7 @@ class Agreement:
     _: KW_ONLY
     window: int
     used: int = field(default=0, init=False)
+    id: str = field(default_factory=lambda: uuid4().hex[:12], init=False)
 
     def covers(self, code: str) -> bool:
         clicked = agreed_click(code)
@@ -367,6 +370,21 @@ class Authorizer:
     def revoke(self, repeat: Agreement) -> None:
         """The repeated clicking is over: its agreement covers nothing more."""
         self._repeats.pop(id(repeat), None)
+
+    async def hands_busy(self, repeat: Agreement, seconds: float) -> str | None:
+        """Before the agreement's first click: the app steps its bar aside and holds Esc as the stop key.
+
+        None once it says it has; else why not, and the agreement is over (nothing it covers runs)."""
+        if not self._agreed(repeat):
+            return REPEAT_ENDED
+        why = await self._run.hands.busy(repeat.id, seconds)
+        if why is not None:
+            self.revoke(repeat)
+        return why
+
+    def hands_free(self, repeat: Agreement) -> None:
+        """The agreement's clicking is over: the app may take the bar back (once for each busy)."""
+        self._run.hands.free(repeat.id)
 
     def user_moved(self) -> None:
         """A loop of the agent's stopped because you used the mouse or keyboard: the run pauses, as for any step."""

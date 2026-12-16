@@ -30,7 +30,19 @@ and how hard:
 As in the control mode: asked every time (``always_ask``), the reference taken after the yes and
 held to the picture asked about, every click through the bridge with the agreement, pause, stop,
 a new instruction and your mouse or keyboard ending it within a cycle, and it never brings an app
-to the front itself. Offered where text recognition and the front app can be read (macOS, Windows).
+to the front itself. Offered where text recognition, the front app and the input by kind
+(``desk_input``) can be read (macOS, Windows).
+
+**The bar steps aside, and you can stop it.** The overlay's bar is above every window, so after the yes
+and before the first click the bridge says ``hands`` busy and waits up to ``hands.READY_TIMEOUT`` for the
+app to answer that the bar lets clicks through and Esc stops the run; without that answer nothing is
+clicked. ``hands`` free follows on every way it ends. The question says how to stop (``TO_STOP``).
+
+**Your input is told apart by kind** (``desk_input.AreaInput``), checked before each look, before the
+model, before the bridge is asked about a click and just before it is sent. The worst case: input that
+begins just after the last check before a click lets that one click go (at most one click after it); a
+key, the wheel, another button or the left button held stop it at the check right after that click
+returns, the pointer at the check after the next look (``WORST_EXTRA_CLICKS``, ``worst_stop_after``).
 """
 
 import asyncio
@@ -46,6 +58,7 @@ from PIL import Image, ImageDraw
 
 from .authorizer import MORE_TEXT, PREVIEW_LIMIT, Agreement, fit_screen_text, fit_target, sent_scrub
 from .color_block import Block, agreed, changed, find, matches
+from .desk_input import AreaInput
 from .locate import MIN_REGION, locate_with
 from .locate_model import Backend
 from .pixels import Unreadable, decode
@@ -66,6 +79,17 @@ NO_REACTION = 3
 ABSENT_FRAMES = 15
 ABSENT_SECONDS = 3.0
 GRACE = 0.5  # s after the yes in which input is the answer's own
+TO_STOP = "To stop: press Esc, or move the mouse."
+WORST_EXTRA_CLICKS = 1  # clicks sent after your input began, at most
+
+
+def worst_stop_after(click_takes: float, read_takes: float) -> float:
+    """The longest from your input to the loop stopping: input just after the check before a click lets that
+    click go; the check when it returns sees a key, the wheel or a button, and the pointer (whose place is read
+    as the click returns) is seen at the check after the next look."""
+    return click_takes + read_takes
+
+
 HALF_SECOND = ("From the picture it looks at to the click there is about half a second in which what happens in the "
                "area is not seen.")
 TRUE_TO_YOU = ("Every click lands inside this area. Whether it is the thing you mean is as well as the colour, size "
@@ -102,6 +126,7 @@ WHY = {
     "limit_clicks": "the click limit",
     "paused": "the run was paused",
     "user_input": "you used the mouse or keyboard",
+    "no_stop_key": "the overlay could not step aside and hold the stop key, so nothing was clicked",
     "front_changed": "another app came to the front",
     "front_unknown": "the app in front cannot be read, so it stops after one click",
     "held": "the bridge did not let the next click run",
@@ -232,7 +257,10 @@ def placed(area: tuple[int, int, int, int], content: tuple[int, int]) -> str:
 class AreaClicker:
     def __init__(self, read: Read, backend: Backend, step: Call, authorize: Authorize, *, watch, holds, front,
                  revoke, user_moved=None, run=asyncio.to_thread, clock=time.monotonic, sleep=asyncio.sleep,
-                 preview=None, system=None, scrub=None):
+                 preview=None, system=None, scrub=None, desk=None, hands_busy=None, hands_free=None):
+        """``desk``: the input by kind (``desk_input``); ``hands_busy(agreement, seconds)`` asks the app to step its
+        bar aside (None once it has, else why not), ``hands_free(agreement)`` says it is over. Without them the
+        area mode does not run."""
         self._read = read
         self._backend = backend
         self._step = step
@@ -248,6 +276,9 @@ class AreaClicker:
         self._system = system
         self._preview = preview  # (frame, area, point, block) -> a picture for the question, or None
         self._scrub = scrub if scrub is not None else sent_scrub()  # what the question's text goes through as sent
+        self._desk = desk
+        self._hands_busy = hands_busy
+        self._hands_free = hands_free
 
     async def __call__(self, app, target: str, region: object, seconds: float, most: int, click_code,
                        title: str) -> Done:
@@ -257,6 +288,15 @@ class AreaClicker:
             record.update(clicks=0, ended="unsafe")
             return Done("Not run: the app in front cannot be read here, so the area mode could not stop when another "
                         "app comes to the front.", ended="unsafe", record=record)
+        if self._hands_busy is None or self._hands_free is None:
+            record.update(clicks=0, ended="unsafe")
+            return Done("Not run: the overlay cannot be asked here to step aside and hold Esc as the stop key.",
+                        ended="unsafe", record=record)
+        watch = AreaInput(self._watch, self._desk, self._clock) if self._desk is not None else None
+        if watch is None or not watch.readable():
+            record.update(clicks=0, ended="unsafe")
+            return Done("Not run: the pointer and the input by kind cannot be read here, so the area mode could not "
+                        "tell your mouse and keyboard from its own clicks.", ended="unsafe", record=record)
         note = await self._authorize(title, click_code(app, 0, 0), probe=True)
         if note is not None:
             record.update(clicks=0, ended="refused")
@@ -306,7 +346,7 @@ class AreaClicker:
         del looked
         try:
             return await self._loop(app, target, area, asked, block, words, agreement, seconds, most, click_code,
-                                    record)
+                                    record, watch)
         finally:
             self._revoke(agreement)
 
@@ -323,12 +363,32 @@ class AreaClicker:
                    else "" if any_text else " There is no text in the area.")
                 + f" It stops when the window around the area changes, something comes over the area, new words "
                 f"show in it, another app comes to the front, or you use the mouse or keyboard. {TRUE_TO_YOU} "
-                f"{HALF_SECOND}")
+                f"{HALF_SECOND} {TO_STOP}")
 
     async def _loop(self, app, target, area, asked: Look, block: Block, words, agreement, seconds, most, click_code,
-                    record) -> Done:
+                    record, watch: AreaInput) -> Done:
+        """After the yes: the bar steps aside first (else nothing is clicked), and is handed back however it ends."""
         holds = self._holds()
-        self._watch.started(grace=GRACE)
+        watch.started(grace=GRACE)  # your input from the yes on is yours, the wait for the overlay included
+        try:
+            why = await self._hands_busy(agreement, seconds)
+            if why is not None:
+                record.update(clicks=0, ended="no_stop_key")
+                return Done(f"Not run: {WHY['no_stop_key']} ({why}).", ended="no_stop_key", record=record)
+            return await self._clicks(app, target, area, asked, block, words, agreement, seconds, most, click_code,
+                                      record, watch, holds)
+        finally:
+            self._hands_free(agreement)
+
+    def _stop(self, watch: AreaInput, holds: int) -> tuple[str, str] | None:
+        """A pause, or your input, since the loop began: why it ends here, or None."""
+        if self._holds() != holds:
+            return "paused", ""
+        why = watch.why()
+        return ("user_input", why) if why is not None else None
+
+    async def _clicks(self, app, target, area, asked: Look, block: Block, words, agreement, seconds, most,
+                      click_code, record, watch: AreaInput, holds: int) -> Done:
         clicks, ended, detail = 0, "", ""
         started = self._clock()
         agreement.until = started + seconds
@@ -348,11 +408,9 @@ class AreaClicker:
                 if self._clock() - started >= seconds:
                     ended = "limit_seconds"
                     break
-                if self._holds() != holds:
-                    ended = "paused"
-                    break
-                if self._watch.user_active():
-                    ended = "user_input"
+                stop = self._stop(watch, holds)  # before the look
+                if stop is not None:
+                    ended, detail = stop
                     break
                 cycle: dict = {}
                 record["cycles"].append(cycle)
@@ -394,6 +452,10 @@ class AreaClicker:
                         ended = "no_reaction"
                         detail = f"{NO_REACTION} clicks in a row left their block as it was"
                         break
+                stop = self._stop(watch, holds)  # before the model
+                if stop is not None:
+                    ended, detail = stop
+                    break
                 found = await self._point(looked, area, target, cycle)
                 hit = None
                 if isinstance(found, tuple) and isinstance(found[0], str):
@@ -421,11 +483,9 @@ class AreaClicker:
                     wait = last_click + MIN_GAP - self._clock()
                     if wait > 0:
                         await self._sleep(wait)
-                if self._holds() != holds:
-                    ended = "paused"
-                    break
-                if self._watch.user_active():
-                    ended = "user_input"
+                stop = self._stop(watch, holds)  # before the bridge is asked about the click
+                if stop is not None:
+                    ended, detail = stop
                     break
                 if clicks and front is None:
                     ended, detail = "front_unknown", ("after the first click the app in front could not be read, so "
@@ -456,9 +516,13 @@ class AreaClicker:
                     cycle["late_ms"] = round(age * 1000, 1)
                     ended, detail = "too_slow", f"{age:.2f} s from asking for the picture to the click"
                     break
+                stop = self._stop(watch, holds)  # just before it is sent
+                if stop is not None:
+                    ended, detail = stop
+                    break
                 cycle["read_to_click_ms"] = round(age * 1000, 1)  # only clicks that are sent
                 stale = 0
-                self._watch.acting()
+                watch.acting()
                 last_click = sent
                 try:
                     result = await asyncio.wait_for(self._step("computer_use", {"title": f"Click {quoted(target)}",
@@ -467,7 +531,7 @@ class AreaClicker:
                     ended, detail = "driver_timeout", f"the click did not finish within {CLICK_TIMEOUT:g} s"
                     break
                 finally:
-                    self._watch.acted()
+                    watch.acted()
                 cycle["click_ms"] = round((self._clock() - sent) * 1000, 1)
                 if getattr(result, "isError", False):
                     ended, detail = "click_failed", _text(result)

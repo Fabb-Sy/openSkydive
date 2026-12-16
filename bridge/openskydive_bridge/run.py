@@ -4,6 +4,7 @@ from typing import Any, Callable, Mapping
 
 from .failure import reason_for
 from .gate import is_input
+from .hands import READY_TIMEOUT as HANDS_TIMEOUT, HandsHold
 from .keys import READY_TIMEOUT, KeyHold
 from .mapping import MAY_HAVE_CHANGED, EventMapper
 from .pointer import Pointer
@@ -23,10 +24,12 @@ class Run:
         emit: Callable[[Event], None],
         keys_timeout: float = READY_TIMEOUT,
         screen: tuple[float, float] | None = None,
+        hands_timeout: float = HANDS_TIMEOUT,
     ):
         self.task = task
         self._emit = emit
         self.keys = KeyHold(self.say, keys_timeout)
+        self.hands = HandsHold(task, lambda event: self._emit(event), lambda: not self.ended, hands_timeout)
         self._mapper = EventMapper(task)
         self._acted = False
         self._pointer = Pointer(screen)

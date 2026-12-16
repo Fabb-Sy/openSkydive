@@ -14,6 +14,7 @@ from .driver import NO_TASK, Driver, Driving
 from .foreground import Foreground
 from .gate import Gate
 from .preamble import with_preamble
+from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
 from .protocol import Command, Event, StepAnswer
 from .scope import Scope
@@ -78,6 +79,7 @@ class Session:
         *,
         scope: Scope,
         foreground: Foreground | None = None,
+        hands_timeout: float = HANDS_TIMEOUT,
     ):
         self._agent = agent
         self._scope = scope
@@ -85,6 +87,7 @@ class Session:
         self._confirm = confirm
         self._confirm_all = confirm_all
         self._keys_timeout = keys_timeout
+        self._hands_timeout = hands_timeout
         self._hands_off = hands_off
         self._watch_every = watch_every
         self._screen = screen
@@ -107,6 +110,7 @@ class Session:
             "answer": self._answer,
             "set_mode": self._set_mode,
             "keys_ready": self._keys_ready,
+            "hands_ready": self._hands_ready,
             "drive": self._drive_task,
             "step": self._step,
             "finish": self._finish,
@@ -190,6 +194,10 @@ class Session:
         if self._running() and self._run.task == command.task:
             self._run.keys.ready()
 
+    async def _hands_ready(self, command: Command) -> None:
+        if self._running() and self._run.task == command.task:
+            self._run.hands.ready(command.agreement, command.ok)
+
     def _note_own_input(self, kind: str, data: dict) -> None:
         """The agent's own clicks and keys are not yours: they must not pause it."""
         if self._hands_off is None:
@@ -216,7 +224,7 @@ class Session:
         """``pictures``: the overlay that sent the task shows a question's picture (it said so in ``ui``)."""
         await self._halt()
         self._driver = agent if isinstance(agent, Driver) else None
-        run = Run(task, self._emit, self._keys_timeout, screen=self._screen)
+        run = Run(task, self._emit, self._keys_timeout, screen=self._screen, hands_timeout=self._hands_timeout)
         self._arbiter.begin(run.say, on_resume=self._resumed, steer=getattr(agent, "steer", None))
         authorize = Authorizer(
             run,

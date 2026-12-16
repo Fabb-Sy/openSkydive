@@ -22,6 +22,7 @@ _REQUIRED: Mapping[str, Mapping[str, tuple]] = {
     "answer": {"task": _STRING, "id": _STRING, "allow": _BOOLEAN},
     "set_mode": {"mode": _STRING},
     "keys_ready": {"task": _STRING},
+    "hands_ready": {"task": _STRING, "agreement": _STRING, "ok": _BOOLEAN},
     "drive": {"task": _STRING, "text": _STRING, "mode": _STRING},
     "step": {"task": _STRING, "id": _STRING, "title": _STRING, "code": _STRING},
     "finish": {"task": _STRING, "summary": _STRING},

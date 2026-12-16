@@ -257,7 +257,11 @@ class WatchAndClick:
         user_moved: Callable[[], None] | None = None,
         preview: Callable[..., str | None] | None = area_preview,
         system: str | None = None,
+        desk=None,
+        hands_busy: Callable[[Agreement, float], Awaitable[str | None]] | None = None,
+        hands_free: Callable[[Agreement], None] | None = None,
     ):
+        """``desk``, ``hands_busy`` and ``hands_free`` are for the area mode alone (``AreaClicker``)."""
         self._read = read
         self._backend = backend
         self._step = step
@@ -276,7 +280,8 @@ class WatchAndClick:
         self._last_click: float | None = None
         self._area = AreaClicker(read, backend, step, authorize, watch=watch, holds=holds, front=front,
                                  revoke=revoke, user_moved=user_moved, run=run, clock=clock, sleep=sleep,
-                                 preview=preview, system=system)
+                                 preview=preview, system=system, desk=desk, hands_busy=hands_busy,
+                                 hands_free=hands_free)
 
     async def __call__(self, arguments: object) -> Clicked:
         read = _arguments(arguments)
