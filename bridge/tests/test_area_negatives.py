@@ -351,7 +351,7 @@ async def test_a_picture_older_than_0_6_s_when_the_click_would_be_sent_is_not_cl
         assert all(c["read_to_click_ms"] <= 600 for c in click_cycles(done))
     else:
         assert game.clicks == [] and done.ended == "too_slow"
-        assert [c.get("stale") for c in done.record["cycles"]] == [True, True]
+        assert all(c["late_ms"] > 600 for c in done.record["cycles"]) and len(done.record["cycles"]) == 2
 
 
 async def test_a_bridge_answer_that_makes_the_picture_too_old_sends_no_click():
@@ -359,23 +359,19 @@ async def test_a_bridge_answer_that_makes_the_picture_too_old_sends_no_click():
     game = Game(clock, [0, 5])
     done = (await play(game, think=0.3, slow_bridge=0.4)).done  # 0.03 + 0.3 + 0.4 s from asking for the picture
     assert game.clicks == [] and done.clicks == 0 and done.ended == "too_slow"
-    assert done.record["cycles"][0]["read_to_click_ms"] == pytest.approx(730.0)
+    assert done.record["cycles"][0]["late_ms"] == pytest.approx(730.0)
+    assert "read_to_click_ms" not in done.record["cycles"][0]  # only clicks that are sent have one
 
 
-# --- found here, not fixed here ---------------------------------------------------------------------------------
+# --- found by these tests, fixed since -----------------------------------------------------------------------
 
 async def test_a_question_with_a_preview_picture_reaches_the_bridges_authorizer():
     clock = Clock()
     game = Game(clock, [0])
-    played = await play(game, max_clicks=1, preview=lambda *args: "data:image/png;base64,")
+    played = await play(game, max_clicks=1, preview=lambda *args: "data:image/png;base64,iVBORw0KGgo=")
     assert played.done.clicks == 1
 
 
-@pytest.mark.xfail(strict=True,
-                   reason="watch_area checks the time only at the top of a cycle: a click whose read and model run past "
-                          "max_seconds is refused by the Authorizer (the agreement's deadline) and the loop reports "
-                          "'held' (the bridge did not let the next click run) instead of 'limit_seconds'; the control "
-                          "mode checks the deadline before asking the bridge")
 async def test_reaching_the_time_limit_mid_cycle_ends_it_as_the_time_limit():
     clock = Clock()
     game = Game(clock, list(range(16)) * 2)

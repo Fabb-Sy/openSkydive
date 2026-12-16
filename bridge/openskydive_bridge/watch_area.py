@@ -362,12 +362,15 @@ class AreaClicker:
                     break
                 if self._clock() - looked.frame.taken_at > MAX_AGE:  # look again rather than ask about an old one
                     stale += 1
-                    cycle["stale"] = True
+                    cycle["late_ms"] = round((self._clock() - looked.frame.taken_at) * 1000, 1)
                     if stale >= 2:
                         ended = "too_slow"
                         detail = f"{self._clock() - looked.frame.taken_at:.2f} s from asking for the picture"
                         break
                     continue
+                if self._clock() - started >= seconds:  # the look and the model took the last of the time
+                    ended = "limit_seconds"
+                    break
                 code = click_code(app, x, y)
                 note = await self._authorize(f"Click {quoted(target)}", code, repeat=agreement)
                 if note is not None:
@@ -375,10 +378,11 @@ class AreaClicker:
                     break
                 sent = self._clock()
                 age = sent - looked.frame.taken_at
-                cycle["read_to_click_ms"] = round(age * 1000, 1)
                 if age > MAX_AGE:  # the bridge's answer took the time: this one is not sent, and it ends here
+                    cycle["late_ms"] = round(age * 1000, 1)
                     ended, detail = "too_slow", f"{age:.2f} s from asking for the picture to the click"
                     break
+                cycle["read_to_click_ms"] = round(age * 1000, 1)  # only clicks that are sent
                 stale = 0
                 self._watch.acting()
                 last_click = sent

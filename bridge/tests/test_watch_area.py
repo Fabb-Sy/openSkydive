@@ -193,7 +193,7 @@ def test_a_slow_answer_from_the_bridge_leaves_the_click_unsent():
     desk = Desk(moving(10), ask_takes=0.6)
     done = go(loop(desk))
     assert done.ended == "too_slow" and not desk.log
-    assert done.record["cycles"][-1]["read_to_click_ms"] > MAX_AGE * 1000
+    assert done.record["cycles"][-1]["late_ms"] > MAX_AGE * 1000 and "read_to_click_ms" not in done.record
 
 
 def test_another_app_in_front_after_the_first_click_stops_it():

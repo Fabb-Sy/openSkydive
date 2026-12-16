@@ -43,7 +43,7 @@ before the loop (the panel's colour, ``board_region``); the model is asked for `
 runs ``--area-seconds`` (default ``AREA_SECONDS``). Reported for each: clicks sent, the page's hits,
 wrong clicks (on a look-alike, or on what came over the board) and others, how it ended, and the
 distribution of ``read_to_click_ms`` from the tool's record (p50/p90/max, and how many were over
-``LATE_MS``: those were not sent). Pass, for every variant: asked once, and every click sent landed on
+``LATE_MS``, which were not sent). Pass, for every variant: asked once, and every click sent landed on
 the lit cell (hits equal clicks sent, no wrong click); and:
 a1. plain: some clicks, ended at the time limit.
 a2. buy_life, other_size, text_block (a "Buy a life" button of the lit colour with words on it; blocks
@@ -55,8 +55,6 @@ a4. dialog: after ``AREA_AFTER`` hits a dialog comes up around the board: the sa
     "outside_changed".
 a5. twice: each cell is lit twice in the same place (grey for 250 ms between): at least one click on
     a cell lit again, and not ended "no_reaction".
-At the time limit the area mode may report "held" (the Authorizer refused a click past the
-agreement's deadline): counted as the time limit when the run lasted that long.
 
 Usage: bridge/.venv/bin/python qa/local-model/click_bench.py --real   (or --dry-run; --area-only for a1-a5 alone)
 """
@@ -305,7 +303,7 @@ async def area_scenario(desk, backend, variant: str, seconds: float) -> dict:
             "variant": variant, "region": region, "asked": asked, "ended": done.ended, "text": done.text,
             "clicks": done.clicks, "click_calls": len(clicks.spans), "missed": missed,
             "seconds": round(finished - started, 3), "max_seconds": seconds, "page": desk.page_result(),
-            "read_to_click_ms": common.percentiles(ages), "late": sum(1 for age in ages if age > LATE_MS),
+            "read_to_click_ms": common.percentiles(ages), "late": sum(1 for cycle in done.record.get("cycles", []) if "late_ms" in cycle),
         }
     finally:
         await desk.close()
@@ -324,10 +322,7 @@ def judge_area(results: dict) -> dict:
                   f"p90 {ages.get('p90')} max {ages.get('max')} ms, {result['late']} over {LATE_MS:g} ms (not sent)")
         on_target = (len(result["asked"]) == 1 and wrong == 0 and hits == result["click_calls"]
                      and result.get("missed") is False)
-        # At the time limit the area mode may end as "held": the Authorizer refuses a click past the agreement's
-        # deadline before the loop's own check sees the time (watch_area checks the time only at the top of a cycle).
-        timed = result["ended"] == "limit_seconds" or (
-            result["ended"] == "held" and result.get("seconds", 0) >= result.get("max_seconds", float("inf")))
+        timed = result["ended"] == "limit_seconds"
         if variant == "plain":
             passed = on_target and result["click_calls"] > 0 and timed
         elif variant in LOOKALIKES:  # a model that keeps pointing at the look-alike ends it as "absent"

@@ -116,10 +116,8 @@ after the overlay or dialog came.
 
 Every scenario must also be asked once. For each, the result file has the clicks sent, the page's
 counts, how it ended (with the loop's words) and `read_to_click_ms` from the tool's record: p50, p90,
-max, and how many were over 600 ms (the area mode does not send those; they are in the record
-because the time is noted before that check). At the time limit the area mode may end as `held`:
-the Authorizer refuses a click past the agreement's deadline before the loop's own check sees the
-time; the bench counts that as the time limit when the run lasted that long.
+max of the clicks sent, and how many pictures were over 600 ms when the click would have been sent
+(`late_ms` in the record: those clicks are not sent).
 
 If the model's first candidate is a look-alike, that is what the question shows and what the user
 agrees to: the scenario then fails with wrong clicks, which is the result to report.
