@@ -6,7 +6,11 @@
 //!
 //! The window and shortcut operations go through `Host`, so the rules here are tested without a window.
 
+use std::sync::Arc;
+
 use serde_json::{json, Value};
+
+use crate::agent::ExitHook;
 
 /// How long past the agreement's own end the bar stays click-through without hearing `free`.
 pub const GRACE_MS: u64 = 5_000;
@@ -26,12 +30,35 @@ pub trait Host {
     /// Sends a command line to the bridge.
     fn send(&mut self, line: &str);
     fn log(&mut self, message: &str);
+    /// Milliseconds on a clock that only moves forward (not the wall clock, which can be set back).
+    fn clock_ms(&mut self) -> u64;
+    /// Arranges for `Hands::tick` to run once `clock_ms` reaches `at_ms`.
+    fn put_back_at(&mut self, at_ms: u64);
+}
+
+/// Runs an action on the area agreement where window changes may happen: the main thread, in the app.
+pub type OnMain = Arc<dyn Fn(Box<dyn FnOnce(&mut Hands, &mut dyn Host) + Send>) + Send + Sync>;
+
+/// What the agent runs when the bridge exits or closes its output: the bar is put back.
+pub fn exit_hook(on_main: OnMain) -> ExitHook {
+    Arc::new(move || on_main(Box::new(|hands, host| hands.bridge_gone(host))))
+}
+
+/// False for a command line the overlay's web page must not send to the bridge: only the core answers `busy`.
+pub fn webview_may_send(line: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<Value>(line) else { return true };
+    field(&value, "type") != Some("hands_ready")
+}
+
+fn stop_command(task: &str) -> String {
+    json!({ "dir": "command", "type": "stop", "task": task }).to_string()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Busy {
     task: String,
     agreement: String,
+    /// On the host's forward-only clock.
     deadline_ms: u64,
 }
 
@@ -46,8 +73,10 @@ pub enum Received {
 
 #[derive(Debug, Default)]
 pub struct Hands {
-    /// The task the bridge was last given and has not ended.
+    /// The task the bridge was last given and has not ended or been told to stop.
     running: Option<String>,
+    /// The running task, when another agent started it over the remote door: it gets no area agreement.
+    remote: Option<String>,
     /// The task and id of a question on screen that has not been answered.
     confirm: Option<(String, String)>,
     busy: Option<Busy>,
@@ -88,7 +117,7 @@ impl Hands {
         self.busy.is_some()
     }
 
-    /// When the bar must be put back even without a `free`, while it lets clicks through.
+    /// When the bar must be put back even without a `free`, on the host's clock, while it lets clicks through.
     pub fn deadline_ms(&self) -> Option<u64> {
         self.busy.as_ref().map(|busy| busy.deadline_ms)
     }
@@ -100,15 +129,35 @@ impl Hands {
         if NEW_WORK.contains(&kind) {
             self.restore(host);
             self.confirm = None;
-            if kind != "stop" {
-                self.running = field(&value, "task").map(str::to_string);
-            }
+            self.remote = None;
+            // After a stop nothing runs: a busy the bridge sent before it heard the stop is refused.
+            self.running = if kind == "stop" { None } else { field(&value, "task").map(str::to_string) };
         } else if kind == "answer" {
             let asked = (field(&value, "task"), field(&value, "id"));
             if self.confirm.as_ref().is_some_and(|(t, i)| asked == (Some(t.as_str()), Some(i.as_str()))) {
                 self.confirm = None;
             }
         }
+    }
+
+    /// The task just started (`sent` has seen its command) came from another agent over the remote door.
+    pub fn started_remotely(&mut self, task: &str) {
+        if self.running.as_deref() == Some(task) {
+            self.remote = Some(task.to_string());
+        }
+    }
+
+    /// Esc was pressed. While the bar lets clicks through, one press stops: the bar is put back and the bridge told
+    /// to stop here, without waiting for the overlay's page. Otherwise `press_twice` decides. True when the overlay
+    /// should hear `stop`.
+    pub fn esc_pressed(&mut self, press_twice: impl FnOnce() -> bool, host: &mut dyn Host) -> bool {
+        let Some(task) = self.busy.as_ref().map(|busy| busy.task.clone()) else {
+            return press_twice();
+        };
+        let stop = stop_command(&task);
+        self.sent(&stop, host);
+        host.send(&stop);
+        true
     }
 
     /// A remote client asked for new work (run_task, begin, stop): the agreement is over.
@@ -120,18 +169,21 @@ impl Hands {
     pub fn bridge_gone(&mut self, host: &mut dyn Host) {
         self.restore(host);
         self.running = None;
+        self.remote = None;
         self.confirm = None;
     }
 
-    /// Puts the bar back once the hard cap has passed.
-    pub fn tick(&mut self, now_ms: u64, host: &mut dyn Host) {
-        if self.busy.as_ref().is_some_and(|busy| now_ms >= busy.deadline_ms) {
+    /// Puts the bar back once the hard cap has passed on the host's clock.
+    pub fn tick(&mut self, host: &mut dyn Host) {
+        let now = host.clock_ms();
+        if self.busy.as_ref().is_some_and(|busy| now >= busy.deadline_ms) {
             host.log("the area agreement outlived its limit; the bar takes clicks again");
             self.restore(host);
         }
     }
 
-    /// Call with every line the bridge writes, before the overlay sees it.
+    /// Call with every line the bridge writes, before the overlay sees it. `now_ms` is the wall clock, the one the
+    /// bridge's `until_ms` is on.
     pub fn received(&mut self, line: &str, now_ms: u64, host: &mut dyn Host) -> Received {
         let Ok(value) = serde_json::from_str::<Value>(line) else {
             return Received::Forward;
@@ -195,6 +247,10 @@ impl Hands {
             host.log("refused an area agreement for a task that is not running");
             return false;
         }
+        if self.remote.as_deref() == Some(task) {
+            host.log("refused an area agreement for a task another agent started");
+            return false;
+        }
         if let Err(error) = host.hold_esc() {
             host.log(&format!("refused an area agreement: could not hold Esc: {error}"));
             return false;
@@ -212,9 +268,11 @@ impl Hands {
             self.undo_esc(host);
             return false;
         }
-        let cap = now_ms.saturating_add(CAP_MS);
-        let deadline_ms = until_ms.map_or(cap, |until| until.saturating_add(GRACE_MS).min(cap));
+        // How long it may hold, from the bridge's wall-clock end; from here on only the forward clock counts.
+        let left = until_ms.map_or(CAP_MS, |until| until.saturating_sub(now_ms).saturating_add(GRACE_MS).min(CAP_MS));
+        let deadline_ms = host.clock_ms().saturating_add(left);
         self.busy = Some(Busy { task: task.into(), agreement: agreement.into(), deadline_ms });
+        host.put_back_at(deadline_ms);
         true
     }
 
@@ -268,6 +326,10 @@ mod tests {
         shown: Vec<Value>,
         sent: Vec<Value>,
         logs: Vec<String>,
+        /// The forward-only clock, apart from the wall clock the lines carry.
+        clock: u64,
+        /// Every time a put-back was arranged for.
+        timers: Vec<u64>,
     }
 
     impl Host for FakeHost {
@@ -308,9 +370,19 @@ mod tests {
         fn log(&mut self, message: &str) {
             self.logs.push(message.into());
         }
+        fn clock_ms(&mut self) -> u64 {
+            self.clock
+        }
+        fn put_back_at(&mut self, at_ms: u64) {
+            self.calls.push(format!("put_back_at {at_ms}"));
+            self.timers.push(at_ms);
+        }
     }
 
+    /// The wall clock the bridge's lines are on.
     const NOW: u64 = 1_000_000;
+    /// The host's forward-only clock at the same moment.
+    const CLOCK: u64 = 7_000;
     const START: &str = r#"{"dir":"command","type":"start","task":"t1","text":"x","mode":"act"}"#;
 
     fn busy(task: &str, agreement: &str, until_ms: u64) -> String {
@@ -328,7 +400,7 @@ mod tests {
 
     fn running() -> (Hands, FakeHost) {
         let mut hands = Hands::new();
-        let mut host = FakeHost::default();
+        let mut host = FakeHost { clock: CLOCK, ..FakeHost::default() };
         hands.sent(START, &mut host);
         (hands, host)
     }
@@ -341,6 +413,7 @@ mod tests {
         host.calls.clear();
         host.shown.clear();
         host.sent.clear();
+        host.timers.clear();
         (hands, host)
     }
 
@@ -359,11 +432,15 @@ mod tests {
         let (mut hands, mut host) = running();
         let consumed = hands.received(&busy("t1", "a1", NOW + 30_000), NOW, &mut host);
         assert_eq!(consumed, Received::Consumed);
-        assert_eq!(host.calls, ["hold_esc", "show hands", "click_through true", "send"]);
+        let deadline = CLOCK + 30_000 + GRACE_MS;
+        assert_eq!(
+            host.calls,
+            ["hold_esc", "show hands", "click_through true", &format!("put_back_at {deadline}"), "send"]
+        );
         assert_eq!(host.shown, [json!({"dir":"event","type":"hands","task":"t1","state":"busy","agreement":"a1"})]);
         assert_eq!(host.sent, [ready(true)]);
         assert!(host.through && host.esc_held && hands.is_busy());
-        assert_eq!(hands.deadline_ms(), Some(NOW + 30_000 + GRACE_MS));
+        assert_eq!(hands.deadline_ms(), Some(deadline));
     }
 
     #[test]
@@ -456,7 +533,7 @@ mod tests {
         hands.received(&busy("t1", "a1", NOW + 60_000), NOW, &mut host);
         assert!(host.calls.is_empty(), "{:?}", host.calls);
         assert!(hands.is_busy() && host.sent.is_empty());
-        assert_eq!(hands.deadline_ms(), Some(NOW + 30_000 + GRACE_MS));
+        assert_eq!(hands.deadline_ms(), Some(CLOCK + 30_000 + GRACE_MS));
         // Another agreement while this one holds is refused, and this one stays.
         hands.received(&busy("t1", "a2", NOW + 60_000), NOW, &mut host);
         assert_eq!(host.calls, ["send"]);
@@ -522,23 +599,137 @@ mod tests {
 
     #[test]
     fn the_hard_cap_is_the_agreement_end_plus_grace_or_five_minutes_whichever_is_sooner() {
-        let (mut hands, mut host) = in_force();
-        let deadline = NOW + 30_000 + GRACE_MS;
-        hands.tick(deadline - 1, &mut host);
+        let (mut hands, mut host) = running();
+        hands.received(&busy("t1", "a1", NOW + 30_000), NOW, &mut host);
+        let deadline = CLOCK + 30_000 + GRACE_MS;
+        // The put-back is arranged for as the agreement starts.
+        assert_eq!(host.timers, [deadline]);
+        host.calls.clear();
+        host.clock = deadline - 1;
+        hands.tick(&mut host);
         assert!(hands.is_busy() && host.calls.is_empty());
-        hands.tick(deadline, &mut host);
+        host.clock = deadline;
+        hands.tick(&mut host);
         assert_restored(&hands, &host);
         assert!(!host.logs.is_empty());
 
         let (mut hands, mut host) = running();
         hands.received(&busy("t1", "a1", NOW + 3_600_000), NOW, &mut host);
-        assert_eq!(hands.deadline_ms(), Some(NOW + CAP_MS));
-        hands.tick(NOW + CAP_MS, &mut host);
+        assert_eq!(hands.deadline_ms(), Some(CLOCK + CAP_MS));
+        assert_eq!(host.timers, [CLOCK + CAP_MS]);
+        host.clock = CLOCK + CAP_MS;
+        hands.tick(&mut host);
         assert!(!hands.is_busy() && !host.through);
 
         let (mut hands, mut host) = running();
         hands.received(r#"{"dir":"event","type":"hands","task":"t1","state":"busy","agreement":"a1"}"#, NOW, &mut host);
-        assert_eq!(hands.deadline_ms(), Some(NOW + CAP_MS));
+        assert_eq!(hands.deadline_ms(), Some(CLOCK + CAP_MS));
+    }
+
+    #[test]
+    fn the_hard_cap_holds_on_the_forward_clock_whatever_the_wall_clock_does() {
+        // The core's wall clock reads an hour behind the bridge's: the agreement still ends within the cap on the
+        // forward clock, not an hour and more later. Once it holds, only the forward clock is read.
+        let (mut hands, mut host) = running();
+        hands.received(&busy("t1", "a1", NOW + 3_600_000 + 30_000), NOW, &mut host);
+        assert_eq!(hands.deadline_ms(), Some(CLOCK + CAP_MS));
+        host.clock = CLOCK + CAP_MS;
+        hands.tick(&mut host);
+        assert!(!hands.is_busy());
+        // An end already past on the wall clock leaves only the grace.
+        let (mut hands, mut host) = running();
+        hands.received(&busy("t1", "a1", NOW - 60_000), NOW, &mut host);
+        assert_eq!(hands.deadline_ms(), Some(CLOCK + GRACE_MS));
+    }
+
+    #[test]
+    fn a_put_back_arranged_for_an_earlier_agreement_leaves_a_later_one_alone() {
+        let (mut hands, mut host) = in_force();
+        hands.received(&free("t1", "a1"), NOW, &mut host);
+        host.clock += 1_000;
+        hands.received(&busy("t1", "a2", NOW + 31_000), NOW + 1_000, &mut host);
+        // The first agreement's put-back comes now: the second has a later one of its own.
+        host.clock = CLOCK + 30_000 + GRACE_MS;
+        hands.tick(&mut host);
+        assert!(hands.is_busy());
+        assert_eq!(host.timers.last(), Some(&(CLOCK + 1_000 + 30_000 + GRACE_MS)));
+    }
+
+    #[test]
+    fn esc_while_busy_puts_the_bar_back_then_tells_the_bridge_to_stop_with_one_press() {
+        let (mut hands, mut host) = in_force();
+        let mut asked = false;
+        assert!(hands.esc_pressed(|| { asked = true; false }, &mut host));
+        assert!(!asked, "one press is enough while the bar lets clicks through");
+        assert_eq!(host.calls, ["click_through false", "release_esc", "show hands", "send"]);
+        assert_eq!(host.sent, [json!({"dir":"command","type":"stop","task":"t1"})]);
+        assert_restored(&hands, &host);
+        // The task is told to stop: a busy for it is refused from now on.
+        hands.received(&busy("t1", "a2", NOW + 30_000), NOW, &mut host);
+        assert_eq!(host.sent.last().unwrap()["ok"], false);
+    }
+
+    #[test]
+    fn esc_while_not_busy_is_up_to_the_press_twice_rule() {
+        let (mut hands, mut host) = running();
+        assert!(!hands.esc_pressed(|| false, &mut host));
+        assert!(hands.esc_pressed(|| true, &mut host));
+        assert!(host.calls.is_empty() && host.sent.is_empty());
+    }
+
+    #[test]
+    fn a_busy_sent_before_the_stop_arrives_after_it_and_is_refused() {
+        let (mut hands, mut host) = running();
+        hands.sent(r#"{"dir":"command","type":"stop","task":"t1"}"#, &mut host);
+        hands.received(&busy("t1", "a1", NOW + 30_000), NOW, &mut host);
+        assert_eq!(host.calls, ["send"]);
+        assert_eq!(host.sent, [ready(false)]);
+        assert!(!hands.is_busy());
+    }
+
+    #[test]
+    fn a_task_another_agent_started_gets_no_area_agreement() {
+        let (mut hands, mut host) = running();
+        hands.started_remotely("t1");
+        hands.received(&busy("t1", "a1", NOW + 30_000), NOW, &mut host);
+        assert_eq!(host.calls, ["send"]);
+        assert_eq!(host.sent, [ready(false)]);
+        // A task started here afterwards may have one.
+        hands.sent(r#"{"dir":"command","type":"start","task":"t2","text":"x","mode":"act"}"#, &mut host);
+        hands.received(&busy("t2", "a2", NOW + 30_000), NOW, &mut host);
+        assert!(hands.is_busy());
+        // Naming a task that is not the running one marks nothing.
+        let (mut hands, mut host) = running();
+        hands.started_remotely("t9");
+        hands.received(&busy("t1", "a1", NOW + 30_000), NOW, &mut host);
+        assert!(hands.is_busy());
+    }
+
+    #[test]
+    fn the_overlays_page_cannot_send_hands_ready() {
+        assert!(!webview_may_send(&ready_command("t1", "a1", true)));
+        assert!(!webview_may_send(r#"{"type":"hands_ready","task":"t1","agreement":"a1","ok":false}"#));
+        for line in [START, r#"{"dir":"command","type":"stop","task":"t1"}"#, r#"{"dir":"command","type":"keys_ready","task":"t1"}"#, "not json"] {
+            assert!(webview_may_send(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn the_exit_hook_puts_the_bar_back_where_it_is_run() {
+        let state = Arc::new(std::sync::Mutex::new(in_force()));
+        let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (shared, counted) = (state.clone(), runs.clone());
+        let on_main: OnMain = Arc::new(move |act| {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mut guard = shared.lock().unwrap();
+            let (hands, host) = &mut *guard;
+            act(hands, host);
+        });
+        let hook = exit_hook(on_main);
+        hook();
+        assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let guard = state.lock().unwrap();
+        assert_restored(&guard.0, &guard.1);
     }
 
     #[test]

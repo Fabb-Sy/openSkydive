@@ -44,9 +44,10 @@ pub fn ready_command(task: &str) -> String {
     json!({ "dir": "command", "type": "keys_ready", "task": task }).to_string()
 }
 
-/// Whether Esc should be held: while a task runs, except while one of its steps presses keys.
-pub fn esc_wanted(task_running: bool, agent_pressing_keys: bool) -> bool {
-    task_running && !agent_pressing_keys
+/// Whether Esc should be held: while an area agreement holds, whatever a step asks, since Esc is then the only
+/// stop key; while a task runs, except while one of its steps presses keys.
+pub fn esc_wanted(task_running: bool, agreement: bool, agent_pressing_keys: bool) -> bool {
+    agreement || (task_running && !agent_pressing_keys)
 }
 
 #[cfg(test)]
@@ -98,10 +99,14 @@ mod tests {
     }
 
     #[test]
-    fn esc_is_held_only_while_a_task_runs_and_no_step_presses_keys() {
-        assert!(esc_wanted(true, false));
-        assert!(!esc_wanted(true, true));
-        assert!(!esc_wanted(false, false));
-        assert!(!esc_wanted(false, true));
+    fn esc_is_held_for_an_area_agreement_or_while_a_task_runs_and_no_step_presses_keys() {
+        assert!(esc_wanted(true, false, false));
+        assert!(!esc_wanted(true, false, true));
+        assert!(!esc_wanted(false, false, false));
+        assert!(!esc_wanted(false, false, true));
+        // An area agreement keeps Esc held even while a step presses keys.
+        assert!(esc_wanted(false, true, true));
+        assert!(esc_wanted(true, true, true));
+        assert!(esc_wanted(false, true, false));
     }
 }

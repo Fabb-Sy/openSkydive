@@ -92,6 +92,12 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Milliseconds since the app's first call, on a clock that setting the time cannot move.
+fn clock_ms() -> u64 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
 /// The overlay stays out of screenshots, so the agent never sees itself; a recording
 /// made for development (scripts/record-overlay.sh) turns that off.
 fn hidden_from_capture() -> bool {
@@ -173,15 +179,26 @@ fn cover_screen(win: &WebviewWindow) {
 
 #[tauri::command]
 fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
+    // Only the core answers an area agreement.
+    if !hands::webview_may_send(&line) {
+        eprintln!("openSkydive: dropped a hands_ready from the overlay's page");
+        return;
+    }
     let line = with_app_notes(&core, line);
+    // A task another agent asked for: the overlay starts it while that agent's request waits.
+    let remote = started_task(&line).and_then(|task| Some((task, core.pending_remote.lock().unwrap().take()?)));
+    let remote_task = remote.as_ref().map(|(task, _)| task.clone());
     // A new instruction ends any area agreement. Queued on the main thread ahead of anything the bridge answers.
     let seen = line.clone();
-    on_main_with_hands(&app, move |hands, host| hands.sent(&seen, host));
-    let _ = core.commands.lock().unwrap().send(line.clone());
-    if let Some(task) = started_task(&line) {
-        if let Some(reply) = core.pending_remote.lock().unwrap().take() {
-            reply.send(&serde_json::json!({ "type": "accepted", "task": task }).to_string());
+    on_main_with_hands(&app, move |hands, host| {
+        hands.sent(&seen, host);
+        if let Some(task) = remote_task {
+            hands.started_remotely(&task);
         }
+    });
+    let _ = core.commands.lock().unwrap().send(line);
+    if let Some((task, reply)) = remote {
+        reply.send(&serde_json::json!({ "type": "accepted", "task": task }).to_string());
     }
 }
 
@@ -335,10 +352,11 @@ fn set_escape(app: AppHandle, on: bool) {
     sync_escape(&app);
 }
 
-/// Whether Esc should be held: for a running task or an area agreement, unless a step presses keys.
+/// Whether Esc should be held: for an area agreement always, for a running task unless a step presses keys.
 fn esc_wanted(core: &Core) -> bool {
     key_hold::esc_wanted(
-        core.escape_on.load(Ordering::SeqCst) || core.hands_esc.load(Ordering::SeqCst),
+        core.escape_on.load(Ordering::SeqCst),
+        core.hands_esc.load(Ordering::SeqCst),
         core.agent_keys.load(Ordering::SeqCst),
     )
 }
@@ -403,31 +421,32 @@ impl hands::Host for HandsHost<'_> {
     fn log(&mut self, message: &str) {
         eprintln!("openSkydive: {message}");
     }
+
+    fn clock_ms(&mut self) -> u64 {
+        clock_ms()
+    }
+
+    fn put_back_at(&mut self, at_ms: u64) {
+        let handle = self.0.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(at_ms.saturating_sub(clock_ms())));
+            on_main_with_hands(&handle, |hands, host| hands.tick(host));
+        });
+    }
 }
 
 /// Runs `act` on the area agreement. Only on the main thread, where window and shortcut changes happen: the
 /// shortcut calls wait for the main thread, so holding the lock anywhere else could deadlock.
-/// When it starts an agreement, a timer puts the bar back at its hard cap.
 fn with_hands<T>(app: &AppHandle, act: impl FnOnce(&mut Hands, &mut HandsHost<'_>) -> T) -> T {
     let core = app.state::<Core>();
     let mut hands = core.hands.lock().unwrap();
-    let before = hands.deadline_ms();
-    let result = act(&mut hands, &mut HandsHost(app));
-    let after = hands.deadline_ms();
-    drop(hands);
-    if let Some(deadline) = after.filter(|_| after != before) {
-        put_back_at(app, deadline);
-    }
-    result
+    act(&mut hands, &mut HandsHost(app))
 }
 
-/// Puts the bar back at `deadline` (Unix ms) if the agreement still holds then.
-fn put_back_at(app: &AppHandle, deadline: u64) {
+/// `on_main_with_hands` as `hands::OnMain`, for the wiring that lives in `hands`.
+fn hands_on_main(app: &AppHandle) -> hands::OnMain {
     let handle = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(deadline.saturating_sub(now_ms())));
-        on_main_with_hands(&handle, |hands, host| hands.tick(now_ms(), host));
-    });
+    Arc::new(move |act| on_main_with_hands(&handle, move |hands, host| act(hands, host)))
 }
 
 /// Runs `act` on the area agreement on the main thread, from any thread.
@@ -445,11 +464,14 @@ fn handle_key_line(app: &AppHandle, line: &str) -> bool {
         KeyLine::Hold(task) => {
             core.agent_keys.store(true, Ordering::SeqCst);
             let handle = app.clone();
-            // Shortcuts are changed on the main thread; the bridge is told only once Esc is free.
+            // Shortcuts are changed on the main thread; the bridge is told only once Esc is free. While an area
+            // agreement holds, Esc stays the stop key and the bridge is not told it is free.
             let _ = app.run_on_main_thread(move || {
                 sync_escape(&handle);
                 let core = handle.state::<Core>();
-                let _ = core.commands.lock().unwrap().send(key_hold::ready_command(&task));
+                if !core.hands_esc.load(Ordering::SeqCst) {
+                    let _ = core.commands.lock().unwrap().send(key_hold::ready_command(&task));
+                }
             });
             true
         }
@@ -1054,12 +1076,15 @@ fn bind_shortcuts(app: &AppHandle, settings: &Settings) {
 fn shortcut_fired(app: &AppHandle, action: &str) {
     match action {
         "escape" => {
-            let core = app.state::<Core>();
-            // While the bar lets clicks through, Esc is the stop key the pill names: one press stops.
-            let busy = core.hands.lock().unwrap().is_busy();
-            if busy || core.esc.lock().unwrap().press(Instant::now()) {
-                let _ = app.emit_to(BAR, "shortcut", "stop");
-            }
+            // While the bar lets clicks through, Esc is the stop key the pill names: one press puts the bar back and
+            // stops the bridge from here; the overlay hears it too, to show the stop.
+            let handle = app.clone();
+            on_main_with_hands(app, move |hands, host| {
+                let press_twice = || handle.state::<Core>().esc.lock().unwrap().press(Instant::now());
+                if hands.esc_pressed(press_twice, host) {
+                    let _ = handle.emit_to(BAR, "shortcut", "stop");
+                }
+            });
         }
         other => {
             let _ = app.emit_to(BAR, "shortcut", other);
@@ -1164,9 +1189,7 @@ pub fn run() {
             let invocation_handle = handle.clone();
             let agent = Arc::new(Agent::new(move || bridge_invocation(&invocation_handle), sink));
             let exit_handle = handle.clone();
-            agent.on_exit(Arc::new(move || {
-                on_main_with_hands(&exit_handle, |hands, host| hands.bridge_gone(host));
-            }));
+            agent.on_exit(hands::exit_hook(hands_on_main(&exit_handle)));
             let (commands, queue) = mpsc::channel::<String>();
             let worker = agent.clone();
             std::thread::spawn(move || queue.iter().for_each(|line| worker.send(&line)));
