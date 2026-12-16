@@ -7,7 +7,8 @@ dependencies = []
 
 [project.optional-dependencies]
 mcp = ["mcp>=1.2,<2"]  # mcp 2 renames FastMCP, which mcp_server.py imports.
-dev = ["pytest>=8", "pytest-asyncio>=0.24"]
+# Pillow reads the window pictures for local checks; the bundled runtime has it through computer-use.
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "pillow>=12.3,<13"]
 
 [project.scripts]
 openskydive-bridge = "openskydive_bridge.__main__:main"

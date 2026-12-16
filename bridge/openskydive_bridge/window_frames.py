@@ -1,0 +1,160 @@
+"""Pictures of one app's window, for local checks and the local model: what the driver delivers.
+
+The source is the driver's own window capture, through the one driver connection the agent
+already uses: ``computer.app("<app>").read(view="image")`` answers with a PNG of the app's
+window (captured per window, so it is right even when other windows cover it) and a caption
+with its size and whether the window is on screen. Its pixels are the ones the driver's
+``app.click(at=...)`` and ``app.point(...)`` take, so a point found in a frame needs no
+conversion before it is clicked. Nothing here captures the screen itself, and PR #6's capture
+by display is not used.
+
+Every read is asked about first, through the same ``authorize`` as every other call (Private
+mode, pause, Esc), and runs without a step on the overlay, as ``run_plan``'s reads do.
+
+A read that is refused, fails, or brings no picture gives a short reason instead of a frame;
+the caller decides what that means (a check is then unknown, never passed). So does a reply with
+more than one picture: the driver's clicks use the app's latest delivered picture, and which one
+that is cannot be told here.
+
+What the driver does with these reads (driver ``8f79c0b``, read from its source and tests):
+
+* Each read delivers the picture again, changed or not; only within one call are identical
+  pictures sent once. When a reply has no room left, the line is ``Image: deferred ...`` with no
+  picture, which is a reason here.
+* The picture is in delivered pixels: at most 2048 px on the longer side and 1536x1536 px in all,
+  so a Retina window is scaled down (a 1440x900 pt window comes as 1944x1215). ``app.click(at=)``
+  and ``app.point()`` take points in the app's latest delivered picture and map them back.
+* A window picture's caption starts ``Image: window WxH px``; an app overview, a desktop, or an
+  image of unknown source says ``coordinate mapping=unavailable`` or is not a window: its points
+  are marked unusable here, as with ``Coordinate mapping: stale.`` / ``unavailable.``.
+* Reading a picture only does not move the driver's tree baseline (pictures and trees are kept
+  under separate keys) and keeps element numbers resolvable.
+"""
+
+import base64
+import binascii
+import re
+import struct
+import time
+from dataclasses import dataclass, field
+from typing import Any, Awaitable, Callable, Protocol
+
+from .plan_steps import app_handle
+
+TITLE = "Look at the app"
+_SIZE = re.compile(r"^Image: window (\d+)x(\d+) px", re.MULTILINE)
+_ON_SCREEN = re.compile(r"onScreen=(true|false|unknown)")
+_NO_MAPPING = re.compile(r"Coordinate mapping: (?:stale|unavailable)|coordinate mapping=unavailable")
+_WINDOW = re.compile(r"^Image: window \d+x\d+ px", re.MULTILINE)
+_PNG = b"\x89PNG\r\n\x1a\n"
+
+
+@dataclass(frozen=True)
+class Frame:
+    """One delivered picture of a window, as encoded bytes."""
+
+    data: bytes
+    width: int
+    height: int
+    taken_at: float  # monotonic seconds, when the reply came back
+    on_screen: bool | None = None  # the driver's own sample during capture; None when it does not say
+    points_usable: bool = True  # False when the driver says its coordinate mapping is stale or unavailable
+    caption: str = field(default="", repr=False)
+    image_id: str | None = None  # the driver's id for this delivery (``Image 3.1``), when it gives one
+
+    def holds(self, x: float, y: float) -> bool:
+        """Whether (x, y), in this frame's pixels, is inside the window's picture."""
+        return 0 <= x < self.width and 0 <= y < self.height
+
+
+class FrameSource(Protocol):
+    async def latest(self, app: str) -> Frame | str:
+        """A fresh picture of the app's window, or why there is none."""
+
+
+def image_code(app: str) -> str:
+    return f"{app_handle(app)}.read(view=\"image\")"
+
+
+Authorize = Callable[[str, str], Awaitable[str | None]]
+Call = Callable[[str, dict], Awaitable[Any]]
+
+
+class DeliveredFrames:
+    """Frames read through the driver connection, each one asked about first.
+
+    ``call`` is the connection's ``call(name, arguments)``; it answers with the MCP tool result.
+    """
+
+    def __init__(self, call: Call, authorize: Authorize, clock: Callable[[], float] = time.monotonic):
+        self._call = call
+        self._authorize = authorize
+        self._clock = clock
+
+    async def latest(self, app: str) -> Frame | str:
+        code = image_code(app)
+        note = await self._authorize(TITLE, code)
+        if note is not None:
+            return note
+        result = await self._call("computer_use", {"title": TITLE, "code": code})
+        return frame_from_result(result, self._clock())
+
+
+def frame_from_result(result: Any, taken_at: float) -> Frame | str:
+    """The window's picture in a ``computer_use`` result, or why there is none."""
+    blocks = list(getattr(result, "content", None) or [])
+    texts = [_field(block, "text") or "" for block in blocks if _field(block, "type") == "text"]
+    caption = "\n".join(texts)
+    if getattr(result, "isError", False):
+        return "could not read the app's window: " + _short(caption or "the driver gave no reason")
+    images = [block for block in blocks if _field(block, "type") == "image"]
+    if not images:
+        return "the driver gave no picture of the app's window" + (f": {_short(caption)}" if caption else "")
+    if len(images) > 1:
+        return (f"the driver gave {len(images)} pictures for the app, and which one its clicks would use cannot be "
+                "told; read one window instead")
+    image = images[0]
+    try:
+        data = base64.b64decode(_field(image, "data") or "", validate=True)
+    except (binascii.Error, ValueError):
+        return "the driver's picture could not be decoded"
+    size = _png_size(data)
+    if size is None:
+        found = _SIZE.search(caption)
+        if found is None:
+            return "the driver's picture has no size"
+        size = int(found.group(1)), int(found.group(2))
+    on_screen = _ON_SCREEN.search(caption)
+    return Frame(
+        data,
+        size[0],
+        size[1],
+        taken_at,
+        on_screen=None if on_screen is None or on_screen.group(1) == "unknown" else on_screen.group(1) == "true",
+        points_usable=_NO_MAPPING.search(caption) is None and _WINDOW.search(caption) is not None,
+        caption=caption,
+        image_id=_image_id(image),
+    )
+
+
+def _image_id(block: Any) -> str | None:
+    meta = _field(block, "_meta") or _field(block, "meta") or {}
+    found = meta.get("computer-use", {}).get("imageId") if isinstance(meta, dict) else None
+    return found if isinstance(found, str) else None
+
+
+def _field(block: Any, name: str) -> Any:
+    """A content block's field, whether the block is the MCP type or a plain dict."""
+    return block.get(name) if isinstance(block, dict) else getattr(block, name, None)
+
+
+def _png_size(data: bytes) -> tuple[int, int] | None:
+    if len(data) < 24 or not data.startswith(_PNG) or data[12:16] != b"IHDR":
+        return None
+    width, height = struct.unpack(">II", data[16:24])
+    return (width, height) if width and height else None
+
+
+def _short(text: str, limit: int = 300) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
