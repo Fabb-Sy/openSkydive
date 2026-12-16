@@ -75,14 +75,61 @@ describe("guide ink", () => {
   it("puts the label under the mark when there is room", () => {
     show(state([...started("guide"), mark]));
     const label = root.querySelector("[data-part=ink-label]") as HTMLElement;
-    expect([label.style.top, label.style.bottom]).toEqual(["361px", ""]);
+    expect([label.style.top, label.style.bottom]).toEqual(["417px", ""]);
   });
 
   it("puts the label above a mark near the bottom of the screen, such as the Dock", () => {
     const low = { ...mark, y: window.innerHeight - 70, h: 64 };
     show(state([...started("guide"), low]));
     const label = root.querySelector("[data-part=ink-label]") as HTMLElement;
-    expect([label.style.top, label.style.bottom]).toEqual(["", "80px"]);
+    expect([label.style.top, label.style.bottom]).toEqual(["", "136px"]);
+  });
+
+  it("points an arrow up at the mark from below it", () => {
+    show(state([...started("guide"), mark]));
+    const arrow = root.querySelector("[data-part=ink-arrow]") as HTMLElement;
+    expect(arrow.dataset["side"]).toBe("below");
+    expect([arrow.style.left, arrow.style.top, arrow.style.bottom]).toEqual(["1128px", "357px", ""]);
+  });
+
+  it("points the arrow down from above a mark near the bottom of the screen", () => {
+    const low = { ...mark, y: window.innerHeight - 70, h: 64 };
+    show(state([...started("guide"), low]));
+    const arrow = root.querySelector("[data-part=ink-arrow]") as HTMLElement;
+    expect(arrow.dataset["side"]).toBe("above");
+    expect([arrow.style.top, arrow.style.bottom]).toEqual(["", "76px"]);
+  });
+
+  it("puts the arrow below only when the arrow and a label both fit under the mark", () => {
+    const side = (y: number): string | undefined => {
+      show(state([...started("guide"), { ...mark, y } as OverlayInput]));
+      return (root.querySelector("[data-part=ink-arrow]") as HTMLElement).dataset["side"];
+    };
+    const lastBelow = window.innerHeight - 6 - 56 - 4 - 48 - mark.h;
+    expect([side(lastBelow), side(lastBelow + 1)]).toEqual(["below", "above"]);
+  });
+
+  it("has a spotlight that leaves only the mark undimmed", () => {
+    show(state([...started("guide"), mark]));
+    const spot = root.querySelector("[data-part=ink-spot]") as HTMLElement;
+    expect([spot.style.left, spot.style.top, spot.style.width, spot.style.height]).toEqual(["1088px", "295px", "116px", "56px"]);
+    expect(spot.dataset["shape"]).toBe("circle");
+  });
+
+  it("keeps the marks of a step on screen as they are, so the spotlight's wait does not start over", () => {
+    const shown = state([...started("guide"), mark]);
+    show(shown);
+    const ink = root.querySelector("[data-part=ink]");
+    show({ ...shown });
+    expect(root.querySelector("[data-part=ink]")).toBe(ink);
+  });
+
+  it("draws the next step's marks afresh", () => {
+    show(state([...started("guide"), mark]));
+    const ink = root.querySelector("[data-part=ink]");
+    show(state([...started("guide"), { ...mark, n: 2, x: 400 } as OverlayInput]));
+    expect(root.querySelector("[data-part=ink]")).not.toBe(ink);
+    expect((root.querySelector("[data-part=ink]") as HTMLElement).style.left).toBe("400px");
   });
 
   it("is removed when the guide ends", () => {

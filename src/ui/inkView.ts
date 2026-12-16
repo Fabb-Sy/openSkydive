@@ -1,10 +1,12 @@
-import type { OverlayState, Phase } from "../core/overlayState";
+import type { GuideMark, OverlayState, Phase } from "../core/overlayState";
 import { el } from "./dom";
 
 type Ring = "blue" | "amber" | "none";
 
-const LABEL_GAP = 10;
-const LABEL_ROOM = 48; // the height a label needs under its mark; with less, it goes above
+const ARROW_GAP = 6; // between the mark and the arrow's tip
+const ARROW = { w: 36, h: 56 };
+const LABEL_GAP = 4; // between the arrow's tail and the label
+const LABEL_ROOM = 48; // the height a label needs under its arrow; with less, both go above the mark
 const AMBER: readonly Phase[] = ["paused", "confirm", "undone"];
 
 function ringFor(state: OverlayState): Ring {
@@ -15,30 +17,41 @@ function ringFor(state: OverlayState): Ring {
   return "none";
 }
 
-function guideMarks(state: OverlayState): HTMLElement[] {
-  const guide = state.guide;
-  if (state.phase !== "guiding" || guide === null || guide.shape === "none") return [];
+function shownGuide(state: OverlayState): GuideMark | null {
+  return state.phase === "guiding" && state.guide !== null && state.guide.shape !== "none" ? state.guide : null;
+}
+
+/** The ring, an arrow pointing at it with the label at its tail, and a spotlight that dims the rest after a while. */
+function guideMarks(guide: GuideMark): HTMLElement[] {
+  const box = { left: `${guide.x}px`, top: `${guide.y}px`, width: `${guide.w}px`, height: `${guide.h}px` };
+  const spot = el("div", { class: "ink-spot", "data-part": "ink-spot", "data-shape": guide.shape });
   const mark = el("div", { class: "ink", "data-part": "ink", "data-shape": guide.shape });
-  Object.assign(mark.style, {
-    left: `${guide.x}px`,
-    top: `${guide.y}px`,
-    width: `${guide.w}px`,
-    height: `${guide.h}px`,
-  });
+  Object.assign(spot.style, box);
+  Object.assign(mark.style, box);
+  const below = guide.y + guide.h + ARROW_GAP;
+  const fitsBelow = below + ARROW.h + LABEL_GAP + LABEL_ROOM <= window.innerHeight;
+  const arrow = el("div", { class: "ink-arrow", "data-part": "ink-arrow", "data-side": fitsBelow ? "below" : "above" });
   const label = el("div", { class: "glass ink-label", "data-part": "ink-label" }, [guide.label]);
-  const below = guide.y + guide.h + LABEL_GAP;
-  const place = below + LABEL_ROOM <= window.innerHeight
-    ? { top: `${below}px` }
-    : { bottom: `${window.innerHeight - guide.y + LABEL_GAP}px` };
-  Object.assign(label.style, { left: `${guide.x}px`, ...place });
-  return [mark, label];
+  const above = window.innerHeight - guide.y + ARROW_GAP;
+  Object.assign(arrow.style, {
+    left: `${guide.x + guide.w / 2 - ARROW.w / 2}px`,
+    ...(fitsBelow ? { top: `${below}px` } : { bottom: `${above}px` }),
+  });
+  const labelAt = (fitsBelow ? below : above) + ARROW.h + LABEL_GAP;
+  Object.assign(label.style, { left: `${guide.x}px`, ...(fitsBelow ? { top: `${labelAt}px` } : { bottom: `${labelAt}px` }) });
+  return [spot, mark, arrow, label];
 }
 
 /** Draws on the whole screen, never takes the mouse: the ring while the agent acts, and guide marks. */
 export function createInkView(root: HTMLElement): (state: OverlayState) => void {
+  let drawn: GuideMark | null = null;
   return (state) => {
     root.dataset["ring"] = ringFor(state);
     root.dataset["dry"] = String(state.step?.dry === true);
-    root.replaceChildren(...guideMarks(state));
+    const guide = shownGuide(state);
+    // Redrawing restarts the CSS delay before the spotlight, so a step's marks are drawn once.
+    if (guide === drawn) return;
+    drawn = guide;
+    root.replaceChildren(...(guide === null ? [] : guideMarks(guide)));
   };
 }
