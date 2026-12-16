@@ -318,7 +318,7 @@ class DryModel:
 
 
 class DryStar:
-    """Stand-in for the driver's pictures of the star page."""
+    """Stand-in for the driver's pictures of the star page: the window's 1200x900 px and the driver's rulers."""
 
     def place(self, x, y):
         self.x, self.y = x, y
@@ -328,16 +328,17 @@ class DryStar:
 
         from PIL import Image, ImageDraw
 
-        from openskydive_bridge.window_frames import Frame
+        from openskydive_bridge.window_frames import RULERS, Frame
 
-        image = Image.new("RGB", (1200, 900), (255, 255, 255))
+        image = Image.new("RGB", (1200 + RULERS[0], 900 + RULERS[1]), (232, 232, 232))
+        image.paste((255, 255, 255), (0, 0, 1200, 900))
         draw = ImageDraw.Draw(image)
         x, y = 2 * self.x + 90, 2 * self.y + 90
         draw.polygon([(x, y - 72), (x + 20, y - 20), (x + 72, y), (x + 20, y + 20), (x, y + 72), (x - 20, y + 20),
                       (x - 72, y), (x - 20, y - 20)], fill=(221, 221, 221), outline=OUTLINE, width=4)
         out = BytesIO()
         image.save(out, "PNG")
-        return Frame(out.getvalue(), 1200, 900, time.monotonic(), on_screen=True)
+        return Frame(out.getvalue(), image.width, image.height, time.monotonic(), on_screen=True, margins=RULERS)
 
 
 def extra(parser):

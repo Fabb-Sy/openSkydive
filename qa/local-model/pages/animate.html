@@ -3,11 +3,16 @@
 <head>
 <meta charset="utf-8">
 <title>OSD animate</title>
-<!-- qa/local-model: a square that moves every frame while /state says animate, for the preview stream's frame rate. -->
-<style>html, body { margin: 0; background: #f4f4f4; } #box { position: absolute; width: 60px; height: 60px; background: #2f6bff; }</style>
+<!-- qa/local-model: a square that moves every frame while /state says animate, for the preview stream's frame rate;
+     and two words on orange patches, one near the top-left and one at the bottom-right corner, for locate's text check. -->
+<style>html, body { margin: 0; background: #f4f4f4; } #box { position: absolute; width: 60px; height: 60px; background: #2f6bff; }
+.word { position: fixed; background: #ff8c1a; color: #111; font: bold 28px sans-serif; padding: 8px 16px; }
+#first { left: 30px; top: 140px; } #corner { right: 24px; bottom: 24px; }</style>
 </head>
 <body>
 <div id="box"></div>
+<div class="word" id="first">Juniper</div>
+<div class="word" id="corner">Quokka</div>
 <script>
 let animate = false, t = 0;
 async function poll() {

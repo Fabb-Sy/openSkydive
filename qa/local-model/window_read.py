@@ -15,6 +15,13 @@ What it measures and judges:
    window: frames per second while the page animates and while it is still, and the frame size
    against the delivered picture. Pass: at least 10 frames per second while animating (PR #6's
    loop ran at 10 Hz).
+5. text_check: locate's check of a point (point_check) on the page's two words, each on an orange
+   patch: one near the top-left, one at the bottom-right corner, where taking the rulers for part
+   of the window (review 3, N4) is off the most. The patch's middle is found in the delivered
+   picture by its colour (this script's own reading, not the driver's); the check must give the
+   word there. A point on the right ruler must come back as not checked. Records the picture's
+   size, its margins and the capture's size (on Retina the capture is larger). Needs the driver's
+   text recognition (macOS Vision, Windows OCR); on Linux it records "unchecked" and fails.
 Also recorded: each read's duration (no threshold; locate and region_change pay it per picture).
 
 Usage: bridge/.venv/bin/python qa/local-model/window_read.py --real   (or --dry-run)
@@ -144,6 +151,7 @@ async def run(args) -> dict:
 
             same = not compare(decode(captions[-2].data), decode(captions[-1].data)).changed
         measured["redelivery"] = {"pictures": len(captions), "of": READS, "last_two_same_pixels": same}
+        measured["text_check"] = await text_check(call, app)  # before the square moves: it starts top-left
 
         cover(True)
         covered, _ = await read_picture(call, app)
@@ -177,12 +185,81 @@ async def run(args) -> dict:
                                 f"covered window's picture shows the page: blue share {measured['covered']['blue_share']}"),
         "preview": common.check(fps >= MIN_FPS, f"{fps} frames/s while animating (need >= {MIN_FPS:g}); "
                                                 f"{measured['preview']['still']['fps']} while still"),
+        "text_check": text_check_verdict(measured["text_check"]),
     }
     return {"measured": measured, "checks": checks}
 
 
+WORDS = {"first": "Juniper", "corner": "Quokka"}
+
+
+def orange_patches(frame) -> dict:
+    """The middle of each orange patch in the delivered picture, by colour: left one is first, right one corner."""
+    from openskydive_bridge.pixels import decode
+
+    image = decode(frame.data).convert("RGB")
+    width, height = frame.content
+    raw, found = image.tobytes(), {}
+    for x0, x1, name in ((0, width // 2, "first"), (width // 2, width, "corner")):
+        xs, ys = [], []
+        for y in range(0, height, 2):
+            row = y * image.width * 3
+            for x in range(x0, x1, 2):
+                r, g, b = raw[row + 3 * x], raw[row + 3 * x + 1], raw[row + 3 * x + 2]
+                if r > 215 and 100 < g < 180 and b < 90:
+                    xs.append(x)
+                    ys.append(y)
+        found[name] = None if len(xs) < 20 else [(min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2]
+    return found
+
+
+async def text_check(call, app: str) -> dict:
+    from openskydive_bridge.point_check import check_code, content_of, new_mark, parse, text_at
+
+    frame, _ = await read_picture(call, app)
+    if isinstance(frame, str):
+        return {"error": frame}
+    mark = new_mark()
+    result = await call("computer_use", {"title": "Check the point", "code": check_code(app, mark)})
+    found = None if getattr(result, "isError", False) else parse(result, mark)
+    if found is None:
+        return {"error": "the check's line was not in the driver's reply"}
+    source = found.get("source")
+    out = {"delivered": [frame.width, frame.height], "margins": list(frame.margins), "source": source,
+           "content": list(content_of(frame, tuple(source)) or ()) if source else None,
+           "lines": len(found.get("elements") or []), "points": {}}
+    for name, point in orange_patches(frame).items():
+        if point is None:
+            out["points"][name] = {"point": None}
+            continue
+        checked = text_at(found, frame, *point)
+        out["points"][name] = {"point": [round(v, 1) for v in point], "result": checked.result, "text": checked.text}
+    ruler = (frame.width - frame.margins[0] / 2, (frame.height - frame.margins[1]) / 2)
+    checked = text_at(found, frame, *ruler)
+    out["ruler"] = {"point": list(ruler), "result": checked.result, "note": checked.note}
+    return out
+
+
+def text_check_verdict(measured: dict) -> dict:
+    if "error" in measured:
+        return common.check(False, measured["error"])
+    points = measured["points"]
+    words = {name: (points.get(name) or {}).get("text") for name in WORDS}
+    ok = all(words[name] and WORDS[name].lower() in words[name].lower() for name in WORDS)
+    ruler = measured["ruler"]["result"] == "unchecked" and "ruler" in measured["ruler"]["note"]
+    return common.check(ok and ruler and measured["margins"] != [0, 0],
+                        f"text under the patches: {words} (want {WORDS}); on the ruler: {measured['ruler']['result']}; "
+                        f"picture {measured['delivered']} with margins {measured['margins']}, capture "
+                        f"{measured['source']}, window part {measured['content']}")
+
+
 class StandIn:
-    """A driver and page in this process: a window of 400x300 with a blue square that moves when animating."""
+    """A driver and page in this process, as a 2x screen delivers it: a capture of 800x600 px, delivered as the
+    window's 400x300 plus the driver's rulers (64 right, 38 below). A blue square moves when animating; two
+    orange patches carry words that the stand-in's text recognition reports in the capture's pixels."""
+
+    CONTENT, CAPTURE = (400, 300), (800, 600)
+    PATCHES = {"Juniper": (20, 120, 110, 150), "Quokka": (300, 255, 390, 285)}  # in the window's 400x300 px
 
     def __init__(self, title):
         self.title = title
@@ -203,15 +280,41 @@ class StandIn:
 
         if self.state["animate"]:
             self.t += 1
-        image = Image.new("RGB", (400, 300), (244, 244, 244))
+        from openskydive_bridge.window_frames import RULERS
+
+        (width, height), (right, below) = self.CONTENT, RULERS
+        image = Image.new("RGB", (width + right, height + below), (232, 232, 232))  # the rulers
+        image.paste((244, 244, 244), (0, 0, width, height))
+        for box in self.PATCHES.values():
+            image.paste((255, 140, 26), box)
         image.paste((47, 107, 255), (20 + self.t * 7 % 300, 20, 80 + self.t * 7 % 300, 80))
         out = BytesIO()
         image.save(out, "PNG")
         return out.getvalue()
 
+    def _check(self, code: str) -> str:
+        """Run locate's check code as the driver would, against a capture of 800x600 with the two words."""
+        import contextlib
+        import io
+        import struct
+
+        header = b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", *self.CAPTURE)
+        scale = self.CAPTURE[0] / self.CONTENT[0]
+        elements = tuple(SimpleNamespace(label=word, rect=((x0 + 8) * scale, (y0 + 4) * scale, (x1 - x0 - 16) * scale,
+                                                           (y1 - y0 - 8) * scale))
+                         for word, (x0, y0, x1, y1) in self.PATCHES.items())
+        observation = SimpleNamespace(screenshot=header, visual=SimpleNamespace(elements=elements, detail=""))
+        computer = SimpleNamespace(app=lambda selector: SimpleNamespace(read=lambda **options: observation))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            exec(code, {"computer": computer})  # noqa: S102 - the bridge's own check code, as the driver runs it
+        return out.getvalue()
+
     async def call(self, name, arguments):
         await asyncio.sleep(0.01)
-        caption = ("Image 1.1\nImage: window 400x300 px\n"
+        if 'visual="always"' in arguments["code"]:
+            return SimpleNamespace(isError=False, content=[SimpleNamespace(type="text", text=self._check(arguments["code"]))])
+        caption = ("Image 1.1\nImage: window 464x338 px\n"
                    "Window state (independent samples during capture): onScreen=true; ownerForeground=false.")
         return SimpleNamespace(isError=False, content=[
             SimpleNamespace(type="text", text=caption),

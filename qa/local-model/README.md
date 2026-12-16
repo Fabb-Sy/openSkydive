@@ -30,6 +30,7 @@ It clicks and types nothing. It needs no model. It judges:
 | redelivery | two reads with nothing changed both give a picture, and the same pixels |
 | covered | with another window on top, the picture is still the page |
 | preview | the preview stream gives at least 10 frames per second while the page animates (PR #6 looped at 10 Hz); still-page rate and frame size recorded |
+| text_check | locate's check of a point gives the word on each of the page's two orange patches (one near the top-left, one in the bottom-right corner, where taking the driver's rulers for window is off the most), each found in the delivered picture by its colour; a point on the ruler comes back as not checked. Picture size, rulers and capture size recorded (on Retina the capture is larger). Needs text recognition: fails on Linux |
 
 ## b) locate_bench.py: the local model (no mouse; GPU fully used for a few minutes)
 
