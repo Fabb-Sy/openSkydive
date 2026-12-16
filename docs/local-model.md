@@ -158,6 +158,47 @@ not ask again but still applies Private mode, a pause and your hands; a pause or
 for good. Its clicks are the agent's own input, so they do not pause the run, and it never brings
 an app to the front itself.
 
+### `watch_and_click` with `region`: a target that shows somewhere new each time
+
+For a target with no text that shows somewhere new each time (a game's lit cell), the agent gives
+`region=[x0, y0, x1, y1]`, an area of the window's picture, and the tool clicks, again and again,
+blocks like the first one it found there. It asks you every time it starts, even with
+confirmations off, with a picture of the area (outlined) and the first target (ringed), and the
+text inside the area. What it holds to, and how firmly:
+
+**Guaranteed.** Every click lands inside the area you agreed to. The bridge's Authorizer checks
+each click's point against that area, and the number of clicks and the time limit, before it lets
+the click through; it reads the point from the click itself, whatever the model said. It stops,
+without clicking, when the window's size changes, when the window is no longer the one you agreed
+to (the driver also refuses a click on a window that changed size), and when another app comes to
+the front. As with the control mode, a pause, a stop, a new instruction or your mouse or keyboard
+ends it.
+
+**Best effort.** Whether what it clicks is the thing you mean. Each click's block must look like
+the first one: the same colour, about the same size, and no text on it. So something else in the
+area that looks the same may be clicked. It also stops when the window around the area changes,
+something large comes over the area, or new words show in it; a small pop-up inside the area may
+not be noticed.
+
+**Known limits.**
+
+- A translucent dimming layer on a dark page may not change the picture enough to be noticed.
+- A small pop-up inside the area may be missed; what holds there is that each click's block must
+  still look like the target.
+- From the picture it looks at to the click there is about half a second in which what happens in
+  the area is not seen.
+- The driver's pointer overlay window can cover the area while it clicks; how to keep it clear is
+  being designed. `qa/local-model/click_bench.py --pointer both` measures whether the overlay slows
+  clicks down.
+
+**Where it is offered.**
+
+| Platform | Area mode |
+| --- | --- |
+| macOS | On |
+| Windows | Offered where the app in front can be read (the foreground window's process); not yet checked on a Windows machine |
+| Linux | Off: no text recognition, and the checks for pop-ups over the area are not yet verified there |
+
 ## Memory
 
 Once loaded the model holds about 4.5 GB in 16-bit precision (about 9 GB in float32 on a CPU),

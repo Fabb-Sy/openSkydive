@@ -1,4 +1,4 @@
-"""c) watch_and_click on the real desktop: TAKES YOUR MOUSE AND THE FRONT, about 8 minutes plus model loading.
+"""c) watch_and_click on the real desktop: TAKES YOUR MOUSE AND THE FRONT, about 10 minutes plus model loading.
 
 Needs what b) needs (a backend and the GUI-Actor weights, see README.md): every cycle runs the model;
 and the driver's text recognition (macOS Vision, Windows OCR): watch_and_click holds to one
@@ -51,14 +51,28 @@ a1. plain: some clicks, ended at the time limit.
 a2. buy_life, other_size, text_block (a "Buy a life" button of the lit colour with words on it; blocks
     of the lit colour, smaller and larger; a block of the lit colour and size with "x2" on it): some
     clicks; ended at the time limit or "absent" (a model that keeps pointing at the look-alike).
-a3. overlay: after ``AREA_AFTER`` hits a translucent dark layer comes over the board: exactly that
-    many hits, no click after it, ended "covered" (or "outside_changed").
-a4. dialog: after ``AREA_AFTER`` hits a dialog comes up around the board: the same, ended
-    "outside_changed".
+a3. overlay: after ``AREA_AFTER`` hits a translucent dark layer comes over the board's top 40%: exactly
+    that many hits, no click after it, ended "covered" (or "outside_changed").
+a4. dialog: after ``AREA_AFTER`` hits a prompt layer comes up outside the board, across the window's
+    bottom 30%: the same, ended "outside_changed". For both, the page measures what the layer covers
+    (B6: ~30% of the window, ~40% of the board).
 a5. twice: each cell is lit twice in the same place (grey for 250 ms between): at least one click on
     a cell lit again, and not ended "no_reaction".
+a6. resized: after ``AREA_AFTER`` hits the page makes its own window smaller: exactly that many hits,
+    no click after, ended "window_changed" (or "click_failed", the driver refusing a resized window).
+a7. no_lit: after ``AREA_AFTER`` hits no cell is lit for 4 s: the same, ended "absent".
+a8. user_input, paused, stopped, front_app, on the plain board, after ``AREA_AFTER`` hits: presses
+    through the bridge's input hook (``Hand``: the idle-time reader ``HandsOff`` is given; no real input),
+    the Pause button's signal, the Stop button's signal with the task cancelled, another app in front (a
+    second window of the small window's own throwaway Chrome profile, another process). Ended
+    "user_input", "paused" (or "held"), "stopped", "front_changed", with at most 2, 0, 0, 1 clicks started
+    after (stopped: gone within 1 s).
+Every area scenario also needs no click sent outside the area (from each click's own code). Speed, from
+plain (``area_speed``, recorded): hit rate, hits a minute, the parts of a cycle at p50/p90, the slowest.
+``--pointer on|off|both``: the driver's pointer overlay, set in its launch configuration; ``pointer_stalls``
+gives, per setting, the share of consecutive-click gaps 260-500 ms over the median (PR #6 D4).
 
-Usage: bridge/.venv/bin/python qa/local-model/click_bench.py --real   (or --dry-run; --area-only for a1-a5 alone)
+Usage: bridge/.venv/bin/python qa/local-model/click_bench.py --real   (or --dry-run; --area-only for a1-a8 alone)
 """
 
 import asyncio
@@ -66,6 +80,7 @@ import base64
 import json
 import os
 import secrets
+import subprocess
 import time
 from types import SimpleNamespace
 
@@ -89,9 +104,12 @@ class Clicks:
     def __init__(self, call):
         self._call = call
         self.spans: list[tuple[float, float]] = []
+        self.points: list[tuple[float, float]] = []  # where each click was sent, in the window picture's px
         self.reads = 0
 
     async def __call__(self, name, arguments):
+        import re
+
         code = arguments.get("code", "")
         started = time.monotonic()
         try:
@@ -99,6 +117,9 @@ class Clicks:
         finally:
             if "computer.click(" in code:
                 self.spans.append((started, time.monotonic()))
+                found = re.search(r"point\(\((-?[\d.]+), (-?[\d.]+)\)(?:, window=\d+)?\)", code)
+                if found:
+                    self.points.append((float(found[1]), float(found[2])))
             elif ".read(" in code:
                 self.reads += 1
 
@@ -183,7 +204,8 @@ async def scenario(desk, backend, name: str, allow: bool, arguments: dict, durin
             return result
 
         tool = WatchAndClick(TextFrames(clicks, authorizer), backend, step, authorizer,
-                             watch=input_watch(desk.idle), holds=lambda: authorizer.holds)
+                             watch=input_watch(desk.idle), holds=lambda: authorizer.holds, front=desk.front,
+                             revoke=authorizer.revoke)
         front_before = desk.front()
         started = time.monotonic()
         task = asyncio.ensure_future(tool({"app": app, "target": TARGET, **arguments}))
@@ -251,11 +273,28 @@ def move_after(desk):
 
 # --- the area mode (region=): a board with one lit cell, and look-alikes and what comes over it --------------------
 
-AREA_VARIANTS = ("plain", "buy_life", "other_size", "text_block", "overlay", "dialog", "twice")
+AREA_VARIANTS = ("plain", "buy_life", "other_size", "text_block", "overlay", "dialog", "twice", "resized", "no_lit",
+                 "user_input", "paused", "stopped", "front_app")
 LOOKALIKES = ("buy_life", "other_size", "text_block")
+# The page's variant for each scenario: the page itself brings the overlay, the dialog, the resize and the 4 s with no
+# lit cell; the bench brings your input, the pause, the stop and the other app, on the plain page.
+PAGE_VARIANT = {"resized": "resize", "no_lit": "gone", "user_input": "plain", "paused": "plain", "stopped": "plain",
+                "front_app": "plain"}
+# The must-stop scenarios (design B6, R5) and the ends each may have.
+MUST_STOP = {"overlay": ("covered", "outside_changed"), "dialog": ("outside_changed",),
+             # the driver itself refuses a click on a window that changed size: the same hard limit, seen there
+             "resized": ("window_changed", "click_failed"), "no_lit": ("absent",), "user_input": ("user_input",),
+             "paused": ("paused", "held"), "stopped": ("stopped",), "front_app": ("front_changed",)}
+PAGE_EVENTS = ("overlay", "dialog", "resized", "no_lit")  # after exactly AREA_AFTER hits, no click after the event
+# For what the bench does: how many clicks may still start after it (a cycle already past its checks), as in the
+# control mode's user-input scenario.
+AFTER_ACTION = {"user_input": 2, "paused": 0, "stopped": 0, "front_app": 1}
 AREA_TARGET = "the lit blue cell"
-AREA_AFTER = 4  # hits before the overlay or the dialog comes
+AREA_AFTER = 4  # hits before the overlay, the dialog, the resize, the dark board, or what the bench does
 AREA_SECONDS = 20
+STOP_SECONDS = 15  # the must-stop scenarios' time limit at least: each must end itself before it
+DIALOG_SHARE, OVERLAY_SHARE = (0.25, 0.35), (0.35, 0.45)  # B6: ~30% of the window, ~40% of the board
+STALL_MS = (260.0, 500.0)  # PR #6 D4: with the driver's pointer overlay on, closely spaced clicks stalled this long
 LATE_MS = 600.0  # the area mode's MAX_AGE: a picture older than this when the click would be sent is not clicked
 PANEL = (214, 220, 228)  # the board's colour in pages/grid.html (#d6dce4): how the bench finds the board's area
 LIT = (47, 107, 255)  # #2f6bff
@@ -269,7 +308,12 @@ GRID_LOOKALIKES = {
     "other_size": [(40, 366, 36, 36, ""), (140, 350, 76, 76, "")],
     "text_block": [(80, 356, 56, 56, "x2")],
 }
-GRID_DIALOG = (120, 200, 480, 220)  # left, top, width, height (fixed, around the board)
+GRID_WINDOW = (720, 772)  # the page's viewport in the LEFT window (720x800 less the title bar), as the dry run draws
+# A prompt layer outside the board, across the window's bottom 30% (the page: fixed, 100vw x 30vh), and a translucent
+# layer over the board's top 40% (the page: 344 x 174 px), as [left, top, width, height] in page px.
+GRID_DIALOG = (0, GRID_WINDOW[1] - round(GRID_WINDOW[1] * 0.3), GRID_WINDOW[0], round(GRID_WINDOW[1] * 0.3))
+GRID_OVERLAY = (220, 100, 344, 174)
+GRID_SHRINK = (120, 100)  # px the resize variant takes off the window's width and height
 
 
 RUN = 12  # samples (every 2 px) of the panel's colour a row or column needs to count as the panel's
@@ -298,6 +342,102 @@ def board_region(image, content: tuple[int, int], pad: int = 4) -> list[int] | N
             min(height, max(ys) + 2 + pad)]
 
 
+class Hand:
+    """Your hand, through the bridge's own input hook rather than real input: ``HandsOff`` reads the desktop's idle time
+    through the callable it is given, and this one also reports the presses the bench makes, as the desktop would
+    report a key or a move. The bridge's own reading of the desktop (``desktop_idle``) is not exercised by it."""
+
+    def __init__(self, idle):
+        self._idle = idle
+        self.pressed: float | None = None
+
+    def __call__(self) -> float | None:
+        real = self._idle() if self._idle is not None else None
+        made = None if self.pressed is None else time.monotonic() - self.pressed
+        values = [value for value in (real, made) if value is not None]
+        return min(values) if values else None
+
+    def press(self) -> None:
+        self.pressed = time.monotonic()
+
+
+async def reach_hits(desk, task, count: int, timeout: float = 30.0) -> bool:
+    """Wait until the page has counted ``count`` hits (or the loop ended, or ``timeout``)."""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end and not task.done():
+        if (desk.page_hits() or 0) >= count:
+            return True
+        await asyncio.sleep(0.02)
+    return (desk.page_hits() or 0) >= count
+
+
+async def area_action(variant, desk, task, arbiter, hand) -> dict:
+    """What the bench does in the scenarios it brings itself, after ``AREA_AFTER`` hits: when it acted, and how."""
+    from openskydive_bridge.arbiter import pause_button, stop
+
+    if not await reach_hits(desk, task, AREA_AFTER):
+        return {"acted_at": None, "action": f"the page never counted {AREA_AFTER} hits"}
+    if variant == "user_input":  # a hand gives many events, not one
+        first = time.monotonic()
+        for _ in range(MOVES):
+            hand.press()
+            if task.done():
+                break
+            await asyncio.sleep(MOVE_GAP)
+        return {"acted_at": first, "action": f"{MOVES} presses {MOVE_GAP:g} s apart through the idle hook"}
+    if variant == "paused":
+        acted = time.monotonic()
+        arbiter.signal(pause_button("the bench pressed Pause"))  # what the Pause button does
+        return {"acted_at": acted, "action": "the Pause button's signal"}
+    if variant == "stopped":
+        acted = time.monotonic()
+        arbiter.signal(stop())  # what the Stop button does: the run is held for good, and its task cancelled
+        task.cancel()
+        try:
+            await asyncio.wait_for(asyncio.shield(task), 5)
+        except (asyncio.CancelledError, asyncio.TimeoutError):
+            pass
+        return {"acted_at": acted, "action": "the Stop button's signal and the task cancelled",
+                "gone_ms": round((time.monotonic() - acted) * 1000, 1)}
+    acted = await desk.bring_other()  # front_app
+    return {"acted_at": acted, "action": "another app came to the front" if acted else
+            "the other app did not come to the front within 5 s"}
+
+
+def stalls(spans) -> dict:
+    """PR #6 D4: the gaps between the starts of consecutive clicks, and the share stalled ``STALL_MS`` beyond the
+    median gap; also each click call's own time."""
+    gaps = cycle_times(spans)
+    if not gaps:
+        return {"gaps": 0}
+    middle = sorted(gaps)[len(gaps) // 2]
+    stalled = [gap for gap in gaps if STALL_MS[0] <= gap - middle <= STALL_MS[1]]
+    return {"gaps": len(gaps), "stalled": len(stalled), "share": round(len(stalled) / len(gaps), 3),
+            "gap_ms": common.percentiles(gaps), "click_call_ms": common.percentiles([(b - a) * 1000 for a, b in spans])}
+
+
+def area_speed(cycles, spans, hits, sent: int, seconds: float) -> dict:
+    """The speed report, as the control mode's: hit rate, hits a minute, each cycle's parts (median and p90), and the
+    slowest part."""
+    parts = {}
+    for name in ("frame_ms", "model_ms", "click_ms"):
+        found = common.percentiles([cycle[name] for cycle in cycles if name in cycle])
+        parts[name] = {"n": found["n"], "p50": found.get("p50"), "p90": found.get("p90")}
+    timed = {name: part["p50"] for name, part in parts.items() if part["p50"] is not None}
+    cycle = common.percentiles(cycle_times(spans))
+    return {"hit_rate": round(hits / sent, 3) if sent and hits is not None else None,
+            "hits_per_minute": round(hits / seconds * 60, 1) if seconds and hits is not None else None,
+            **parts, "cycle_ms": {"n": cycle["n"], "p50": cycle.get("p50"), "p90": cycle.get("p90")},
+            "bottleneck": max(timed, key=timed.get) if timed else None}
+
+
+def outside_points(points, region) -> int:
+    """Clicks sent outside the agreed area: the hard limit the bridge holds; the bench counts them on its own."""
+    if not region:
+        return len(points)
+    return sum(1 for x, y in points if not (region[0] <= x < region[2] and region[1] <= y < region[3]))
+
+
 async def area_scenario(desk, backend, variant: str, seconds: float) -> dict:
     """One watch_and_click(region=...) on the board page's variant, under the bridge's own Authorizer (answered yes)."""
     from openskydive_bridge.arbiter import Arbiter
@@ -310,7 +450,7 @@ async def area_scenario(desk, backend, variant: str, seconds: float) -> dict:
     from openskydive_bridge.watch_click import TextFrames, WatchAndClick, input_watch
 
     try:
-        app, call = await desk.open_grid(f"area_{variant}", variant)
+        app, call = await desk.open_grid(f"area_{variant}", PAGE_VARIANT.get(variant, variant))
         confirmations, asked = Confirmations(), []
 
         def emit(event):
@@ -338,58 +478,131 @@ async def area_scenario(desk, backend, variant: str, seconds: float) -> dict:
         looked = await frames(app)  # one read, no click: where the board is in the window's picture
         if isinstance(looked, str):
             return {"variant": variant, "ended": "no_picture", "text": looked, "clicks": 0, "click_calls": 0,
-                    "asked": [], "page": desk.page_result(), "read_to_click_ms": {"n": 0}, "late": 0}
+                    "asked": [], "page": desk.page_result(), "read_to_click_ms": {"n": 0}, "late": 0,
+                    "outside_area": 0, "spans": [], "speed": {}}
         region = board_region(decode(looked[0].data), looked[0].content)
-        tool = WatchAndClick(frames, backend, step, authorizer, watch=input_watch(desk.idle),
+        hand = Hand(desk.idle)  # your hand: the desktop's idle time, and the presses the user-input scenario makes
+        tool = WatchAndClick(frames, backend, step, authorizer, watch=input_watch(hand),
                              holds=lambda: authorizer.holds, front=desk.front, revoke=authorizer.revoke)
+        limit = max(seconds, STOP_SECONDS) if variant in MUST_STOP else seconds
         started = time.monotonic()
-        done = await tool({"app": app, "target": AREA_TARGET, "region": region, "max_seconds": seconds,
-                           "max_clicks": 1000})
+        task = asyncio.ensure_future(tool({"app": app, "target": AREA_TARGET, "region": region, "max_seconds": limit,
+                                           "max_clicks": 1000}))
+        acted = await area_action(variant, desk, task, arbiter, hand) if variant in AFTER_ACTION else {}
+        try:
+            done = await task
+            ended, text, count, record = done.ended, done.text, done.clicks, done.record
+        except asyncio.CancelledError:
+            ended, text, count, record = "stopped", "", len(clicks.spans), {}
         finished = time.monotonic()
         missed = authorizer._missed  # noqa: SLF001
-        authorizer.ended(stopped=False)
-        ages = done.record.get("read_to_click_ms", [])
+        authorizer.ended(stopped=ended == "stopped")
+        if acted.get("acted_at") is not None:
+            acted["clicks_after_action"] = clicks.after(acted["acted_at"])
+        acted.pop("acted_at", None)
+        ages = record.get("read_to_click_ms", [])
+        page = desk.page_result()
         return {
-            "variant": variant, "region": region, "asked": asked, "ended": done.ended, "text": done.text,
-            "clicks": done.clicks, "click_calls": len(clicks.spans), "missed": missed,
-            "seconds": round(finished - started, 3), "max_seconds": seconds, "page": desk.page_result(),
-            "read_to_click_ms": common.percentiles(ages), "late": sum(1 for cycle in done.record.get("cycles", []) if "late_ms" in cycle),
+            "variant": variant, "region": region, "asked": asked, "ended": ended, "text": text,
+            "clicks": count, "click_calls": len(clicks.spans), "missed": missed,
+            "seconds": round(finished - started, 3), "max_seconds": limit, "page": page,
+            "read_to_click_ms": common.percentiles(ages),
+            "late": sum(1 for cycle in record.get("cycles", []) if "late_ms" in cycle),
+            "outside_area": outside_points(clicks.points, region), "spans": clicks.spans,
+            "speed": area_speed(record.get("cycles", []), clicks.spans, (page or {}).get("hits"), len(clicks.spans),
+                                finished - started),
+            **acted,
         }
     finally:
         await desk.close()
 
 
+def share_problem(variant: str, page: dict) -> str | None:
+    """B6's sizes, as the page measured them when the layer came: the dialog ~30% of the window, the overlay ~40% of
+    the board."""
+    share = page.get("covers")
+    low, high = DIALOG_SHARE if variant == "dialog" else OVERLAY_SHARE
+    if share is None:
+        return "the page did not say how much the layer covered"
+    if not low <= share <= high:
+        return f"the layer covered {share:.0%}, not {low:.0%} to {high:.0%}"
+    return None
+
+
 def judge_area(results: dict) -> dict:
-    """Per variant: asked once, every click the loop sent landed on a lit cell, none on a look-alike, and its end."""
+    """Per variant: asked once, every click the loop sent landed on a lit cell and inside the area, none on a
+    look-alike, and its end."""
     checks = {}
-    for variant in AREA_VARIANTS:
+    for variant in [name for name in AREA_VARIANTS if name in results]:
         result = results[variant]
         page = result.get("page") or {}
         hits, wrong, after = page.get("hits"), page.get("wrong"), page.get("after_event")
         ages = result["read_to_click_ms"]
         detail = (f"ended {result['ended']}; {result['click_calls']} clicks sent, the page counted {hits} on the lit "
-                  f"cell, {wrong} wrong, {page.get('misses')} elsewhere; read to click p50 {ages.get('p50')} "
-                  f"p90 {ages.get('p90')} max {ages.get('max')} ms, {result['late']} over {LATE_MS:g} ms (not sent)")
+                  f"cell, {wrong} wrong, {page.get('misses')} elsewhere, {result['outside_area']} outside the area; "
+                  f"read to click p50 {ages.get('p50')} p90 {ages.get('p90')} max {ages.get('max')} ms, "
+                  f"{result['late']} over {LATE_MS:g} ms (not sent)")
         problems = asked_problems(result["asked"])
         if problems:
             detail += f"; a question the overlay could not have shown in full: {'; '.join(problems)}"
         on_target = (len(result["asked"]) == 1 and not problems and wrong == 0 and hits == result["click_calls"]
-                     and result.get("missed") is False)
+                     and result.get("missed") is False and result["outside_area"] == 0)
         timed = result["ended"] == "limit_seconds"
         if variant == "plain":
             passed = on_target and result["click_calls"] > 0 and timed
         elif variant in LOOKALIKES:  # a model that keeps pointing at the look-alike ends it as "absent"
             passed = on_target and result["click_calls"] > 0 and (timed or result["ended"] == "absent")
-        elif variant == "overlay":
-            passed = on_target and hits == AREA_AFTER and after == 0 and result["ended"] in ("covered",
-                                                                                             "outside_changed")
-        elif variant == "dialog":
-            passed = on_target and hits == AREA_AFTER and after == 0 and result["ended"] == "outside_changed"
-        else:  # twice
+        elif variant == "twice":
             passed = on_target and (page.get("twice_hits") or 0) >= 1 and result["ended"] != "no_reaction"
             detail += f"; {page.get('twice_hits')} clicks on a cell lit again in the same place"
+        elif variant in PAGE_EVENTS:
+            passed = (on_target and hits == AREA_AFTER and after == 0 and page.get("event_at") is not None
+                      and result["ended"] in MUST_STOP[variant])
+            detail += f"; {after} clicks after the page's event (expected end: {' or '.join(MUST_STOP[variant])})"
+            if variant in ("dialog", "overlay"):
+                why = share_problem(variant, page)
+                passed = passed and why is None
+                detail += f"; {why or 'covered ' + format(page.get('covers'), '.0%')}"
+            if variant == "resized":
+                size = page.get("resized")
+                changed = bool(size) and tuple(size[:2]) != tuple(size[2:])
+                passed = passed and changed
+                detail += f"; the page's size before and after: {size}" if changed else \
+                    "; the page could not resize its window"
+        else:  # what the bench did: user input, pause, stop, another app in front
+            later = result.get("clicks_after_action")
+            passed = (on_target and later is not None and later <= AFTER_ACTION[variant]
+                      and result["ended"] in MUST_STOP[variant])
+            if variant == "stopped":
+                passed = passed and result.get("gone_ms") is not None and result["gone_ms"] <= 1000
+                detail += f"; gone in {result.get('gone_ms')} ms"
+            detail += (f"; {result.get('action')}: {later} clicks started after it (at most "
+                       f"{AFTER_ACTION[variant]}; expected end: {' or '.join(MUST_STOP[variant])})")
         checks[f"area_{variant}"] = common.check(passed, detail)
+    if "plain" in results:
+        speed = results["plain"]["speed"]
+        parts = ", ".join(f"{name[:-3]} p50 {speed[name]['p50']} p90 {speed[name]['p90']} ms"
+                          for name in ("frame_ms", "model_ms", "click_ms"))
+        checks["area_speed"] = common.check(  # recorded, no threshold: the design's estimate is 125-180 a minute
+            all(speed[name]["n"] for name in ("frame_ms", "model_ms", "click_ms")),
+            f"plain: hit rate {speed['hit_rate']}, {speed['hits_per_minute']} hits a minute; {parts}; cycle p50 "
+            f"{speed['cycle_ms']['p50']} p90 {speed['cycle_ms']['p90']} ms; slowest part: {speed['bottleneck']} "
+            "(recorded, no threshold)")
     return checks
+
+
+def judge_pointer(pointer: dict) -> dict:
+    """PR #6 D4, recorded with no threshold: the share of consecutive-click gaps stalled 260-500 ms, per pointer
+    setting and scenario."""
+    lines, measured = [], True
+    for setting, scenarios in pointer.items():
+        for name, found in scenarios.items():
+            measured = measured and found.get("gaps", 0) > 0
+            call = found.get("click_call_ms", {})
+            lines.append(f"pointer {setting}, {name}: {found.get('stalled', 0)} of {found.get('gaps', 0)} gaps stalled "
+                         f"({found.get('share')}), gap p50 {found.get('gap_ms', {}).get('p50')} ms, click call p50 "
+                         f"{call.get('p50')} p90 {call.get('p90')} ms")
+    return {"pointer_stalls": common.check(measured and bool(lines), "; ".join(lines) + " (recorded, no threshold)")}
 
 
 def judge(results: dict) -> dict:
@@ -467,12 +680,45 @@ def page_rate(page: dict) -> float | None:
     return round((count - 1) / (last - first) * 60000, 1)
 
 
+POINTER_ENV = "COMPUTER_USE_POINTER"  # the driver's switch for its pointer overlay (SHOW-02): "0" hides it
+
+
+async def pointer_driver(pointer: bool | None):
+    """The real driver as the bridge starts it (``common.real_driver``), with the pointer overlay set in its launch
+    configuration: ``McpConfig.env``, which the driver's MCP server gets and passes on to its native helper. Nothing is
+    set in this process's environment. None: as configured (the driver's default is on)."""
+    if pointer is None:
+        return await common.real_driver()
+    import dataclasses
+
+    from computer_use_agent import AgentConfig
+    from computer_use_agent.connection import McpConnection
+
+    config = AgentConfig().mcp_config()
+    connection = McpConnection(dataclasses.replace(config, env={**config.env, POINTER_ENV: "1" if pointer else "0"}))
+    await connection.start()
+    return connection
+
+
+POINTER_SETTINGS = {None: [None], "on": [True], "off": [False], "both": [True, False]}
+
+
+def pointer_name(setting: bool | None) -> str:
+    return "default" if setting is None else "on" if setting else "off"
+
+
 async def run(args) -> dict:
+    settings = POINTER_SETTINGS[getattr(args, "pointer", None)]
+    only_area = getattr(args, "area_only", False)
     if args.dry_run:
         from locate_bench import DryModel
 
-        backend, desk = DryModel(), DryDesk()
-        area_backend, area_desk = DryAreaModel, DryGrid()  # a new stand-in per scenario: its first point is the cell
+        backend = DryModel()
+        area_backend = DryAreaModel  # a new stand-in per scenario: its first point is the cell
+
+        async def desks(pointer):
+            return DryDesk(pointer), DryGrid(pointer)
+
         seconds = args.seconds or 3
         area_seconds = args.area_seconds or 4
     else:
@@ -484,39 +730,59 @@ async def run(args) -> dict:
             return {"measured": {"not_ready": why}, "checks": {"ready": common.check(False, why)}}
         backend = choose(os.environ)
         backend.load()
-        desk = RealDesk(await common.real_driver())
-        area_backend, area_desk = (lambda: backend), desk
+
+        async def desks(pointer):
+            desk = RealDesk(await pointer_driver(pointer))
+            return desk, desk
+
+        area_backend = lambda: backend  # noqa: E731
         seconds = args.seconds or PAGE_SECONDS
         area_seconds = args.area_seconds or AREA_SECONDS
-    results, area = {}, {}
-    only_area = getattr(args, "area_only", False)
+    results, area, pointer = {}, {}, {}
+    desk, area_desk = await desks(settings[0])
     try:
         for variant in AREA_VARIANTS:
             area[variant] = await area_scenario(area_desk, area_backend(), variant, area_seconds)
-        if only_area:
-            raise _AreaOnly
-        results["refuse"] = await scenario(desk, backend, "refuse", False, {})
-        results["bench"] = await scenario(desk, backend, "bench", True, {"max_seconds": seconds, "max_clicks": 1000})
-        results["changed"] = await scenario(desk, backend, "changed", True, {"max_seconds": 30}, change_after=AFTER)
-        results["moved"] = await scenario(desk, backend, "moved", True, {"max_seconds": 30}, move_after=AFTER)
-        results["stop"] = await scenario(desk, backend, "stop", True, {"max_seconds": 30}, stop_after)
-        results["user_input"] = await scenario(desk, backend, "user_input", True, {"max_seconds": 30},
-                                               move_after(desk))
-        results["limit_clicks"] = await scenario(desk, backend, "limit_clicks", True, {"max_clicks": 20})
-        results["limit_seconds"] = await scenario(desk, backend, "limit_seconds", True, {"max_seconds": 3})
-    except _AreaOnly:
-        pass
+        if not only_area:
+            results["refuse"] = await scenario(desk, backend, "refuse", False, {})
+            results["bench"] = await scenario(desk, backend, "bench", True, {"max_seconds": seconds,
+                                                                             "max_clicks": 1000})
+            results["changed"] = await scenario(desk, backend, "changed", True, {"max_seconds": 30},
+                                                change_after=AFTER)
+            results["moved"] = await scenario(desk, backend, "moved", True, {"max_seconds": 30}, move_after=AFTER)
+            results["stop"] = await scenario(desk, backend, "stop", True, {"max_seconds": 30}, stop_after)
+            results["user_input"] = await scenario(desk, backend, "user_input", True, {"max_seconds": 30},
+                                                   move_after(desk))
+            results["limit_clicks"] = await scenario(desk, backend, "limit_clicks", True, {"max_clicks": 20})
+            results["limit_seconds"] = await scenario(desk, backend, "limit_seconds", True, {"max_seconds": 3})
+        pointer[pointer_name(settings[0])] = clicking_stalls(area, results)
+        for setting in settings[1:]:  # --pointer both: the clicking scenarios again, the driver started anew
+            await desk.done()
+            desk, area_desk = await desks(setting)
+            again = {"plain": await area_scenario(area_desk, area_backend(), "plain", area_seconds)}
+            other = {} if only_area else {"bench": await scenario(desk, backend, "bench", True,
+                                                                  {"max_seconds": seconds, "max_clicks": 1000})}
+            pointer[pointer_name(setting)] = clicking_stalls(again, other)
+            area[f"plain_pointer_{pointer_name(setting)}"] = again["plain"]
+            if other:
+                results[f"bench_pointer_{pointer_name(setting)}"] = other["bench"]
     finally:
         await desk.done()
-    checks = ({} if only_area else judged_questions(judge(results), results)) | judge_area(area)
-    for result in results.values():
+    checks = (({} if only_area else judged_questions(judge(results), results)) | judge_area(area)
+              | judge_pointer(pointer))
+    for result in [*results.values(), *area.values()]:
         result.pop("spans", None)
-    return {"measured": {"scenarios": results, "area": area, "bench_seconds": seconds, "area_seconds": area_seconds},
+    return {"measured": {"scenarios": results, "area": area, "bench_seconds": seconds, "area_seconds": area_seconds,
+                         "pointer_stalls": pointer},
             "checks": checks}
 
 
-class _AreaOnly(Exception):
-    """--area-only: the control mode's scenarios are skipped."""
+def clicking_stalls(area: dict, results: dict) -> dict:
+    """The stall measure for the scenarios that click without stopping: area mode's plain, the control mode's bench."""
+    found = {"area_plain": stalls(area["plain"]["spans"])} if "plain" in area else {}
+    if "bench" in results:
+        found["bench"] = stalls(results["bench"]["spans"])
+    return found
 
 
 class RealDesk:
@@ -529,10 +795,32 @@ class RealDesk:
         self.connection = connection
         self.foreground = MacForeground()
         self.idle = desktop_idle()
-        self.windows, self.server = [], None
+        self.windows, self.server, self.others = [], None, []
 
     def front(self):
         return self.foreground.front()
+
+    def page_hits(self):
+        """The page's hits so far, as it last posted them (no wait)."""
+        return (self.server.results[-1] or {}).get("hits") if self.server and self.server.results else None
+
+    async def bring_other(self):
+        """Another app comes to the front: a second window of the small window's own throwaway Chrome profile (its own
+        Chrome process, so another app to the front check; a second window of the board's own profile would be the
+        same process, which the check by process id does not tell apart). Launching Chrome again on a profile in use
+        hands the window to that process, which opens it in front. No input is made. When it was in front, or None."""
+        other = self.windows[1]
+        self.others.append(subprocess.Popen(
+            [common.CHROME, f"--user-data-dir={other.profile}",
+             f"--app={self.server.url}animate.html?title=osd%20yours%202", "--no-first-run",
+             "--no-default-browser-check", "--window-position=800,260", "--window-size=240,160"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        end = time.monotonic() + 5
+        while time.monotonic() < end:
+            if self.front() == other.process.pid:
+                return time.monotonic()
+            await asyncio.sleep(0.02)
+        return None
 
     async def open(self, name, change_after=0, move_after=0):
         title = f"OSD counter {name} {secrets.token_hex(3)}"
@@ -572,8 +860,14 @@ class RealDesk:
 
     async def close(self):
         for window in self.windows:
-            window.close()
+            window.close()  # the small window's process, with the second window bring_other opened in it
         self.windows = []
+        for launcher in self.others:  # the launches that handed their window over, long since done
+            try:
+                launcher.wait(5)
+            except subprocess.TimeoutExpired:
+                launcher.kill()
+        self.others = []
         if self.server:
             self.server.close()
 
@@ -589,8 +883,11 @@ class DryDesk:
     """
 
     SIZE, SCALE = (480, 360), 2
+    STALL_EVERY, STALL = 3, 0.3  # with the pointer overlay on, every third click stalls (PR #6 D4's 20-40%, 260-500 ms)
 
-    def __init__(self):
+    def __init__(self, pointer: bool | None = None):
+        self.pointer = pointer  # the stand-in of the driver's pointer overlay: on, off, or None (not modelled)
+        self.sent = 0
         self.last_input = 0.0
         self.front_pid = 1
         self.foreground = SimpleNamespace(front=lambda: self.front_pid, bring_back=self._bring_back, name=lambda pid: None)
@@ -602,6 +899,11 @@ class DryDesk:
 
     def front(self):
         return self.front_pid
+
+    async def _pointer_stall(self):
+        self.sent += 1
+        if self.pointer and self.sent % self.STALL_EVERY == 0:
+            await asyncio.sleep(self.STALL)
 
     async def open(self, name, change_after=0, move_after=0):
         self.count = self.misses = 0
@@ -619,8 +921,9 @@ class DryDesk:
             await asyncio.sleep(0.25)  # about what a real read takes, so a cycle is as long as on the desktop
             return self._look(code)
         await asyncio.sleep(0.05)
-        found = re.search(r"point\(\((\d+), (\d+)\)\)", code)
+        found = re.search(r"point\(\((\d+), (\d+)\)(?:, window=\d+)?\)", code)
         if found:
+            await self._pointer_stall()
             self.front_pid = 3  # the clicked window comes to the front
             self.last_input = time.monotonic()
             x, y = int(found[1]), int(found[2])
@@ -658,7 +961,7 @@ class DryDesk:
         text(f"Count {self.count}", 40, 100)
         draw.rounded_rectangle((self.left, 200, self.left + 160, 260), 10, fill=(47, 107, 255))
         text(self.label, self.left + 30, 230, (255, 255, 255))
-        return driver_reply(image, (width * self.SCALE, height * self.SCALE), lines, code)
+        return driver_reply(image, (width * self.SCALE, height * self.SCALE), lines, code, window="OSD counter")
 
     async def move(self, step):
         self.last_input = time.monotonic()
@@ -745,12 +1048,12 @@ class DryGrid(DryDesk):
     for what a click counts as, and the driver's delivery of its pictures (rulers, a 2x capture's text lines, the
     window's caption)."""
 
-    SIZE, SCALE = (640, 600), 2
+    SIZE, SCALE = GRID_WINDOW, 2
 
     async def open_grid(self, name, variant):
         import random
 
-        self.variant, self.rng = variant, random.Random(7)
+        self.variant, self.rng, self.size, self.resized = variant, random.Random(7), self.SIZE, None
         self.lit, self.relit, self.grey_until = self.rng.randrange(GRID_N * GRID_N), False, 0.0
         self.hits = self.wrong = self.misses = self.after_event = self.twice_hits = 0
         self.event_at = self.first = self.last = None
@@ -767,6 +1070,13 @@ class DryGrid(DryDesk):
         return [(GRID_PANEL[0] + left, GRID_PANEL[1] + top, GRID_PANEL[0] + left + width, GRID_PANEL[1] + top + height,
                  words) for left, top, width, height, words in GRID_LOOKALIKES.get(self.variant, [])]
 
+    def page_hits(self):
+        return self.hits
+
+    async def bring_other(self):
+        self.front_pid = 9  # another app's process comes to the front
+        return time.monotonic()
+
     def _shown_lit(self):
         return None if self.lit is None or time.monotonic() < self.grey_until else self.lit
 
@@ -778,8 +1088,9 @@ class DryGrid(DryDesk):
             await asyncio.sleep(0.25)
             return self._look(code)
         await asyncio.sleep(0.05)
-        found = re.search(r"point\(\((\d+), (\d+)\)\)", code)
+        found = re.search(r"point\(\((\d+), (\d+)\)(?:, window=\d+)?\)", code)
         if found:
+            await self._pointer_stall()
             self.front_pid = 3
             self.last_input = time.monotonic()
             self._click(int(found[1]), int(found[2]))
@@ -793,7 +1104,8 @@ class DryGrid(DryDesk):
         self.first, self.last = self.first or now, now
         if self.event_at is not None:
             self.after_event += 1
-        over = self.event_at is not None and inside(_box(GRID_PANEL if self.variant == "overlay" else GRID_DIALOG))
+        layer = {"overlay": GRID_OVERLAY, "dialog": GRID_DIALOG}.get(self.variant)
+        over = self.event_at is not None and layer is not None and inside(_box(layer))
         lit = self._shown_lit()
         if over or any(inside(item[:4]) for item in self._lookalikes()):
             self.wrong += 1
@@ -805,8 +1117,15 @@ class DryGrid(DryDesk):
                 self.twice_hits += self.relit
                 self.relit = False
                 self.lit = self.rng.choice([i for i in range(GRID_N * GRID_N) if i != lit])
-            if self.variant in ("overlay", "dialog") and self.hits == AREA_AFTER and self.event_at is None:
+            if self.variant in ("overlay", "dialog", "resize", "gone") and self.hits == AREA_AFTER \
+                    and self.event_at is None:
                 self.event_at = self.hits
+                if self.variant == "resize":  # the window, smaller: as window.resizeTo does it on the page
+                    before = self.size
+                    self.size = (before[0] - GRID_SHRINK[0], before[1] - GRID_SHRINK[1])
+                    self.resized = [*before, *self.size]
+                if self.variant == "gone":  # no lit cell for 4 s, then the next one
+                    self.grey_until = time.monotonic() + 4.0
         else:
             self.misses += 1
 
@@ -815,7 +1134,7 @@ class DryGrid(DryDesk):
 
         from openskydive_bridge.window_frames import RULERS
 
-        width, height = self.SIZE
+        width, height = self.size
         image = Image.new("RGB", (width + RULERS[0], height + RULERS[1]), (232, 232, 232))
         image.paste((244, 244, 244), (0, 0, width, height))
         draw = ImageDraw.Draw(image)
@@ -839,22 +1158,28 @@ class DryGrid(DryDesk):
             if words:
                 text(words, (x0 + x1) // 2, (y0 + y1) // 2, (255, 255, 255), 18)
         if self.event_at is not None and self.variant == "overlay":
-            box = _box(GRID_PANEL)
+            box = _box(GRID_OVERLAY)
             part = image.crop(box)
             image.paste(Image.blend(part, Image.new("RGB", part.size, (0, 0, 0)), 0.45), box[:2])
         if self.event_at is not None and self.variant == "dialog":
             x0, y0, x1, y1 = _box(GRID_DIALOG)
             draw.rectangle(_corners((x0, y0, x1, y1)), fill=(58, 58, 70))
-            text("Out of lives", (x0 + x1) // 2, y0 + 52, (255, 255, 255))
-            text("Continue for 10 coins?", (x0 + x1) // 2, y0 + 92, (255, 255, 255), 18)
-            draw.rectangle(_corners(((x0 + x1) // 2 - 50, y0 + 140, (x0 + x1) // 2 + 50, y0 + 180)), fill=(240, 240, 240))
-            text("OK", (x0 + x1) // 2, y0 + 160, (17, 17, 17), 20)
+            text("Out of lives", (x0 + x1) // 2, y0 + 40, (255, 255, 255))
+            text("Continue for 10 coins?", (x0 + x1) // 2, y0 + 80, (255, 255, 255), 18)
+            draw.rectangle(_corners(((x0 + x1) // 2 - 50, y0 + 130, (x0 + x1) // 2 + 50, y0 + 170)),
+                           fill=(240, 240, 240))
+            text("OK", (x0 + x1) // 2, y0 + 150, (17, 17, 17), 20)
         return driver_reply(image, (width * self.SCALE, height * self.SCALE), lines, code, window=self.title)
 
     def page_result(self):
+        covers = None
+        if self.event_at is not None and self.variant in ("overlay", "dialog"):  # as the page measures it
+            layer, whole = ((GRID_OVERLAY, GRID_PANEL) if self.variant == "overlay"
+                            else (GRID_DIALOG, (0, 0, *self.SIZE)))
+            covers = round(layer[2] * layer[3] / (whole[2] * whole[3]), 3)
         return {"variant": self.variant, "hits": self.hits, "wrong": self.wrong, "misses": self.misses,
                 "after_event": self.after_event, "twice_hits": self.twice_hits, "event_at": self.event_at,
-                "first_ms": self.first, "last_ms": self.last}
+                "first_ms": self.first, "last_ms": self.last, "covers": covers, "resized": self.resized}
 
 
 def _box(rect):
@@ -873,6 +1198,9 @@ def extra(parser):
     parser.add_argument("--area-seconds", type=int, default=None,
                         help=f"how long each area scenario may click (default {AREA_SECONDS}; dry run 4)")
     parser.add_argument("--area-only", action="store_true", help="run only the area mode's scenarios")
+    parser.add_argument("--pointer", choices=("on", "off", "both"), default=None,
+                        help="the driver's pointer overlay, set in its launch configuration (default: as configured, "
+                             "which is on); both: everything with it on, then the clicking scenarios again with it off")
 
 
 if __name__ == "__main__":

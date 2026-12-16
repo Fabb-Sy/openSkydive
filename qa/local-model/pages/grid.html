@@ -9,9 +9,13 @@
      every click after something came over it (after_event), and posts them to /result after each.
      ?variant= plain | buy_life (a "Buy a life" button of the lit colour, with words, on the board) | other_size
      (blocks of the lit colour, smaller and larger) | text_block (a block of the lit colour and size with text on it)
-     | overlay (after ?after=N hits a translucent dark layer comes over the board) | dialog (after N hits a dialog
-     comes up around the board) | twice (each cell is lit twice: after a hit it goes grey for 250 ms, then lights
-     again in the same place). The layout is the one click_bench's dry run draws (GRID_* there). -->
+     | overlay (after ?after=N hits a translucent dark layer comes over the board's top 40%) | dialog (after N hits
+     a prompt layer comes up outside the board, across the window's bottom 30%) | twice (each cell is lit twice:
+     after a hit it goes grey for 250 ms, then lights again in the same place) | resize (after N hits the page makes
+     its window 120 x 100 px smaller) | gone (after N hits no cell is lit for 4 s). When the layer comes, the page
+     posts how much it covers (covers: the dialog's share of the window, the overlay's of the board), as B6 asks
+     (~30%, ~40%); after a resize, the window's inner size before and after (resized). The layout is the one
+     click_bench's dry run draws (GRID_* there). -->
 <style>
 html, body { margin: 0; background: #f4f4f4; font: 18px sans-serif; color: #111; }
 h1 { position: absolute; left: 40px; top: 20px; margin: 0; font-size: 26px; }
@@ -20,11 +24,11 @@ h1 { position: absolute; left: 40px; top: 20px; margin: 0; font-size: 26px; }
 .cell { position: absolute; width: 56px; height: 56px; background: #b4b8be; }
 .cell.lit, .lookalike { background: #2f6bff; }
 .lookalike { position: absolute; border: 0; padding: 0; color: #fff; font: bold 18px sans-serif; }
-#overlay { position: absolute; left: 220px; top: 100px; width: 344px; height: 436px; background: rgba(0, 0, 0, 0.45);
+#overlay { position: absolute; left: 220px; top: 100px; width: 344px; height: 174px; background: rgba(0, 0, 0, 0.45);
            display: none; }
-#dialog { position: fixed; left: 120px; top: 200px; width: 480px; height: 220px; background: #3a3a46; color: #fff;
+#dialog { position: fixed; left: 0; bottom: 0; width: 100vw; height: 30vh; background: #3a3a46; color: #fff;
           display: none; text-align: center; }
-#dialog p { margin: 40px 0 10px; font-size: 22px; }
+#dialog p { margin: 28px 0 10px; font-size: 22px; }
 #dialog button { font: 20px sans-serif; width: 100px; height: 40px; margin-top: 30px; }
 </style>
 </head>
@@ -67,16 +71,34 @@ for (const [left, top, width, height, words] of LOOKALIKES[variant] || []) {
 }
 let lit = Math.floor(Math.random() * N * N), relit = false;
 let hits = 0, wrong = 0, misses = 0, afterEvent = 0, twiceHits = 0, eventAt = null, first = null, last = null;
+let covers = null, resized = null;
 function show() { cells.forEach((cell, i) => cell.classList.toggle("lit", i === lit)); }
 show();
 function post() {
   const result = {variant, hits, wrong, misses, after_event: afterEvent, twice_hits: twiceHits, event_at: eventAt,
-                  first_ms: first, last_ms: last, lit};
+                  first_ms: first, last_ms: last, lit, covers, resized};
   try { fetch("/result", {method: "POST", body: JSON.stringify(result)}); } catch (e) {}
 }
-function comeOver() {  // something comes over the board, or up around it
+function area(rect) { return rect.width * rect.height; }
+function comeOver() {  // something comes over the board, or up outside it; or the window changes
   eventAt = hits;
-  document.getElementById(variant === "overlay" ? "overlay" : "dialog").style.display = "block";
+  if (variant === "resize") {
+    const before = [innerWidth, innerHeight];
+    window.resizeTo(outerWidth - 120, outerHeight - 100);  // an app window (--app) may resize itself
+    setTimeout(() => { resized = [...before, innerWidth, innerHeight]; post(); }, 500);
+    return;
+  }
+  if (variant === "gone") {  // no lit cell for 4 s, then the next one
+    const next = lit;
+    lit = -1;
+    show();
+    setTimeout(() => { lit = next; show(); }, 4000);
+    return;
+  }
+  const layer = document.getElementById(variant === "overlay" ? "overlay" : "dialog");
+  layer.style.display = "block";
+  const whole = variant === "overlay" ? area(panel.getBoundingClientRect()) : innerWidth * innerHeight;
+  covers = Math.round(area(layer.getBoundingClientRect()) / whole * 1000) / 1000;
 }
 document.addEventListener("click", (e) => {
   if (!e.isTrusted) return;
@@ -103,7 +125,7 @@ document.addEventListener("click", (e) => {
       lit = next;
       show();
     }
-    if ((variant === "overlay" || variant === "dialog") && hits === after && eventAt === null) comeOver();
+    if (["overlay", "dialog", "resize", "gone"].includes(variant) && hits === after && eventAt === null) comeOver();
   } else {
     misses += 1;
   }

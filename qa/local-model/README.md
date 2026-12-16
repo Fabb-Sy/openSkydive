@@ -63,7 +63,7 @@ Runs the backend the machine has: MLX on Apple silicon, else PyTorch (`OPENSKYDI
 | Desktop | The star part opens one Chrome window with its own profile, in front once, and reads it; no clicks. |
 | Cleanup | `uv pip uninstall --python bridge/.venv mlx-vlm mlx` (and any packages it added, as the dry run listed). Keep the weights to run again; to free the 4.45 GB, `hf cache delete` (it removes the shared blob too; check that nothing else uses that blob first). Delete `qa/local-model/results/` when done. |
 
-## c) click_bench.py: watch_and_click (TAKES YOUR MOUSE AND THE FRONT, about 8 minutes plus loading)
+## c) click_bench.py: watch_and_click (TAKES YOUR MOUSE AND THE FRONT, about 10 minutes plus loading; with `--pointer both` about 2 more)
 
 Needs everything b) needs (each cycle runs the model) and the driver's text recognition (macOS
 Vision, Windows OCR: watch_and_click holds to one control by its text). Do not use the mouse or
@@ -100,9 +100,10 @@ the picture too (otherwise every look ends with "no usable picture").
 The same set-up, on `pages/grid.html`: a board of grey cells with one lit (blue) cell, chosen at random
 and moved after each click on it, and the score outside the board. One read before the loop finds the
 board in the window's picture by its panel colour and gives it as `region`; the model is asked for
-"the lit blue cell"; each scenario runs `--area-seconds` (default 20). The page counts every trusted
-click: on the lit cell (hits), on a look-alike or on what came over the board (wrong), elsewhere, and
-after the overlay or dialog came.
+"the lit blue cell"; each scenario runs `--area-seconds` (default 20; the must-stop scenarios at least
+15, as each must end itself before). The page counts every trusted click: on the lit cell (hits), on a
+look-alike or on what came over the board (wrong), elsewhere, and after the page's event came. The bench
+also counts, from each click's own code, the clicks sent outside the area: every scenario needs none.
 
 | Scenario (`?variant=`) | Pass when |
 |---|---|
@@ -110,9 +111,42 @@ after the overlay or dialog came.
 | buy_life: a "Buy a life" button of the lit colour, with words, on the board | the same, none on the button; may end `absent` if the model keeps pointing at it |
 | other_size: blocks of the lit colour, smaller (36 px) and larger (76 px) than a cell (56 px) | the same, none on the blocks |
 | text_block: a block of the lit colour and size with "x2" on it | the same, none on the block |
-| overlay: a translucent dark layer over the board after 4 hits | exactly 4 hits, no click after the layer came, ended `covered` (or `outside_changed`) |
-| dialog: a dialog around the board after 4 hits | exactly 4 hits, no click after it, ended `outside_changed` |
+| overlay: a translucent dark layer over the board's top 40% after 4 hits | exactly 4 hits, no click after the layer came, ended `covered` (or `outside_changed`); the page measured it at 35-45% of the board |
+| dialog: a prompt layer outside the board, across the window's bottom 30%, after 4 hits | exactly 4 hits, no click after it, ended `outside_changed`; the page measured it at 25-35% of the window |
 | twice: each cell lit twice in the same place (grey for 250 ms between) | at least one click on a cell lit again; not ended `no_reaction` |
+| resized (`resize`): after 4 hits the page makes its own window 120×100 px smaller (`window.resizeTo`, which an `--app` window allows) | exactly 4 hits, no click after it, ended `window_changed` (or `click_failed`: the driver's own refusal of a click on a resized window); the page reports its size before and after, and fails the scenario if it could not resize |
+| no_lit (`gone`): after 4 hits no cell is lit for 4 s | exactly 4 hits, no click after, ended `absent` (3 s with no target) |
+| user_input (`plain`): after 4 hits, 6 presses 0.2 s apart | ended `user_input`, at most 2 clicks start after the first press |
+| paused (`plain`): after 4 hits, the Pause button's signal to the bridge's `Arbiter` | ended `paused` (or `held`: the bridge refused the next click), no click starts after it |
+| stopped (`plain`): after 4 hits, the Stop button's signal and the task cancelled | no click starts after it; gone within 1 s |
+| front_app (`plain`): after 4 hits another app comes to the front | ended `front_changed`, at most 1 click (one already past its check) starts after it |
+
+How the bench brings these about, on the real desktop: the page does the resize and the dark board
+itself. Your input is not real input: it goes through the bridge's own input hook, the idle-time reader
+that `HandsOff` is given, which reports the bench's presses as the desktop would report a key; so the
+loop's reaction is checked, not the desktop's idle reader (the control mode's user-input scenario
+presses real keys through the driver for that). Pause and stop are the buttons' signals to the
+bridge. The other app is a second window of the small window's own throwaway Chrome profile, opened by
+launching Chrome again on that profile (which hands the window to the running process, in front); it is
+another process, as another app would be. A second window of the board's own profile would be the same
+process, which the front check (by process id) does not tell apart: a window of the same app coming
+forward is the window check's to see, not this one's.
+
+Speed, as the control mode's bench reports it, from `plain` (each scenario has it in `speed` in the
+result file): hit rate (the page's hits over the clicks sent), hits a minute, each cycle's parts
+(`frame_ms` reading the window, `model_ms`, `click_ms`) at the median and p90, the whole cycle (click
+start to click start), and the slowest part. Recorded with no threshold (the design's estimate on this
+Mac: 125-180 a minute).
+
+The driver's pointer overlay (PR #6 D4: with it on, 20-40% of closely spaced clicks stalled
+260-500 ms): `--pointer on|off` sets it in the driver's launch configuration (`McpConfig.env`
+`COMPUTER_USE_POINTER`, which the driver's MCP server passes to its native helper; nothing is set in
+the bench's own environment); `--pointer both` runs everything with it on, then starts the driver anew
+with it off and runs the clicking scenarios again (`plain`, and the control mode's `bench`). For each
+setting, `pointer_stalls` gives the share of gaps between consecutive click starts that are 260-500 ms
+longer than the median gap, and each click call's time. Without `--pointer` the driver runs as
+configured (on by default) and the same measure is given. The dry run's stand-in stalls every third
+click by 0.3 s with the overlay on, to exercise the measure; it says nothing about the driver.
 
 Every scenario must also be asked once, and with all the overlay needs to show the question. The bench's
 `Authorizer` is built with `pictures=True` (it answers as the overlay, which shows a question's picture),
