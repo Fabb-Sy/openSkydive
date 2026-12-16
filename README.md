@@ -432,8 +432,8 @@ in Settings → Updates → *Check for updates*.
 ## What leaves your computer
 
 - **To the model provider you pick:** your task, and the screenshots and accessibility text of the apps the
-  agent works in. In [Private mode](#private-mode), only steps that pass the check run, so screenshots and
-  accessibility text come from the one app you share. Code written to get past the check is not covered; see
+  agent works in. In [Private mode](#private-mode), only steps that pass the check run. Those steps read
+  screenshots and accessibility text from the one app you share. Code written to get past the check is not covered; see
   [what Private mode does not guarantee](#private-mode). With Ollama or LM Studio, model calls stay on your computer.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to.
 - **Notes for one app** stay on your computer and go to the model provider only with a request for that app.
