@@ -36,16 +36,40 @@ event protocol.
 ### Events (bridge to overlay)
 
 `heard` (voice text), `thinking`, `step` (title, number), `guide` (point,
-circle, label), `confirm` (question, and an optional `preview`: a small
-`data:image/jpeg;base64,` or `data:image/png;base64,` picture of at most
-98304 characters, shown under the question and never stored; anything else in
-it is ignored), `paused`, `undone`, `done` (summary),
+circle, label), `confirm` (see below), `paused`, `undone`, `done` (summary),
 `failed` (reason, state left behind).
+
+`confirm` is `{type, task, id, question, allow, preview?, screen_text?, target?}`:
+
+- `question`: the bridge's own words, shown whole in the panel under the label
+  "openSkydive".
+- `preview`: a picture of what is asked about, a `data:image/jpeg;base64,` or
+  `data:image/png;base64,` URL of at most 98304 characters, up to 480 px on its
+  long side (it may be an overview with a zoomed view of the target below). A
+  question that has it always opens the panel and is never answered from the
+  pill. The overlay offers Allow only once the picture has loaded and is at
+  most 1024 px each way; if the field is anything else, fails to load or is
+  larger, it says "No picture of the area could be shown, so this cannot be
+  allowed." and offers only Skip, and the allow shortcut does nothing. The
+  picture is never stored, never passed to the overlay's other windows, and
+  removed from the line before the core relays it to MCP clients.
+- `screen_text`: text read from the person's window in the area, at most 8
+  strings of at most 80 characters each, shown one line each under "Text in
+  the area, as read from your window". Anything else is treated as absent.
+- `target`: the assistant's own words for what it will click, at most 200
+  characters, shown in quotes under "The assistant describes it as". Anything
+  else is treated as absent.
+
+All three texts are shown as plain text, never as markup.
 
 ### Commands (overlay to bridge)
 
-`start` (text, mode), `follow_up` (text), `stop`, `pause`, `resume`,
+`start` (text, mode, ui), `follow_up` (text, ui), `stop`, `pause`, `resume`,
 `answer` (allow or skip), `set_mode`.
+
+`ui` lists what the overlay can show. This overlay always sends
+`["confirm_picture"]`: it shows a confirm's picture and allows none without
+it. The bridge offers watch_and_click's area mode only when it gets this.
 
 ## Behaviour
 

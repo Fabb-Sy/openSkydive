@@ -280,6 +280,17 @@ mod tests {
     }
 
     #[test]
+    fn a_request_keeps_what_the_overlay_shows_as_it_gets_the_notes() {
+        for line in [
+            r#"{"dir":"command","type":"start","task":"t1","text":"Export","mode":"act","ui":["confirm_picture"]}"#,
+            r#"{"dir":"command","type":"follow_up","task":"t1","text":"Now send it","ui":["confirm_picture"]}"#,
+        ] {
+            assert_eq!(parsed(&with_notes(line, &mail(), Some("Mail")))["ui"], serde_json::json!(["confirm_picture"]));
+            assert_eq!(with_notes(line, &AppNotes::default(), Some("Mail")), line);
+        }
+    }
+
+    #[test]
     fn without_an_app_in_front_the_line_says_none() {
         assert!(parsed(&with_notes(START, &mail(), None)).get("front_app").is_none());
     }

@@ -33,6 +33,8 @@ const QUESTIONS: Record<Exclude<Ask, "none">, (task: string) => AgentEvent> = {
     question: "Allow clicks inside the outlined area of Ledger?",
     allow: "Allow",
     preview: AREA_PREVIEW,
+    screen_text: ["Invoices", "Row 3 · Paid"],
+    target: "the lit cell in row 3",
   }),
 };
 

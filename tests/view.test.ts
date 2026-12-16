@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
 import { defaultBindings, keyLabels, NO_KEY_LABELS, type KeyLabels } from "../src/core/shortcuts";
+import { routeShortcut } from "../src/core/shortcutRouter";
 import { createView, type Intent } from "../src/ui/view";
 
 let root: HTMLElement;
@@ -600,34 +601,65 @@ describe("without voice", () => {
 
 describe("a question's picture", () => {
   const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const MISSING = "No picture of the area could be shown, so this cannot be allowed.";
+  const QUESTION = "Allow clicks in this area of Ledger, again and again until the time limit, as long as the cell is lit?";
   const working: OverlayInput[] = [...started, { type: "step", task: "t1", n: 1, title: "Watching the window", dry: false }];
-  const ask = (preview?: unknown): OverlayInput =>
-    ({ type: "confirm", task: "t1", id: "c1", question: "Allow clicks in this area?", allow: "Allow", preview }) as OverlayInput;
+  const ask = (preview?: unknown, extra: Record<string, unknown> = {}): OverlayInput =>
+    ({ type: "confirm", task: "t1", id: "c1", question: QUESTION, allow: "Allow", preview, ...extra }) as OverlayInput;
   const images = (): HTMLImageElement[] => [...root.querySelectorAll("img")];
+  /** The question's own buttons, in the panel or the pill. */
+  const buttons = (): string[] =>
+    [...root.querySelectorAll("[data-part=ask] button, [data-part=pill] button")].map(
+      (b) => b.textContent?.trim() || (b.getAttribute("aria-label") ?? ""),
+    );
+  const missing = (): HTMLElement | null => root.querySelector<HTMLElement>("[data-part=picture-missing]");
 
-  it("shows under the question in the pill, with the question and buttons still there", () => {
-    show(state([...working, ask(PNG)]));
+  /** The view and the reducer together, as the controller joins them: the view's picture reports reach the state. */
+  function live(inputs: OverlayInput[]): { current: () => OverlayState } {
+    let current = state(inputs);
+    const draw = createView(
+      root,
+      (intent) => {
+        intents.push(intent);
+        if (intent.type === "picture") {
+          current = reduce(current, { type: intent.shown ? "ui/pictureShown" : "ui/pictureFailed", id: intent.id });
+          draw(current);
+        }
+      },
+      () => NO_KEY_LABELS,
+    );
+    root.replaceChildren();
+    draw(current);
+    return { current: () => current };
+  }
+
+  const load = (image: HTMLImageElement | undefined, width: number, height: number): void => {
+    Object.defineProperty(image, "naturalWidth", { value: width, configurable: true });
+    Object.defineProperty(image, "naturalHeight", { value: height, configurable: true });
+    image?.dispatchEvent(new Event("load"));
+  };
+
+  it("opens the panel, with the whole question, the picture and the buttons, and offers Allow only once it is shown", () => {
+    const view = live([...working, ask(PNG)]);
+    expect(root.querySelector("[data-part=panel]")).not.toBeNull();
+    expect(text("[data-part=question]")).toBe(QUESTION);
     const [image] = images();
     expect(image?.getAttribute("src")).toBe(PNG);
     expect(image?.getAttribute("alt")).toBe("The area the clicks are limited to");
-    expect(text("[data-part=title]")).toBe("Allow clicks in this area?");
+    // Before the picture is drawn there is nothing to allow.
+    expect(buttons()).toContain("Skip");
+    expect(buttons()).not.toContain("Allow");
+    expect(routeShortcut("allow", view.current())).toBeNull();
+    load(image, 480, 300);
+    expect(view.current().confirm?.picture).toBe("shown");
+    expect(routeShortcut("allow", view.current())).toEqual({ type: "answer", allow: true });
     expect(() => button("Allow")).not.toThrow();
-    expect(() => button("Skip")).not.toThrow();
-    // The picture follows the line with the question and buttons, so it never covers them.
-    const row = root.querySelector(".pill-row");
-    expect(row?.contains(image as Node)).toBe(false);
-    expect(row?.compareDocumentPosition(image as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-  });
-
-  it("shows between the question and its buttons in the panel", () => {
-    show(state([...working, ask(PNG), { type: "ui/open" }]));
-    const [image] = images();
-    expect(image?.getAttribute("src")).toBe(PNG);
-    expect(image?.getAttribute("alt")).toBe("The area the clicks are limited to");
-    expect(text("[data-part=question]")).toBe("Allow clicks in this area?");
+    expect(missing()?.hidden).toBe(true);
     const question = root.querySelector("[data-part=question]") as Node;
     expect(question.compareDocumentPosition(image as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect((image as Node).compareDocumentPosition(button("Allow"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    button("Allow").click();
+    expect(intents.at(-1)).toEqual({ type: "answer", allow: true });
   });
 
   it.each([
@@ -638,40 +670,114 @@ describe("a question's picture", () => {
     ["characters that are not base64", 'data:image/png;base64,x" onerror="alert(1)'],
     ["one over the length limit", `data:image/png;base64,${"A".repeat(98_304)}`],
     ["a number", 7],
-  ])("is not drawn for %s, and the question shows as before", (_name, preview) => {
-    show(state([...working, ask(preview)]));
+    ["the parser's mark for one that may not be shown", ""],
+  ])("for %s, says no picture could be shown and offers no Allow", (_name, preview) => {
+    const view = live([...working, ask(preview)]);
+    expect(routeShortcut("allow", view.current())).toBeNull();
     expect(images()).toEqual([]);
-    expect(text("[data-part=title]")).toBe("Allow clicks in this area?");
-    show(state([...working, ask(preview), { type: "ui/open" }]));
+    expect(text("[data-part=question]")).toBe(QUESTION);
+    expect(missing()?.hidden).toBe(false);
+    expect(missing()?.textContent).toBe(MISSING);
+    expect(buttons()).toEqual(["Skip"]);
+  });
+
+  it.each<[string, (image: HTMLImageElement | undefined) => void]>([
+    ["fails to load", (image) => image?.dispatchEvent(new Event("error"))],
+    ["is wider than 1024 px", (image) => load(image, 1025, 300)],
+    ["is taller than 1024 px", (image) => load(image, 300, 1025)],
+    ["decodes to nothing", (image) => load(image, 0, 0)],
+  ])("when the picture %s, says no picture could be shown and offers no Allow", (_name, happen) => {
+    const view = live([...working, ask(PNG)]);
+    happen(images()[0]);
+    expect(view.current().confirm?.picture).toBe("missing");
+    expect(routeShortcut("allow", view.current())).toBeNull();
+    expect(routeShortcut("skip", view.current())).toEqual({ type: "answer", allow: false });
     expect(images()).toEqual([]);
-    expect(text("[data-part=question]")).toBe("Allow clicks in this area?");
+    expect(missing()?.hidden).toBe(false);
+    expect(missing()?.textContent).toBe(MISSING);
+    expect(buttons()).toEqual(["Skip"]);
+  });
+
+  it("is drawn at a picture of exactly 1024 px each way", () => {
+    const view = live([...working, ask(PNG)]);
+    load(images()[0], 1024, 1024);
+    expect(view.current().confirm?.picture).toBe("shown");
   });
 
   it("is never drawn from a state that holds a bad one", () => {
-    const asked = state([...working, ask(PNG)]);
-    show({ ...asked, confirm: { id: "c1", question: "Allow?", allow: "Allow", preview: "javascript:alert(1)" } });
+    const asked = { ...state([...working, ask(PNG)]) };
+    show({ ...asked, confirm: { ...(asked.confirm as NonNullable<OverlayState["confirm"]>), preview: "javascript:alert(1)" } });
     expect(images()).toEqual([]);
   });
 
+  it.each<[string, unknown]>([
+    ["a valid one", PNG],
+    ["an invalid one", "javascript:alert(1)"],
+  ])("with %s, is never in the pill, which shows neither it nor Allow", (_name, preview) => {
+    show(state([...working, ask(preview), { type: "ui/close" }]));
+    expect(root.querySelector("[data-part=pill]")).not.toBeNull();
+    expect(root.querySelector("[data-part=pill] img")).toBeNull();
+    expect(text("[data-part=title]")).toBe("Open the panel to review");
+    expect(buttons()).not.toContain("Allow");
+    expect(root.innerHTML).not.toContain("base64");
+    button("Expand").click();
+    expect(intents.at(-1)).toEqual({ type: "open" });
+  });
+
+  it("leaves a question without a picture as it was, in the pill, with Allow", () => {
+    show(state([...working, ask()]));
+    expect(root.querySelector("[data-part=pill]")).not.toBeNull();
+    expect(text("[data-part=title]")).toBe(QUESTION);
+    expect(() => button("Allow")).not.toThrow();
+    show(state([...working, ask(), { type: "ui/open" }]));
+    expect(missing()?.hidden).toBe(true);
+    expect(() => button("Allow")).not.toThrow();
+  });
+
+  it("shows the bridge's question, the text in the area and the assistant's words in their own labelled blocks, as text", () => {
+    const screen_text = ["<b>Row 3</b>", '<img src=x onerror="alert(1)">'];
+    const target = "the <script>alert(1)</script> cell";
+    live([...working, ask(PNG, { screen_text, target })]);
+    const block = (part: string): HTMLElement => root.querySelector(`[data-part=${part}]`) as HTMLElement;
+    expect(block("question-block").querySelector(".ask-label")?.textContent).toBe("openSkydive");
+    expect(block("screen-text").querySelector(".ask-label")?.textContent).toBe("Text in the area, as read from your window");
+    expect(block("target").querySelector(".ask-label")?.textContent).toBe("The assistant describes it as");
+    expect([...block("screen-text").querySelectorAll("li")].map((li) => li.textContent)).toEqual(screen_text);
+    expect(block("target").querySelector(".target-text")?.textContent).toBe(`“${target}”`);
+    // Rendered literally: no element came from the text.
+    expect(root.querySelector("[data-part=ask] b, [data-part=ask] script")).toBeNull();
+    expect(root.querySelectorAll("img")).toHaveLength(1);
+    // Three separate blocks, not one inside another.
+    for (const [a, b] of [["question-block", "screen-text"], ["screen-text", "target"], ["question-block", "target"]] as const) {
+      expect(block(a).contains(block(b))).toBe(false);
+      expect(block(b).contains(block(a))).toBe(false);
+    }
+  });
+
+  it("shows neither block when the screen text or the target broke their limits", () => {
+    live([...working, ask(PNG, { screen_text: ["x".repeat(81)], target: "y".repeat(201) })]);
+    expect(root.querySelector<HTMLElement>("[data-part=screen-text]")?.hidden).toBe(true);
+    expect(root.querySelector<HTMLElement>("[data-part=target]")?.hidden).toBe(true);
+    expect(root.textContent).not.toContain("x".repeat(81));
+  });
+
   it.each<[string, OverlayInput]>([
-    ["the question is answered", { type: "ui/answer", allow: true }],
+    ["the question is answered", { type: "ui/answer", allow: false }],
     ["the task is stopped", { type: "stopped", task: "t1" }],
     ["the task is done", { type: "done", task: "t1", summary: "Clicked it", steps: 2 }],
-  ])("goes when %s, in the pill and the panel", (_name, input) => {
+  ])("goes when %s", (_name, input) => {
     show(state([...working, ask(PNG)]));
+    expect(images()).toHaveLength(1);
     show(state([...working, ask(PNG), input]));
-    expect(images()).toEqual([]);
-    show(state([...working, ask(PNG), { type: "ui/open" }]));
-    show(state([...working, ask(PNG), { type: "ui/open" }, input]));
     expect(root.querySelector("img")).toBeNull();
     expect(root.innerHTML).not.toContain("base64");
   });
 
-  it("is let go by the view that is not on screen", () => {
+  it("is let go when the panel gives way to the pill", () => {
     show(state([...working, ask(PNG)]));
-    const inPill = images()[0];
-    show(state([...working, ask(PNG), { type: "ui/open" }]));
-    expect(inPill?.isConnected).toBe(false);
-    expect(inPill?.hasAttribute("src")).toBe(false);
+    const inPanel = images()[0];
+    show(state([...working, ask(PNG), { type: "ui/close" }]));
+    expect(inPanel?.isConnected).toBe(false);
+    expect(inPanel?.hasAttribute("src")).toBe(false);
   });
 });

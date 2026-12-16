@@ -81,6 +81,25 @@ pub fn reply_id(line: &str) -> Option<String> {
     value.get("id")?.as_str().map(str::to_string)
 }
 
+/// A bridge line as remote clients get it: a `confirm` loses its `preview` and `screen_text`, the picture of
+/// the person's window and the text read from it, which only the overlay may show. Every other line, and a
+/// line that is not JSON, is unchanged.
+pub fn for_remote(line: &str) -> std::borrow::Cow<'_, str> {
+    let Ok(Value::Object(mut event)) = serde_json::from_str::<Value>(line) else {
+        return line.into();
+    };
+    if event.get("type").and_then(Value::as_str) != Some("confirm") {
+        return line.into();
+    }
+    // What the question shows of the user's window: its picture and the text read from it.
+    let picture = event.remove("preview").is_some();
+    let words = event.remove("screen_text").is_some();
+    if !picture && !words {
+        return line.into();
+    }
+    Value::Object(event).to_string().into()
+}
+
 const MODES: [&str; 3] = ["act", "dry", "guide"];
 
 pub fn parse_action(line: &str) -> Option<RemoteAction> {
@@ -327,6 +346,33 @@ mod tests {
     use std::time::Duration;
 
     const WAIT: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn a_confirm_reaches_remote_clients_without_its_picture_and_with_everything_else() {
+        let line = r#"{"dir":"event","type":"confirm","task":"t1","id":"c2","question":"Click inside the area?","allow":"Allow","preview":"data:image/png;base64,iVBORw0KGgo=","screen_text":["Cell 3"],"target":"the lit cell"}"#;
+        let sent: Value = serde_json::from_str(&for_remote(line)).unwrap();
+        let mut expected: Value = serde_json::from_str(line).unwrap();
+        expected.as_object_mut().unwrap().remove("preview");
+        expected.as_object_mut().unwrap().remove("screen_text");
+        assert_eq!(sent, expected);
+        assert!(sent.get("preview").is_none() && sent.get("screen_text").is_none());
+        assert!(!for_remote(line).contains("base64") && !for_remote(line).contains("Cell 3"));
+        assert_eq!(sent["target"], "the lit cell");
+    }
+
+    #[test]
+    fn every_other_line_reaches_remote_clients_byte_for_byte() {
+        for line in [
+            r#"{"dir":"event","type":"confirm","task":"t1","id":"c1","question":"Send this reply to Mara?","allow":"Send"}"#,
+            r#"{"dir":"event","type":"step","task":"t1","n":1,"title":"Open File menu","dry":false,"preview":"x"}"#,
+            r#"{"dir":"event",  "type":"thinking","task":"t1"}"#,
+            r#"["confirm",{"preview":"x"}]"#,
+            "not json",
+            "",
+        ] {
+            assert_eq!(for_remote(line), line);
+        }
+    }
 
     #[test]
     fn reads_a_run_task_with_its_mode() {

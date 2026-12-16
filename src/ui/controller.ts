@@ -1,5 +1,5 @@
-import { initialState, isRunning, reduce, type OverlayInput, type OverlayState, type Preferences } from "../core/overlayState";
-import type { AgentCommand, Mode } from "../core/protocol";
+import { canAllow, initialState, isRunning, reduce, type OverlayInput, type OverlayState, type Preferences } from "../core/overlayState";
+import { OVERLAY_UI, type AgentCommand, type Mode } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
 import type { Intent, Pane } from "../core/intent";
 import { routeShortcut } from "../core/shortcutRouter";
@@ -63,6 +63,8 @@ export class Controller {
         return this.apply({ type: "ui/setMode", mode: intent.mode });
       case "answer":
         return this.answer(intent.allow);
+      case "picture":
+        return this.apply({ type: intent.shown ? "ui/pictureShown" : "ui/pictureFailed", id: intent.id });
       case "guideNext":
         return this.apply({ type: "ui/guideNext" });
       case "setPreferences":
@@ -106,8 +108,15 @@ export class Controller {
       driven
         ? { type: "drive", task, text: request, mode }
         : followUp
-          ? { type: "follow_up", task, text: request, previous_request: before.request, previous_summary: before.message }
-          : { type: "start", task, text: request, mode },
+          ? {
+              type: "follow_up",
+              task,
+              text: request,
+              previous_request: before.request,
+              previous_summary: before.message,
+              ui: [...OVERLAY_UI],
+            }
+          : { type: "start", task, text: request, mode, ui: [...OVERLAY_UI] },
     );
     this.agentMode = mode;
   }
@@ -120,6 +129,8 @@ export class Controller {
   private answer(allow: boolean): void {
     const { confirm } = this.state;
     if (confirm === null) return;
+    // No allow goes out for a question whose picture is not on screen, whoever asks.
+    if (allow && !canAllow(this.state)) return;
     this.sendForTask((task) => ({ type: "answer", task, id: confirm.id, allow }));
     this.apply({ type: "ui/answer", allow });
   }

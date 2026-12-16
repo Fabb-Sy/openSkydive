@@ -1,4 +1,4 @@
-import { isPreviewDataUrl, type AgentEvent, type Mode } from "./protocol";
+import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type Mode } from "./protocol";
 import type { Settings } from "../settings/api";
 
 export type Phase =
@@ -59,13 +59,39 @@ export function chosenIn(settings: Pick<Settings, "defaultView" | "privateMode" 
 
 export const PICK_APP = "Pick the app to share";
 
+/**
+ * Where a question's picture is: `none` for a question sent without one; `pending` until the panel has drawn it;
+ * `shown` once it has; `missing` when it was sent but may not, or could not, be shown.
+ * A question sent with a picture can be allowed only once it is `shown`.
+ */
+export type Picture = "none" | "pending" | "shown" | "missing";
+
+/** The largest picture, in pixels each way, the overlay draws; a larger one is `missing`. */
+export const PICTURE_MAX_SIDE = 1024;
+
 export interface ConfirmRequest {
   id: string;
+  /** The bridge's own words. */
   question: string;
   allow: string;
-  /** A small picture of what is asked about, shown under the question. Never stored anywhere else. */
+  /** A picture of what is asked about, shown under the question. Never stored anywhere else. */
   preview: string | null;
+  picture: Picture;
+  /** Text read from the person's window in the area, one line each. */
+  screenText: string[];
+  /** What the assistant says it will click, in its own words. */
+  target: string | null;
 }
+
+/** True when the open question may be allowed now: it needs no picture, or its picture is on screen. */
+export function canAllow(state: OverlayState): boolean {
+  const picture = state.phase === "confirm" ? state.confirm?.picture : undefined;
+  return picture === "none" || picture === "shown";
+}
+
+/** True when the open question came with a picture: it is answered in the panel, never in the pill. */
+export const asksWithPicture = (state: OverlayState): boolean =>
+  state.confirm !== null && state.confirm.picture !== "none";
 
 export interface OverlayState {
   phase: Phase;
@@ -118,6 +144,9 @@ export type UiAction =
   | { type: "ui/toggleMic" }
   | { type: "ui/setMode"; mode: Mode }
   | { type: "ui/answer"; allow: boolean }
+  /** The panel drew the question's picture, or could not. */
+  | { type: "ui/pictureShown"; id: string }
+  | { type: "ui/pictureFailed"; id: string }
   | { type: "ui/guideNext" }
   | { type: "ui/setPreferences"; chosen: Chosen }
   | { type: "ui/tick"; at: number };
@@ -238,7 +267,11 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
     case "ui/setMode":
       return isRunning(state.phase) ? state : { ...state, mode: action.mode };
     case "ui/answer":
-      return state.phase === "confirm" ? { ...state, phase: "thinking", confirm: null } : state;
+      if (state.phase !== "confirm" || (action.allow && !canAllow(state))) return state;
+      return { ...state, phase: "thinking", confirm: null };
+    case "ui/pictureShown":
+    case "ui/pictureFailed":
+      return pictureDrawn(state, action.id, action.type === "ui/pictureShown" ? "shown" : "missing");
     case "ui/guideNext":
       return nextGuide(state);
     case "ui/tick":
@@ -246,6 +279,28 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
         ? { ...state, elapsedMs: Math.max(0, action.at - state.startedAt) }
         : state;
   }
+}
+
+/** Once missing, a picture stays missing: only a new question can bring the allow button back. */
+function pictureDrawn(state: OverlayState, id: string, picture: "shown" | "missing"): OverlayState {
+  const { confirm } = state;
+  if (confirm === null || confirm.id !== id || confirm.picture === "none" || confirm.picture === "missing") return state;
+  if (confirm.picture === picture) return state;
+  return { ...state, confirm: { ...confirm, picture } };
+}
+
+function confirmOf(event: Extract<AgentEvent, { type: "confirm" }>): ConfirmRequest {
+  const sent = event.preview !== undefined;
+  const preview = sent && isPreviewDataUrl(event.preview) ? event.preview : null;
+  return {
+    id: event.id,
+    question: event.question,
+    allow: event.allow,
+    preview,
+    picture: !sent ? "none" : preview === null ? "missing" : "pending",
+    screenText: isScreenText(event.screen_text) ? [...event.screen_text] : [],
+    target: isTarget(event.target) ? event.target : null,
+  };
 }
 
 function reduceHeard(state: OverlayState, event: Extract<AgentEvent, { type: "heard" }>): OverlayState {
@@ -267,17 +322,11 @@ function reduceTaskEvent(state: OverlayState, event: Exclude<AgentEvent, { type:
       const { type: _type, task: _task, ...mark } = event;
       return addGuide(state, mark);
     }
-    case "confirm":
-      return {
-        ...state,
-        phase: "confirm",
-        confirm: {
-          id: event.id,
-          question: event.question,
-          allow: event.allow,
-          preview: isPreviewDataUrl(event.preview) ? event.preview : null,
-        },
-      };
+    case "confirm": {
+      const confirm = confirmOf(event);
+      // A question with a picture is answered in the panel, where the picture, its text and the whole question show.
+      return { ...state, phase: "confirm", confirm, view: confirm.picture === "none" ? state.view : "panel" };
+    }
     case "paused":
       return {
         ...state,

@@ -230,17 +230,38 @@ body {
 .ask, .result { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
 .question, .answer, .detail { flex: 1 1 100%; margin: 0; font-size: 15px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .question { color: var(--amber); }
-/* A question's picture: small, below the question, never covering it or the buttons. */
+/* A question's parts, each in its own labelled block, so whose words are whose is plain to see. */
+.ask-block { flex: 1 1 100%; display: flex; flex-direction: column; gap: 2px; }
+.ask-label { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--meta); }
+.ask-block.screen-text, .ask-block.target {
+  padding: 6px 10px;
+  border-radius: 6px;
+  border-left: 3px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.06);
+}
+.ask-block.target { border-left-color: var(--blue); }
+.screen-lines { margin: 0; padding: 0; list-style: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.screen-lines li, .target-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.target-text { font-size: 14px; font-style: italic; }
+.picture-missing { flex: 1 1 100%; margin: 0; font-size: 14px; font-weight: 600; color: var(--red); }
+/* A question's picture: up to 480 px wide, below the question, never covering it or the buttons. */
 .preview { flex: 1 1 100%; line-height: 0; }
 .preview img {
   display: block;
-  max-width: min(320px, 100%);
-  max-height: 160px;
-  object-fit: contain;
+  width: auto;
+  height: auto;
+  max-width: min(480px, 100%);
   border-radius: 6px;
   border: 1px solid rgba(255, 255, 255, 0.18);
 }
-.pill > .preview { padding: 0 12px 10px 31px; }
+/* With a picture the question may be taller than the panel: its buttons stay in view as the panel scrolls. */
+.ask[data-picture] > .actions {
+  position: sticky;
+  bottom: 0;
+  flex: 1 1 100%;
+  padding: 6px 0;
+  background: rgba(28, 28, 32, 0.92);
+}
 .detail { font-size: 13px; color: var(--meta); }
 .panel-head .dot[data-tone="green"], .panel-head .dot[data-tone="red"] { animation: none; }
 .panel .row { display: flex; align-items: center; gap: 8px; }

@@ -23,8 +23,22 @@ export type AgentEvent =
       h: number;
       label: string;
     }
-  /** `preview`, when present and valid (see `isPreviewDataUrl`), is a small picture of what is asked about. */
-  | { type: "confirm"; task: string; id: string; question: string; allow: string; preview?: string }
+  /**
+   * `question` is the bridge's own words. `preview` is a picture of what is asked about: present whenever the
+   * bridge sent one, and the empty string when what it sent may not be shown (see `isPreviewDataUrl`), so the
+   * overlay can refuse to allow it. `screen_text` is text read from the person's window in the area, and
+   * `target` the assistant's own words for what it will click; each is left out when it breaks its limits.
+   */
+  | {
+      type: "confirm";
+      task: string;
+      id: string;
+      question: string;
+      allow: string;
+      preview?: string;
+      screen_text?: string[];
+      target?: string;
+    }
   | { type: "paused"; task: string; reason: string; resumable: boolean }
   | { type: "resumed"; task: string }
   /** A step is about to press keys (active) or is over. The core handles it; the overlay never sees it. */
@@ -34,8 +48,12 @@ export type AgentEvent =
   | { type: "failed"; task: string; reason: string; detail: string }
   | { type: "stopped"; task: string };
 
+/** What this overlay can show, sent with every request: it shows a confirm's picture, and allows none without it. */
+export type UiFeature = "confirm_picture";
+export const OVERLAY_UI: UiFeature[] = ["confirm_picture"];
+
 export type AgentCommand =
-  | { type: "start"; task: string; text: string; mode: Mode }
+  | { type: "start"; task: string; text: string; mode: Mode; ui: UiFeature[] }
   | { type: "drive"; task: string; text: string; mode: Mode }
   | {
       type: "follow_up";
@@ -44,6 +62,7 @@ export type AgentCommand =
       /** What the task asked and how it ended, for a bridge that has no memory of it. */
       previous_request?: string;
       previous_summary?: string;
+      ui: UiFeature[];
     }
   | { type: "stop"; task: string }
   | { type: "pause"; task: string }
@@ -107,6 +126,28 @@ export function isPreviewDataUrl(value: unknown): value is string {
   return typeof value === "string" && value.length <= PREVIEW_MAX_LENGTH && PREVIEW_DATA_URL.test(value);
 }
 
+/** At most this many lines of screen text, each at most `SCREEN_TEXT_MAX_CHARS` characters. */
+export const SCREEN_TEXT_MAX_LINES = 8;
+export const SCREEN_TEXT_MAX_CHARS = 80;
+export const TARGET_MAX_CHARS = 200;
+
+/** Characters as the bridge counts them: code points, not UTF-16 units. */
+const chars = (text: string): number => [...text].length;
+
+/** Screen text the overlay may show: a list of at most 8 strings of at most 80 characters each. */
+export function isScreenText(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= SCREEN_TEXT_MAX_LINES &&
+    value.every((line) => typeof line === "string" && chars(line) <= SCREEN_TEXT_MAX_CHARS)
+  );
+}
+
+/** The assistant's description of its target: a string of at most 200 characters. */
+export function isTarget(value: unknown): value is string {
+  return typeof value === "string" && chars(value) <= TARGET_MAX_CHARS;
+}
+
 /** Reads one line from the bridge. Anything that is not a well-formed event is `null`. */
 export function parseEvent(line: string): AgentEvent | null {
   const json = parseJson(line);
@@ -118,8 +159,12 @@ export function parseEvent(line: string): AgentEvent | null {
     if (typeof json[name] !== kind) return null;
     event[name] = json[name];
   }
-  // An optional picture: kept only when it is one the overlay may show, otherwise left out.
-  if (event["type"] === "confirm" && isPreviewDataUrl(json["preview"])) event["preview"] = json["preview"];
+  if (event["type"] === "confirm") {
+    // A picture that was sent stays a picture question even when it may not be shown: "" marks it missing.
+    if ("preview" in json) event["preview"] = isPreviewDataUrl(json["preview"]) ? json["preview"] : "";
+    if (isScreenText(json["screen_text"])) event["screen_text"] = [...json["screen_text"]];
+    if (isTarget(json["target"])) event["target"] = json["target"];
+  }
   return event as AgentEvent;
 }
 

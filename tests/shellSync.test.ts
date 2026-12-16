@@ -46,4 +46,30 @@ describe("createShellSync", () => {
     sync(after(initialState(), [{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "x", at: 0 }]));
     expect(shell.calls).toContainEqual(["set_escape", { on: true }]);
   });
+
+  it("passes the other windows a question without its picture or the text read from the window", () => {
+    const shell = recorder();
+    const asked = after(initialState(), [
+      { type: "ui/open" },
+      { type: "ui/submit", task: "t1", text: "Click when it lights", at: 0 },
+      {
+        type: "confirm",
+        task: "t1",
+        id: "c2",
+        question: "Click in the area?",
+        allow: "Allow",
+        preview: "data:image/png;base64,iVBORw0KGgo=",
+        screen_text: ["Account 4711"],
+        target: "the lit cell",
+      },
+    ]);
+    createShellSync(shell)(asked);
+    const [name, args] = shell.calls[0] as [string, { state: OverlayState }];
+    expect(name).toBe("forward_state");
+    expect(args.state.confirm).toMatchObject({ id: "c2", question: "Click in the area?", preview: null, screenText: [] });
+    expect(JSON.stringify(args.state)).not.toContain("base64");
+    expect(JSON.stringify(args.state)).not.toContain("Account 4711");
+    // The bar's own state keeps them.
+    expect(asked.confirm?.screenText).toEqual(["Account 4711"]);
+  });
 });

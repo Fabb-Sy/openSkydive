@@ -17,6 +17,8 @@ export type Intent =
   | { type: "toggleMic" }
   | { type: "setMode"; mode: Mode }
   | { type: "answer"; allow: boolean }
+  /** The panel drew the open question's picture (`shown`), or could not. */
+  | { type: "picture"; id: string; shown: boolean }
   | { type: "guideNext" }
   /** The settings changed: the view a task goes to, and what the agent may see. */
   | { type: "setPreferences"; chosen: Chosen }

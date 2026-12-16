@@ -1,5 +1,5 @@
 import type { Intent } from "./intent";
-import { isRunning, type OverlayState } from "./overlayState";
+import { canAllow, isRunning, type OverlayState } from "./overlayState";
 import { ACTIONS, isGlobal, sameKeys, type Bindings } from "./shortcuts";
 
 /** How much of the keyboard the overlay claims: more shortcuts are live the more is going on. */
@@ -29,8 +29,10 @@ export function routeShortcut(action: string, state: OverlayState): Intent | nul
     case "modeGuide":
       return { type: "setMode", mode: "guide" };
     case "allow":
+      // A question sent with a picture is allowed only once the picture is on screen.
+      return canAllow(state) ? { type: "answer", allow: true } : null;
     case "skip":
-      return state.phase === "confirm" ? { type: "answer", allow: action === "allow" } : null;
+      return state.phase === "confirm" ? { type: "answer", allow: false } : null;
     case "rerun":
       return state.phase === "failed" || state.phase === "done" ? { type: "retry" } : null;
     case "history":

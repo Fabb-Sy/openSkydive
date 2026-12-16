@@ -64,7 +64,7 @@ describe("Controller", () => {
     controller.handle({ type: "open" });
     controller.handle({ type: "setMode", mode: "dry" });
     controller.handle({ type: "submit", text: "Export this report" });
-    expect(transport.sent).toEqual([{ type: "start", task: "t1", text: "Export this report", mode: "dry" }]);
+    expect(transport.sent).toEqual([{ type: "start", task: "t1", text: "Export this report", mode: "dry", ui: ["confirm_picture"] }]);
     expect(last().phase).toBe("thinking");
   });
 
@@ -104,6 +104,7 @@ describe("Controller", () => {
       task: "t1",
       text: "Now email it",
       previous_request: "Export this report", previous_summary: "ok",
+      ui: ["confirm_picture"],
     });
   });
 
@@ -126,7 +127,7 @@ describe("Controller", () => {
     controller.handle({ type: "submit", text: "How do I export?" });
     expect(transport.sent.slice(-2)).toEqual([
       { type: "set_mode", mode: "guide" },
-      { type: "follow_up", task: "t1", text: "How do I export?", previous_request: "Export this report", previous_summary: "ok" },
+      { type: "follow_up", task: "t1", text: "How do I export?", previous_request: "Export this report", previous_summary: "ok", ui: ["confirm_picture"] },
     ]);
   });
 
@@ -168,6 +169,44 @@ describe("Controller", () => {
     expect(last().phase).toBe("thinking");
   });
 
+  it("says with every request that this overlay shows a confirm's picture", () => {
+    start();
+    transport.deliver({ type: "done", task: "t1", summary: "ok", steps: 1 });
+    controller.handle({ type: "open" });
+    controller.handle({ type: "submit", text: "Now email it" });
+    expect(transport.sent.map((c) => [c.type, "ui" in c ? c.ui : undefined])).toEqual([
+      ["start", ["confirm_picture"]],
+      ["follow_up", ["confirm_picture"]],
+    ]);
+  });
+
+  it("sends no allow for a question with a picture until the panel has shown it", () => {
+    start();
+    transport.deliver({
+      type: "confirm",
+      task: "t1",
+      id: "c2",
+      question: "Click in the area?",
+      allow: "Allow",
+      preview: "data:image/png;base64,iVBORw0KGgo=",
+    });
+    expect(last().view).toBe("panel");
+    controller.handle({ type: "answer", allow: true });
+    expect(transport.sent.map((c) => c.type)).toEqual(["start"]);
+    controller.handle({ type: "picture", id: "c2", shown: true });
+    controller.handle({ type: "answer", allow: true });
+    expect(transport.sent.at(-1)).toEqual({ type: "answer", task: "t1", id: "c2", allow: true });
+  });
+
+  it("sends only a skip for a question whose picture could not be shown", () => {
+    start();
+    transport.deliver({ type: "confirm", task: "t1", id: "c2", question: "Click?", allow: "Allow", preview: "" });
+    controller.handle({ type: "answer", allow: true });
+    expect(transport.sent.map((c) => c.type)).toEqual(["start"]);
+    controller.handle({ type: "answer", allow: false });
+    expect(transport.sent.at(-1)).toEqual({ type: "answer", task: "t1", id: "c2", allow: false });
+  });
+
   it("ignores an answer when nothing was asked", () => {
     start();
     controller.handle({ type: "answer", allow: true });
@@ -178,7 +217,7 @@ describe("Controller", () => {
     start("Export this report");
     transport.deliver({ type: "failed", task: "t1", reason: "no", detail: "" });
     controller.handle({ type: "retry" });
-    expect(transport.sent.at(-1)).toEqual({ type: "start", task: "t2", text: "Export this report", mode: "act" });
+    expect(transport.sent.at(-1)).toEqual({ type: "start", task: "t2", text: "Export this report", mode: "act", ui: ["confirm_picture"] });
   });
 
   it("counts elapsed time while a task runs", () => {
@@ -238,6 +277,6 @@ describe("private mode with no app picked", () => {
     choose({ kind: "unpicked" });
     choose({ kind: "app", app: "Mail" });
     start();
-    expect(transport.sent).toEqual([{ type: "start", task: "t1", text: "Export this report", mode: "act" }]);
+    expect(transport.sent).toEqual([{ type: "start", task: "t1", text: "Export this report", mode: "act", ui: ["confirm_picture"] }]);
   });
 });

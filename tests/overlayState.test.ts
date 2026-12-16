@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chosenIn, initialState, preferencesIn, reduce, type OverlayInput, type OverlayState, type Sharing } from "../src/core/overlayState";
+import { canAllow, chosenIn, initialState, preferencesIn, reduce, type OverlayInput, type OverlayState, type Sharing } from "../src/core/overlayState";
 
 const run = (inputs: OverlayInput[], from: OverlayState = initialState()): OverlayState =>
   inputs.reduce(reduce, from);
@@ -179,10 +179,65 @@ describe("a question's picture", () => {
     ["characters that are not base64", "data:image/png;base64,iVBOR<script>"],
     ["one over the length limit", `data:image/png;base64,${"A".repeat(98_304)}`],
     ["a number", 7],
-  ])("drops %s that did not come through the parser, and still asks", (_name, preview) => {
-    expect(reduce(working(), ask(preview))).toMatchObject({
+    ["the parser's mark for one that may not be shown", ""],
+    ["null", null],
+  ])("drops %s, and asks without any way to allow", (_name, preview) => {
+    const state = reduce(working(), ask(preview));
+    expect(state).toMatchObject({
       phase: "confirm",
-      confirm: { question: "Allow clicks in this area?", allow: "Allow", preview: null },
+      view: "panel",
+      confirm: { question: "Allow clicks in this area?", allow: "Allow", preview: null, picture: "missing" },
+    });
+    expect(canAllow(state)).toBe(false);
+    expect(reduce(state, { type: "ui/answer", allow: true })).toBe(state);
+    expect(reduce(state, { type: "ui/answer", allow: false })).toMatchObject({ phase: "thinking", confirm: null });
+  });
+
+  it("waits for the panel to show the picture before it can be allowed", () => {
+    const state = asked();
+    expect(state.confirm?.picture).toBe("pending");
+    expect(canAllow(state)).toBe(false);
+    expect(reduce(state, { type: "ui/answer", allow: true })).toBe(state);
+    const shown = reduce(state, { type: "ui/pictureShown", id: "c1" });
+    expect(shown.confirm?.picture).toBe("shown");
+    expect(canAllow(shown)).toBe(true);
+    expect(reduce(shown, { type: "ui/answer", allow: true })).toMatchObject({ phase: "thinking", confirm: null });
+  });
+
+  it("cannot be allowed once its picture failed, even if a late load says shown", () => {
+    const failed = reduce(asked(), { type: "ui/pictureFailed", id: "c1" });
+    expect(failed.confirm?.picture).toBe("missing");
+    expect(canAllow(failed)).toBe(false);
+    expect(reduce(failed, { type: "ui/pictureShown", id: "c1" })).toBe(failed);
+    // A picture that was shown and then fails is missing too.
+    const shown = reduce(asked(), { type: "ui/pictureShown", id: "c1" });
+    expect(reduce(shown, { type: "ui/pictureFailed", id: "c1" }).confirm?.picture).toBe("missing");
+  });
+
+  it("takes word of a picture only for the question that is open", () => {
+    const state = asked();
+    expect(reduce(state, { type: "ui/pictureShown", id: "c0" })).toBe(state);
+    const plain = reduce(working(), ask());
+    expect(reduce(plain, { type: "ui/pictureFailed", id: "c1" })).toBe(plain);
+  });
+
+  it("opens the panel for a question with a picture, and leaves the view alone for one without", () => {
+    expect(working().view).toBe("pill");
+    expect(asked().view).toBe("panel");
+    expect(reduce(working(), ask()).view).toBe("pill");
+    expect(canAllow(reduce(working(), ask()))).toBe(true);
+  });
+
+  it("keeps the screen text and the target only when they keep to their limits", () => {
+    const withParts = (screen_text: unknown, target: unknown): OverlayInput =>
+      ({ ...(ask(PNG) as object), screen_text, target }) as OverlayInput;
+    expect(reduce(working(), withParts(["Row 3", "Paid"], "the lit cell")).confirm).toMatchObject({
+      screenText: ["Row 3", "Paid"],
+      target: "the lit cell",
+    });
+    expect(reduce(working(), withParts(["x".repeat(81)], "y".repeat(201))).confirm).toMatchObject({
+      screenText: [],
+      target: null,
     });
   });
 

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { EVENT_TYPES, isPreviewDataUrl, parseEvent, PREVIEW_MAX_LENGTH, serializeCommand } from "../src/core/protocol";
+import { EVENT_TYPES, isPreviewDataUrl, isScreenText, isTarget, parseEvent, PREVIEW_MAX_LENGTH, serializeCommand } from "../src/core/protocol";
 
 const fixtures = readFileSync(resolve(__dirname, "../protocol/fixtures.jsonl"), "utf8")
   .split("\n")
@@ -71,15 +71,59 @@ describe("a confirm's preview", () => {
     ["a number", 42],
     ["an object", { src: PNG }],
     ["null", null],
-  ])("drops %s and still shows the question", (_name, preview) => {
+  ])("never passes on %s, but keeps the question marked as one sent with a picture", (_name, preview) => {
     expect(isPreviewDataUrl(preview)).toBe(false);
     const event = parseEvent(confirm(preview));
-    expect(event).toEqual({ type: "confirm", task: "t1", id: "c1", question: "Allow clicks here?", allow: "Allow" });
-    expect(event).not.toHaveProperty("preview");
+    // "" says a picture was sent that may not be shown: the overlay must not offer to allow it.
+    expect(event).toEqual({ type: "confirm", task: "t1", id: "c1", question: "Allow clicks here?", allow: "Allow", preview: "" });
+  });
+
+  it("is absent from a question sent without one", () => {
+    const line = JSON.stringify({ dir: "event", type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send" });
+    expect(parseEvent(line)).not.toHaveProperty("preview");
   });
 
   it("is not taken from any other event", () => {
     const line = JSON.stringify({ dir: "event", type: "thinking", task: "t1", preview: PNG });
+    expect(parseEvent(line)).toEqual({ type: "thinking", task: "t1" });
+  });
+});
+
+describe("a confirm's screen text and target", () => {
+  const confirm = (extra: Record<string, unknown>): string =>
+    JSON.stringify({ dir: "event", type: "confirm", task: "t1", id: "c1", question: "Allow clicks here?", allow: "Allow", ...extra });
+
+  it("keeps up to 8 lines of up to 80 characters, and a target of up to 200", () => {
+    const lines = [...Array.from({ length: 7 }, (_, i) => `Row ${i}`), "é".repeat(80)];
+    const target = "x".repeat(200);
+    expect(parseEvent(confirm({ screen_text: lines, target }))).toMatchObject({ screen_text: lines, target });
+    expect(parseEvent(confirm({ screen_text: [] }))).toMatchObject({ screen_text: [] });
+  });
+
+  it.each<[string, unknown]>([
+    ["9 lines", Array.from({ length: 9 }, () => "a")],
+    ["a line of 81 characters", ["x".repeat(81)]],
+    ["a line that is not a string", ["ok", 3]],
+    ["a string, not a list", "Row 3"],
+    ["an object", { 0: "Row 3" }],
+    ["null", null],
+  ])("drops screen text that is %s", (_name, screen_text) => {
+    expect(isScreenText(screen_text)).toBe(false);
+    expect(parseEvent(confirm({ screen_text }))).not.toHaveProperty("screen_text");
+  });
+
+  it.each<[string, unknown]>([
+    ["201 characters", "x".repeat(201)],
+    ["a number", 5],
+    ["a list", ["the cell"]],
+    ["null", null],
+  ])("drops a target of %s", (_name, target) => {
+    expect(isTarget(target)).toBe(false);
+    expect(parseEvent(confirm({ target }))).not.toHaveProperty("target");
+  });
+
+  it("is not taken from any other event", () => {
+    const line = JSON.stringify({ dir: "event", type: "thinking", task: "t1", screen_text: ["a"], target: "b" });
     expect(parseEvent(line)).toEqual({ type: "thinking", task: "t1" });
   });
 });
