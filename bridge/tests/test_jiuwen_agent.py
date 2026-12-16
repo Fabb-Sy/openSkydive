@@ -700,3 +700,45 @@ async def test_an_instruction_while_the_run_starts_is_read_first_and_refuses_not
     assert answer == "Done."
     assert any("Use 9 instead" in str(m.get("content")) for m in _messages(model.requests[0]))
     assert [name for name, _ in connection.calls if name == "computer_use"]  # the read ran
+
+
+# --- what the agent reads off the run's authorize ------------------------------------------------------------------
+
+
+def test_every_part_the_agent_reads_off_the_authorize_is_the_authorizers_own():
+    from openskydive_bridge.authorizer import Authorizer
+    from openskydive_bridge.jiuwen_agent import AUTHORIZER_PARTS
+
+    missing = [name for name in AUTHORIZER_PARTS if not hasattr(Authorizer, name)]
+    assert missing == []  # a renamed one would otherwise be a stand-in's fallback, a no-op, in every real run
+
+
+async def test_watch_and_clicks_hooks_reach_the_runs_authorizer_and_only_a_stand_in_gets_the_fallbacks():
+    from openskydive_bridge.authorizer import REPEAT_ENDED
+    from openskydive_bridge.hands import NO_OVERLAY
+    from openskydive_bridge.watch_click import click_code
+
+    from .test_always_ask import agreement, authorizer_for
+
+    authorizer, arbiter, _ = authorizer_for()
+    agent = JiuwenAgent({})
+    agent._authorize = authorizer  # noqa: SLF001 - the run's own, as run() sets it
+    hooks = agent._agreement_hooks()  # noqa: SLF001
+    token = agreement()
+    click = click_code("Wizard", 200, 220, 0)
+    assert await authorizer("Click Next repeatedly", click, always_ask=True, repeat=token) is None
+    assert await authorizer("Click Next", click, repeat=token) is None
+    hooks["revoke"](token)
+    assert await authorizer("Click Next", click, repeat=token) == REPEAT_ENDED
+    await asyncio.sleep(0)  # the question closes
+    before = arbiter.epoch
+    hooks["user_moved"]()
+    assert arbiter.paused and arbiter.epoch == before + 1
+    for name in ("hands_busy", "hands_free"):
+        assert agent._part(name, None) == getattr(authorizer, name)  # noqa: SLF001
+
+    agent._authorize = _allow  # noqa: SLF001 - a stand-in function: the fallbacks, which do nothing
+    hooks["revoke"](token)
+    hooks["user_moved"]()
+    hooks["hands_free"](token)
+    assert await hooks["hands_busy"](token, 5.0) == NO_OVERLAY and agent.holds() == 0
