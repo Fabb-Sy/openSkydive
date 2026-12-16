@@ -17,6 +17,8 @@ export interface WelcomeApi {
   permissions(): Promise<Permissions>;
   /** Opens System Settings at the first missing permission, with the helper's guide beside it. */
   openGuide(): Promise<void>;
+  /** Forgets what macOS granted the helper for this permission, so it can be turned on again. */
+  resetPermission(permission: PermissionStep): Promise<void>;
   keyStatus(): Promise<KeyStatus>;
   storeKey(variable: string, key: string): Promise<void>;
   /** The keys that open the bar, such as "Alt+Space". */
@@ -41,10 +43,12 @@ export const browserTimer: Timer = {
 export const POLL_MS = 1000;
 /** How long "Done" shows before the next page. */
 export const ADVANCE_MS = 600;
+/** How long a permission page waits before it offers to reset a switch that is on but grants nothing. */
+export const STALE_MS = 15000;
 /** The helper that System Settings lists, since it is what sees and clicks. */
 const HELPER = "Jiuwen CUA";
 
-type PermissionStep = "accessibility" | "screen";
+export type PermissionStep = "accessibility" | "screen";
 type Step = PermissionStep | "key" | "ready";
 
 const PERMISSION_PAGES: Record<PermissionStep, { title: string; body: string; name: string }> = {
@@ -127,6 +131,9 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
         })
         .catch(() => {});
     });
+    const stale = el("div", { class: "stale" });
+    // Once the page has moved on, `stale` is no longer on screen, so filling it shows nothing.
+    timer.after(STALE_MS, () => stale.replaceChildren(...staleOffer(api, step)));
     return [
       el("h1", {}, [page.title]),
       el("p", {}, [page.body]),
@@ -136,8 +143,10 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
       ),
       status,
       el("p", { class: "hint" }, ["Not in the list? Drag the app tile from the guide into it."]),
+      stale,
     ];
   }
+
 
   function keyPage(): HTMLElement[] {
     const variable = key.variable ?? "";
@@ -199,6 +208,28 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
   }
 
   render();
+}
+
+/** What a permission page shows when its switch may be on for another build of the helper. */
+function staleOffer(api: WelcomeApi, step: PermissionStep): HTMLElement[] {
+  const note = el("p", { class: "hint" }, [
+    `Already on? That switch may belong to another copy of ${HELPER}. Reset it, then turn it on again.`,
+  ]);
+  const error = el("p", { class: "alert", role: "alert" });
+  const reset = button("Reset and ask again", "", () => void run());
+  async function run(): Promise<void> {
+    reset.disabled = true;
+    error.textContent = "";
+    try {
+      await api.resetPermission(step);
+      note.textContent = `Reset. In the list that opens, turn on ${HELPER} again.`;
+      await api.openGuide();
+    } catch (failure) {
+      error.textContent = failure instanceof Error ? failure.message : String(failure);
+    }
+    reset.disabled = false;
+  }
+  return [note, actions(reset), error];
 }
 
 function button(label: string, kind: string, onClick: () => void): HTMLButtonElement {

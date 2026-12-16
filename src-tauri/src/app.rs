@@ -485,6 +485,11 @@ async fn open_permission_guide(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn reset_permission(permission: permissions::Permission) -> Result<(), String> {
+    permissions::reset(permission)
+}
+
+#[tauri::command]
 fn close_welcome(app: AppHandle) {
     if let Some(welcome) = window(&app, WELCOME) {
         let _ = welcome.close();
@@ -959,6 +964,7 @@ pub fn run() {
             set_escape,
             permission_status,
             open_permission_guide,
+            reset_permission,
             close_welcome,
             forward_state,
             mascot_clicked,

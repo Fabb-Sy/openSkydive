@@ -139,6 +139,13 @@ async function startWelcome(): Promise<void> {
       }
     },
     openGuide: async () => void (await tauriShell.invoke("open_permission_guide")),
+    resetPermission: async (permission) => {
+      try {
+        await tauriShell.invoke("reset_permission", { permission });
+      } catch (error) {
+        throw new Error(String(error));
+      }
+    },
     keyStatus: async () => (await tauriShell.invoke("key_status")) as KeyStatus,
     storeKey: async (variable, key) => {
       try {

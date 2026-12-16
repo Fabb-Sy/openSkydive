@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
-import { createWelcomeView, type Permissions, type WelcomeApi } from "../src/welcome/welcomeView";
+import { createWelcomeView, STALE_MS, type Permissions, type WelcomeApi } from "../src/welcome/welcomeView";
 import type { KeyStatus } from "../src/settings/api";
 
 const NONE: Permissions = { accessibility: false, screen: false };
@@ -19,6 +19,12 @@ class FakeApi implements WelcomeApi {
     return { ...this.granted };
   };
   openGuide = async (): Promise<void> => void this.guides++;
+  resets: string[] = [];
+  failReset = false;
+  resetPermission = async (permission: "accessibility" | "screen"): Promise<void> => {
+    if (this.failReset) throw new Error("tccutil: Failed to reset Accessibility approval status");
+    this.resets.push(permission);
+  };
   keyStatus = async (): Promise<KeyStatus> => ({ ...this.key });
   storeKey = async (variable: string, key: string): Promise<void> => {
     this.stored.push([variable, key]);
@@ -112,6 +118,72 @@ describe("welcome", () => {
     api.granted.accessibility = true;
     await timer.advance(1000);
     expect(root.textContent).toContain("Done");
+    await timer.advance(600);
+    expect(title()).toBe("Let openSkydive see your screen");
+  });
+
+  it("offers a reset when the permission still does not arrive", async () => {
+    await start();
+    expect(root.textContent).not.toContain("Reset and ask again");
+    await timer.advance(STALE_MS);
+    expect(root.textContent).toContain("another copy of Jiuwen CUA");
+    button("Reset and ask again");
+  });
+
+  it("does not offer a reset once the permission arrives", async () => {
+    await start();
+    api.granted.accessibility = true;
+    await timer.advance(1000);
+    await timer.advance(STALE_MS);
+    expect(title()).toBe("Let openSkydive see your screen");
+    expect(root.textContent).not.toContain("Reset and ask again");
+  });
+
+  it("resets the permission of its own page and opens System Settings again", async () => {
+    await start();
+    await timer.advance(STALE_MS);
+    await click("Reset and ask again");
+    expect(api.resets).toEqual(["accessibility"]);
+    expect(api.guides).toBe(1);
+    expect(root.textContent).toContain("turn on Jiuwen CUA again");
+    expect(root.textContent).toContain("Waiting for Accessibility");
+  });
+
+  it("resets Screen Recording on its page", async () => {
+    api.granted = { accessibility: true, screen: false };
+    await start();
+    await timer.advance(STALE_MS);
+    await click("Reset and ask again");
+    expect(api.resets).toEqual(["screen"]);
+  });
+
+  it("disables the reset button while the reset runs", async () => {
+    let finish: () => void = () => {};
+    api.resetPermission = () => new Promise<void>((resolve) => (finish = resolve));
+    await start();
+    await timer.advance(STALE_MS);
+    await click("Reset and ask again");
+    expect(button("Reset and ask again").disabled).toBe(true);
+    finish();
+    await flush();
+    expect(button("Reset and ask again").disabled).toBe(false);
+  });
+
+  it("says why when the reset fails", async () => {
+    api.failReset = true;
+    await start();
+    await timer.advance(STALE_MS);
+    await click("Reset and ask again");
+    expect(root.querySelector("[role=alert]")?.textContent).toContain("Failed to reset Accessibility");
+    expect(api.guides).toBe(0);
+  });
+
+  it("still moves on after a reset once the permission is turned on", async () => {
+    await start();
+    await timer.advance(STALE_MS);
+    await click("Reset and ask again");
+    api.granted.accessibility = true;
+    await timer.advance(1000);
     await timer.advance(600);
     expect(title()).toBe("Let openSkydive see your screen");
   });

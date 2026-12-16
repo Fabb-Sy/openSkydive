@@ -2,9 +2,10 @@
 //! (Jiuwen CUA), so the permissions belong to that helper; its own command reports and asks for them.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::backend::python;
@@ -82,6 +83,42 @@ pub fn request(bridge_dir: &Path) -> Result<(), String> {
     run_with_timeout(&program.to_string_lossy(), &args, TIMEOUT)
         .map(|_| ())
         .ok_or_else(|| "Couldn't open System Settings.".to_string())
+}
+
+/// One permission page of the welcome window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Permission {
+    Accessibility,
+    Screen,
+}
+
+/// The bundle id macOS files the helper's permissions under, whichever build of it asked.
+const HELPER_BUNDLE: &str = "com.openjiuwen.cua";
+
+/// Forgets what macOS granted the helper for `permission`. An ad hoc signed helper is trusted
+/// by its exact build, so a switch turned on for another build shows as on but grants nothing.
+/// Only macOS has tccutil; the welcome window asks for permissions only there.
+pub fn reset(permission: Permission) -> Result<(), String> {
+    reset_with(Path::new("/usr/bin/tccutil"), permission)
+}
+
+fn reset_with(tccutil: &Path, permission: Permission) -> Result<(), String> {
+    // The helper's input check is CGPreflightPostEventAccess, which System Settings lists under Accessibility.
+    let services: &[&str] = match permission {
+        Permission::Accessibility => &["Accessibility", "PostEvent"],
+        Permission::Screen => &["ScreenCapture"],
+    };
+    for service in services {
+        let output = Command::new(tccutil)
+            .args(["reset", service, HELPER_BUNDLE])
+            .output()
+            .map_err(|error| format!("Couldn't run tccutil: {error}"))?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -175,6 +212,63 @@ mod tests {
         let dir = fake_bridge();
         assert_eq!(request(dir.path()), Ok(()));
         assert!(dir.path().join("requested").exists());
+    }
+
+    /// A tccutil that logs its arguments, one call per line, and fails with `exit`.
+    #[cfg(unix)]
+    fn fake_tccutil(exit: i32) -> tempfile::TempDir {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let script = format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\necho 'tccutil: Failed to reset' >&2\nexit {exit}\n",
+            dir.path().join("calls").display()
+        );
+        std::fs::write(dir.path().join("tccutil"), script).unwrap();
+        std::fs::set_permissions(dir.path().join("tccutil"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        dir
+    }
+
+    #[cfg(unix)]
+    fn calls(dir: &tempfile::TempDir) -> String {
+        std::fs::read_to_string(dir.path().join("calls")).unwrap_or_default()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resetting_accessibility_also_resets_posting_clicks_and_keys() {
+        let dir = fake_tccutil(0);
+        assert_eq!(reset_with(&dir.path().join("tccutil"), Permission::Accessibility), Ok(()));
+        assert_eq!(calls(&dir), "reset Accessibility com.openjiuwen.cua\nreset PostEvent com.openjiuwen.cua\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resetting_screen_recording_resets_only_screen_capture() {
+        let dir = fake_tccutil(0);
+        assert_eq!(reset_with(&dir.path().join("tccutil"), Permission::Screen), Ok(()));
+        assert_eq!(calls(&dir), "reset ScreenCapture com.openjiuwen.cua\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_reset_says_what_tccutil_said_and_stops() {
+        let dir = fake_tccutil(70);
+        let error = reset_with(&dir.path().join("tccutil"), Permission::Accessibility).unwrap_err();
+        assert!(error.contains("tccutil: Failed to reset"), "{error}");
+        assert_eq!(calls(&dir), "reset Accessibility com.openjiuwen.cua\n");
+    }
+
+    #[test]
+    fn a_missing_tccutil_is_an_error() {
+        let error = reset_with(Path::new("/nonexistent/tccutil"), Permission::Screen).unwrap_err();
+        assert!(error.contains("tccutil"), "{error}");
+    }
+
+    #[test]
+    fn the_page_names_its_permission() {
+        assert_eq!(serde_json::from_str::<Permission>(r#""screen""#).unwrap(), Permission::Screen);
+        assert_eq!(serde_json::from_str::<Permission>(r#""accessibility""#).unwrap(), Permission::Accessibility);
+        assert!(serde_json::from_str::<Permission>(r#""input""#).is_err());
     }
 
     #[test]
