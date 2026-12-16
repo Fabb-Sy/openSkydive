@@ -8,30 +8,53 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) { throw "uv is needed: 
 function CuValue([string]$key) {
   ((Get-Content (Join-Path $PSScriptRoot "computer-use.ref")) | Where-Object { $_ -match "^$key=" }) -replace "^$key=", ""
 }
+# A relative folder is the same folder after Push-Location below (.NET's own current folder is not PowerShell's).
+$CuDir = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine((Get-Location).ProviderPath, $CuDir))
 $CuRepo = CuValue "repo"
 $CuRef = CuValue "ref"
+# Setup marks the commit it checked out, so commits made on top of it are known as the user's own.
+$SetupMark = "refs/openskydive/setup/head"
 function FetchRef {
   git -C $CuDir fetch -q --depth 1 $CuRepo $CuRef; if ($LASTEXITCODE) { throw "Fetching computer-use failed." }
   git -C $CuDir checkout -q FETCH_HEAD; if ($LASTEXITCODE) { throw "Checking out computer-use failed." }
+  git -C $CuDir update-ref $SetupMark HEAD
+}
+# Commits reachable from HEAD but from no remote branch and from no commit setup checked out.
+# A checkout an earlier setup made has no mark, but its FETCH_HEAD is the commit it fetched.
+function OwnCommits {
+  $fetched = @(git -C $CuDir rev-parse -q --verify FETCH_HEAD)
+  [bool](git -C $CuDir rev-list -n 1 HEAD --not --remotes --glob=refs/openskydive/setup @fetched)
 }
 # Test-Path is true for a git worktree's .git file too.
 if (-not (Test-Path "$CuDir\.git")) {
   if ((Test-Path $CuDir) -and (Get-ChildItem -Force $CuDir | Select-Object -First 1)) {
     throw "$CuDir is not a git checkout and is not empty, so computer-use is not fetched into it. Name an empty folder or a computer-use checkout."
   }
+  $madeDir = -not (Test-Path $CuDir)
   New-Item -ItemType Directory -Force $CuDir | Out-Null
   git init -q $CuDir; if ($LASTEXITCODE) { throw "git init failed." }
+  try { FetchRef } catch {
+    # Leave nothing half made: an empty checkout would stop every later setup.
+    Remove-Item -Recurse -Force "$CuDir\.git"
+    if ($madeDir) { Remove-Item -Force $CuDir -ErrorAction SilentlyContinue }
+    throw
+  }
+} elseif (-not (git -C $CuDir rev-parse -q --verify HEAD)) {
+  # A checkout with no commit yet, as an earlier fetch that failed could leave: nothing in it to keep.
   FetchRef
 } elseif ((git -C $CuDir rev-parse HEAD) -ne $CuRef) {
   if ($PSBoundParameters.ContainsKey("CuDir")) {
     Write-Host "Note: $CuDir is not at computer-use $($CuRef.Substring(0, 7)), the commit openSkydive is tested with; using it as it is."
   } elseif (git -C $CuDir status --porcelain --untracked-files=no) {
     throw "$CuDir has changes of its own, so it is not moved to computer-use $($CuRef.Substring(0, 7)). Keep them by passing -CuDir $CuDir; or remove it to start over."
+  } elseif (OwnCommits) {
+    throw "$CuDir has commits of its own, so it is not moved to computer-use $($CuRef.Substring(0, 7)). Keep them by passing -CuDir $CuDir; or remove it to start over."
   } else {
     Write-Host "Moving $CuDir to computer-use $($CuRef.Substring(0, 7)), the commit openSkydive is tested with."
     FetchRef
   }
 }
+if ((git -C $CuDir rev-parse HEAD) -eq $CuRef) { git -C $CuDir update-ref $SetupMark HEAD }
 Push-Location "$Root\bridge"
 if (-not (Test-Path .venv)) { uv venv --python 3.12 }
 uv pip install --python .venv -e ".[dev,mcp]" -e "$CuDir[agent]" opentelemetry-exporter-otlp-proto-common

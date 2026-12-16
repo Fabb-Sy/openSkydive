@@ -8,6 +8,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CU_DIR="${1:-$HOME/.openskydive/computer-use}"
+case "$CU_DIR" in /*) ;; *) CU_DIR="$PWD/$CU_DIR" ;; esac  # the same folder after cd bridge below
 cu_value() { sed -n "s/^$1=//p" "$ROOT/scripts/computer-use.ref"; }
 CU_REPO="$(cu_value repo)"
 CU_REF="$(cu_value ref)"
@@ -25,9 +26,18 @@ if [ "$(uname)" = "Linux" ]; then
   }
 fi
 
+# Setup marks the commit it checked out, so commits made on top of it are known as the user's own.
+SETUP_MARK="refs/openskydive/setup/head"  # --glob below adds /* to refs/openskydive/setup
 fetch_ref() {
-  git -C "$CU_DIR" fetch -q --depth 1 "$CU_REPO" "$CU_REF"
-  git -C "$CU_DIR" checkout -q FETCH_HEAD
+  git -C "$CU_DIR" fetch -q --depth 1 "$CU_REPO" "$CU_REF" &&
+    git -C "$CU_DIR" checkout -q FETCH_HEAD &&
+    git -C "$CU_DIR" update-ref "$SETUP_MARK" HEAD
+}
+# Commits reachable from HEAD but from no remote branch and from no commit setup checked out.
+# A checkout an earlier setup made has no mark, but its FETCH_HEAD is the commit it fetched.
+own_commits() {
+  fetched="$(git -C "$CU_DIR" rev-parse -q --verify FETCH_HEAD)"
+  [ -n "$(git -C "$CU_DIR" rev-list -n 1 HEAD --not --remotes --glob=refs/openskydive/setup $fetched)" ]
 }
 # The Swift file differs from the commit checked out by patch-computer-use.sh's edit and nothing else.
 patched_only() {
@@ -46,14 +56,26 @@ if [ ! -e "$CU_DIR/.git" ]; then
     echo "Name an empty folder or a computer-use checkout." >&2
     exit 1
   fi
+  [ -d "$CU_DIR" ] && made_dir=0 || made_dir=1
   mkdir -p "$CU_DIR"
   git init -q "$CU_DIR"
-  fetch_ref
+  if ! fetch_ref; then
+    # Leave nothing half made: an empty checkout would stop every later setup.
+    rm -rf "$CU_DIR/.git"
+    [ "$made_dir" = 1 ] && rmdir "$CU_DIR" 2>/dev/null
+    echo "Fetching computer-use ${CU_REF:0:7} from $CU_REPO failed." >&2
+    exit 1
+  fi
+elif ! git -C "$CU_DIR" rev-parse -q --verify HEAD >/dev/null; then
+  # A checkout with no commit yet, as an earlier fetch that failed could leave: nothing in it to keep.
+  fetch_ref || { echo "Fetching computer-use ${CU_REF:0:7} from $CU_REPO failed." >&2; exit 1; }
 elif [ "$(git -C "$CU_DIR" rev-parse HEAD)" != "$CU_REF" ]; then
   if [ $# -gt 0 ]; then
     echo "Note: $CU_DIR is not at computer-use ${CU_REF:0:7}, the commit openSkydive is tested with; using it as it is."
-  elif own_changes; then
-    echo "$CU_DIR has changes of its own, so it is not moved to computer-use ${CU_REF:0:7}." >&2
+  elif own_changes || own_commits; then
+    what="changes"
+    own_changes || what="commits"
+    echo "$CU_DIR has $what of its own, so it is not moved to computer-use ${CU_REF:0:7}." >&2
     echo "Keep them by passing it: scripts/setup-agent.sh $CU_DIR; or remove it to start over." >&2
     exit 1
   else
@@ -62,6 +84,7 @@ elif [ "$(git -C "$CU_DIR" rev-parse HEAD)" != "$CU_REF" ]; then
     fetch_ref
   fi
 fi
+[ "$(git -C "$CU_DIR" rev-parse HEAD)" = "$CU_REF" ] && git -C "$CU_DIR" update-ref "$SETUP_MARK" HEAD
 
 cd "$ROOT/bridge"
 [ -d .venv ] || uv venv --python 3.12
