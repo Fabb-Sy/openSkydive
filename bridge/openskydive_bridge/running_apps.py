@@ -3,8 +3,6 @@
 import json
 from typing import Iterable, Mapping
 
-from computer_use import Computer
-
 
 def running_names(apps: Iterable[Mapping[str, object]]) -> list[str]:
     """The display names computer.app() accepts, of the running apps, in the catalogue's order."""
@@ -13,6 +11,8 @@ def running_names(apps: Iterable[Mapping[str, object]]) -> list[str]:
 
 
 def main() -> None:
+    from computer_use import Computer
+
     with Computer() as computer:
         print(json.dumps(running_names(computer.list_apps())))
 
