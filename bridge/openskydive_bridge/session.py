@@ -160,7 +160,7 @@ class Session:
         if self._running() and self._unpaused.is_set():
             self._unpaused.clear()
             if self._authorize is not None:
-                self._authorize.paused()
+                self._authorize.paused(by_your_input=False)
             self._run.say("paused", reason=PAUSED_BY_USER, resumable=True)
 
     async def _resume(self, command: Command) -> None:
@@ -199,7 +199,7 @@ class Session:
             if free and self._hands_off.user_active():
                 self._unpaused.clear()
                 if self._authorize is not None:
-                    self._authorize.paused()
+                    self._authorize.paused(by_your_input=True)
                 run.say("paused", reason=YOU_MOVED, resumable=True)
 
     def _running(self) -> bool:
@@ -251,14 +251,18 @@ class Session:
                 worker.cancel()
 
         watcher = asyncio.create_task(self._watch(run)) if self._hands_off and self._mode == "act" else None
+        stopped = False
         try:
             summary = await agent.run(query, conversation_id, heard, authorize)
+        except asyncio.CancelledError:
+            stopped = True
+            raise
         except Exception as error:  # noqa: BLE001 - any agent failure is reported, not raised
             log.error("Agent failed: %s", type(error).__name__)
             run.failed(error)
         else:
             run.done(summary)
         finally:
-            authorize.give_back()
+            authorize.ended(stopped)
             if watcher is not None:
                 watcher.cancel()

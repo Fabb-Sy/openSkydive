@@ -4,15 +4,34 @@ YOU_MOVED = "Paused: you used the mouse or keyboard"
 
 import asyncio
 import logging
+import time
 from typing import Any, Callable, Mapping
 
 from .confirmation import TAKE_OVER_ALLOW, Confirmations, allow_label, question_for, take_over_question
 from .foreground import Foreground
-from .gate import Decision, Gate, OutOfScope, is_input, keys_to_front, presses_keys, takes_over_input, used_global_input
+from .gate import (
+    Decision,
+    Gate,
+    OutOfScope,
+    aims_its_keys,
+    is_input,
+    keys_to_front,
+    mentions_keys,
+    points_globally,
+    presses_keys,
+    takes_over_input,
+    used_global_input,
+)
 from .hands_off import HandsOff
 from .run import Run
 
 log = logging.getLogger(__name__)
+
+# After a question, the bar may hand the focus back to another app (src/core/windowEffects.ts,
+# return_focus): the front app is read again once it has stayed the same this long.
+SETTLE = 0.3
+SETTLE_LIMIT = 2.0
+BRING_LIMIT = 1.0
 
 NOT_RUN = {
     "act": "Not run: the user chose Skip. Do something else, or finish.",
@@ -22,7 +41,24 @@ NOT_RUN = {
 
 
 class Authorizer:
-    """Applies the gate for one run, asking the user and honouring pause."""
+    """Applies the gate for one run, asking the user and honouring pause.
+
+    Taking over the mouse and keyboard (macOS; elsewhere there is no front app to read):
+
+    - Your app is the one in front before the first step that takes over, read before any question.
+    - It is brought back only at the edges of the task: when it is done, fails or is stopped, and
+      when you press Pause (after a step that took over and is running has ended). Not when the
+      pause is because you used the mouse or keyboard: you are at the desk, in the app you chose.
+      Not under a step that took over and may still be sending input (stopped while it runs). And
+      only if the app in front is still the one the agent's last step left there.
+    - Keys through ``computer`` (type_text, press_key, paste) go to the app in front. They run only
+      where the agent aimed them: after its last global click or drag (read at the end of that
+      step, from the real front app and the step's receipt), or after a global click or drag
+      written before them in the same code. Just before they run, after any question, the app in
+      front must be that app; if another is there, it is brought forward first, else they do not run.
+    - Global input the gate did not see, found afterwards in a step's receipt, makes every later
+      input step count as taking over.
+    """
 
     def __init__(
         self,
@@ -44,76 +80,127 @@ class Authorizer:
         self._on_allowed = on_allowed
         self._hands_off = hands_off
         self._foreground = foreground
-        self._taking_over = False  # the step now running was let use the mouse and keyboard
-        self._holding = False  # a step took over and your app has not been brought back since
-        self._give_back: int | None = None  # your app, in front before the first step that took over
-        self._give_back_after_step = False  # paused while a step that took over was running
+        self._user_app: int | None = None  # in front before the first step that took over
+        self._agent_app: int | None = None  # in front when the last step that took over ended
+        self._aimed = False  # a global click or drag of the agent's has said where keys go
+        self._keys_go_to: int | None = None  # in front when that click or drag ended (macOS)
+        self._step: str | None = None  # the code of the step that took over and is running
+        self._missed = False  # a step used global input that the gate did not see
+        self._may_still_send = False  # a step that took over was cancelled: its input may still be going
+        self._give_back_after_step = False  # paused with Pause while a step that took over ran
 
     async def __call__(self, title: str, code: str) -> str | None:
         """Why this call may not run, told to the model, or None once it may."""
         await self._unpaused.wait()
-        decision = self._gate.check(title, code)
+        taking_over = takes_over_input(code) or (self._missed and is_input(code))
+        decision = self._gate.check(title, code, taking_over)
         match decision:
             case OutOfScope(note=note):
-                self.give_back()
                 return note
             case Decision.REFUSE:
-                self.give_back()
                 self._on_refused(title, code)
                 return NOT_RUN[self._gate.mode]
-        taking_over = takes_over_input(code)
-        keys = taking_over and keys_to_front(code)
-        if keys and not self._holding:
-            return self._keys_not_run()
-        if decision is Decision.CONFIRM and not await self._ask(title, taking_over, keys):
-            self.give_back()
+        keys = keys_to_front(code) or (self._missed and mentions_keys(code))
+        aimed_here = aims_its_keys(code)
+        if taking_over and self._user_app is None:
+            self._user_app = self._front()
+        if keys and not aimed_here and not self._aimed:
+            return self._keys_not_run(self._front())
+        asked = decision is Decision.CONFIRM
+        if asked and not await self._ask(title, taking_over, keys and not aimed_here):
             return NOT_RUN[self._gate.mode]
         await self._unpaused.wait()
         if is_input(code):
             await self._hands_off_first()
-        if keys and not self._holding:  # your app came back while this step waited
-            return self._keys_not_run()
-        if is_input(code) and not taking_over:
-            self.give_back()
+        if keys and not aimed_here and not await self._in_front(self._keys_go_to, settle=asked):
+            return self._keys_not_run(self._front(), moved=True)
         if presses_keys(code):
             await self._run.keys.hold()
-        if taking_over and not self._holding:
-            self._holding, self._give_back = True, self._front()
-        self._taking_over = taking_over
+        self._step = code if taking_over else None
         self._on_allowed(title, code)
         return None
 
     def step_ended(self, kind: str, data: Mapping[str, Any]) -> None:
-        """A step is over: note global input nobody asked about, and bring your app back if paused meanwhile.
-
-        Your app is not brought back here otherwise: keys the next step types through ``computer``
-        go to the app in front, which must still be the one the agent clicked.
-        """
-        if kind == "tool_result" and not self._taking_over and used_global_input(data.get("result")):
+        """A step is over: read where it left the front app, and note global input nobody asked about."""
+        code, self._step = self._step, None
+        if kind == "tool_cancelled" and code is not None:
+            self._may_still_send = True
+            return
+        used = kind == "tool_result" and used_global_input(data.get("result"))
+        if used and code is None:
             log.warning("A step used the mouse and keyboard but was not recognised as doing so before it ran")
-        self._taking_over = False
+            self._missed = True
+        if code is not None or used:
+            front = self._front()
+            self._agent_app = front
+            if used and code is not None and points_globally(code):
+                self._aimed, self._keys_go_to = True, front
         if self._give_back_after_step:
             self.give_back()
 
-    def paused(self) -> None:
-        """The task is paused: bring your app back now, or when the step running ends if it took over."""
-        if self._taking_over:
+    def paused(self, by_your_input: bool) -> None:
+        """The task is paused. On Pause, bring your app back now, or when a step that took over ends."""
+        if by_your_input:
+            return
+        if self._step is not None:
             self._give_back_after_step = True
         else:
             self.give_back()
 
-    def give_back(self) -> None:
-        """End the take-over: bring back the app you had in front before it, if another is there now."""
-        app, self._give_back = self._give_back, None
-        self._holding = self._give_back_after_step = False
-        if app is None or self._foreground is None or self._front() == app:
+    def ended(self, stopped: bool) -> None:
+        """The task is over. Stopped inside a step that took over, its input may still be going: leave the front app."""
+        if stopped and (self._step is not None or self._may_still_send):
+            log.info("Stopped while a step used the mouse and keyboard: your app is not brought back under it")
             return
+        self.give_back()
+
+    def give_back(self) -> None:
+        """Bring your app back, if the app in front is still the one the agent left there."""
+        self._give_back_after_step = False
+        app, left = self._user_app, self._agent_app
+        if app is None or left is None or self._foreground is None:
+            return
+        front = self._front()
+        if front == app or front != left:
+            return
+        self._agent_app = app
         try:
             brought = self._foreground.bring_back(app)
         except (OSError, ValueError):
             brought = False
         if not brought:
             log.info("Could not bring your app back to the front")
+
+    async def _in_front(self, app: int | None, *, settle: bool) -> bool:
+        """Whether this app is in front for keys, bringing it forward if another is there."""
+        if self._foreground is None:
+            return True  # nothing can be read or brought back here
+        if app is None:
+            return False
+        if settle:
+            await self._settled()
+        if self._front() == app:
+            return True
+        try:
+            self._foreground.bring_back(app)
+        except (OSError, ValueError):
+            return False
+        deadline = time.monotonic() + BRING_LIMIT
+        while time.monotonic() < deadline:
+            if self._front() == app:
+                return True
+            await asyncio.sleep(0.05)
+        return self._front() == app
+
+    async def _settled(self) -> None:
+        """Wait until the front app has stayed the same for SETTLE seconds, at most SETTLE_LIMIT."""
+        deadline = time.monotonic() + SETTLE_LIMIT
+        last, since = self._front(), time.monotonic()
+        while time.monotonic() < deadline and time.monotonic() - since < SETTLE:
+            await asyncio.sleep(min(0.05, SETTLE))
+            now = self._front()
+            if now != last:
+                last, since = now, time.monotonic()
 
     def _front(self) -> int | None:
         if self._foreground is None:
@@ -131,20 +218,25 @@ class Authorizer:
         except (OSError, ValueError):
             return None
 
-    def _keys_not_run(self) -> str:
-        """Keys with nothing clicked by the agent to receive them would go to your app."""
-        app = self._name(self._front())
-        where = f"{app}, the app the user has in front" if app else "the app the user has in front"
+    def _keys_not_run(self, front: int | None, *, moved: bool = False) -> str:
+        """Keys the agent did not aim would go to whatever app is in front, often the user's own."""
+        app = self._name(front)
+        where = f"{app}, the app in front" if app else "the app in front"
+        why = (
+            "the app the agent clicked last is no longer in front and could not be brought back"
+            if moved
+            else "no global click or drag of the agent's says where they go"
+        )
         return (
-            f"Not run: computer.type_text, press_key and paste type into the app in front, which is {where}. "
-            "First click where the keys should go with computer.click(target=...), in this step or the one before."
+            f"Not run: computer.type_text, press_key and paste type into {where}, and {why}. "
+            "Type through the app instead, as app.element(n).type_text(...) does, which needs no app in front. "
+            "Only if that cannot work: click the field with computer.click(target=...) first, then type."
         )
 
     async def _hands_off_first(self) -> None:
         """If you are using the mouse or keyboard, wait for Resume before the agent takes them."""
         if self._hands_off is None or not self._hands_off.user_active():
             return
-        self.give_back()
         self._unpaused.clear()
         self._run.say("paused", reason=YOU_MOVED, resumable=True)
         await self._unpaused.wait()
@@ -152,7 +244,8 @@ class Authorizer:
     async def _ask(self, title: str, taking_over: bool, keys: bool) -> bool:
         request_id, answer = self._confirmations.open()
         if taking_over:
-            question, allow = take_over_question(title, self._name(self._front()) if keys else None), TAKE_OVER_ALLOW
+            into = self._name(self._keys_go_to) if keys else None
+            question, allow = take_over_question(title, into), TAKE_OVER_ALLOW
         else:
             question, allow = question_for(title), allow_label(title)
         self._run.say("confirm", id=request_id, question=question, allow=allow)

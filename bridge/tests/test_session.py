@@ -951,7 +951,7 @@ async def test_a_refused_step_that_would_take_over_brings_nothing_back():
     assert foreground.brought_back == []
 
 
-async def test_a_run_that_ends_inside_a_step_that_took_over_still_brings_your_app_back():
+async def test_a_run_stopped_inside_a_step_that_took_over_leaves_the_front_app():
     foreground = FakeForeground()
 
     async def run(on_event, authorize):
@@ -964,7 +964,7 @@ async def test_a_run_that_ends_inside_a_step_that_took_over_still_brings_your_ap
     await overlay.start()
     await overlay.until("step")
     await overlay.send("stop", task="t1")
-    assert foreground.brought_back == [USER_APP]
+    assert foreground.brought_back == [], "its input may still be going"
 
 
 async def test_global_input_the_gate_did_not_see_is_logged(caplog):
@@ -1005,9 +1005,10 @@ def noting_fronts(foreground, *script, fronts):
                 continue
             fronts.append(foreground.now)
             on_event("tool_call", {"name": "computer_use", "arguments": {"code": code, "title": title}})
-            if code == TAKE_OVER[1]:
+            moved = code == TAKE_OVER[1]
+            if moved:
                 foreground.now = OTHER_APP
-            on_event("tool_result", {"name": "computer_use", "result": {}})
+            on_event("tool_result", {"name": "computer_use", "result": GLOBAL_RECEIPT if moved else {}})
         return "done"
 
     return run
@@ -1031,12 +1032,12 @@ async def test_a_look_between_the_click_and_the_typing_keeps_the_app_clicked_in_
     assert foreground.brought_back == [USER_APP]
 
 
-async def test_a_one_app_step_after_taking_over_brings_your_app_back_first():
+async def test_a_one_app_step_after_taking_over_leaves_the_front_app_until_the_task_ends():
     foreground, fronts = FakeForeground(), []
     overlay = Overlay(Scripted(noting_fronts(foreground, TAKE_OVER, CLICK, fronts=fronts)), foreground=foreground, confirm=False)
     await overlay.start()
     await overlay.until("done")
-    assert fronts == [USER_APP, USER_APP]
+    assert fronts == [USER_APP, OTHER_APP]
     assert foreground.brought_back == [USER_APP]
 
 
@@ -1058,12 +1059,12 @@ async def test_typing_with_nothing_clicked_first_is_not_run_and_the_model_hears_
     assert not overlay.of("step")
 
 
-async def test_typing_after_your_app_was_brought_back_is_not_run():
+async def test_typing_after_a_one_app_step_still_goes_to_the_app_clicked():
     foreground, fronts = FakeForeground(), []
     overlay = Overlay(Scripted(noting_fronts(foreground, TAKE_OVER, CLICK, TYPE, fronts=fronts)), foreground=foreground, confirm=False)
     await overlay.start()
     await overlay.until("done")
-    assert fronts[2][0] == "not run"
+    assert fronts == [USER_APP, OTHER_APP, OTHER_APP]
 
 
 async def test_clicking_and_typing_in_one_step_may_run():
@@ -1089,7 +1090,7 @@ async def test_the_question_before_typing_names_the_app_the_keys_go_to():
     await overlay.until("done")
 
 
-async def test_your_app_is_brought_back_when_a_step_is_refused():
+async def test_a_refused_step_does_not_bring_your_app_back_but_the_end_does():
     foreground, fronts = FakeForeground(), []
     seen = []
 
@@ -1106,7 +1107,7 @@ async def test_your_app_is_brought_back_when_a_step_is_refused():
     await overlay.until("confirm", count=2)
     await overlay.send("answer", task="t1", id="c2", allow=False)
     await overlay.until("done")
-    assert seen == [USER_APP]
+    assert seen == [OTHER_APP] and foreground.brought_back == [USER_APP]
 
 
 async def test_your_app_is_brought_back_when_the_task_is_paused():
@@ -1176,3 +1177,202 @@ async def test_paused_while_a_step_that_took_over_runs_your_app_comes_back_when_
     await asyncio.sleep(0.02)
     assert foreground.brought_back == [USER_APP]
     await overlay.send("stop", task="t1")
+
+
+# Review 2 of PR #27: keys must reach the app the agent clicked, checked at the last moment, and
+# your app comes back only at the edges of the task, never under input that may still be going.
+
+BAR_APP, THIRD_APP = 303, 404
+CLICK_FIELD = ("Click the name field", "computer.click(target=p)")
+
+
+def acts(foreground, fronts, *steps):
+    """Plays steps of (title, code, front after it, result); notes the front app as each runs, or why it did not."""
+
+    async def run(on_event, authorize):
+        for title, code, after, result in steps:
+            if (note := await authorize(title, code)) is not None:
+                fronts.append(("not run", note))
+                continue
+            fronts.append(foreground.now)
+            on_event("tool_call", {"name": "computer_use", "arguments": {"code": code, "title": title}})
+            if after is not None:
+                foreground.now = after
+            on_event("tool_result", {"name": "computer_use", "result": result})
+        return "done"
+
+    return run
+
+
+CLICKED = (*CLICK_FIELD, OTHER_APP, GLOBAL_RECEIPT)
+TYPED = (*TYPE, None, GLOBAL_RECEIPT)
+
+
+async def test_keys_after_the_bar_gave_your_app_the_focus_go_to_the_app_the_agent_clicked():
+    foreground, fronts = FakeForeground(), []
+    overlay = Overlay(Scripted(acts(foreground, fronts, CLICKED, TYPED)), foreground=foreground)
+    await overlay.start()
+    await overlay.until("confirm")
+    await overlay.send("answer", task="t1", id="c1", allow=True)
+    await overlay.until("confirm", count=2)
+    foreground.now = USER_APP  # answered with the mouse: the bar hands the focus back to your app
+    await overlay.send("answer", task="t1", id="c2", allow=True)
+    await overlay.until("done")
+    assert fronts == [USER_APP, OTHER_APP]
+
+
+async def test_the_app_brought_back_is_the_one_in_front_before_the_first_question():
+    foreground, fronts = FakeForeground(), []
+    overlay = Overlay(Scripted(acts(foreground, fronts, CLICKED)), foreground=foreground)
+    await overlay.start()
+    await overlay.until("confirm")
+    foreground.now = BAR_APP  # the bar was clicked to answer
+    await overlay.send("answer", task="t1", id="c1", allow=True)
+    await overlay.until("done")
+    assert foreground.brought_back == [USER_APP]
+
+
+async def test_a_drag_held_across_steps_ends_where_it_started_without_your_app_in_between():
+    begin = ("Start dragging the file", "g = computer.begin_drag(p)", OTHER_APP, GLOBAL_RECEIPT)
+    release = ("Drop the file", "g.release()", None, GLOBAL_RECEIPT)
+    foreground, fronts = FakeForeground(), []
+    overlay = Overlay(Scripted(acts(foreground, fronts, begin, release)), foreground=foreground, confirm=False)
+    await overlay.start()
+    await overlay.until("done")
+    assert fronts == [USER_APP, OTHER_APP]
+    assert foreground.brought_back == [USER_APP]
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        ("Scroll down", "computer.scroll('down', at=(5, 5))", None, GLOBAL_RECEIPT),
+        ("Click a field that is not there", "computer.click(target=p)", None, {}),
+        ("Show the computer", "print(computer)", None, {}),
+    ],
+    ids=["scroll", "failed click", "no input"],
+)
+async def test_keys_after_a_step_that_clicked_nothing_are_not_run(before):
+    foreground, fronts = FakeForeground(), []
+    overlay = Overlay(Scripted(acts(foreground, fronts, before, TYPED)), foreground=foreground, confirm=False)
+    await overlay.start()
+    await overlay.until("done")
+    assert fronts[-1][0] == "not run"
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "app.element('f').click()\ncomputer.type_text('q')",
+        "computer.type_text('x')\ncomputer.click(target=btn)",
+    ],
+    ids=["background click", "click after the keys"],
+)
+async def test_keys_with_no_global_click_before_them_are_not_run(code):
+    foreground, fronts = FakeForeground(), []
+    overlay = Overlay(Scripted(acts(foreground, fronts, ("Type", code, None, GLOBAL_RECEIPT))), foreground=foreground, confirm=False)
+    await overlay.start()
+    await overlay.until("done")
+    assert fronts[0][0] == "not run"
+
+
+async def test_after_global_input_the_gate_missed_later_keys_are_held_to_the_same_rules():
+    store = ("Keep the computer", "kb = computer", None, {})
+    missed = ("Type a", "kb.type_text('a')", None, GLOBAL_RECEIPT)
+    again = ("Type b", "kb.type_text('b')", None, GLOBAL_RECEIPT)
+    foreground, fronts = FakeForeground(), []
+    overlay = Overlay(Scripted(acts(foreground, fronts, store, missed, again)), foreground=foreground, confirm=False)
+    await overlay.start()
+    await overlay.until("done")
+    assert fronts[2][0] == "not run"
+
+
+async def test_the_refusal_of_keys_points_the_model_to_the_apps_own_input_first():
+    foreground, fronts = FakeForeground(), []
+    overlay = Overlay(Scripted(acts(foreground, fronts, TYPED)), foreground=foreground, confirm=False)
+    await overlay.start()
+    await overlay.until("done")
+    note = fronts[0][1]
+    assert "app.element" in note
+    assert "computer.click" not in note or note.index("app.element") < note.index("computer.click")
+
+
+async def test_stopped_while_a_step_that_took_over_runs_nothing_is_brought_to_the_front():
+    foreground = FakeForeground()
+
+    async def run(on_event, authorize):
+        assert await authorize(*CLICK_FIELD) is None
+        on_event("tool_call", {"name": "computer_use", "arguments": {"code": CLICK_FIELD[1], "title": CLICK_FIELD[0]}})
+        foreground.now = OTHER_APP
+        await asyncio.sleep(SLOW)
+
+    overlay = Overlay(Scripted(run), foreground=foreground, confirm=False)
+    await overlay.start()
+    await overlay.until("step")
+    await overlay.send("stop", task="t1")
+    assert foreground.brought_back == []
+
+
+async def test_paused_because_you_used_the_mouse_nothing_is_brought_to_the_front():
+    foreground, fronts, hands = FakeForeground(), [], Hands()
+
+    async def run(on_event, authorize):
+        await acts(foreground, fronts, CLICKED)(on_event, authorize)
+        await asyncio.sleep(SLOW)
+
+    overlay = Overlay(Scripted(run), foreground=foreground, confirm=False, hands_off=hands)
+    await overlay.start()
+    await overlay.until("step")
+    await asyncio.sleep(0.02)
+    hands.active = True
+    await overlay.until("paused")
+    await asyncio.sleep(0.02)
+    assert foreground.brought_back == []
+    await overlay.send("stop", task="t1")
+
+
+async def test_at_the_end_your_app_is_not_brought_back_over_an_app_you_moved_to():
+    foreground, fronts = FakeForeground(), []
+
+    async def run(on_event, authorize):
+        await acts(foreground, fronts, CLICKED)(on_event, authorize)
+        foreground.now = THIRD_APP  # you switched apps meanwhile
+        return "done"
+
+    overlay = Overlay(Scripted(run), foreground=foreground, confirm=False)
+    await overlay.start()
+    await overlay.until("done")
+    assert foreground.brought_back == []
+
+
+class StuckForeground(FakeForeground):
+    """The app in front cannot be changed by the bridge."""
+
+    def bring_back(self, app):
+        self.brought_back.append(app)
+        return True
+
+
+async def test_keys_are_not_run_when_the_app_clicked_cannot_be_brought_forward():
+    foreground, fronts = StuckForeground(), []
+    overlay = Overlay(Scripted(acts(foreground, fronts, CLICKED, TYPED)), foreground=foreground)
+    await overlay.start()
+    await overlay.until("confirm")
+    await overlay.send("answer", task="t1", id="c1", allow=True)
+    await overlay.until("confirm", count=2)
+    foreground.now = USER_APP
+    await overlay.send("answer", task="t1", id="c2", allow=True)
+    await overlay.until("done")
+    assert fronts[1][0] == "not run" and "no longer in front" in fronts[1][1]
+
+
+async def test_without_a_front_app_to_read_keys_after_a_global_click_still_run():
+    fronts = []
+
+    class NoForeground:  # stands for the desktop where the front app cannot be read
+        now = None
+
+    overlay = Overlay(Scripted(acts(NoForeground(), fronts, (*CLICK_FIELD, None, GLOBAL_RECEIPT), TYPED)), confirm=False)
+    await overlay.start()
+    await overlay.until("done")
+    assert fronts == [None, None]

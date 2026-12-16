@@ -18,6 +18,10 @@ log = logging.getLogger(__name__)
 _PID = re.compile(r'"pid"\s*=\s*(\d+)')
 _BUNDLE = re.compile(r'"LSBundlePath"\s*=\s*"([^"]+)"')
 _NAME = re.compile(r'"LSDisplayName"\s*=\s*"([^"]+)"')
+_BUNDLE_ID = re.compile(r'"CFBundleIdentifier"\s*=\s*"([^"]+)"')
+# openSkydive's own bar: clicking it to answer a question brings it to the front, but it is
+# never the app keys should go to or the one to bring back (src-tauri/tauri.conf.json).
+OWN_BUNDLE_ID = "dev.thinkflowlab.openskydive"
 _TIMEOUT = 2.0
 
 
@@ -42,12 +46,16 @@ class MacForeground:
     """
 
     def front(self) -> int | None:
+        """The app in front; None for openSkydive's own bar, or if it cannot be read."""
         try:
             asn = _lsappinfo("front").strip()
             if not asn:
                 return None
             found = _PID.search(_lsappinfo("info", "-only", "pid", asn))
+            bundle = _BUNDLE_ID.search(_lsappinfo("info", "-only", "bundleid", asn))
         except (OSError, subprocess.SubprocessError):
+            return None
+        if bundle is not None and bundle.group(1) == OWN_BUNDLE_ID:
             return None
         return int(found.group(1)) if found else None
 

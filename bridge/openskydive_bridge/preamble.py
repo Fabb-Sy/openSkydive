@@ -26,7 +26,10 @@ _ACT = (
     # The gate asks before any step that takes over the mouse and keyboard (gate.takes_over_input).
     "Use App and Element calls, such as app.element(...).click() or app.type_text(...), wherever they work: "
     "they act on one app in the background. Input through computer itself, such as computer.click or "
-    "computer.type_text, takes over the user's mouse and keyboard, so the user is asked first."
+    "computer.type_text, takes over the user's mouse and keyboard, so the user is asked first. "
+    # Keys through computer go to the app in front (Authorizer): they run only where a global click aimed them.
+    "computer.type_text, press_key and paste type into the app in front, so they run only after a "
+    "computer.click or computer.drag has put it there."
 )
 # The agent's own instructions are in English; this keeps a non-English request answered in its language.
 _LANGUAGE = (
