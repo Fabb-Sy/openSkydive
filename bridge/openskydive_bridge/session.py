@@ -195,6 +195,7 @@ class Session:
         """Pause the moment you use the mouse or keyboard, not only just before a step."""
         while not run.ended:
             await asyncio.sleep(self._watch_every)
+            self._hands_off.observe()  # busy or not: input that follows on from a start is traced through
             free = self._arbiter.free and not self._confirmations.waiting and not run.ended
             if free and self._hands_off.user_active():
                 if self._arbiter.signal(user_input(YOU_MOVED)) and self._authorize is not None:

@@ -1,6 +1,6 @@
 """When your own mouse or keyboard should pause the agent, and when it should not."""
 
-from openskydive_bridge.hands_off import ACTIVE_WITHIN, GRACE, OWN_SLACK, HandsOff
+from openskydive_bridge.hands_off import ACTIVE_WITHIN, CHAIN, GRACE, OWN_SLACK, HandsOff
 
 
 class Desk:
@@ -57,7 +57,7 @@ def test_typing_the_task_and_pressing_enter_does_not_count():
 def test_input_just_after_the_start_is_still_part_of_sending_it():
     desk = Desk()
     hands = watching(desk)
-    desk.last_input = desk.now + GRACE - 0.1
+    desk.last_input = desk.now + CHAIN - 0.1  # the release of the key that sent it
     desk.now += GRACE
     assert not hands.user_active()
 
@@ -185,4 +185,31 @@ def test_a_press_a_second_after_the_start_is_yours():
     desk.now += 1.0
     desk.last_input = desk.now
     assert hands.user_active()
-    assert GRACE <= 0.5
+
+
+def test_input_that_follows_on_from_the_start_is_not_yours_however_long_it_goes_on_within_the_grace():
+    """(review 6, A) The release of the key that sent the task, then the pointer moving off: each look sees
+    the latest input, each within CHAIN of the one before, so none of it counts until GRACE is over."""
+    desk = Desk()
+    hands = watching(desk)
+    for _ in range(18):
+        desk.now += 0.1
+        desk.last_input = desk.now
+        hands.observe()
+        assert not hands.user_active()
+    assert desk.now - 1000.0 < GRACE
+
+
+def test_a_press_alone_after_a_gap_is_yours_even_inside_the_grace():
+    """(review 6, A) A key pressed 1.95 s after the start, with nothing pressed since 0.2 s: it does not
+    follow on from the press that started the task."""
+    desk = Desk()
+    hands = watching(desk)
+    desk.now += 0.2
+    desk.last_input = desk.now  # the release of the Enter that sent the task
+    hands.observe()
+    assert not hands.user_active()
+    desk.now += 1.75
+    desk.last_input = desk.now
+    assert desk.now - 1000.0 < GRACE
+    assert hands.user_active()

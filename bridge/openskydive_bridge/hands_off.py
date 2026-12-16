@@ -16,12 +16,14 @@ from typing import Callable
 log = logging.getLogger(__name__)
 
 ACTIVE_WITHIN = 3.0  # input this recent means you are using the desktop
-# Input this soon after a start, a resume or an answer is the press that did it: the release of the key or
-# button that sent it lands a few hundred ms after. Not longer: on a warm run the first step comes about a
-# second after the start, and a press of yours in the grace is never counted, however long it is held to.
-# At 2.0 s (12-16 22:23, calc_keypause) a key pressed 1.95 s after the start, while the model was thinking,
-# paused nothing, and the plan ran to its end.
-GRACE = 0.5
+# Input within GRACE of a start, a resume or an answer may be the press that did it: the release of the key
+# or button, then the pointer moving off it. Only input that follows on from it counts as that: each within
+# CHAIN of the start or of input already taken for it. A press that comes on its own, after a gap, is yours
+# (12-16 22:23, calc_keypause: with the whole 2 s ignored, a key pressed 1.95 s after the start, while the
+# model was thinking, paused nothing, and the plan ran to its end). The desktop gives only its last input,
+# so the chain is followed on every look the session makes (observe), busy or not.
+GRACE = 2.0
+CHAIN = 0.5
 OWN_SLACK = 0.5  # input this close to one of the agent's own steps is the agent's
 
 Idle = Callable[[], float | None]
@@ -31,13 +33,27 @@ class HandsOff:
     def __init__(self, idle: Idle | None, clock: Callable[[], float] = time.monotonic):
         self._idle = idle
         self._clock = clock
-        self._ignore_until = float("-inf")
+        self._grace_until = float("-inf")
+        self._chain_end = float("-inf")  # the latest input taken for the press that started or resumed
         self._own: list[tuple[float, float]] = []  # the agent's own input spans, oldest first
         self._acting_since: float | None = None
 
     def started(self) -> None:
-        """A task began or was resumed: what was pressed to do that does not count."""
-        self._ignore_until = self._clock() + GRACE
+        """A task began or was resumed: what was pressed to do that, and what follows on from it, does not count."""
+        now = self._clock()
+        self._grace_until, self._chain_end = now + GRACE, now
+
+    def observe(self) -> None:
+        """Follow the input that goes on from a start; the session calls this on every look, busy or not."""
+        idle = self._read()
+        if idle is not None:
+            self._follows_start(self._clock() - idle)
+
+    def _follows_start(self, last_input: float) -> bool:
+        if last_input > self._grace_until or last_input - self._chain_end > CHAIN:
+            return False
+        self._chain_end = max(self._chain_end, last_input)
+        return True
 
     def acting(self) -> None:
         """The agent is about to send input of its own."""
@@ -61,7 +77,7 @@ class HandsOff:
         if idle is None or idle >= ACTIVE_WITHIN:
             return False
         last_input = self._clock() - idle
-        if last_input <= self._ignore_until:
+        if self._follows_start(last_input):
             return False
         if any(start - OWN_SLACK <= last_input <= end + OWN_SLACK for start, end in self._own):
             return False

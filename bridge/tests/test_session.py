@@ -620,6 +620,9 @@ class Hands:
     def acted(self):
         pass
 
+    def observe(self):
+        pass
+
     def user_active(self):
         return self.active
 
@@ -1728,3 +1731,39 @@ async def test_a_key_pressed_a_second_after_the_start_while_the_model_thinks_pau
     await overlay.until("paused")
     assert overlay.of("paused")[0] == event("paused", reason="Paused: you used the mouse or keyboard", resumable=True)
     assert len(overlay.of("step")) == 1, "the click did not run"
+
+
+async def test_the_pointer_moving_off_allow_after_the_answer_pauses_nothing():
+    """(review 6, A) The real HandsOff, Authorizer and arbiter: the user answers Allow, the step runs, and the
+    pointer keeps moving off the button for 1.5 s while the model thinks: that input follows on from the
+    answer, so the next click runs unpaused. (With the whole grace cut to 0.5 s, it paused.)"""
+    import asyncio
+
+    from openskydive_bridge.hands_off import HandsOff
+
+    desk = Desk()
+    tail_done = asyncio.Event()
+    answers = []
+
+    async def run(on_event, authorize):
+        answers.append(await authorize(*SEND))
+        on_event("tool_call", {"name": "computer_use", "arguments": {"code": SEND[1], "title": SEND[0]}})
+        on_event("tool_result", {"name": "computer_use", "result": {}})
+        await tail_done.wait()  # the model thinking about its next step
+        answers.append(await authorize(*CLICK))
+        return "done"
+
+    overlay = Overlay(Scripted(run), hands_off=HandsOff(desk.idle, desk.clock))
+    await overlay.start()
+    await overlay.until("confirm")
+    await overlay.send("answer", task="t1", id="c1", allow=True)
+    while not answers:
+        await asyncio.sleep(0.001)
+    for _ in range(15):  # a move every 0.1 s, looked at every few ms
+        desk.now += 0.1
+        desk.last_input = desk.now
+        await asyncio.sleep(0.02)
+    tail_done.set()
+    await overlay.until("done")
+    assert overlay.of("paused") == [], "the pointer leaving Allow paused the run"
+    assert answers == [None, None]
