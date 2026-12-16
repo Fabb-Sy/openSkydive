@@ -4,7 +4,7 @@ import ast
 
 import pytest
 
-from openskydive_bridge.gate import is_input
+from openskydive_bridge.gate import Decision, Gate, is_input, takes_over_input
 from openskydive_bridge.plan_steps import (
     InvalidStep,
     labels_match,
@@ -283,3 +283,37 @@ def test_typing_after_a_checked_click_or_into_an_element_or_keys_in_a_row_stay()
     assert len(read_plan(focus_after({"kind": "none"}, into), None).steps) == 2
     keys = [{"kind": "key", "title": f"Press {d}", "text": d, "expect": {"kind": "none"}} for d in "789"]
     assert len(read_plan({"app": "Calculator", "steps": keys}, None).steps) == 3
+
+
+# ---- what the bridge's gate makes of a plan's steps ----
+
+EVERY_KIND = [
+    {"kind": "click", "title": "Press 7", "element": 9, "label": "7", "expect": {"kind": "none"}},
+    {"kind": "click", "title": "Click the spot", "at": [10, 20], "expect": {"kind": "none"}},
+    {"kind": "double_click", "title": "Open it", "element": 9, "label": "7", "expect": {"kind": "none"}},
+    {"kind": "type", "title": "Type the name", "text": "Ann", "expect": {"kind": "none"}},
+    {"kind": "type", "title": "Type the name", "element": 9, "label": "7", "text": "Ann", "expect": {"kind": "none"}},
+    {"kind": "key", "title": "Press Return", "text": "return", "expect": {"kind": "none"}},
+    {"kind": "scroll", "title": "Scroll down", "direction": "down", "at": [10, 20], "expect": {"kind": "none"}},
+]
+
+
+def one_step(data: dict):
+    return read_plan({"app": "Calculator", "steps": [data]}, None).steps[0]
+
+
+def test_no_step_takes_over_the_mouse_and_keyboard():
+    for data in EVERY_KIND:
+        code = step_code("Calculator", one_step(data))
+        assert not takes_over_input(code), code
+
+
+def test_the_gate_asks_about_a_step_marked_risky_and_only_then():
+    code = step_code("Calculator", one_step(EVERY_KIND[0]))
+    gate = Gate("act", EveryApp())
+    assert gate.check("Press 7", code) is Decision.ALLOW
+    assert gate.check("Press 7", code, risky=True) is Decision.CONFIRM
+    assert Gate("act", EveryApp(), confirm=False).check("Press 7", code, risky=True) is Decision.ALLOW
+    assert Gate("act", EveryApp(), confirm_all=True).check("Press 7", code) is Decision.CONFIRM
+    assert Gate("dry", EveryApp()).check("Press 7", code, risky=True) is Decision.REFUSE
+    assert Gate("act", EveryApp()).check("Look", "computer.app('X').read()", risky=True) is Decision.ALLOW

@@ -1491,3 +1491,54 @@ async def test_keys_after_a_held_drag_are_not_aimed_at_the_app_that_was_in_front
     await overlay.until("done")
     assert fronts[2][0] == "not run"
     assert foreground.brought_back == [USER_APP]  # only at the end
+
+
+# ---- A step the agent marks risky (run_plan's structured flag) ----
+
+PLAN_STEP = ("Press equals", 'computer.app("Calculator").element(24).click()')
+
+
+async def test_a_step_marked_risky_is_asked_about_as_a_plain_step_not_a_take_over():
+    answers = []
+
+    async def run(on_event, authorize):
+        answers.append(await authorize(*PLAN_STEP, risky=True))
+        answers.append(await authorize(*PLAN_STEP))
+        return "done"
+
+    overlay = Overlay(Scripted(run))
+    await overlay.start()
+    await overlay.until("confirm")
+    assert overlay.of("confirm") == [event("confirm", id="c1", question="Press equals?", allow="Press")]
+    await overlay.send("answer", task="t1", id="c1", allow=True)
+    await overlay.until("done")
+    # Asked once: the same step without the mark runs as before, with no question.
+    assert answers == [None, None] and len(overlay.of("confirm")) == 1
+
+
+async def test_a_step_marked_risky_is_not_run_when_the_user_says_no():
+    answers = []
+
+    async def run(on_event, authorize):
+        answers.append(await authorize(*PLAN_STEP, risky=True))
+        return "done"
+
+    overlay = Overlay(Scripted(run))
+    await overlay.start()
+    await overlay.until("confirm")
+    await overlay.send("answer", task="t1", id="c1", allow=False)
+    await overlay.until("done")
+    assert answers[0] is not None and "Skip" in answers[0]
+
+
+async def test_a_step_marked_risky_runs_unasked_when_confirmations_are_off():
+    answers = []
+
+    async def run(on_event, authorize):
+        answers.append(await authorize(*PLAN_STEP, risky=True))
+        return "done"
+
+    overlay = Overlay(Scripted(run), confirm=False)
+    await overlay.start()
+    await overlay.until("done")
+    assert answers == [None] and not overlay.of("confirm")

@@ -4,6 +4,7 @@ from typing import Any, Awaitable, Callable, Protocol, runtime_checkable
 
 OnEvent = Callable[[str, dict[str, Any]], None]
 # Resolves to why the call may not run, which the model is told, or None to run it.
+# Called with (title, code); the bridge's Authorizer also takes risky=True for a step the agent marks risky.
 Authorize = Callable[[str, str], Awaitable[str | None]]
 
 

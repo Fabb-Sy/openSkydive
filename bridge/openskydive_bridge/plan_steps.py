@@ -69,7 +69,8 @@ TOOL_SCHEMA = {
 
 TOOL_DESCRIPTION = (
     "Carry out several steps in one app, in order, each checked on the app's own tree right after it; "
-    "no model turn in between. Stops at the first step that fails its check, is refused or is risky, "
+    "no model turn in between. Stops at the first step that fails its check or is refused; "
+    "the user is asked before a step marked risky, "
     "and reports which steps ran. The app keeps working in the background."
 )
 
@@ -95,8 +96,9 @@ screen will change in a way you cannot predict (a page loads, a menu or dialog o
   blocked by one of its dialogs.
 - Typing or a key with no `element` goes to whatever has the focus: it may not come straight after a
   click whose `expect` is `none`.
-- Risky steps (send, submit, delete, pay, typing into a password field) are not run by run_plan:
-  do them with computer_use, where the user is asked first.
+- Mark a step `risky` when it sends, submits, deletes, pays or is otherwise hard to undo: the user is
+  asked before it runs, and a "no" ends the plan. Typing into a password field and key chords that
+  close, quit or delete are asked about without the mark.
 - Set `done` (and `summary`) when the last step's `tree_text` check proves the task is complete:
   the task then ends without another turn.
 """

@@ -92,12 +92,16 @@ class Authorizer:
         self._may_still_send = False  # a step that took over was cancelled: its input may still be going
         self._give_back_after_step = False  # paused with Pause while a step that took over ran
 
-    async def __call__(self, title: str, code: str) -> str | None:
-        """Why this call may not run, told to the model, or None once it may."""
+    async def __call__(self, title: str, code: str, *, risky: bool = False) -> str | None:
+        """Why this call may not run, told to the model, or None once it may.
+
+        ``risky`` is the caller's own word that the step is hard to take back (run_plan marks such
+        steps); the gate then asks as it does for a risky title.
+        """
         await self._unpaused.wait()
         continuing = continues_drag(code, self._drags)  # the same drag, asked about when it began
         taking_over = takes_over_input(code) or (self._missed and is_input(code) and not continuing)
-        decision = self._gate.check(title, code, taking_over)
+        decision = self._gate.check(title, code, taking_over, risky=risky)
         match decision:
             case OutOfScope(note=note):
                 return note

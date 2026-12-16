@@ -15,8 +15,9 @@ space) or that one of its dialogs blocks it; a read that fails hands the plan ba
 driver's text does not show (other platforms, Private mode, a format not recognised) is unknown and
 the plan runs. Element numbers are checked against that tree.
 
-The plan stops at the first step that is refused, fails, does not pass its check, or needs the
-user's yes. Every later read is compared with the last one actually read: a dialog that came to
+A risky step (marked so, a risky key chord, typing into a password field) is passed on as risky,
+so the bridge asks the user first. The plan stops at the first step that is refused (a "no"
+included), fails or does not pass its check. Every later read is compared with the last one actually read: a dialog that came to
 block the window, or the current window changing, stops the plan even when the check held, unless
 the step expected ``screen_change``; the read that ends the plan says so too. Steps with no check
 read nothing, so a dialog after them is seen at the next read.
@@ -60,7 +61,8 @@ class Reply:
 
 
 class Desktop(Protocol):
-    async def act(self, title: str, code: str) -> Reply | str: ...
+    # risky: the step is hard to take back, so the bridge asks the user first (when confirmations are on).
+    async def act(self, title: str, code: str, *, risky: bool = False) -> Reply | str: ...
 
     async def read(self, code: str) -> Reply | str: ...
 
@@ -175,12 +177,13 @@ class PlanRun:
         records.append(record)
         why = step.risk()
         if why is not None:
-            record["result"] = "held"
-            raise _Stop(f"not run: it is risky ({why}). Do it with computer_use, where the user is asked first.")
+            record["risky"] = why  # the bridge asks the user before it runs; execute_ms includes the answer
         started = self._clock()
         if step.kind == "wait":
             await self._sleep(step.seconds)
             reply = Reply(True, "")
+        elif why is not None:
+            reply = await self._desktop.act(step.title, step_code(app, step), risky=True)
         else:
             reply = await self._desktop.act(step.title, step_code(app, step))
         record["execute_ms"] = round((self._clock() - started) * 1000, 1)

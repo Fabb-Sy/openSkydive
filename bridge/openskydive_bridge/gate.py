@@ -380,7 +380,8 @@ def needs_confirmation(title: str, code: str, takes_over: bool = False) -> bool:
 class Gate:
     """The rule for one mode: act runs input, dry run and guide only look.
 
-    ``confirm`` asks before steps that look risky or take over your mouse and keyboard;
+    ``confirm`` asks before steps that look risky or take over your mouse and keyboard, and
+    before steps the agent itself marks risky (``risky=True``: run_plan's structured flag);
     ``confirm_all`` asks before every input step.
     ``scope`` keeps every call, reads included, to the apps the user shares.
     """
@@ -397,7 +398,7 @@ class Gate:
     def mode(self) -> str:
         return self._mode
 
-    def check(self, title: str, code: str, takes_over: bool = False) -> Decision | OutOfScope:
+    def check(self, title: str, code: str, takes_over: bool = False, *, risky: bool = False) -> Decision | OutOfScope:
         # Input never runs outside act mode, so it is shown as the plan or the guide whatever it reaches.
         if is_input(code) and self._mode != "act":
             return Decision.REFUSE
@@ -406,6 +407,6 @@ class Gate:
             return OutOfScope(outside)
         if not is_input(code):
             return Decision.ALLOW
-        if self._confirm_all or (self._confirm and needs_confirmation(title, code, takes_over)):
+        if self._confirm_all or (self._confirm and (risky or needs_confirmation(title, code, takes_over))):
             return Decision.CONFIRM
         return Decision.ALLOW

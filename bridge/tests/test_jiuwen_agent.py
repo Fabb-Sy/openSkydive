@@ -264,28 +264,40 @@ async def test_a_plan_that_fails_its_check_skips_the_rest_of_the_reply(needs_com
     assert "stopped before its end" in tools[1]["content"]
 
 
-async def test_a_risky_step_in_a_plan_is_not_run(needs_computer_use):
+async def _risky_plan(answer: str | None) -> tuple[list, Connection, ScriptedModel]:
     model = ScriptedModel([
         tool_reply(("run_plan", {"app": "Calculator", "steps": [_press(93, "7"), _press(108, "equals", risky=True)]})),
-        text_reply("Waiting for you."),
+        text_reply("Over to you."),
     ])
     connection = Connection(CalculatorDriver())
     asked = []
 
-    async def allow(title, code):
-        asked.append(title)
-        return None
+    async def authorize(title, code, *, risky=False):
+        asked.append((title, risky))
+        return answer if risky else None
 
     agent = _agent(model, connection)
     try:
-        await agent.run("Compute", "p3", lambda kind, data: None, allow)
+        await agent.run("Compute", "p3", lambda kind, data: None, authorize)
     finally:
         await agent.close()
         model.close()
+    return asked, connection, model
+
+
+async def test_a_risky_step_in_a_plan_is_asked_about_and_not_run_on_a_no(needs_computer_use):
+    asked, connection, model = await _risky_plan("Not run: the user chose Skip. Do something else, or finish.")
+    assert ("Press equals", True) in asked and ("Press 7", False) in asked
     assert _acts(connection) == ['computer.app("Calculator").element(93).click()']
-    assert "Press equals" not in asked
     tool = [m for m in _messages(model.requests[1]) if m["role"] == "tool"][0]
-    assert "not run: it is risky" in tool["content"]
+    assert "2. Press equals -> Not run: the user chose Skip" in tool["content"]
+
+
+async def test_a_risky_step_in_a_plan_runs_once_the_user_says_yes(needs_computer_use):
+    asked, connection, _ = await _risky_plan(None)
+    assert ("Press equals", True) in asked
+    assert _acts(connection) == ['computer.app("Calculator").element(93).click()',
+                                 'computer.app("Calculator").element(108).click()']
 
 
 async def test_a_step_the_user_refuses_is_not_run(needs_computer_use):

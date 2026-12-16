@@ -128,9 +128,18 @@ class JiuwenAgent(RealAgent):
         return [PlanRail(self._plans), _authorize_rail(self._gated), HintRail(toolkit),
                 TimingRail(lambda: self._run_log)]
 
-    async def _gated(self, title: str, code: str) -> str | None:
-        """The bridge's answer for one call; a call after a plan that ended the reply or the task is not asked about."""
-        return self._plans.blocked() or await self._authorize(title, code)
+    async def _gated(self, title: str, code: str, *, risky: bool = False) -> str | None:
+        """The bridge's answer for one call; a call after a plan that ended the reply or the task is not asked about.
+
+        ``risky`` (a run_plan step marked or found risky) is passed on only when set, so the
+        bridge's Authorizer asks about it; a computer_use call is judged by the gate as before.
+        """
+        blocked = self._plans.blocked()
+        if blocked is not None:
+            return blocked
+        if risky:
+            return await self._authorize(title, code, risky=True)
+        return await self._authorize(title, code)
 
 
 class ToolkitDesktop:
@@ -145,8 +154,8 @@ class ToolkitDesktop:
         self._toolkit = toolkit
         self._authorize = authorize
 
-    async def act(self, title: str, code: str) -> Reply | str:
-        note = await self._authorize(title, code)
+    async def act(self, title: str, code: str, *, risky: bool = False) -> Reply | str:
+        note = await self._authorize(title, code, risky=risky)
         if note is not None:
             return note
         output = await self._toolkit.call("computer_use", {"title": title, "code": code})

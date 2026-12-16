@@ -29,12 +29,14 @@ class Calculator:
         self.blocked = ""  # the "Blocked by:" line of the window's part, if any
         self.listing: object = LISTED  # what list_windows answers: text, a refusal, or a failed Reply
         self.after_press = None  # what a press does to the windows, if anything
+        self.risky: list[bool] = []  # per act, whether it was passed on as risky
 
     def tree(self) -> str:
         return self.head + "Tree: full\n" + self.part + "\n" + self.blocked + BODY.format(display=self.display)
 
-    async def act(self, title: str, code: str):
+    async def act(self, title: str, code: str, *, risky: bool = False):
         self.log.append(("act", code))
+        self.risky.append(risky)
         if title in self.refuse:
             return self.refuse[title]
         if title in self.fail:
@@ -112,20 +114,26 @@ async def test_a_driver_failure_ends_the_plan():
     assert sum(1 for kind, _ in desktop.log if kind == "act") == 1
 
 
-async def test_a_risky_step_is_held_and_the_steps_before_it_run():
+async def test_a_risky_step_goes_to_the_bridge_as_risky_and_runs_once_allowed():
     desktop = Calculator()
     outcome = await runner(desktop)(plan(press(93, "7"), press(108, "equals", risky=True), press(94, "8")))
-    acts = [code for kind, code in desktop.log if kind == "act"]
-    assert len(acts) == 1
-    assert "2. Press equals -> not run: it is risky (marked risky)" in outcome.text
-    assert outcome.records[-1]["result"] == "held"
+    assert desktop.risky == [False, True, False] and outcome.complete
+    assert outcome.records[1]["risky"] == "marked risky" and outcome.records[1]["result"] == "ok"
 
 
-async def test_a_risky_chord_is_held_even_unmarked():
+async def test_a_risky_step_the_user_refuses_ends_the_plan():
+    note = "Not run: the user chose Skip. Do something else, or finish."
+    desktop = Calculator(refuse={"Press equals": note})
+    outcome = await runner(desktop)(plan(press(93, "7"), press(108, "equals", risky=True), press(94, "8")))
+    assert desktop.risky == [False, True] and desktop.display == "7"
+    assert f"2. Press equals -> {note}" in outcome.text and "Steps after 2 were not run." in outcome.text
+    assert outcome.records[-1]["result"] == "refused"
+
+
+async def test_a_risky_chord_is_risky_even_unmarked():
     desktop = Calculator()
     outcome = await runner(desktop)(plan({"kind": "key", "title": "Quit", "text": "cmd+q", "expect": {"kind": "none"}}))
-    assert not [k for k, _ in desktop.log if k == "act"]
-    assert "risky (key super+q quits the app)" in outcome.text
+    assert desktop.risky == [True] and outcome.records[0]["risky"] == "key super+q quits the app"
 
 
 async def test_done_finishes_the_task_when_the_last_check_proves_it():
@@ -192,7 +200,7 @@ async def test_a_refused_read_runs_nothing():
 
 async def test_a_stop_during_a_step_sends_no_later_step():
     class Slow(Calculator):
-        async def act(self, title, code):
+        async def act(self, title, code, *, risky=False):
             self.log.append(("act", code))
             await asyncio.sleep(5)
             return Reply(True, "")
