@@ -468,8 +468,12 @@ def on_screen_code(app: str) -> str:
     ``app`` is the app's display name: list_windows matches that or a name of its bundle, never a
     selector such as instance:A:107 or a bundle id, for which it lists no windows (computer-use 8f79c0b,
     interaction/agent/pipeline.py _window_catalogue, ApplicationCatalog.swift).
+
+    Printed: the driver runs code as statements and shows no expression's value (interface_adapter/mcp/
+    runtime.py compiles it "exec"); only reads and actions report on their own. Unprinted, the listing
+    came back empty, and a minimized window was taken as listed (desktop 12-16).
     """
-    return f"computer.list_windows(app_name={json.dumps(app, ensure_ascii=False)})"
+    return f"print(computer.list_windows(app_name={json.dumps(app, ensure_ascii=False)}))"
 
 
 def none_on_screen(listing: str) -> bool:

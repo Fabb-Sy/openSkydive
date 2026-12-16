@@ -261,7 +261,7 @@ def test_surprise_names_a_sheet_a_block_and_a_new_window_but_not_a_new_title():
 
 
 def test_only_an_empty_listing_with_nothing_held_back_means_none_on_screen():
-    assert on_screen_code("TextEdit") == 'computer.list_windows(app_name="TextEdit")'
+    assert on_screen_code("TextEdit") == 'print(computer.list_windows(app_name="TextEdit"))'
     assert none_on_screen(NONE_LISTED)
     assert not none_on_screen(LISTED)
     assert not none_on_screen(NONE_LISTED + "\nWindowServer catalogue unavailable")

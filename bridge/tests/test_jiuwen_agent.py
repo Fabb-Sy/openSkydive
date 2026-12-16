@@ -191,8 +191,10 @@ class CalculatorDriver:
                 return self.delivery.receipt(f"Button {key}", "click", calculator(self.display))
         if ".read(" in code:
             return self.delivery.read(code, calculator(self.display))
-        if code.startswith("computer.list_windows("):
+        if code.startswith("print(computer.list_windows("):
             return "app=0 window=0 '计算器' (background app)"
+        if code.startswith("computer.list_windows("):
+            return ""  # as the driver: an expression's value is not shown
         return "ok"
 
 
@@ -203,7 +205,7 @@ def _press(number: int, label: str, shows: str | None = None, **extra) -> dict:
 
 def _acts(connection: Connection) -> list[str]:
     return [inputs["code"] for _, inputs in connection.calls
-            if ".read(" not in inputs["code"] and not inputs["code"].startswith("computer.list_windows(")]
+            if ".read(" not in inputs["code"] and "computer.list_windows(" not in inputs["code"]]
 
 
 async def test_a_plan_that_proves_the_task_done_ends_it_without_another_model_call(needs_computer_use):

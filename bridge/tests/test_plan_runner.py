@@ -62,6 +62,12 @@ class Calculator:
 
     async def read(self, code: str):
         if code.startswith("computer.list_windows("):
+            # As the driver: code runs as statements, so an expression's value is not shown (computer-use
+            # 8f79c0b, interface_adapter/mcp/runtime.py compiles it "exec"); only reads and actions report.
+            self.log.append(("list", code))
+            return Reply(True, "")
+        if code.startswith("print(computer.list_windows("):
+            code = code[len("print("):-1]
             self.log.append(("list", code))
             # As the driver: the app's exact display name, or one of its bundle's names (interaction/agent/
             # pipeline.py _window_catalogue; ApplicationCatalog.swift aliases), never a selector or bundle id.
@@ -290,6 +296,16 @@ async def test_a_listing_that_cannot_be_had_is_unknown_and_the_plan_runs():
         desktop.listing = listing
         outcome = await runner(desktop)(plan(press(9, "7", "7")))
         assert outcome.complete and outcome.before["on_screen"] == "unknown"
+
+
+async def test_the_on_screen_listing_is_printed_as_the_driver_shows_no_expression_value():
+    """(desktop 12-16) The driver runs code as statements: a bare computer.list_windows(...) answered
+    nothing, so a minimized window was taken as listed and a step ran on it."""
+    desktop = Calculator()
+    desktop.listing = "No visible windows observed for 'Calculator'."
+    outcome = await runner(desktop)(plan(press(9, "7")))
+    assert not any(kind == "act" for kind, _ in desktop.log)
+    assert "no window of Calculator is on screen" in outcome.text, outcome.text
 
 
 async def test_a_listing_with_a_stop_reason_is_not_taken_as_none_on_screen():
@@ -564,6 +580,10 @@ class Form(Calculator):
 
     async def read(self, code: str):
         if code.startswith("computer.list_windows("):
+            self.log.append(("list", code))
+            return Reply(True, "")  # as the driver: an expression's value is not shown
+        if code.startswith("print(computer.list_windows("):
+            code = code[len("print("):-1]
             self.log.append(("list", code))
             named = code.split("app_name=", 1)[1].rstrip(")")
             return Reply(True, self.listing if named == '"Google Chrome"' else f"No visible windows observed for {named!r}.")
@@ -848,7 +868,7 @@ async def test_a_step_that_ran_but_whose_check_could_not_read_the_app_says_it_ra
     read = desktop.read
 
     async def lost_after_the_step(code):
-        if any(kind == "act" for kind, _ in desktop.log) and not code.startswith("computer.list_windows("):
+        if any(kind == "act" for kind, _ in desktop.log) and "computer.list_windows(" not in code:
             return Reply(False, "ConnectionError: the driver went away")
         return await read(code)
 
@@ -958,7 +978,7 @@ class Restarted(Calculator):
             self.log.append(("list_apps", code))
             self.stale = self.stale and not self.recovers
             return Reply(True, "app=0 '计算器' (background app)")
-        if self.stale and not code.startswith("computer.list_windows("):
+        if self.stale and "computer.list_windows(" not in code:
             self.log.append(("read", code))
             return Reply(False, STALE)
         return await super().read(code)
