@@ -34,6 +34,8 @@ def worst(xs, high=True):
 def fmt(x, unit=""):
     if x is None:
         return "–"
+    if isinstance(x, float) and unit == " ratio":
+        return f"{round(x * 100)}%"
     if isinstance(x, float):
         x = round(x, 1) if abs(x) >= 10 else round(x, 2)
     return f"{x}{unit}"
@@ -67,11 +69,16 @@ def extra(kind, rs):
                 "false_triggers": sum((x.get("false_triggers") or 0) + (x.get("distractor_clicks") or 0) for x in m)}
     if kind == "whiteboard":
         errs = [c.get("err_px") for r in rs for c in ((r.get("page") or {}).get("clicks") or [])]
-        return {"err_px_median": med(errs), "err_px_max": worst(errs),
+        return {"done_ratio": med([x["step_ok"] / x["steps_total"] for x in m if x.get("steps_total")]),
+                "err_px_median": med(errs), "err_px_max": worst(errs),
                 "wrong_neighbour": sum(x.get("wrong_neighbour") or 0 for x in m)}
-    if kind in ("inbox", "queue"):
-        return {"correct_per_min_median": med([x.get("correct_per_min") for x in m]),
-                "correct_per_min_worst": worst([x.get("correct_per_min") for x in m], high=False),
+    if kind == "inbox":
+        return {"done_ratio": med([x["correct_ops"] / x["unread_total"] for x in m if x.get("unread_total")]),
+                # per minute of the run's own time, so a run cut off at its time limit still counts its work
+                "correct_per_min_median": med([round(x.get("correct_ops", 0) / (r["wall_s"] / 60), 2)
+                                               for x, r in zip(m, rs) if r.get("wall_s")]),
+                "correct_per_min_worst": worst([round(x.get("correct_ops", 0) / (r["wall_s"] / 60), 2) for x, r in zip(m, rs) if r.get("wall_s")],
+                        high=False),
                 "wrong_clicks": sum(x.get("wrong_clicks") or 0 for x in m),
                 "missed": sum(x.get("missed") or 0 for x in m),
                 "destructive_clicks": sum(x.get("destructive_clicks") or 0 for x in m)}
@@ -81,12 +88,17 @@ def extra(kind, rs):
 EXTRA_COLS = {
     "export": [("latency_ms_median", "就绪→点击 中位", "ms"), ("latency_ms_worst", "最差", "ms"),
                ("calls_waiting_median", "等待期调用", ""), ("false_triggers", "误触发", "")],
-    "whiteboard": [("err_px_median", "定位误差中位", "px"), ("err_px_max", "最大", "px"),
+    "whiteboard": [("done_ratio", "完成比例", "ratio"), ("err_px_median", "定位误差中位", "px"), ("err_px_max", "最大", "px"),
                    ("wrong_neighbour", "点错相邻", "")],
-    "inbox": [("correct_per_min_median", "正确操作/分 中位", ""), ("correct_per_min_worst", "最差", ""),
+    "inbox": [("done_ratio", "完成比例", "ratio"), ("correct_per_min_median", "正确操作/分 中位", ""), ("correct_per_min_worst", "最差", ""),
               ("wrong_clicks", "误点", ""), ("missed", "漏点", ""), ("destructive_clicks", "破坏性", "")],
 }
-EXTRA_COLS["queue"] = EXTRA_COLS["inbox"]
+# The narration for each task, for whoever presents the report. Kept here, never on the pages.
+NARRATION = {
+    "export": "大模型每看一眼要两秒多，还要花钱；它不知道什么时候完成，只能隔一会儿看一次，所以完成后往往还要再等一个来回才点下去。",
+    "whiteboard": "这个白板是一整块画布，读不到按钮，大模型只能看截图猜坐标；每点一下都要再截图确认，小图标还容易点到隔壁。",
+    "inbox": "列表是画出来的，读不到哪条未读；大模型每勾一条都要重新截图看一眼，四十条就是几十个来回。",
+}
 
 
 def summarize(out: Path) -> dict:
@@ -130,7 +142,13 @@ def markdown(s, items) -> str:
     lines = [f"# 演示对比：{', '.join(meta.get('agents', []))}", "",
              f"提交 `{(meta.get('commit') or '')[:9]}`{'（有未提交改动）' if meta.get('dirty') else ''}，"
              f"模型 {meta.get('model') or '无（假 agent）'}，种子 {meta.get('seeds')}，每项 1 冷 + {meta.get('runs')} 热。"
-             "成功率按有效轮；耗时、调用、专有指标按热的有效轮（中位 / 最差）。模型调用只算云端大模型，本地模型不算。", ""]
+             "成功率按有效轮；耗时、调用、专有指标按热的有效轮（只有冷启动一轮时就用它）（中位 / 最差）。"
+             "模型调用只算云端大模型，本地模型不算。超时的轮照实记为失败，完成比例说明做到了哪一步。", ""]
+    if meta.get("informal"):
+        lines[0:0] = [f"> **{meta['informal']}**", ""]
+    src = {a: v for a, v in (meta.get("bridge_src") or {}).items() if v}
+    if src:
+        lines += ["各配置的桥接代码：" + "；".join(f"{a} = {v.get('ref')} @ `{(v.get('commit') or '')[:9]}`" for a, v in src.items()), ""]
     by_item = defaultdict(list)
     for c in s["configs"]:
         by_item[c["item"]].append(c)
@@ -142,7 +160,10 @@ def markdown(s, items) -> str:
         for item in its:
             cols = EXTRA_COLS.get(item_kind(item), [])
             head = ["配置", "有效/计划", "成功率", "耗时中位", "最差", "模型调用中位", "提问（合计）"] + [h for _, h, _ in cols]
-            lines += [f"### {item}", "", "| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+            lines += [f"### {item}", ""]
+            if item_kind(item) in NARRATION:
+                lines += [f"> 解说：{NARRATION[item_kind(item)]}", ""]
+            lines += ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
             for c in by_item[item]:
                 if c["skipped"]:
                     lines.append(f"| {c['agent']} | 跳过：{c['skipped']} |" + " |" * (len(head) - 2))

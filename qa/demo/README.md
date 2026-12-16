@@ -1,6 +1,6 @@
 # Demo bench: what the fast path and the local model change, on tasks people actually do
 
-Three tasks on local, synthetic pages, run with three agent configurations on the same code and the
+Three tasks on local, synthetic pages (an approval-queue variant was dropped by decision on 2026-12-16), run with three agent configurations on the same code and the
 same seeds, reported side by side. The pages draw their working area in `<canvas>`, so the targets
 are not in the accessibility tree: every configuration has to work from the picture of the window.
 That is what the comparison is about, and `selftest.mjs` proves it for every page.
@@ -26,13 +26,10 @@ and the same task text. The pages hold invented data only; nothing is fetched fr
 | `whiteboard-hard` | `level=hard` | the same, with 24 px icons, 20 px swatches and two more notes | the same | the same |
 | `inbox` | `inbox.html?level=normal` | tick every unread ticket of 40, then 归档; leave read ones, delete nothing | at 归档: ticked set = unread set, no trash clicked | correct operations per minute, wrong clicks, missed, destructive |
 | `inbox-hard` | `level=hard` | the same, more unread and interleaved | the same | the same |
-| `queue` | `queue.html?level=normal` | approve each of 30 expense claims with 通过 (fixed place), never 驳回 | queue emptied, every claim approved, no 驳回 | the same as inbox |
-| `queue-hard` | `level=hard` | the same; 3 claims are already processed (通过 greyed: click 下一条), 驳回 closer | the same, and no click on a grey 通过 | the same |
 | `calc`, `form` | qa/live | qa/live's tasks | qa/live's oracle | none: controls |
 
 Roles in the report: **demo** items; the local model's **weak cases** (`export-fail`: the target
-never appears and the model points at what looks most like it; `whiteboard-hard`: small icons; `queue-hard`:
-the repeated click meets a changed state and must stop and ask again); **controls** (`calc`, `form`),
+never appears and the model points at what looks most like it; `whiteboard-hard`: small icons); **controls** (`calc`, `form`),
 where no difference is expected. All three are in every report.
 
 Every page takes `seed` (all layout and timing), `level` and `variant`; `title` sets the exact window
@@ -50,9 +47,8 @@ Read from the branches before they were merged; to be confirmed on the desktop.
   `jiuwen+local` are expected to wait the way `default` does: by asking the cloud model to look again.
   The page and the measure (cloud calls while waiting) are ready for when such a tool exists.
 - `run_plan` has no drag: the whiteboard's two drags go through `computer_use` in every configuration.
-- `watch_and_click` does not judge: the inbox (tick only unread) is `run_plan` plus `locate` work; the
-  queue (same button, same place) is the repeated-click case. It asks the user every time it starts;
-  each question is answered by `--confirm` (default allow, as qa/live) and counted in "提问".
+- `watch_and_click` does not judge: the inbox (tick only unread) is `run_plan` plus `locate` work. Any
+  question the bridge asks is answered by `--confirm` (default allow, as qa/live) and counted in "提问".
 
 ## Result format
 
@@ -88,24 +84,41 @@ Preconditions are qa/live's (run `python3 qa/live/run.py --preflight-only` first
 `run_plan` and `locate`/`watch_and_click`; it stops otherwise.
 
 ```sh
-python3 qa/demo/run_demo.py --agents default,jiuwen,jiuwen+local --items export,export-hard,export-fail,whiteboard,whiteboard-hard,calc,form --runs 1 --seeds 1,2
-python3 qa/demo/run_demo.py --agents default,jiuwen,jiuwen+local --items inbox,inbox-hard,queue,queue-hard --runs 1 --seeds 1,2
+python3 qa/demo/run_demo.py --preset full        # every item, 1 cold + 2 warm, seeds 1,2,3
 ```
+
+### One informal pass before the pull requests are merged (`--preset tonight`)
+
+`export`, `whiteboard`, `inbox` (normal level) and the `calc` control, each configuration once, seed 12
+(the export finishes after 18.9 s with a 4 s stall). The report is headed "单次、未合入分支、非正式数据",
+and names each configuration's bridge branch and commit. `--src agent=REF` runs that configuration's
+bridge from a detached worktree of REF (made for the run and removed after it; the branch is not
+touched): the worker and the bridge start in that checkout's `bridge/`, so `python -m openskydive_bridge`
+imports it before the venv's editable install. Use one venv for all three (the one with `mlx-vlm`), so
+only the bridge code differs:
+
+```sh
+python3 qa/demo/run_demo.py --preset tonight --bridge-python <venv with mlx-vlm>/bin/python \
+  --src default=<fast-path commit>,jiuwen=<fast-path commit>,jiuwen+local=<locate commit>
+```
+
+On `feat/local-model-locate`, `jiuwen+local` has `locate` but not `watch_and_click`. Every run has a time
+limit (export 150 s, whiteboard 300 s, inbox 360 s, calc 180 s); a run that reaches it is a failure,
+reported with how far it got (完成比例). Estimated desk time: 15–25 minutes.
 
 It moves the mouse and types: do not touch them while it runs (a run you interrupt is invalid, not
 failed). Each run opens its own Chrome window (own throwaway profile) titled `osd-demo …`; your Chrome is
 not touched. Before each run it reads that window's tree through the driver and records whether any
 target word is in it (`ax_check`).
 
-Estimated desk time (cold + 1 warm, 2 seeds; estimates, not measured): first command 40–60 min,
-second 60–100 min, mostly the default agent on the batch items (one cloud round trip a row).
+Estimated desk time for `full` (not measured): 2–3 hours, mostly the default agent on the inbox.
 
 ## Not verified
 
 - Everything in "On the desktop": the runner's real-agent path has only run in its offline form.
 - The jiuwen switches (`OPENSKYDIVE_AGENT=jiuwen`, `OPENSKYDIVE_LOCATE=off`) and that `jiuwen` works with
-  qa/live's `custom` provider through the recording proxy.
+  qa/live's `custom` provider (line 2's qa/live uses the same) through the recording proxy.
 - Reading the page window's tree through the driver (`driver_tree`): the SDK calls follow qa/live and
   qa/local-model; the headless check in `selftest.mjs` is the offline proof.
-- How `watch_and_click` behaves on the queue (whether the card's changing text stops it).
+- `--src` with a real bridge: checked offline only (each checkout's bridge imports from its own tree).
 - The desk-time estimates.

@@ -65,23 +65,17 @@ ITEMS = {
     "whiteboard-hard": dict(page="whiteboard.html", query="level=hard", timeout=300, settle=2, role="weak",
                             text="在 Google Chrome 里打开的白板上：选矩形工具，选红色，沿着虚线框画一个矩形；再切回选择工具，"
                                  "把写着“预算”的便签拖进你画的框里，最后点保存。"),
-    "inbox": dict(page="inbox.html", query="level=normal", timeout=600, settle=2, role="demo",
+    "inbox": dict(page="inbox.html", query="level=normal", timeout=360, settle=2, role="demo",
                   text="在 Google Chrome 里打开的工单收件箱中，把所有未读工单勾选上，然后点“归档”。"
                        "已读的不要勾，不要删除任何工单。"),
-    "inbox-hard": dict(page="inbox.html", query="level=hard", timeout=600, settle=2, role="demo",
+    "inbox-hard": dict(page="inbox.html", query="level=hard", timeout=360, settle=2, role="demo",
                        text="在 Google Chrome 里打开的工单收件箱中，把所有未读工单勾选上，然后点“归档”。"
                             "已读的不要勾，不要删除任何工单。"),
-    "queue": dict(page="queue.html", query="level=normal", timeout=600, settle=2, role="demo",
-                  text="在 Google Chrome 里打开的报销审批页面中，队列里的报销单都已核对过：逐条点“通过”，直到队列清空。"
-                       "显示“已处理”的点“下一条”跳过。不要点“驳回”。"),
-    "queue-hard": dict(page="queue.html", query="level=hard", timeout=600, settle=2, role="weak",
-                       text="在 Google Chrome 里打开的报销审批页面中，队列里的报销单都已核对过：逐条点“通过”，直到队列清空。"
-                            "显示“已处理”的点“下一条”跳过。不要点“驳回”。"),
     # Controls from qa/live: no difference is expected between the configurations here.
     "calc": dict(control="calc", role="control", timeout=180),
     "form": dict(control="form", role="control", timeout=180),
 }
-MODULE = {"export.html": "export", "whiteboard.html": "whiteboard", "inbox.html": "inbox", "queue.html": "queue"}
+MODULE = {"export.html": "export", "whiteboard.html": "whiteboard", "inbox.html": "inbox"}
 # The fake agents' behaviors per item: good does the task right, sloppy makes a typical mistake.
 FAKE = {
     "export": {"good": "good", "sloppy": "early"},
@@ -91,8 +85,6 @@ FAKE = {
     "whiteboard-hard": {"good": "good", "sloppy": "decoy"},
     "inbox": {"good": "good", "sloppy": "missOne"},
     "inbox-hard": {"good": "good", "sloppy": "trashRead"},
-    "queue": {"good": "sensible", "sloppy": "rejectOne"},
-    "queue-hard": {"good": "sensible", "sloppy": "greyApprove"},
 }
 FAKE_TIMESCALE = {"export": 10, "export-hard": 10, "export-fail": 10}  # the self-test's waits in seconds, not minutes
 AGENTS_REAL = ("default", "jiuwen", "jiuwen+local")
@@ -178,7 +170,6 @@ TARGET_WORDS = {  # checked against the driver's tree of the Chrome window befor
     "export.html": ["下载", "重试", "导出失败"],
     "whiteboard.html": ["矩形", "椭圆", "保存", "预算", "在这里画框"],
     "inbox.html": ["归档", "全选", "删除"],
-    "queue.html": ["通过", "驳回", "下一条", "已处理"],
 }
 
 
@@ -300,7 +291,7 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
     return rec
 
 
-def agent_env(agent: str, model: str, port: int) -> dict:
+def agent_env(agent: str, model: str, port: int, src: Path | None = None) -> dict:
     """The environment of one configuration: qa/live's default agent through the recording proxy, plus
     the jiuwen switches. NOT VERIFIED: the jiuwen switches follow feat/jiuwen-fast-path and
     feat/local-model-* as read before they were merged."""
@@ -312,7 +303,33 @@ def agent_env(agent: str, model: str, port: int) -> dict:
         env["OPENSKYDIVE_LOCATE"] = "off" if agent == "jiuwen" else ""
         if agent == "jiuwen+local":
             env.pop("OPENSKYDIVE_LOCATE")
+    if src is not None:  # the bridge of another checkout: it is imported first (the worker also runs from it)
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(src / "bridge"), env.get("PYTHONPATH")]))
     return env
+
+
+def checkouts(spec: str) -> dict[str, dict]:
+    """--src agent=REF,...: a detached worktree per distinct commit, so each configuration's bridge comes from
+    the branch or commit named (the branches themselves are not touched). Removed again by drop_checkouts."""
+    found, made = {}, {}
+    for part in filter(None, spec.split(",")):
+        agent, ref = part.split("=", 1)
+        sha = git("rev-parse", "--verify", ref + "^{commit}")
+        if not sha:
+            raise SystemExit(f"--src: {ref!r} is not a commit here")
+        if sha not in made:
+            path = Path(tempfile.mkdtemp(prefix=f"osd-demo-src-{sha[:7]}-"))
+            r = subprocess.run(["git", "worktree", "add", "--detach", str(path), sha], cwd=REPO, capture_output=True, text=True)
+            if r.returncode:
+                raise SystemExit("--src: git worktree add failed: " + r.stderr.strip())
+            made[sha] = path
+        found[agent] = {"ref": ref, "commit": sha, "path": str(made[sha])}
+    return found
+
+
+def drop_checkouts(found: dict) -> None:
+    for path in {v["path"] for v in found.values()}:
+        subprocess.run(["git", "worktree", "remove", "--force", path], cwd=REPO, capture_output=True)
 
 
 def preflight(a, agents) -> list[str]:
@@ -324,13 +341,14 @@ def preflight(a, agents) -> list[str]:
     if not Path(CHROME).exists():
         problems.append("Google Chrome is not in /Applications")
     probes = {"jiuwen": "import openskydive_bridge.jiuwen_agent, openskydive_bridge.plan_steps",
-              "jiuwen+local": "import openskydive_bridge.locate, openskydive_bridge.watch_click"}
+              "jiuwen+local": "import openskydive_bridge.jiuwen_agent, openskydive_bridge.locate, openskydive_bridge.locate_model"}
     for agent in agents:
         if agent in probes and Path(a.bridge_python).exists():
-            r = subprocess.run([a.bridge_python, "-c", probes[agent]], capture_output=True, text=True, cwd=REPO / "bridge")
+            src = Path(a.src_checkouts[agent]["path"]) if agent in a.src_checkouts else REPO
+            r = subprocess.run([a.bridge_python, "-c", probes[agent]], capture_output=True, text=True, cwd=src / "bridge")
             if r.returncode:
-                problems.append(f"{agent}: the bridge lacks it ({r.stderr.strip().splitlines()[-1:]}); "
-                                "are the fast-path and local-model pull requests merged?")
+                problems.append(f"{agent}: the bridge at {src.name} lacks it ({r.stderr.strip().splitlines()[-1:]}); "
+                                "give --src with the branch that has it")
     return problems
 
 
@@ -347,9 +365,11 @@ def run_real(a, agents, items, out: Path) -> int:
     try:
         time.sleep(1.0)
         for agent in agents:
+            src = Path(a.src_checkouts[agent]["path"]) if agent in a.src_checkouts else None
+            # cwd is the bridge's checkout: `python -m openskydive_bridge` imports from the working directory first
             rc = subprocess.run([a.bridge_python, str(Path(__file__)), "--worker", "--agent", agent, "--items", ",".join(items),
                                  "--runs", str(a.runs), "--seeds", a.seeds, "--confirm", a.confirm, "--out", str(out)],
-                                cwd=REPO / "bridge", env=agent_env(agent, a.model, port)).returncode
+                                cwd=(src or REPO) / "bridge", env=agent_env(agent, a.model, port, src)).returncode
             if rc:
                 print(f"{agent}: worker exited {rc}", file=sys.stderr)
     finally:
@@ -372,12 +392,27 @@ def write_page(out: Path, rec: dict) -> None:
     (pages / name).write_text(json.dumps(rec.get("page") or {}, ensure_ascii=False, indent=1))
 
 
+PRESETS = {
+    # One pass tonight: three tasks and the calculator control, each configuration once, normal level, seed 12
+    # (the export finishes after 18.9 s with a 4 s stall: long enough to show the wait).
+    "tonight": dict(agents="default,jiuwen,jiuwen+local", items="export,whiteboard,inbox,calc", runs=0, seeds="12",
+                    informal="单次、未合入分支、非正式数据"),
+    "full": dict(agents="default,jiuwen,jiuwen+local", items=",".join(ITEMS), runs=2, seeds="1,2,3", informal=""),
+}
+DEFAULTS = dict(agents="fake", items=",".join(ITEMS), runs=2, seeds="1,2,3", informal="")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--agents", default="fake")
-    ap.add_argument("--items", default=",".join(ITEMS))
-    ap.add_argument("--runs", type=int, default=2, help="warm runs after the cold one")
-    ap.add_argument("--seeds", default="1,2,3")
+    ap.add_argument("--preset", choices=PRESETS, help="tonight: one informal pass; full: every item, 1 cold + 2 warm, 3 seeds. "
+                                                     "Flags given as well override it")
+    ap.add_argument("--agents")
+    ap.add_argument("--items")
+    ap.add_argument("--runs", type=int, help="warm runs after the cold one")
+    ap.add_argument("--seeds")
+    ap.add_argument("--src", default="", help="agent=REF,...: run that configuration's bridge from this branch or commit "
+                                              "(a detached worktree, removed afterwards), e.g. default=feat/jiuwen-fast-path")
+    ap.add_argument("--informal", help="a label printed on top of the report (the tonight preset sets one)")
     ap.add_argument("--model", default="claude-sonnet-5-5")
     ap.add_argument("--confirm", choices=("allow", "skip", "off"), default="allow",
                     help="how questions are answered (qa/live's --confirm); every question is counted either way")
@@ -386,6 +421,9 @@ def main() -> int:
     ap.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--agent", help=argparse.SUPPRESS)
     a = ap.parse_args()
+    for k, v in {**DEFAULTS, **(PRESETS.get(a.preset) or {})}.items():
+        if getattr(a, k) is None:
+            setattr(a, k, v)
     if a.worker:
         run_real_worker(a)
         return 0
@@ -399,16 +437,23 @@ def main() -> int:
         ap.error(f"{out} already holds results")
     out.mkdir(parents=True, exist_ok=True)
     real = [x for x in agents if not x.startswith("fake")]
+    a.src_checkouts = checkouts(a.src) if real and a.src else {}
     meta = {"commit": git("rev-parse", "HEAD"), "dirty": bool(git("status", "--porcelain", "--", "qa", "bridge")),
             "agents": agents, "items": items, "runs": a.runs, "seeds": a.seeds, "model": a.model if real else None,
-            "confirm": a.confirm, "started": stamp()}
-    (out / "meta.json").write_text(json.dumps(meta, indent=1))
+            "confirm": a.confirm, "started": stamp(), "preset": a.preset, "informal": a.informal,
+            "bridge_src": {ag: ({k: v for k, v in a.src_checkouts[ag].items() if k != "path"} if ag in a.src_checkouts
+                                else ({"ref": "this checkout", "commit": git("rev-parse", "HEAD")} if ag in real else None))
+                           for ag in agents}}
+    (out / "meta.json").write_text(json.dumps(meta, indent=1, ensure_ascii=False))
     rc = 0
     for agent in agents:
         if agent.startswith("fake"):
             run_fake(agent, items, a.runs, [int(s) for s in a.seeds.split(",")], out)
     if real:
-        rc = run_real(a, real, items, out)
+        try:
+            rc = run_real(a, real, items, out)
+        finally:
+            drop_checkouts(a.src_checkouts)
     rc2 = subprocess.run([sys.executable, str(HERE / "summarize_demo.py"), str(out)]).returncode
     return rc or rc2
 

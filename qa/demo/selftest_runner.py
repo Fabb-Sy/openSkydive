@@ -91,6 +91,17 @@ def switches():
     check(len(same) == 3, "env: all three use the same provider, endpoint (the recording proxy) and model")
 
 
+def presets():
+    p = subprocess.run([sys.executable, "-c", "import sys; sys.argv=['x','--preset','tonight','--agents','fake','--out','/dev/null/x'];"
+                        "sys.path[:0]=[%r,%r]; import run_demo, argparse" % (str(HERE), str(HERE.parent / "live"))],
+                       capture_output=True, text=True)
+    t = run_demo.PRESETS["tonight"]
+    check(t["items"] == "export,whiteboard,inbox,calc" and t["runs"] == 0 and t["seeds"] == "12" and t["informal"],
+          "preset tonight: three tasks and the calculator, one pass, seed 12, labelled informal")
+    check(all(i in run_demo.ITEMS for i in run_demo.PRESETS["full"]["items"].split(",")), "preset full: known items")
+    check(run_demo.ITEMS["inbox"]["timeout"] == 360, "inbox: 6 minutes a run")
+
+
 def end_to_end():
     items = [i for i in run_demo.ITEMS if "control" not in run_demo.ITEMS[i]] + ["calc"]
     with tempfile.TemporaryDirectory() as d:
@@ -124,6 +135,7 @@ def end_to_end():
 if __name__ == "__main__":
     unit()
     switches()
+    presets()
     if "--no-e2e" not in sys.argv:
         end_to_end()
     print(f"{'FAIL' if failures else 'PASS'}  {len(failures)} failed")
