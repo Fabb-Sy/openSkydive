@@ -8,7 +8,8 @@ def test_acting_asks_for_titles_that_name_risky_actions():
     # (desktop 12-16 22:15) A Spanish request got the title "Envía el formulario", which the gate's English
     # words did not catch: the word that names the risk is asked for in English, whatever the request's language.
     assert "start its title with that English word, even when the rest of the title is in another language" in text
-    assert '"Submit: enviar el formulario"' in text
+    # No example in another language: one in the prompt is itself a pull towards that language.
+    assert "formulario" not in text
     for verb in ("send", "delete", "pay", "submit", "password"):
         assert verb in text.lower()
 
