@@ -6,6 +6,7 @@ agent's smoke steps need agent/ importable; without it they print SKIP with the 
   must be {} and only the full goal state passes; a double star toggle (a failure seen before) must fail.
 - calc: the display rule on tree text shaped like a real read: only the display line counts, exactly 84.
 """
+import argparse
 import json, sys, urllib.request
 from pathlib import Path
 
@@ -221,6 +222,69 @@ except ImportError:
 else:
     checks["bridge_task: the answer is a command the bridge accepts"] = parse_command(
         json.dumps({"dir": "command", **answer_for(CONFIRM_EV, "allow", "qa1")})) is not None
+
+# Review of this PR: arguments that would run the whole suite by mistake, and runs that pass with no result.
+import contextlib  # noqa: E402
+
+
+class Reached(Exception):
+    pass
+
+
+def refused_before_preflight(*argv):
+    """run.py with these arguments stops at the argument check, before preflight (and so before any run)."""
+    saved_argv, saved_pf = sys.argv, run.preflight
+    sys.argv = ["run.py", *argv]
+    run.preflight = lambda *a, **kw: (_ for _ in ()).throw(Reached())
+    try:
+        with open(os.devnull, "w") as quiet, contextlib.redirect_stderr(quiet):
+            run.main()
+    except SystemExit as e:
+        return e.code == 2
+    except Reached:
+        return False
+    finally:
+        sys.argv, run.preflight = saved_argv, saved_pf
+    return False
+
+
+checks["run: --smoke-only with --no-smoke is refused before anything runs"] = refused_before_preflight("--smoke-only", "--no-smoke")
+checks["run: --warm 0 is refused before anything runs"] = refused_before_preflight("--warm", "0")
+with tempfile.TemporaryDirectory() as td:
+    stub = Path(td) / "python"
+    stub.write_text("#!/bin/sh\nexit 3\n"); stub.chmod(0o755)
+    args = argparse.Namespace(model="m", bridge_python=str(stub), warm=1, confirm="allow", diag=False)
+    saved_key = os.environ.get("ANTHROPIC_API_KEY")
+    os.environ["ANTHROPIC_API_KEY"] = "k-test"  # agent_env reads it; the stub sends nothing
+    try:
+        with open(os.devnull, "w") as quiet, contextlib.redirect_stdout(quiet):
+            rc = run.run_cloud(args, Path(td), "calc", "default", 9)
+    finally:
+        if saved_key is None:
+            del os.environ["ANTHROPIC_API_KEY"]
+        else:
+            os.environ["ANTHROPIC_API_KEY"] = saved_key
+    checks["run: a task run that crashes gives back its exit code"] = rc == 3
+def overall(*args, **kw):
+    try:
+        return verdict.judge(*args, **kw)["overall"]
+    except TypeError as e:  # a verdict.py that does not know the arguments
+        return f"TypeError: {e}"
+
+
+checks["verdict: a planned config with no result is not a PASS, though another passes"] = (
+    overall(summ(cfg("form/default", 3, 3)), base, 3, planned=["form/default", "calc/default"]) == "UNTRUSTED")
+checks["verdict: a config whose task run crashed is not a PASS"] = (
+    overall(summ(cfg("form/default", 3, 3)), base, 3, planned=["form/default"], exits={"form/default": 1}) == "UNTRUSTED")
+checks["verdict: no warm runs planned (--warm 0) is not a PASS"] = overall(summ(cfg("form/default", 0, 0)), base, 0) != "PASS"
+with tempfile.TemporaryDirectory() as td:
+    out = Path(td); (out / "tasks").mkdir()
+    (out / "meta.json").write_text(json.dumps({"preflight": {"repo": {"commit": "c3", "dirty": False}}, "model": "m1", "engine": "e",
+                                               "warm": 3, "planned": ["form/default"], "exits": {"form/default": 1}}))
+    r = subprocess.run([sys.executable, str(Path(__file__).parent / "summarize.py"), str(out), "--baseline", str(Path(td) / "none.json"),
+                        "--qally", "/nonexistent"], capture_output=True, text=True)
+    checks["summarize: a planned task that left no result is named, and the run does not pass"] = (
+        r.returncode != 0 and "NO_RESULT" in r.stdout and "exited 1" in r.stdout)
 
 for k, v in checks.items():
     print(("PASS " if v else "FAIL ") + k)

@@ -161,7 +161,7 @@ def main():
                          for r in rs if r["valid"] and not r["ok"]]})
     base_path = Path(a.baseline)
     baseline = verdict.load_baseline(base_path) or {"configs": {}}
-    v = verdict.judge(summary, baseline, meta["warm"])
+    v = verdict.judge(summary, baseline, meta["warm"], planned=meta.get("planned", ()), exits=meta.get("exits"))
     summary["verdict"] = v
     (out / "summary.json").write_text(json.dumps(summary, indent=1, ensure_ascii=False))
 

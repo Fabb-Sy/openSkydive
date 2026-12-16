@@ -11,7 +11,7 @@ python3 qa/live/selftest.py               # offline check of the reset, success 
 python3 qa/live/e2e.py                    # two checks through the app's own window (needs the debug app)
 ```
 
-Options: `--tasks calc,form`, `--agents default,default:anthropic`, `--model claude-sonnet-5-5`, `--warm 3`,
+Options: `--tasks calc,form`, `--agents default,default:anthropic`, `--model claude-sonnet-5-5`, `--warm 3` (at least 1),
 `--bridge-python` (default: this repository's `bridge/.venv`), `--out DIR`, `--diag` (log the pause
 check's decisions next to each run), `--confirm allow|skip|off` (see below). `python3 qa/live/summarize.py DIR`
 re-summarizes a results directory.
@@ -66,7 +66,7 @@ two checks that need `openskydive` importable. Where `agent/` is present they ru
 
 After the preflight, `run.py` runs `smoke.py` with the bridge python: each agent's own path to the desktop,
 in seconds, without cloud calls, and stops on any failure with the app and setting to fix (`--no-smoke` skips
-it; `bridge/.venv/bin/python qa/live/smoke.py --no-input` runs it without sending input).
+it, and is refused together with `--smoke-only`; `bridge/.venv/bin/python qa/live/smoke.py --no-input` runs it without sending input).
 
 | Check | For | What it proves |
 | --- | --- | --- |
@@ -86,7 +86,7 @@ as the first line of `summary.md` and into `summary.json`; `run.py` exits with i
 | --- | --- |
 | FAIL (exit 1) | warm success rate below the baseline's; click: accuracy more than 5 points lower |
 | SLOWER (exit 1) | warm median time more than 30 % above the baseline's or more than 2 extra median cloud calls; click: hits/min 30 % lower or mean reaction 30 % higher |
-| UNTRUSTED (exit 2) | fewer than half the planned warm runs valid, a different model, or a baseline that never succeeded |
+| UNTRUSTED (exit 2) | fewer than half the planned warm runs valid, a different model, a baseline that never succeeded, a config's task run that crashed (exit code not 0), or a planned config with no result (NO_RESULT) |
 | PASS (exit 0) | none of these |
 
 A run where no config has a baseline also exits 2. Every baseline entry keeps the commit, model and results

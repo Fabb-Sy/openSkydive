@@ -143,7 +143,9 @@ def agent_env(agent, model, port):
 
 
 def run_click(a, out):
+    """The click benchmark's runs; the first non-zero exit code among them, or 0."""
     d = out / "click"; d.mkdir(parents=True, exist_ok=True)
+    failed = 0
     seeds = [1] + [1 + i % 3 for i in range(a.warm)]  # run 0 (cold, seed 1), then seeds 1, 2, 3, ...
     for i, seed in enumerate(seeds):
         label = f"qa-click-r{i}-s{seed}"
@@ -151,16 +153,26 @@ def run_click(a, out):
         cmd = [str(Path(a.agent_python).parent / "openskydive"), "run", "click", "--engine", a.engine, "--grid", "16",
                "--duration", str(a.click_duration), "--seed", str(seed), "--label", label, "--out", str(d)]
         with open(d / f"{label}.log", "w") as log:
-            subprocess.run(cmd, cwd=REPO / "agent", env=driver_env(), stdout=log, stderr=subprocess.STDOUT)
+            rc = subprocess.run(cmd, cwd=REPO / "agent", env=driver_env(), stdout=log, stderr=subprocess.STDOUT).returncode
+        failed = failed or rc
         time.sleep(3)
+    return failed
 
 
 def run_cloud(a, out, task, agent, port):
+    """One config's cold and warm runs through bridge_task.py; its exit code (not 0 only if it crashed)."""
     print(f"### {agent} {task} {a.model} {time.strftime('%FT%TZ', time.gmtime())}", flush=True)
-    subprocess.run([a.bridge_python, str(HERE / "bridge_task.py"), "--task", task, "--agent", agent,
+    return subprocess.run([a.bridge_python, str(HERE / "bridge_task.py"), "--task", task, "--agent", agent,
                     "--runs", str(a.warm), "--out", str(out / "tasks"), "--confirm", a.confirm,
                     *(["--diag"] if a.diag else [])],
-                   cwd=REPO / "bridge", env=agent_env(agent, a.model, port))
+                   cwd=REPO / "bridge", env=agent_env(agent, a.model, port)).returncode
+
+
+def at_least_one(text):
+    n = int(text)
+    if n < 1:
+        raise argparse.ArgumentTypeError("needs at least 1: the verdict compares warm runs, and with none there is nothing to compare")
+    return n
 
 
 def main():
@@ -170,7 +182,7 @@ def main():
                     help="for calc and form: default (provider custom, OpenAI-compatible), default:anthropic "
                          "(provider anthropic, its Anthropic client with prompt caching), fast (needs agent/)")
     ap.add_argument("--model", default="claude-sonnet-5-5", help="the same cloud model for both agents")
-    ap.add_argument("--warm", type=int, default=3, help="warm runs after the one cold run, per config")
+    ap.add_argument("--warm", type=at_least_one, default=3, help="warm runs after the one cold run, per config (at least 1)")
     ap.add_argument("--engine", default="gui-actor-mlx", help="local click engine for the click benchmark")
     ap.add_argument("--click-duration", type=int, default=60)
     ap.add_argument("--bridge-python", default=str(REPO / "bridge/.venv/bin/python"))
@@ -180,8 +192,9 @@ def main():
     ap.add_argument("--preflight-only", action="store_true")
     ap.add_argument("--write-baseline", action="store_true",
                     help="store this run's numbers as the baseline for its configs (only on a clean agent/ and bridge/)")
-    ap.add_argument("--smoke-only", action="store_true", help="preflight and smoke check, then stop")
-    ap.add_argument("--no-smoke", action="store_true", help="skip the smoke check (it clicks Calculator's AC once)")
+    smoke_args = ap.add_mutually_exclusive_group()  # both at once would skip the check and then run everything
+    smoke_args.add_argument("--smoke-only", action="store_true", help="preflight and smoke check, then stop")
+    smoke_args.add_argument("--no-smoke", action="store_true", help="skip the smoke check (it clicks Calculator's AC once)")
     ap.add_argument("--confirm", choices=["allow", "skip", "off"], default="allow",
                     help="calc/form: how the suite answers the bridge's questions (see bridge_task.py)")
     ap.add_argument("--diag", action="store_true", help="calc/form: log the pause check's decisions and every input "
@@ -232,20 +245,22 @@ def main():
             return 0
 
     out = Path(a.out).resolve(); out.mkdir(parents=True, exist_ok=True)  # click runs use cwd agent/
+    planned = (["click/fast"] if "click" in tasks else []) + [f"{t}/{x}" for t in cloud_tasks for x in agents]
     meta = {"started": time.time(), "argv": sys.argv, "model": a.model, "warm": a.warm, "engine": a.engine, "confirm": a.confirm,
+            "planned": planned, "exits": {},
             "tasks": tasks, "agents": agents, "preflight": pf}
     (out / "meta.json").write_text(json.dumps(meta, indent=1))
     proxy = None
     try:
         if "click" in tasks:
-            run_click(a, out)
+            meta["exits"]["click/fast"] = run_click(a, out)
         if cloud_tasks:
             port = free_port()
             proxy = subprocess.Popen([sys.executable, str(HERE / "rec_proxy.py"), str(port), str(out / "proxy.jsonl")])
             time.sleep(1.0)
             for task in cloud_tasks:
                 for agent in agents:
-                    run_cloud(a, out, task, agent, port)
+                    meta["exits"][f"{task}/{agent}"] = run_cloud(a, out, task, agent, port)
     finally:
         if proxy:
             proxy.send_signal(signal.SIGTERM); proxy.wait()

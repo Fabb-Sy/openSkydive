@@ -9,7 +9,8 @@ directory it came from. Rules, per config present in both:
   SLOWER     warm median wall time more than 30 % above the baseline's, or median cloud calls more
              than 2 above; click: hits/min more than 30 % lower or mean reaction more than 30 % higher
   UNTRUSTED  fewer than half of the planned warm runs valid (paused, reset failed), or a model that
-             differs from the baseline's (the numbers are then not comparable)
+             differs from the baseline's (the numbers are then not comparable), a config whose task
+             run crashed, no warm runs planned, or a planned config with no result (NO_RESULT)
   PASS       none of these
 
 30 %: warm runs of one config spread by about +-20 % (form, fast agent: 14.8-18.0 s), so a tighter
@@ -40,9 +41,13 @@ def config_numbers(c: dict) -> dict:
     return n
 
 
-def judge(summary: dict, baseline: dict, planned_warm: int) -> dict:
-    """Verdict for every config of a summary against a baseline."""
-    rows, base = [], baseline.get("configs", {})
+def judge(summary: dict, baseline: dict, planned_warm: int, planned=(), exits=None) -> dict:
+    """Verdict for every config of a summary against a baseline.
+
+    planned: the configs run.py set out to run; one with no result is NO_RESULT, which is UNTRUSTED.
+    exits: run.py's exit code of each config's task run; not 0 (it crashed) makes the config UNTRUSTED.
+    """
+    rows, base, exits = [], baseline.get("configs", {}), exits or {}
     for c in summary["configs"]:
         key, now = c["key"], config_numbers(c)
         b = base.get(key)
@@ -59,6 +64,10 @@ def judge(summary: dict, baseline: dict, planned_warm: int) -> dict:
 
         if c["task"] != "click" and b.get("model") and summary.get("model") and b["model"] != summary["model"]:
             flag("UNTRUSTED", f"model {summary['model']} differs from the baseline's {b['model']}")
+        if exits.get(key):
+            flag("UNTRUSTED", f"its task run exited {exits[key]}, so runs may be missing")
+        if planned_warm < 1:
+            flag("UNTRUSTED", "no warm runs were planned (--warm 0), so nothing was compared")
         valid = now["warm_valid"] or 0
         if planned_warm and valid < VALID_SHARE * planned_warm:
             flag("UNTRUSTED", f"only {valid} of {planned_warm} warm runs valid")
@@ -81,7 +90,10 @@ def judge(summary: dict, baseline: dict, planned_warm: int) -> dict:
         rows.append({"key": key, "verdict": verdict, "reasons": reasons, "now": now,
                      "baseline": {k: b.get(k) for k in ("commit", "model", "source")}})
     run_keys = {c["key"] for c in summary["configs"]}
-    for key in sorted(set(base) - run_keys):
+    for key in [k for k in planned if k not in run_keys]:
+        exit_note = f" (its task run exited {exits[key]})" if exits.get(key) else ""
+        rows.append({"key": key, "verdict": "UNTRUSTED", "reasons": [f"NO_RESULT: planned, but no run was recorded{exit_note}"]})
+    for key in sorted(set(base) - run_keys - set(planned)):
         rows.append({"key": key, "verdict": "NOT_RUN", "reasons": ["NOT_RUN: in the baseline, not in this run"]})
     vs = {r["verdict"] for r in rows}
     overall = "FAIL" if vs & {"FAIL", "SLOWER"} else "UNTRUSTED" if "UNTRUSTED" in vs else "PASS" if "PASS" in vs else "NO_BASELINE"
