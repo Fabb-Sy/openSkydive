@@ -63,11 +63,14 @@ function keyLine(status: KeyStatus): HTMLElement {
 }
 
 /** The running version, and the newer release with its Download button when there is one. */
-function updateLine(status: UpdateStatus, download: () => void): HTMLElement {
+function updateLine(status: UpdateStatus, download: () => Promise<void>): HTMLElement {
   const line = el("div", { "data-part": "update" }, [el("p", {}, [`openSkydive ${status.current}`])]);
   if (status.available === null) return line;
   const button = el("button", { type: "button", class: "btn primary" }, ["Download"]);
-  button.addEventListener("click", download);
+  button.addEventListener("click", () => {
+    line.querySelector("[role=alert]")?.remove();
+    download().catch((error: unknown) => line.append(alert(error instanceof Error ? error.message : String(error))));
+  });
   line.append(el("p", { class: "ok" }, [`Update available: ${status.available.version}`]), button);
   return line;
 }
@@ -266,7 +269,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     },
     async updates(into) {
       into.append(
-        updateLine(await api.updateStatus(), () => void api.openUpdate()),
+        updateLine(await api.updateStatus(), () => api.openUpdate()),
         toggle("Check for updates", "checkUpdates", "Asks GitHub once a day for the latest release. It never installs anything.", into),
       );
     },

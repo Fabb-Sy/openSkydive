@@ -364,8 +364,8 @@ in Settings → Updates → *Check for updates*.
   agent works in. With Ollama or LM Studio, model calls stay on your computer.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to.
 - **History** stays on your computer and keeps no screenshots.
-- **The update check** is one GET request a day to `api.github.com` for the latest release, with a generic
-  user agent and nothing else about you. Turn it off in Settings → Updates.
+- **The update check** is one GET request to `api.github.com` for the latest release, at launch and once a
+  day, with a generic user agent and nothing else about you. Turn it off in Settings → Updates.
 - **Voice** is turned into text by the system webview's speech recognition, where the webview has it. That
   service may send your audio to Apple (macOS) or Microsoft (Windows). Type instead to keep it local. On
   Linux, voice works only where WebKitGTK has speech recognition.

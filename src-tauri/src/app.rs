@@ -74,7 +74,7 @@ struct Core {
     /// The newer release the last check found, for the tray and Settings.
     update: Mutex<Option<Update>>,
     /// Wakes the update watcher early, when its switch in Settings changes.
-    update_nudge: Mutex<mpsc::Sender<()>>,
+    update_nudge: mpsc::Sender<()>,
 }
 
 fn now_ms() -> u64 {
@@ -816,6 +816,9 @@ impl update::Host for UpdateHost {
     fn checks_on(&self) -> bool {
         self.0.state::<Core>().store.load().check_updates
     }
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
+    }
     fn show(&self, update: Option<Update>) {
         set_update(&self.0, update);
     }
@@ -828,14 +831,13 @@ impl update::Host for UpdateHost {
 fn watch_updates(app: AppHandle, nudges: mpsc::Receiver<()>) {
     let running = app.package_info().version.to_string();
     match Version::parse(&running) {
-        Some(current) => update::watch(&UpdateHost(app), &Curl, current, Os::current(), &nudges, update::CHECK_EVERY),
+        Some(current) => update::watch(&UpdateHost(app), &Curl, current, Os::current(), &nudges, update::DAILY),
         None => eprintln!("openSkydive: not checking for updates, {running} is not a release version"),
     }
 }
 
 fn nudge_update_check(core: &Core, before: &Settings, after: &Settings) {
-    let nudge = core.update_nudge.lock().unwrap();
-    if let Err(error) = update::nudge_on_change(&nudge, before.check_updates, after.check_updates) {
+    if let Err(error) = update::nudge_on_change(&core.update_nudge, before.check_updates, after.check_updates) {
         eprintln!("openSkydive: the update check is not running: {error}");
     }
 }
@@ -1010,7 +1012,7 @@ pub fn run() {
                 drag_from: Mutex::new(None),
                 spot_file,
                 update: Mutex::new(None),
-                update_nudge: Mutex::new(nudge),
+                update_nudge: nudge,
                 mcp_file: std::env::var_os("OPENSKYDIVE_MCP_FILE")
                     .map(PathBuf::from)
                     .unwrap_or(data.join("mcp.json")),

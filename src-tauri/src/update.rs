@@ -2,12 +2,23 @@
 
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SendError, Sender};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
 pub const LATEST_RELEASE: &str = "https://api.github.com/repos/ThinkFlowLab/openSkydive/releases/latest";
-pub const CHECK_EVERY: Duration = Duration::from_secs(86_400);
+/// How often a check is due, and how often the watcher wakes to see whether one is.
+#[derive(Debug, Clone, Copy)]
+pub struct Timing {
+    pub every: Duration,
+    /// Short, because the wait counts only time awake while the gap counts wall-clock time.
+    pub tick: Duration,
+}
+
+pub const DAILY: Timing = Timing {
+    every: Duration::from_secs(86_400),
+    tick: Duration::from_secs(3_600),
+};
 const LINK_PREFIX: &str = "https://github.com/ThinkFlowLab/openSkydive/";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -84,8 +95,9 @@ pub enum CheckError {
     NoRelease,
     #[error("GitHub answered {0}")]
     Status(u16),
-    #[error("could not reach GitHub: {0}")]
-    Network(String),
+    /// `code` is curl's exit code, when curl ran.
+    #[error("could not reach GitHub: {detail}")]
+    Network { code: Option<i32>, detail: String },
     #[error("could not read GitHub's answer: {0}")]
     BadReply(String),
 }
@@ -100,9 +112,33 @@ impl Failures {
     /// The failure to log for this check's result, or `None` when it worked or failed as the last one did.
     pub fn note(&mut self, result: &Result<Option<Update>, CheckError>) -> Option<CheckError> {
         let now = result.as_ref().err().cloned();
-        let fresh = now.clone().filter(|error| self.last.as_ref() != Some(error));
+        let fresh = now.clone().filter(|error| !self.last.as_ref().is_some_and(|last| same_failure(last, error)));
         self.last = now;
         fresh
+    }
+}
+
+impl Failures {
+    fn log_new(&mut self, host: &dyn Host, result: &Result<Option<Update>, CheckError>) {
+        if let Some(error) = self.note(result) {
+            host.log(&error);
+        }
+    }
+}
+
+/// Network failures are the same when curl's exit code is; their text has timings in it.
+fn same_failure(a: &CheckError, b: &CheckError) -> bool {
+    match (a, b) {
+        (CheckError::Network { code: x, .. }, CheckError::Network { code: y, .. }) => x == y,
+        _ => a == b,
+    }
+}
+
+/// Whether `every` has passed on the wall clock since the last check; a clock set back counts as due.
+pub fn due(last: Option<SystemTime>, now: SystemTime, every: Duration) -> bool {
+    match last {
+        None => true,
+        Some(last) => now.duration_since(last).map_or(true, |gap| gap >= every),
     }
 }
 
@@ -145,32 +181,37 @@ pub fn check(fetch: &dyn Fetch, current: Version, os: Os) -> Result<Option<Updat
 pub trait Host {
     /// The Settings switch "Check for updates".
     fn checks_on(&self) -> bool;
+    fn now(&self) -> SystemTime;
     /// Called when the update to show changes; `None` hides it.
     fn show(&self, update: Option<Update>);
     fn log(&self, error: &CheckError);
 }
 
-/// Checks now, then after every `every` or nudge, until the nudge sender is dropped.
-pub fn watch(host: &dyn Host, fetch: &dyn Fetch, current: Version, os: Os, nudges: &Receiver<()>, every: Duration) {
+/// Checks at once and on every nudge, otherwise when a check is due, until the nudge sender is dropped.
+pub fn watch(host: &dyn Host, fetch: &dyn Fetch, current: Version, os: Os, nudges: &Receiver<()>, timing: Timing) {
     let mut failures = Failures::default();
     let mut shown = None;
+    let mut last = None;
     loop {
+        let now = host.now();
         let found = match host.checks_on() {
-            true => {
+            false => None,
+            true if due(last, now, timing.every) => {
+                last = Some(now);
                 let result = check(fetch, current, os);
-                if let Some(error) = failures.note(&result) {
-                    host.log(&error);
-                }
+                failures.log_new(host, &result);
                 result.unwrap_or_else(|_| shown.clone())
             }
-            false => None,
+            true => shown.clone(),
         };
         if found != shown {
             host.show(found.clone());
             shown = found;
         }
-        if let Err(RecvTimeoutError::Disconnected) = nudges.recv_timeout(every) {
-            return;
+        match nudges.recv_timeout(timing.tick) {
+            Ok(()) => last = None,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
         }
     }
 }
@@ -196,9 +237,15 @@ impl Fetch for Curl {
             .args(["--write-out", "\n%{http_code}", url])
             .stdin(Stdio::null());
         hide_console(&mut command);
-        let output = command.output().map_err(|e| CheckError::Network(format!("curl: {e}")))?;
+        let output = command.output().map_err(|e| CheckError::Network {
+            code: None,
+            detail: format!("curl: {e}"),
+        })?;
         if !output.status.success() {
-            return Err(CheckError::Network(String::from_utf8_lossy(&output.stderr).trim().to_string()));
+            return Err(CheckError::Network {
+                code: output.status.code(),
+                detail: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            });
         }
         split_status(&String::from_utf8_lossy(&output.stdout))
             .ok_or_else(|| CheckError::BadReply("curl printed no status".into()))
@@ -224,7 +271,12 @@ pub fn open_link(url: &str) -> std::io::Result<()> {
     };
     hide_console(&mut command);
     let mut child = command.arg(url).stdin(Stdio::null()).spawn()?;
-    std::thread::spawn(move || child.wait());
+    let url = url.to_string();
+    std::thread::spawn(move || match child.wait() {
+        Ok(status) if status.success() => {}
+        Ok(status) => eprintln!("openSkydive: opening {url} failed: {status}"),
+        Err(error) => eprintln!("openSkydive: opening {url} failed: {error}"),
+    });
     Ok(())
 }
 

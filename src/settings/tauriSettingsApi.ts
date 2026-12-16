@@ -19,6 +19,12 @@ export function tauriSettingsApi(platform: Platform): SettingsApi {
     keyStatus: () => invoke<KeyStatus>("key_status"),
     storeKey: (variable, key) => invoke<void>("store_key", { variable, key }),
     updateStatus: () => invoke<UpdateStatus>("update_status"),
-    openUpdate: () => invoke<void>("open_update"),
+    openUpdate: async () => {
+      try {
+        await invoke("open_update");
+      } catch (error) {
+        throw new Error(String(error));
+      }
+    },
   };
 }

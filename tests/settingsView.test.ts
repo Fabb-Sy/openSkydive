@@ -55,10 +55,12 @@ class FakeApi implements SettingsApi {
   }
   update: UpdateStatus = { current: "0.1.0", available: null };
   opened = 0;
+  openFails: string | null = null;
   async updateStatus() {
     return this.update;
   }
   async openUpdate() {
+    if (this.openFails !== null) throw new Error(this.openFails);
     this.opened += 1;
   }
 }
@@ -138,6 +140,15 @@ describe("updates", () => {
     button("Download").click();
     await flush();
     expect(api.opened).toBe(1);
+  });
+
+  it("says when the download could not be opened", async () => {
+    api.update = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" } };
+    api.openFails = "could not open https://github.com/x.dmg";
+    await open("updates");
+    button("Download").click();
+    await flush();
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("could not open https://github.com/x.dmg");
   });
 
   it("checks for updates until switched off", async () => {
