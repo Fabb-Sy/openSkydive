@@ -346,4 +346,15 @@ mod tests {
         );
         assert_eq!(nearest_area((0.0, 0.0), &[]), None);
     }
+
+    #[test]
+    fn a_point_below_two_stacked_screens_belongs_to_the_lower_one() {
+        let lower = Area {
+            x: 0.0,
+            y: 900.0,
+            w: 1440.0,
+            h: 900.0,
+        };
+        assert_eq!(nearest_area((700.0, 1850.0), &[SCREEN, lower]), Some(lower));
+    }
 }
