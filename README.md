@@ -285,6 +285,9 @@ What Private mode does not guarantee:
   it runs. The code then runs as Python with openSkydive's rights, and openJiuwen has no setting that limits it
   to one app. The check refuses only the routes listed above. Python may have other routes that the check
   misses.
+- **Saved methods for the shared app run code the check does not read.** openJiuwen can add methods saved
+  for an app, for example by an earlier task, to `computer.app("Mail")`. From reading openJiuwen's source,
+  those methods act on the shared app, but their code is not checked.
 - **What the shared app shows goes to the model**, including anything from another app that it displays, such
   as a pasted screenshot or a quoted message.
 - **Guide mode can place a circle off its target**, because Guide circles use whole-screen coordinates and
