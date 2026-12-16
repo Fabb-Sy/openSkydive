@@ -28,7 +28,6 @@ class RunPlanTool(Tool):
         )
         self._desktop = desktop
         self._state = state
-        self.outcomes: list = []  # this run's plans, newest last
         self._record = record
         self._watch = watch
 
@@ -40,7 +39,6 @@ class RunPlanTool(Tool):
             # written before it, so they do not run.
             self._state.halted = "an earlier run_plan in this reply did not finish"
             raise
-        self.outcomes.append(outcome)
         self._record(outcome)
         self._state.ran(outcome)
         return ToolOutput(success=outcome.complete, data={"content": outcome.text},

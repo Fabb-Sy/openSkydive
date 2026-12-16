@@ -79,3 +79,16 @@ async def test_a_turn_with_nothing_to_compact_leaves_the_history_alone():
     context = Context([UserMessage(content="task"), ToolMessage(content="short", tool_call_id="t")])
     await rail.before_model_call(_ctx(context))
     assert context.writes == 0 and rail.compacted_turns == 0
+
+
+async def test_screenshots_the_history_no_longer_holds_are_forgotten_between_turns():
+    """(review 1, item 13) computer-use's rail keeps each screenshot it saw until its own compaction drops
+    it; that compaction runs here once a turn, as the others do."""
+    async def no_check():
+        return None
+
+    rail = HintRail(toolkit=SimpleNamespace(check_desktop=no_check))
+    rail._hints._image_scopes["Image loaded from window: gone"] = ("scope", "data:image/png;base64,AAAA")
+    await rail.before_invoke(_ctx(None))
+    await rail.before_model_call(_ctx(Context([UserMessage(content="task")])))
+    assert rail._hints._image_scopes == {}

@@ -547,3 +547,12 @@ async def test_a_computer_use_call_after_a_new_instruction_is_not_run_or_asked_a
     assert asked == ["Press 7"] and note is not None and "new instruction" in note
     note = await agent._gated("Press 8", "app.element(94).click()")
     assert asked == ["Press 7"] and "new instruction" in note
+
+
+async def test_run_plan_keeps_nothing_of_a_plan_after_returning_it(needs_computer_use):
+    """(review 1, item 13) The result, tree included, goes to the model and the run log, not into the tool."""
+    from openskydive_bridge.jiuwen_tools import RunPlanTool
+    from openskydive_bridge.plan_runner import PlanState
+
+    tool = RunPlanTool(lambda: None, PlanState())
+    assert not hasattr(tool, "outcomes")

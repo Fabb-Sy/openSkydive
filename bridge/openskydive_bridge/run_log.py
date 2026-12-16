@@ -13,6 +13,7 @@ be written is given up on, once, with a log line.
 import json
 import logging
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -23,6 +24,8 @@ from .app_link import mcp_file
 VARIABLE = "OPENSKYDIVE_RUN_LOGS"
 KEEP = 20  # runs kept; the oldest go when a new one starts
 SUFFIX = ".jsonl"
+# The name RunLog.start gives a run's file; only such files are ever removed from the folder.
+_RUN_NAME = re.compile(r"\d{8}-\d{6}-\d+-\d{6}" + re.escape(SUFFIX))
 
 _LOG = logging.getLogger(__name__)
 
@@ -91,6 +94,7 @@ class RunLog:
 
 
 def _prune(directory: Path, keep: int) -> None:
-    runs = sorted(directory.glob("*" + SUFFIX), key=lambda path: (path.stat().st_mtime, path.name))
+    runs = sorted((path for path in directory.glob("*" + SUFFIX) if _RUN_NAME.fullmatch(path.name)),
+                  key=lambda path: (path.stat().st_mtime, path.name))
     for path in runs[: max(0, len(runs) - keep)]:
         path.unlink(missing_ok=True)

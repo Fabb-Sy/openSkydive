@@ -384,3 +384,12 @@ def test_a_chord_not_known_to_be_safe_is_asked_about(chord):
                                    "a", "delete", "f5"])
 def test_a_safe_chord_or_a_plain_key_is_not(chord):
     assert risky_chord(chord) is None
+
+
+def test_typed_text_is_typed_as_given():
+    """(review 1, item 14) Leading and trailing spaces are part of what is typed; a single space too."""
+    plan = _plan_of({"kind": "type", "title": "Space", "element": 5, "label": "Name", "text": " ",
+                     "expect": {"kind": "none"}},
+                    {"kind": "type", "title": "Pad", "element": 5, "label": "Name", "text": "  a b ",
+                     "expect": {"kind": "none"}})
+    assert [step.text for step in plan.steps] == [" ", "  a b "]

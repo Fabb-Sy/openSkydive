@@ -128,3 +128,18 @@ def test_an_agent_that_cannot_take_one_says_no():
     assert not arbiter.signal(new_instruction("Use 9"))
     arbiter.begin(lambda kind, **fields: None, steer=lambda text: False)
     assert not arbiter.signal(new_instruction("Use 9"))
+
+
+async def test_a_waiter_is_not_let_through_by_a_resume_undone_in_the_same_tick():
+    """(review 1, item 11) Paused again before the waiter woke: it keeps waiting."""
+    arbiter = Arbiter(confirming=lambda: False)
+    arbiter.begin(lambda *a, **k: None)
+    arbiter.signal(pause_button("Paused"))
+    waiter = asyncio.ensure_future(arbiter.admit())
+    await asyncio.sleep(0)
+    arbiter.signal(resume_button())
+    arbiter.signal(pause_button("Paused"))
+    await asyncio.sleep(0.01)
+    assert not waiter.done()
+    arbiter.signal(resume_button())
+    await asyncio.wait_for(waiter, 1)

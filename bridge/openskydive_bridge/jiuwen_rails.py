@@ -1,6 +1,6 @@
 """The jiuwen agent's own rails. They need openJiuwen and computer-use, so import this module only once they load."""
 
-from computer_use_agent.history import compact_observations, trim_screenshots, trim_tool_text
+from computer_use_agent.history import compact_observations, compact_screenshots, trim_screenshots, trim_tool_text
 from computer_use_agent.rails import ComputerUseRail
 from openjiuwen.core.single_agent.rail.base import AgentRail
 
@@ -36,6 +36,11 @@ class HintRail(AgentRail):
         messages = list(ctx.context.get_messages())
         changed = compact_observations(messages)
         changed |= trim_screenshots(messages)
+        # ComputerUseRail remembers each screenshot it saw (with its data URL) and forgets one only
+        # in its own compaction, which is not passed on: run it here, as ComputerUseRail does.
+        if self._hints._image_scopes:
+            self._hints._image_scopes, images = compact_screenshots(messages, self._hints._image_scopes)
+            changed |= images
         changed |= trim_tool_text(messages)
         if changed:
             ctx.context.set_messages(messages)

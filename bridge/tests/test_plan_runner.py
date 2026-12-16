@@ -674,3 +674,21 @@ async def test_a_key_with_no_element_after_a_screen_change_that_opened_a_dialog_
     outcome = await runner(desktop)(plan(step, enter))
     assert desktop.risky == [False, True], outcome.text
     assert "dialog" in outcome.records[1]["risky"]
+
+
+async def test_a_second_pause_during_the_read_after_a_pause_is_looked_at_too():
+    """(10) The read after the first pause was taken before the second; the user typed in between."""
+    desktop, watch = Calculator(), Watch()
+    after_act(desktop, 1, lambda: setattr(watch, "pauses", 1))
+    read = desktop.read
+
+    async def paused_again_during(code):
+        reply = await read(code)
+        if watch.pauses == 1 and [kind for kind, _ in desktop.log].count("read") == 3:
+            watch.pauses, desktop.display = 2, "5"  # this read's tree is from before
+        return reply
+
+    desktop.read = paused_again_during
+    outcome = await runner(desktop, watch=watch)(plan(press(93, "7", "7"), press(94, "8", "78")))
+    assert [kind for kind, _ in desktop.log].count("act") == 1, outcome.text
+    assert "2. Press 8 -> not run: the run was paused, and since then the app is not as it was" in outcome.text

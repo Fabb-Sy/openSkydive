@@ -137,5 +137,6 @@ class Arbiter:
         return False
 
     async def admit(self) -> None:
-        """Wait until nothing holds the run."""
-        await self._free.wait()
+        """Wait until nothing holds the run, also if it was held again before this waiter woke."""
+        while not self._free.is_set():
+            await self._free.wait()

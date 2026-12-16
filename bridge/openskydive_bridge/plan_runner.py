@@ -307,7 +307,11 @@ class PlanRun:
             return
         record["held"] = True
         before, fresh = self._tree, self._fresh
-        tree = await self._read(app)
+        while True:
+            tree = await self._read(app)
+            if self._watch.holds() == holds:
+                break
+            holds = self._watch.holds()  # paused again while reading: that tree may be from before it
         self._tree, self._fresh, self._holds = tree, True, holds
         if self._watch.steered():
             record["result"] = "steered"

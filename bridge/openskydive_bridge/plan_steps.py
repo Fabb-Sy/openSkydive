@@ -468,13 +468,13 @@ def labels_match(label: str, shown: str, number: str | None = None) -> bool:
 # ---- reading a plan ------------------------------------------------------------------------------
 
 
-def _text(data: dict, name: str) -> str | None:
+def _text(data: dict, name: str, *, strip: bool = True) -> str | None:
     value = data.get(name)
     if value is None:
         return None
     if not isinstance(value, str):
         raise InvalidStep(f"{name} must be a string")
-    return value.strip() or None
+    return (value.strip() if strip else value) or None
 
 
 def _number(data: dict, name: str) -> float | None:
@@ -500,7 +500,9 @@ def read_step(data: object, tree: str | None) -> Step:
     element = data.get("element")
     if element is not None and (isinstance(element, bool) or not isinstance(element, int) or element < 0):
         raise InvalidStep("element must be a whole number from the tree")
-    label, text, direction = _text(data, "label"), _text(data, "text"), _text(data, "direction")
+    # Typed text is typed as given, spaces included; a key name is read as written around them.
+    label, direction = _text(data, "label"), _text(data, "direction")
+    text = _text(data, "text", strip=kind != "type")
     at = data.get("at")
     if at is not None:
         if not isinstance(at, (list, tuple)) or len(at) != 2:
