@@ -14,7 +14,11 @@ function FetchRef {
   git -C $CuDir fetch -q --depth 1 $CuRepo $CuRef; if ($LASTEXITCODE) { throw "Fetching computer-use failed." }
   git -C $CuDir checkout -q FETCH_HEAD; if ($LASTEXITCODE) { throw "Checking out computer-use failed." }
 }
+# Test-Path is true for a git worktree's .git file too.
 if (-not (Test-Path "$CuDir\.git")) {
+  if ((Test-Path $CuDir) -and (Get-ChildItem -Force $CuDir | Select-Object -First 1)) {
+    throw "$CuDir is not a git checkout and is not empty, so computer-use is not fetched into it. Name an empty folder or a computer-use checkout."
+  }
   New-Item -ItemType Directory -Force $CuDir | Out-Null
   git init -q $CuDir; if ($LASTEXITCODE) { throw "git init failed." }
   FetchRef

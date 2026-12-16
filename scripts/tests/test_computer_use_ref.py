@@ -119,6 +119,50 @@ class SetupFollowsTheRef(unittest.TestCase):
         self.assertEqual(git("rev-parse", "HEAD", cwd=mine), self.v2)
         self.assertIn("using it as it is", r.stdout)
 
+    # Review of the PR that pinned the commit: changes of the user's own must never be lost, and a
+    # checkout named by hand is used as it is.
+
+    def test_a_hand_edit_beside_the_swift_patch_is_kept_and_the_checkout_not_moved(self):
+        subprocess.run(["git", "clone", "-q", str(self.upstream), str(self.default_dir)], check=True)
+        unit = self.default_dir / "os_adapter/macos/Sources/Control/NativeElementPointerUnit.swift"
+        mine = unit.read_text().replace("private var", "var") + "// my own line\n"
+        unit.write_text(mine)
+        r = self.setup()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("changes of its own", r.stderr)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=self.default_dir), self.v2)
+        self.assertEqual(unit.read_text(), mine)
+
+    def test_a_hand_edit_of_the_swift_file_alone_is_kept_and_the_checkout_not_moved(self):
+        subprocess.run(["git", "clone", "-q", str(self.upstream), str(self.default_dir)], check=True)
+        unit = self.default_dir / "os_adapter/macos/Sources/Control/NativeElementPointerUnit.swift"
+        mine = unit.read_text() + "// my own line\n"
+        unit.write_text(mine)
+        r = self.setup()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=self.default_dir), self.v2)
+        self.assertEqual(unit.read_text(), mine)
+
+    def test_a_git_worktree_named_by_hand_is_used_as_it_is(self):
+        clone = self.tmp / "clone"
+        subprocess.run(["git", "clone", "-q", str(self.upstream), str(clone)], check=True)
+        mine = self.tmp / "mine"
+        git("worktree", "add", "-q", "--detach", str(mine), self.v2, cwd=clone)
+        self.assertTrue((mine / ".git").is_file())
+        r = self.setup(str(mine))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=mine), self.v2)
+        self.assertIn("using it as it is", r.stdout)
+
+    def test_a_folder_that_is_not_a_checkout_and_not_empty_is_left_alone(self):
+        mine = self.tmp / "mine"
+        mine.mkdir()
+        (mine / "notes.txt").write_text("mine\n")
+        r = self.setup(str(mine))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("not a git checkout", r.stderr)
+        self.assertEqual(sorted(p.name for p in mine.iterdir()), ["notes.txt"])
+
 
 if __name__ == "__main__":
     unittest.main()
