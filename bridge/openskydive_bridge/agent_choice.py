@@ -7,10 +7,10 @@ run fails and says why.
 
 import logging
 import sys
-from typing import Callable, Mapping
+from typing import Mapping
 
 from .agent_port import AgentPort, Authorize, OnEvent
-from .fast_agent import FastAgent, installed
+from .fast_agent import FastAgent
 from .openjiuwen_shapes import AgentFailed
 
 log = logging.getLogger(__name__)
@@ -26,7 +26,7 @@ class UnknownAgent(ValueError):
         super().__init__(f"Unknown agent {name!r} in {AGENT_VARIABLE}. Choose {FAST} or {COMPUTER_USE}.")
 
 
-def choose(env: Mapping[str, str], platform: str, fast_installed: bool) -> tuple[str, str]:
+def choose(env: Mapping[str, str]) -> tuple[str, str]:
     """The agent's name and, in a few words, why it was chosen."""
     wanted = (env.get(AGENT_VARIABLE) or "").strip().lower()
     if wanted in (FAST, COMPUTER_USE):
@@ -49,11 +49,9 @@ class Unavailable:
         """Nothing to let go of."""
 
 
-def build(
-    env: Mapping[str, str], platform: str = sys.platform, fast_installed: Callable[[], bool] = installed
-) -> AgentPort:
+def build(env: Mapping[str, str], platform: str = sys.platform) -> AgentPort:
     try:
-        name, why = choose(env, platform, fast_installed())
+        name, why = choose(env)
     except UnknownAgent as error:
         return Unavailable(str(error))
     log.info("Agent: %s (%s)", name, why)

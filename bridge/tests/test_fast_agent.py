@@ -7,6 +7,7 @@ No model, no screen.
 
 import asyncio
 import sys
+import importlib.util
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,14 +16,12 @@ import pytest
 
 from openskydive_bridge import model_config
 from openskydive_bridge.fast_agent import (
-    NO_KEY,
     weights_folder,
     weights_present,
     NOT_INSTALLED,
     FastAgent,
     Touches,
     engine_note,
-    installed,
     named_app,
     overlay_pids,
     split_mode,
@@ -33,7 +32,7 @@ from openskydive_bridge.preamble import with_preamble
 
 from .test_session import Overlay, event
 
-KEY = {"ANTHROPIC_API_KEY": "a-key-for-tests"}
+KEY = {"OPENROUTER_API_KEY": "a-key-for-tests"}
 APPS = ("Calculator", "Notes", "Google Chrome")
 
 # (title, code, action) as the agent writes them for each kind of step.
@@ -107,10 +106,8 @@ async def allow(title, code):
     return True
 
 
-def fast(stand_in, env=KEY, endpoint=False, weights=True):
-    return FastAgent(
-        env, build=stand_in.build, apps=lambda: APPS, endpoint=lambda: endpoint, weights=lambda env: weights
-    )
+def fast(stand_in, env=KEY, weights=True):
+    return FastAgent(env, build=stand_in.build, apps=lambda: APPS, weights=lambda env: weights)
 
 
 def overlay_for(stand_in, **settings):
@@ -206,7 +203,6 @@ async def test_one_agent_serves_every_run():
         KEY,
         build=lambda **options: built.append(options) or stand_in,
         apps=lambda: APPS,
-        endpoint=lambda: False,
         weights=lambda env: True,
     )
     await agent.run("Add 2 and 3", "a", lambda kind, data: None, allow)
@@ -309,30 +305,32 @@ async def test_a_missing_key_is_a_failure_in_plain_words():
     overlay = Overlay(fast(StandIn(SEVEN), env={}))
     await overlay.start()
     await overlay.until("failed")
-    assert overlay.events[-1] == event("failed", reason=NO_KEY, detail="nothing changed")
+    reason = "Set OPENROUTER_API_KEY to use the openrouter provider."
+    assert overlay.events[-1] == event("failed", reason=reason, detail="nothing changed")
 
 
 async def test_the_overlays_provider_and_model_reach_the_planner_by_name_never_by_key():
     stand_in = StandIn(SEVEN)
     env = {"OPENROUTER_API_KEY": "a-key-for-tests", "OPENSKYDIVE_MODEL": "anthropic/claude-sonnet-5.5"}
-    await fast(stand_in, env=env, endpoint=True).run("Add 2 and 3", "c", print, allow)
+    await fast(stand_in, env=env).run("Add 2 and 3", "c", print, allow)
     assert stand_in.options["provider"] == "openrouter"
     assert stand_in.options["model"] == "anthropic/claude-sonnet-5.5"
     assert "a-key-for-tests" not in repr(stand_in.options)
 
 
-async def test_an_agent_that_takes_a_provider_fails_in_the_providers_words_when_its_key_is_missing():
-    overlay = Overlay(fast(StandIn(SEVEN), env=KEY, endpoint=True))
+async def test_the_anthropic_provider_chosen_in_settings_reaches_the_planner_the_same_way():
+    stand_in = StandIn(SEVEN)
+    env = {"OPENSKYDIVE_PROVIDER": "anthropic", "OPENSKYDIVE_MODEL": "claude-sonnet-5-5", "ANTHROPIC_API_KEY": "k"}
+    await fast(stand_in, env=env).run("Add 2 and 3", "c", print, allow)
+    assert (stand_in.options["provider"], stand_in.options["model"]) == ("anthropic", "claude-sonnet-5-5")
+
+
+async def test_the_anthropic_provider_without_its_key_fails_in_the_providers_words():
+    overlay = Overlay(fast(StandIn(SEVEN), env={"OPENSKYDIVE_PROVIDER": "anthropic"}))
     await overlay.start()
     await overlay.until("failed")
-    reason = "Set OPENROUTER_API_KEY to use the openrouter provider."
+    reason = "Set ANTHROPIC_API_KEY to use the anthropic provider."
     assert overlay.events[-1] == event("failed", reason=reason, detail="nothing changed")
-
-
-async def test_an_agent_that_only_talks_to_anthropic_is_given_no_endpoint():
-    stand_in = StandIn(SEVEN)
-    await fast(stand_in, env={**KEY, "OPENROUTER_API_KEY": "another"}).run("Add 2 and 3", "c", print, allow)
-    assert not {"provider", "model"} & set(stand_in.options)
 
 
 async def test_without_the_click_models_weights_a_run_fails_and_names_the_command_that_gets_them():
@@ -359,7 +357,7 @@ def test_the_weights_are_looked_for_where_the_hugging_face_tools_keep_them(tmp_p
     assert weights_present(env)
 
 
-@pytest.mark.skipif(installed(), reason="the fast agent is installed")
+@pytest.mark.skipif(importlib.util.find_spec("openskydive") is not None, reason="the fast agent is installed")
 async def test_a_missing_package_is_a_failure_in_plain_words():
     overlay = Overlay(FastAgent(KEY, weights=lambda env: True))
     await overlay.start()
@@ -524,6 +522,7 @@ def test_the_agents_planner_reads_the_providers_the_way_the_bridge_does():
     assert (chosen.model, chosen.api_base) == ("some/model", "https://openrouter.ai/api/v1")
     assert chosen.api_key_env == "OPENROUTER_API_KEY"  # the name; the planner reads the key when it calls
     assert chosen.strict is False  # OpenRouter is sent tools without `strict`
+    assert planner.provider({"OPENSKYDIVE_PROVIDER": "anthropic", "OPENROUTER_API_KEY": "k"}) == "anthropic"
 
 
 def test_the_agent_still_writes_its_steps_the_way_these_tests_assume():

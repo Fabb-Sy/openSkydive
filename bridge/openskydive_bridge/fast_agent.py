@@ -22,8 +22,7 @@ The planner's model is the overlay's. The agent's planner picks its endpoint fro
 variables the bridge reads (OPENSKYDIVE_PROVIDER, OPENSKYDIVE_MODEL, OPENSKYDIVE_API_BASE and the
 provider's own key variable), in this same process, so nothing is handed over but two names: the
 provider and the model the bridge settled on, in case the variables left them to a default. The
-key is read by the planner alone, when it calls the model. An older agent without that choice
-(`takes_endpoint`) talks to Anthropic and needs ANTHROPIC_API_KEY.
+key is read by the planner alone, when it calls the model.
 
 The click model's weights (4.5 GB) are neither shipped nor fetched by a run: a run without them
 fails and names the command that downloads them (GET_WEIGHTS).
@@ -31,8 +30,6 @@ fails and names the command that downloads them (GET_WEIGHTS).
 
 import asyncio
 import concurrent.futures
-import dataclasses
-import importlib.util
 import logging
 import os
 import re
@@ -52,14 +49,11 @@ CONTINUE = "continue"  # the agent's word for: this input changes nothing for yo
 
 log = logging.getLogger(__name__)
 
-PACKAGE = "openskydive"
-KEY_VARIABLE = "ANTHROPIC_API_KEY"
 APP_VARIABLE = "OPENSKYDIVE_FAST_APP"
 OVERLAY_PID_VARIABLE = "OPENSKYDIVE_OVERLAY_PID"
 ENGINE_VARIABLE = "OPENSKYDIVE_FAST_ENGINE"  # gui-actor-mlx or gui-actor; unset, the agent picks
 MLX_ENGINE = "gui-actor-mlx"
 NOT_INSTALLED = "The fast agent is not installed"
-NO_KEY = f"Set {KEY_VARIABLE} to use the fast agent."
 WEIGHTS = "microsoft/GUI-Actor-2B-Qwen2-VL"
 GET_WEIGHTS = f'hf download {WEIGHTS} --include "*.json" "*.safetensors" "*.txt"'
 NO_WEIGHTS = f"The click model is not downloaded yet. Run this once in a terminal: {GET_WEIGHTS}"
@@ -77,10 +71,6 @@ def split_mode(query: str) -> tuple[str, str]:
         if query.startswith(head):
             return mode, query[len(head):]
     return "act", query
-
-
-def installed() -> bool:
-    return importlib.util.find_spec(PACKAGE) is not None
 
 
 def installed_apps() -> list[str]:
@@ -117,35 +107,14 @@ def weights_present(env: Mapping[str, str]) -> bool:
     return any(found.exists() for found in weights_folder(env).glob("snapshots/*/model.safetensors"))
 
 
-def takes_endpoint() -> bool:
-    """Whether the installed agent's planner follows the overlay's provider settings."""
-    try:
-        from openskydive.planner import model
-    except ModuleNotFoundError:
-        return False
-    return hasattr(model, "make_model")
-
-
-def planner_options(env: Mapping[str, str], endpoint: bool) -> dict[str, Any]:
+def planner_options(env: Mapping[str, str]) -> dict[str, Any]:
     """The provider and model for the agent's planner; AgentFailed says what to set when it cannot work."""
-    problem = planner_problem(env, endpoint)
-    if problem:
-        raise AgentFailed(problem)
-    if not endpoint:
-        return {}
-    provider = (env.get(model_config.PROVIDER_VARIABLE) or "").strip().lower() or model_config.DEFAULT_PROVIDER
-    return {"provider": provider, "model": model_config.from_env(env).model}
-
-
-def planner_problem(env: Mapping[str, str], endpoint: bool) -> str | None:
-    """Why the planner cannot work with these settings, or None when it can."""
-    if not endpoint:
-        return None if (env.get(KEY_VARIABLE) or "").strip() else NO_KEY
     try:
-        model_config.from_env(env)
+        model = model_config.from_env(env).model
     except model_config.ConfigError as error:
-        return str(error)
-    return None
+        raise AgentFailed(str(error)) from None
+    provider = (env.get(model_config.PROVIDER_VARIABLE) or "").strip().lower() or model_config.DEFAULT_PROVIDER
+    return {"provider": provider, "model": model}
 
 
 def overlay_pids(env: Mapping[str, str], parent: Callable[[], int] = os.getppid) -> tuple[int, ...]:
@@ -226,8 +195,7 @@ def _build(**options: Any):
     if provider:  # the planner reads its provider from the environment; left unset it would guess from the keys
         os.environ[model_config.PROVIDER_VARIABLE] = provider
     os.environ.setdefault("HF_HUB_OFFLINE", "1")  # the weights are the user's to download, never a run's
-    known = {field.name for field in dataclasses.fields(Agent)}
-    return Agent(**{name: value for name, value in options.items() if name in known})
+    return Agent(**options)
 
 
 def _with_spot(code: str, call: Mapping[str, Any]) -> str:
@@ -318,12 +286,10 @@ class FastAgent:
         env: Mapping[str, str],
         build: Callable[..., Any] = _build,
         apps: Callable[[], Iterable[str]] = installed_apps,
-        endpoint: Callable[[], bool] = takes_endpoint,
         weights: Callable[[Mapping[str, str]], bool] = weights_present,
     ):
         self._env = env
         self._weights = weights
-        self._endpoint = endpoint
         self._build = build
         self._apps = apps
         self._thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="fast-agent")
@@ -332,7 +298,7 @@ class FastAgent:
         self.hands_off = Touches()
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
-        planner = planner_options(self._env, self._endpoint())
+        planner = planner_options(self._env)
         mode, request = split_mode(query)
         if self._agent is None and not self._weights(self._env):
             raise AgentFailed(NO_WEIGHTS)
