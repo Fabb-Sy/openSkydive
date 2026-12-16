@@ -58,6 +58,11 @@ impl Invocation {
         Self::python_module(bridge_dir, "openskydive_bridge.mcp_server", arguments.iter().cloned(), windows)
     }
 
+    /// How to run the setup check's probe in `bridge_dir`, pinging the model when `ping`.
+    pub fn doctor(bridge_dir: &Path, ping: bool, windows: bool) -> Self {
+        Self::python_module(bridge_dir, "openskydive_bridge.doctor", ping.then(|| "--ping".into()), windows)
+    }
+
     // `-m` puts the working directory on the import path: that is how the bundled runtime finds the bridge.
     fn python_module(
         bridge_dir: &Path,
@@ -77,7 +82,7 @@ impl Invocation {
         }
     }
 
-    fn command(&self) -> Command {
+    pub(crate) fn command(&self) -> Command {
         let mut command = Command::new(&self.program);
         command
             .args(&self.args)

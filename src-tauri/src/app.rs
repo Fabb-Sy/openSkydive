@@ -851,9 +851,30 @@ fn serve_mcp_if_asked(package: &tauri::PackageInfo) {
     }
 }
 
+/// Checks the setup and exits instead of starting the app when the command line starts with `--doctor`.
+fn check_setup_if_asked(context: &tauri::Context) {
+    let command_line: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let ping = match crate::doctor::ping_asked(&command_line) {
+        None => return,
+        Some(Ok(ping)) => ping,
+        Some(Err(message)) => {
+            eprintln!("openSkydive --doctor: {message}");
+            std::process::exit(2);
+        }
+    };
+    // The folder the app's path resolver gives as its config folder, which needs a running app.
+    let platform = dirs::config_dir().unwrap_or_default().join(&context.config().identifier);
+    let home = std::env::var(crate::dev_home::VARIABLE).ok();
+    let (config, _) = crate::dev_home::folders(home.as_deref(), platform.clone(), platform);
+    let settings = FileStore::new(config.join("settings.json")).load();
+    let resources = tauri::utils::platform::resource_dir(context.package_info(), &tauri::Env::default());
+    std::process::exit(crate::doctor::check(&bridge_dir(resources.ok()), &settings.model, ping));
+}
+
 pub fn run() {
     let context = tauri::generate_context!();
     serve_mcp_if_asked(context.package_info());
+    check_setup_if_asked(&context);
     let shortcut_plugin = tauri_plugin_global_shortcut::Builder::new()
         .with_handler(|app, shortcut, event| {
             if event.state() != ShortcutState::Pressed {
