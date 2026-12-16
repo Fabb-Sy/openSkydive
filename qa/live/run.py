@@ -158,7 +158,8 @@ def run_click(a, out):
 def run_cloud(a, out, task, agent, port):
     print(f"### {agent} {task} {a.model} {time.strftime('%FT%TZ', time.gmtime())}", flush=True)
     subprocess.run([a.bridge_python, str(HERE / "bridge_task.py"), "--task", task, "--agent", agent,
-                    "--runs", str(a.warm), "--out", str(out / "tasks"), *(["--diag"] if a.diag else [])],
+                    "--runs", str(a.warm), "--out", str(out / "tasks"), "--confirm", a.confirm,
+                    *(["--diag"] if a.diag else [])],
                    cwd=REPO / "bridge", env=agent_env(agent, a.model, port))
 
 
@@ -181,6 +182,8 @@ def main():
                     help="store this run's numbers as the baseline for its configs (only on a clean agent/ and bridge/)")
     ap.add_argument("--smoke-only", action="store_true", help="preflight and smoke check, then stop")
     ap.add_argument("--no-smoke", action="store_true", help="skip the smoke check (it clicks Calculator's AC once)")
+    ap.add_argument("--confirm", choices=["allow", "skip", "off"], default="allow",
+                    help="calc/form: how the suite answers the bridge's questions (see bridge_task.py)")
     ap.add_argument("--diag", action="store_true", help="calc/form: log the pause check's decisions and every input "
                     "event (agent/native/dist/SkydiveInput.app) next to each run; product code is unchanged")
     a = ap.parse_args()
@@ -229,7 +232,7 @@ def main():
             return 0
 
     out = Path(a.out).resolve(); out.mkdir(parents=True, exist_ok=True)  # click runs use cwd agent/
-    meta = {"started": time.time(), "argv": sys.argv, "model": a.model, "warm": a.warm, "engine": a.engine,
+    meta = {"started": time.time(), "argv": sys.argv, "model": a.model, "warm": a.warm, "engine": a.engine, "confirm": a.confirm,
             "tasks": tasks, "agents": agents, "preflight": pf}
     (out / "meta.json").write_text(json.dumps(meta, indent=1))
     proxy = None

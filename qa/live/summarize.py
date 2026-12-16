@@ -153,9 +153,10 @@ def main():
             "model_s_med": med([r["model_s"] for r in w]), "local_s_med": med([r["local_s"] for r in w]),
             "call_ms_med": med([x for r in w for x in r["call_ms"]]), "out_tok_med": med([r["out_tok"] for r in w]),
             "cache_read_tok_med": med([r.get("cache_read_tok") for r in w]),
+            "confirm": rs[0].get("confirm", "off"), "asked": [r.get("asked", 0) for r in rs],
             "agent_said_done_but_failed": sum(1 for r in rs if r["agent_claimed_done"] and not r["ok"] and r["valid"]),
             "warm": [{k: r.get(k) for k in ("run", "ok", "wall_s", "calls", "call_ms", "model_s", "local_s", "ending",
-                                             "in_tok", "cache_read_tok", "cache_write_tok")} for r in w],
+                                             "in_tok", "cache_read_tok", "cache_write_tok", "asked", "questions")} for r in w],
             "failures": [{"run": r["run"], "ending": r["ending"], "end_event": r["end_event"], "oracle": r["oracle"]}
                          for r in rs if r["valid"] and not r["ok"]]})
     base_path = Path(a.baseline)
@@ -166,16 +167,17 @@ def main():
 
     lines = verdict.verdict_lines(v) + ["", f"# live QA summary", "", f"commit `{summary['commit'][:7]}` dirty={summary['dirty']} model `{meta['model']}` "
              f"engine `{meta['engine']}` warm runs per config {meta['warm']}", "",
-             "| config | cold ok | warm ok / valid | warm median | cloud calls (med) | model s / local s (med) | invalid |",
-             "| --- | --- | --- | --- | --- | --- | --- |"]
+             "| config | cold ok | warm ok / valid | warm median | cloud calls (med) | model s / local s (med) | invalid | asked per run |",
+             "| --- | --- | --- | --- | --- | --- | --- | --- |"]
     for c in summary["configs"]:
         if c["config"].startswith("click"):
             lines.append(f"| {c['config']} | {c['cold_ok']} | {c['warm_ok']}/{c['warm_valid']} | {c['clicks_per_min_med']} hits/min, "
-                         f"{c['reaction_mean_ms_med']} ms mean reaction, {c['accuracy_pct_med']} % | 0 | - | {len(c['invalid'])} |")
+                         f"{c['reaction_mean_ms_med']} ms mean reaction, {c['accuracy_pct_med']} % | 0 | - | {len(c['invalid'])} | - |")
         else:
             cold = c["cold"][0] if c["cold"] else {}
             lines.append(f"| {c['config']} | {cold.get('ok')} ({cold.get('wall_s')} s) | {c['warm_ok']}/{c['warm_valid']} | "
-                         f"{c['wall_s_med']} s | {c['calls_med']} (call {c['call_ms_med']} ms) | {c['model_s_med']} / {c['local_s_med']} | {len(c['invalid'])} |")
+                         f"{c['wall_s_med']} s | {c['calls_med']} (call {c['call_ms_med']} ms) | {c['model_s_med']} / {c['local_s_med']} | {len(c['invalid'])} | "
+                         f"{c['asked']} ({c['confirm']}) |")
     (out / "summary.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
 

@@ -11,11 +11,16 @@ OPENSKYDIVE_MODEL, ...). Success is decided here from the app, never from the ag
   form  the suite's form page (form_page.py) is served from this process in a fresh Chrome --app window; after the run
         its server-side state must equal {name: Ada, fruit: Banana, starred: true, submitted: true}.
 A run in which the bridge reports "paused" (it saw mouse/keyboard input) is stopped and marked invalid.
+
+The bridge asks before risky steps (and, where that change is merged, before a step takes over the mouse and
+keyboard). --confirm says how the suite answers: allow (default) answers Allow at once, skip answers Skip, off
+starts the bridge with --no-confirm so it never asks. Each run records how many times it was asked and what.
 """
 import argparse, json, os, queue, re, shutil, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 ENDINGS = ("done", "failed", "stopped")
+CONFIRM = ("allow", "skip", "off")
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 TASKS = {
     "calc": "Compute 12 times 7 in Calculator. Press AC first to clear it.",
@@ -79,18 +84,26 @@ def prepare(task, scratch):
     return {"before_state": dict(page.state), "reset_ok": page.state == {}}, page, chrome
 
 
+def answer_for(ev, policy, task):
+    """The suite's answer to a bridge "confirm" event, or None for any other event or with --confirm off."""
+    if ev.get("type") != "confirm" or policy == "off":
+        return None
+    return {"type": "answer", "task": task, "id": ev.get("id"), "allow": policy == "allow"}
+
+
 class Bridge:
     """One bridge process for all runs of a config; run 0 pays the start-up (agent build, model load)."""
 
-    def __init__(self, out, label, diag=False):
+    def __init__(self, out, label, diag=False, confirm="allow"):
         self.err = open(out / f"{label}.bridge.stderr.log", "w")
-        env, cmd = os.environ.copy(), [sys.executable, "-m", "openskydive_bridge", "--no-confirm"]
+        flags = ["--no-confirm"] if confirm == "off" else []
+        env, cmd = os.environ.copy(), [sys.executable, "-m", "openskydive_bridge", *flags]
         if env.get("QA_ANTHROPIC_BASE"):  # default:anthropic: the anthropic provider through the proxy
-            cmd = [sys.executable, str(Path(__file__).with_name("anthropic_proxy.py")), "--no-confirm"]
+            cmd = [sys.executable, str(Path(__file__).with_name("anthropic_proxy.py")), *flags]
         self.tap = None
         if diag:  # log the pause check's decisions and every input event (diagnosis only)
             env["QA_DIAG_LOG"] = str(out / f"{label}.handsoff.jsonl")
-            cmd = [sys.executable, str(Path(__file__).with_name("diag_bridge.py")), "--no-confirm"]
+            cmd = [sys.executable, str(Path(__file__).with_name("diag_bridge.py")), *flags]
             if INPUT_TAP.exists():  # every input event, from the fast agent's tap (only where agent/ is built)
                 self.tap_out = open(out / f"{label}.input.jsonl", "w")
                 self.tap = subprocess.Popen([str(INPUT_TAP)], stdin=subprocess.PIPE, stdout=self.tap_out,
@@ -113,12 +126,12 @@ class Bridge:
             self.tap.stdin.close(); self.tap.wait(timeout=5); self.tap_out.close()
 
 
-def run_once(bridge, task, n, out, label, scratch, timeout):
+def run_once(bridge, task, n, out, label, scratch, timeout, confirm="allow"):
     pre, page, chrome = prepare(task, scratch)
     while not bridge.q.empty():
         bridge.q.get_nowait()
     tag = f"qa{n}"
-    events, paused = [], None
+    events, paused, questions = [], None, []
     runs_before = set(TASK_RUNS.glob("*")) if TASK_RUNS.exists() else set()
     wins = windows("计算器", "Calculator", "Google Chrome")  # measured before the clock starts
     t0 = time.time()
@@ -139,6 +152,10 @@ def run_once(bridge, task, n, out, label, scratch, timeout):
         except ValueError:
             continue
         events.append({"t": t, "ev": ev})
+        reply = answer_for(ev, confirm, tag)
+        if reply is not None:
+            questions.append(ev.get("question"))
+            bridge.send(reply)
         if ev.get("type") == "paused" and paused is None:
             paused = ev.get("reason")
             bridge.send({"type": "stop", "task": tag})
@@ -147,7 +164,8 @@ def run_once(bridge, task, n, out, label, scratch, timeout):
     time.sleep(1.0)
     rec = {"task": task, "run": n, "cold": n == 0, "windows_before": wins, "start": t0, "end": t_end, "wall_s": round(t_end - t0, 2),
            "ending": events[-1]["ev"].get("type"), "end_event": events[-1]["ev"], "n_events": len(events),
-           "reset_ok": pre["reset_ok"], "paused": paused}
+           "reset_ok": pre["reset_ok"], "paused": paused, "confirm": confirm, "asked": len(questions),
+           "questions": questions}
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(t0))
     base = out / f"{stamp}_{label}_r{n}"
     if task == "calc":
@@ -185,18 +203,20 @@ def main():
     ap.add_argument("--timeout", type=float, default=180)
     ap.add_argument("--out", required=True)
     ap.add_argument("--diag", action="store_true", help="log pause-check decisions and all input events")
+    ap.add_argument("--confirm", choices=CONFIRM, default="allow",
+                    help="answer the bridge's questions: allow (default), skip, or off (bridge started with --no-confirm)")
     a = ap.parse_args()
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     label = f"{a.agent}-{a.task}"
     scratch = tempfile.mkdtemp(prefix="qa-live-")
-    bridge = Bridge(out, label, a.diag)
+    bridge = Bridge(out, label, a.diag, a.confirm)
     try:
         for i in range(a.runs + 1):
-            rec = run_once(bridge, a.task, i, out, label, scratch, a.timeout)
+            rec = run_once(bridge, a.task, i, out, label, scratch, a.timeout, a.confirm)
             rec.update(label=label, agent=a.agent, model=os.environ.get("OPENSKYDIVE_MODEL"))
             with open(out / "runs.jsonl", "a") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-            print(json.dumps({k: rec[k] for k in ("label", "run", "wall_s", "ending", "ok", "valid", "paused")}), flush=True)
+            print(json.dumps({k: rec[k] for k in ("label", "run", "wall_s", "ending", "ok", "valid", "paused", "asked")}), flush=True)
             time.sleep(3)
     finally:
         bridge.close()

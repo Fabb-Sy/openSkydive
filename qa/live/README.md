@@ -13,11 +13,24 @@ python3 qa/live/e2e.py                    # two checks through the app's own win
 
 Options: `--tasks calc,form`, `--agents default,default:anthropic`, `--model claude-sonnet-5-5`, `--warm 3`,
 `--bridge-python` (default: this repository's `bridge/.venv`), `--out DIR`, `--diag` (log the pause
-check's decisions next to each run). `python3 qa/live/summarize.py DIR` re-summarizes a results directory.
+check's decisions next to each run), `--confirm allow|skip|off` (see below). `python3 qa/live/summarize.py DIR`
+re-summarizes a results directory.
+
+**Questions.** The bridge asks before risky steps, and once the change that asks before the agent takes over
+the mouse and keyboard is merged, before those steps too. A question nobody answers would stop the run, so the
+suite answers it: `--confirm allow` (the default) answers Allow at once, `skip` answers Skip, `off` starts the
+bridge with `--no-confirm` so it never asks. Allow is the default because it keeps the agent's steps what
+they are for a user who agrees, so time and calls stay comparable with the baseline (measured with
+`--no-confirm`, when nothing asked); Skip changes what the agent does next and is for measuring that on
+purpose. Each run records how many times it was asked and the questions (`asked`, `questions` in
+`runs.jsonl`); `summary.md` shows the count per run.
 
 **Status.** The offline self-test passes. On this branch, calc and form ran on a real macOS desktop
 (`--tasks calc,form --agents default,default:anthropic --warm 3 --diag`), and `baseline.json` comes from that
-run. `e2e.py` has not been run on this branch.
+run. That run's code also had two changes that come in their own pull requests: `HandsOff` keeping every
+recent span of the agent's own input, and the computer-use commit pinned in `scripts/computer-use.ref`.
+Without the first, a form run can pause with nobody at the desk; the suite counts such a run as invalid, not as
+a failure. `e2e.py` has not been run on this branch.
 
 ### The fast agent (PR #6)
 
@@ -97,14 +110,15 @@ keychain), provider `custom` through the recording proxy, microphone off. No voi
   Paused within 2 s; Resume is clicked and the task must still end with 84.
 
 The app's phase is read from its buttons (Resume, Retry, Follow up, Pause/Stop). A pause the test did not cause
-is resumed and makes the case UNTRUSTED. Results: `results/e2e-*/e2e.json`, with every window read in
+is resumed and makes the case UNTRUSTED. `e2e.py` does not answer the app's questions: a step that asks waits in
+the app until the case times out (`--timeout`, 120 s). Results: `results/e2e-*/e2e.json`, with every window read in
 `<case>.timeline.txt`. Exit 0 pass, 1 fail, 2 untrusted or a precondition missing.
 
 ## The tasks
 
 | Task | Reset before each run | Input | Success (decided by the suite, not by the agent) | Metrics |
 | --- | --- | --- | --- | --- |
-| calc | Calculator quit and reopened, then cleared; its display must read 0 | "Compute 12 times 7 in Calculator. Press AC first to clear it." through the bridge (`--no-confirm`, mode `act`) | after the run, Calculator's display, read from its accessibility tree through the same driver, is exactly 84 | wall time, cloud calls and each call's duration, output tokens |
+| calc | Calculator quit and reopened, then cleared; its display must read 0 | "Compute 12 times 7 in Calculator. Press AC first to clear it." through the bridge (mode `act`, questions answered as `--confirm` says) | after the run, Calculator's display, read from its accessibility tree through the same driver, is exactly 84 | wall time, cloud calls and each call's duration, output tokens |
 | form | the suite's form page (`form_page.py`) served fresh in a new Chrome `--app` window; its state must be `{}` | "In the form in the Google Chrome window, type the name Ada, pick Banana, light the star, then submit the form." | the page server's state equals `{name: Ada, fruit: Banana, starred: true, submitted: true}` | as calc |
 | click (fast agent only) | a fresh benchmark window from `agent/benchmarks/click/` | `openskydive run click` | the page's own result JSON | hits/min, mean reaction ms, accuracy % |
 

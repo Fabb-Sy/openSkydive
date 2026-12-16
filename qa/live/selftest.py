@@ -206,6 +206,22 @@ checks["run: default goes OpenAI-compatible through the proxy; default:anthropic
     and e_anth["OPENSKYDIVE_PROVIDER"] == "anthropic" and e_anth["QA_ANTHROPIC_BASE"] == "http://127.0.0.1:9"
     and e_anth["ANTHROPIC_API_KEY"] == "k-test" and "OPENSKYDIVE_API_BASE" not in e_anth)
 
+from bridge_task import answer_for  # noqa: E402
+
+CONFIRM_EV = {"dir": "event", "type": "confirm", "task": "qa1", "id": "c2", "question": "Submit the form?", "allow": "Submit"}
+checks["bridge_task: a question is answered Allow, Skip, or not at all (--confirm off), and nothing else is answered"] = (
+    answer_for(CONFIRM_EV, "allow", "qa1") == {"type": "answer", "task": "qa1", "id": "c2", "allow": True}
+    and answer_for(CONFIRM_EV, "skip", "qa1") == {"type": "answer", "task": "qa1", "id": "c2", "allow": False}
+    and answer_for(CONFIRM_EV, "off", "qa1") is None
+    and answer_for({"type": "step", "task": "qa1"}, "allow", "qa1") is None)
+try:
+    from openskydive_bridge.protocol import parse_command  # noqa: E402 - the bridge's own reading of a command
+except ImportError:
+    skips["bridge_task: the answer is a command the bridge accepts"] = "openskydive_bridge is not importable here"
+else:
+    checks["bridge_task: the answer is a command the bridge accepts"] = parse_command(
+        json.dumps({"dir": "command", **answer_for(CONFIRM_EV, "allow", "qa1")})) is not None
+
 for k, v in checks.items():
     print(("PASS " if v else "FAIL ") + k)
 for k, why in skips.items():
