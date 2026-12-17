@@ -842,5 +842,9 @@ def main() -> int:
     return rc or rc2
 
 
+if sys.platform != "darwin":  # Windows and Linux: demo_platform.py replaces the macOS-only pieces; macOS is unchanged
+    import demo_platform  # noqa: E402
+    demo_platform.install(sys.modules[__name__])
+
 if __name__ == "__main__":
     sys.exit(main())
