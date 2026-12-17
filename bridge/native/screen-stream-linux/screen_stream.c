@@ -341,37 +341,47 @@ static int overlaps(int x, int y, int w, int h, const Bounds *b) {
     return x < b->x + b->w && b->x < x + w && y < b->y + b->h && b->y < y + h;
 }
 
-// Whether a window above `w`'s top-level overlaps `b` (`w`'s bounds); 1 as well when the order cannot be read.
+// Whether a window above `w`, or above any of its ancestors, overlaps `b` (`w`'s bounds, root coordinates); 1 as
+// well when the order cannot be read. Every level is read, up to the root: under a window manager's frame, a
+// virtual root or any other container, a sibling stacked above is over it as much as a top-level is.
 static int covered(Window w, const Bounds *b) {
     unsigned long before = x_errors;
-    Window top = w, parent = None, root_return, *children = NULL;
-    unsigned int n = 0;
-    for (;;) {  // up to the child of the root that holds w (the window manager's frame, or w itself)
-        if (!XQueryTree(dpy, top, &root_return, &parent, &children, &n) || x_errors != before) return 1;
+    for (Window cur = w; cur != root;) {
+        Window root_return, parent = None, *children = NULL;
+        unsigned int n = 0;
+        int ok = XQueryTree(dpy, cur, &root_return, &parent, &children, &n);
         if (children) XFree(children);
+        if (!ok || x_errors != before || parent == None) return 1;
         children = NULL;
-        if (parent == root || parent == None) break;
-        top = parent;
-    }
-    if (!XQueryTree(dpy, root, &root_return, &parent, &children, &n) || x_errors != before) return 1;
-    int above = 0, hit = 0, found = 0;
-    for (unsigned int i = 0; i < n && !hit; i++) {  // bottom to top
-        if (children[i] == top) {
-            found = above = 1;
-            continue;
+        ok = XQueryTree(dpy, parent, &root_return, &root_return, &children, &n);
+        int px = 0, py = 0;
+        Window child;
+        if (ok && x_errors == before) ok = XTranslateCoordinates(dpy, parent, root, 0, 0, &px, &py, &child);
+        if (!ok || x_errors != before) {
+            if (children) XFree(children);
+            return 1;
         }
-        if (!above || children[i] == overlay) continue;
-        XWindowAttributes a;
-        unsigned long was = x_errors;
-        if (!XGetWindowAttributes(dpy, children[i], &a) || x_errors != was) {
-            x_errors = was;  // it was destroyed since the list: gone, so not over us
-            continue;
+        int above = 0, hit = 0;
+        for (unsigned int i = 0; i < n && !hit; i++) {  // bottom to top
+            if (children[i] == cur) {
+                above = 1;
+                continue;
+            }
+            if (!above || children[i] == overlay) continue;
+            XWindowAttributes a;
+            unsigned long was = x_errors;
+            if (!XGetWindowAttributes(dpy, children[i], &a) || x_errors != was) {
+                x_errors = was;  // destroyed since the list: gone, so not over it
+                continue;
+            }
+            if (a.map_state != IsViewable || a.class == InputOnly) continue;
+            hit = overlaps(px + a.x, py + a.y, a.width + 2 * a.border_width, a.height + 2 * a.border_width, b);
         }
-        if (a.map_state != IsViewable || a.class == InputOnly) continue;
-        hit = overlaps(a.x, a.y, a.width + 2 * a.border_width, a.height + 2 * a.border_width, b);
+        if (children) XFree(children);
+        if (hit || !above) return 1;  // not in its parent's list: the tree changed under us
+        cur = parent;
     }
-    if (children) XFree(children);
-    return hit || !found;
+    return 0;
 }
 
 // The window's bounds and state now, covered included.
@@ -650,9 +660,9 @@ static void copy_rows(uint8_t *dst, void *ctx) {
 
 static void run_window(void) {
     open_display();
-    int major, minor, damage_event, damage_error, ignore;
-    if (!XCompositeQueryExtension(dpy, &ignore, &ignore) || !XCompositeQueryVersion(dpy, &major, &minor) ||
-        (major == 0 && minor < 2))
+    int major, minor, cmajor = 0, cminor = 0, damage_event, damage_error, ignore;
+    if (!XCompositeQueryExtension(dpy, &ignore, &ignore) || !XCompositeQueryVersion(dpy, &cmajor, &cminor) ||
+        (cmajor == 0 && cminor < 2))
         fail(5, "system", "the X server has no Composite 0.2 (window pixmaps)");
     if (!XDamageQueryExtension(dpy, &damage_event, &damage_error) || !XDamageQueryVersion(dpy, &major, &minor))
         fail(5, "system", "the X server has no Damage extension");
@@ -664,6 +674,9 @@ static void run_window(void) {
     if (!XGetWindowAttributes(dpy, win, &attr) || x_errors != before)
         fail(2, "window", "window %lu is not there (closed?)", opts.window);
     if (attr.map_state != IsViewable) fail(2, "window", "window %lu is not on screen", opts.window);
+    if (attr.width > MOST_SIDE || attr.height > MOST_SIDE)
+        fail(2, "window", "window %lu is %dx%d px, larger than %d px a side", opts.window, attr.width, attr.height,
+             MOST_SIDE);
     if (attr.class != InputOutput || (attr.depth != 24 && attr.depth != 32) || attr.visual->class != TrueColor ||
         attr.visual->red_mask != 0xFF0000 || attr.visual->green_mask != 0xFF00 || attr.visual->blue_mask != 0xFF)
         fail(2, "window", "window %lu's pixels are not 24-bit BGR (depth %d)", opts.window, attr.depth);
@@ -673,7 +686,10 @@ static void run_window(void) {
     XSelectInput(dpy, root, SubstructureNotifyMask);  // any top-level mapped, moved, restacked or gone
     char cm[32];
     snprintf(cm, sizeof cm, "_NET_WM_CM_S%d", DefaultScreen(dpy));
-    if (XGetSelectionOwner(dpy, atom(cm)) != None) {  // a compositor runs: it holds the overlay; name it, let go
+    // A compositor runs (it owns _NET_WM_CM_Sn) and the server has the overlay (Composite 0.3): the compositor
+    // holds it, so naming it and letting go changes nothing. Without it, any full-screen window counts as over
+    // the target (covered: the stream is not used).
+    if ((cmajor > 0 || cminor >= 3) && XGetSelectionOwner(dpy, atom(cm)) != None) {
         overlay = XCompositeGetOverlayWindow(dpy, root);
         XCompositeReleaseOverlayWindow(dpy, root);
     }
@@ -755,12 +771,20 @@ static void run_window(void) {
             } else {
                 dirty = 0;
                 last_capture = capture_ns;
-                publish(capture_ns, copy_rows, &copy);  // its slot says covered when it is
-                if (clear) {
+                // Read again after the copy: a window mapped over it, or a move, between the check above and the
+                // copy is in the order now (the server takes requests in turn), and goes into this frame's slot.
+                Bounds after = state_of(win);
+                if (after.state == WIN_GONE) after = (Bounds){window_now.x, window_now.y, window_now.w, window_now.h,
+                                                              WIN_GONE};
+                set_window(after);
+                publish(capture_ns, copy_rows, &copy);  // its slot says covered, moved or gone when it is
+                if (clear && after.state == WIN_ON_SCREEN && after.w == start.w && after.h == start.h) {
                     confirm(capture_ns, 0);
                     last_confirm = capture_ns;
                 } else {
                     dropped(capture_ns);
+                    if (after.state != WIN_ON_SCREEN && after.state != WIN_COVERED) capturing = 0;
+                    if (after.w != start.w || after.h != start.h) capturing = 0;
                 }
             }
         } else if (capturing && clear && !dirty && seq > 0 && sync_ns - last_confirm >= CONFIRM_EVERY_NS) {

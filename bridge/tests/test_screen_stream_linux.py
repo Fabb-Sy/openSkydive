@@ -149,7 +149,9 @@ X.XMapRaised.argtypes = X.XUnmapWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulo
 X.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
 x, y = int(sys.argv[1]), int(sys.argv[2])
 dpy = X.XOpenDisplay(None)
-w = X.XCreateSimpleWindow(dpy, X.XDefaultRootWindow(dpy), x, y, 60, 40, 0, 0, 0xFFFFFF)
+parent = int(sys.argv[3], 0) if len(sys.argv) > 3 else X.XDefaultRootWindow(dpy)
+w = X.XCreateSimpleWindow(dpy, parent, x, y, 60, 40, 0, 0, 0xFFFFFF)
+# Override-redirect, as a menu or tooltip is; inside a frame too, so the window manager leaves it where it is.
 X.XChangeWindowAttributes(dpy, w, 1 << 9, ctypes.byref(Attributes(override_redirect=1)))  # CWOverrideRedirect
 X.XMapRaised(dpy, w)
 X.XSync(dpy, 0)
@@ -162,9 +164,12 @@ sys.stdin.readline()
 """
 
 
-def _popup(x, y):
-    """An override-redirect window (as a menu or tooltip is) of 60x40 at x, y: say(), then say() to unmap it."""
-    proc = subprocess.Popen([sys.executable, "-c", POPUP, str(x), str(y)], stdin=subprocess.PIPE,
+def _popup(x, y, parent=None):
+    """An override-redirect window (as a menu or tooltip is) of 60x40 at x, y: say(), then say() to unmap it.
+
+    With ``parent``, a child of that window instead, at x, y inside it."""
+    extra = [hex(parent)] if parent else []
+    proc = subprocess.Popen([sys.executable, "-c", POPUP, str(x), str(y), *extra], stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, text=True)
     assert proc.stdout.readline().strip() == "mapped"
 
@@ -243,3 +248,31 @@ def test_a_covered_window_is_not_streamed_at_all(xterm):
     finally:
         popup.kill()
         popup.wait()
+
+
+def _parent(window_id):
+    out = subprocess.run(["xwininfo", "-children", "-id", str(window_id)], check=True, capture_output=True,
+                         text=True, timeout=10).stdout
+    return int(next(line for line in out.splitlines() if "Parent window id:" in line).split()[3], 16)
+
+
+def test_a_window_over_it_inside_its_frame_is_seen(xterm):
+    """Covered below the root's own children: a sibling above it inside the window manager's frame."""
+    if not shutil.which("xwininfo"):
+        pytest.skip("needs xwininfo")
+    window, _ = xterm
+    frame = _parent(window["id"])
+    with ss.ScreenStream(window_id=window["id"]) as stream:
+        stream.wait_newer(0, timeout=2)
+        assert _until(lambda: _still_confirmed(stream))
+        # Over the target's corner, in the frame's own coordinates; above it, since it is mapped last.
+        inside, say = _popup(0, 0, parent=frame)
+        try:
+            assert "another window is over it" in (_until(lambda: stream.window_change()) or "")
+            assert not _still_confirmed(stream)
+            assert say() == "unmapped"
+            assert _until(lambda: stream.window_change() is None)
+            assert _until(lambda: _still_confirmed(stream))
+        finally:
+            inside.kill()
+            inside.wait()
