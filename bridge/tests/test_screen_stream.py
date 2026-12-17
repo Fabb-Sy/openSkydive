@@ -31,11 +31,24 @@ def stream(helper, *extra, region=(100.0, 200.0, 4.0, 2.0), size=(8, 4), window_
 # -- where it is offered --------------------------------------------------------------
 
 
-def test_offered_on_macos_only(tmp_path):
-    assert ss.offered("linux") == "the screen stream is offered on macOS only"
-    assert ss.offered("win32") == "the screen stream is offered on macOS only"
+def test_offered_on_macos_and_linux_x11_only(tmp_path, helper):
+    assert ss.offered("win32") == "the screen stream is offered on macOS and on Linux under X11 only"
     missing = tmp_path / "nothing"
     assert "not built" in ss.offered("darwin", missing) and "scripts/build-screen-stream.sh" in ss.offered("darwin", missing)
+    x11 = {"DISPLAY": ":99", "XDG_SESSION_TYPE": "x11"}
+    assert ss.offered("linux", helper, env=x11) is None
+    assert "not built" in ss.offered("linux", missing, env=x11)
+    for env in ({"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"}, {"DISPLAY": ":0", "XDG_SESSION_TYPE": "wayland"},
+                {}):
+        assert "X11 only" in ss.offered("linux", helper, env=env)
+
+
+def test_the_linux_helper_is_looked_for_in_its_own_place(monkeypatch):
+    monkeypatch.delenv(ss.ENV, raising=False)
+    assert ss.helper_path("linux") == ss.DEFAULT_HELPER_LINUX and ss.DEFAULT_HELPER_LINUX.parts[-3:] == ("native", "linux", ss.EXE)
+    assert ss.helper_path("darwin") == ss.DEFAULT_HELPER
+    monkeypatch.setenv(ss.ENV, "/opt/helper")
+    assert ss.helper_path("linux") == Path("/opt/helper")
 
 
 def test_a_capture_without_a_helper_does_not_start(tmp_path, monkeypatch):
@@ -184,6 +197,7 @@ def test_frames_carry_the_tracked_window_and_map_to_its_picture(helper):
     ("90,180,500,300,1", "the window changed size from 400x300 to 500x300 points"),
     ("90,180,400,300,2", "the window is not on screen"),
     ("0,0,0,0,3", "the window was closed"),
+    ("90,180,400,300,4", "another window is over it"),  # Linux: covered, its own pixels do not show it
 ])
 def test_a_window_that_moves_changes_size_or_goes(helper, later, reason):
     with stream(helper, "--window-script", f"90,180,400,300,1;90,180,400,300,1;{later}", window_id=7) as s:
@@ -323,9 +337,10 @@ def test_the_real_helpers_front_app_is_the_one_launch_services_gives():
         assert helper == MacForeground().front()
 
 
-@pytest.mark.skipif(ss.offered() is not None, reason="the macOS helper is not built here")
+@pytest.mark.skipif(ss.offered() is not None, reason="the helper is not built here")
 def test_the_real_helper_with_synthetic_frames():
-    """The Swift helper's own synthetic source: its layout and pipe as this reader reads them (no Screen Recording)."""
+    """The helper's own synthetic source (Swift on macOS, C on Linux): its layout and pipe as this reader reads them
+    (no Screen Recording)."""
     with ss.ScreenStream(region=(10, 20, 32, 16), synthetic=(64, 32), fps=120) as s:
         assert (s.width, s.height, s.region, s.scale) == (64, 32, (10.0, 20.0, 32.0, 16.0), (2.0, 2.0))
         frame = s.wait_newer(0, timeout=5)

@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
-# Builds the macOS screen stream helper (bridge/native/screen-stream) that
-# bridge/openskydive_bridge/screen_stream.py starts, and wraps it in a small app bundle.
-# Output: build/native/OpenSkydiveScreenStream.app (macOS only; needs the Command Line Tools).
+# Builds the screen stream helper that bridge/openskydive_bridge/screen_stream.py starts.
+#
+# Linux (X11): bridge/native/screen-stream-linux, one C file, into build/native/linux/openskydive-screen-stream.
+# Needs a C compiler, pkg-config and the X11 development files (Debian/Ubuntu: build-essential pkg-config
+# libx11-dev libxext-dev libxcomposite-dev libxdamage-dev).
+#
+# macOS: bridge/native/screen-stream, wrapped in a small app bundle,
+# build/native/OpenSkydiveScreenStream.app (needs the Command Line Tools).
 #
 # macOS records a Screen Recording grant against the code's designated requirement. A plain
 # `swift build` output is ad-hoc signed and its designated requirement is its own cdhash, so every
@@ -12,7 +17,18 @@
 # already given to that helper also covers this one.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-[ "$(uname)" = "Darwin" ] || { echo "The screen stream helper is macOS only." >&2; exit 1; }
+if [ "$(uname)" = "Linux" ]; then
+  LIBS="x11 xext xcomposite xdamage"
+  pkg-config --exists $LIBS || { echo "Needs pkg-config and the development files of: $LIBS" >&2; exit 1; }
+  OUT="$ROOT/build/native/linux"
+  mkdir -p "$OUT"
+  # shellcheck disable=SC2046  # pkg-config's flags are words
+  "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -o "$OUT/openskydive-screen-stream" \
+    "$ROOT/bridge/native/screen-stream-linux/screen_stream.c" $(pkg-config --cflags --libs $LIBS)
+  echo "$OUT/openskydive-screen-stream"
+  exit 0
+fi
+[ "$(uname)" = "Darwin" ] || { echo "The screen stream helper is built on macOS and Linux only." >&2; exit 1; }
 xcrun --find swift >/dev/null 2>&1 || { echo "Needs the Command Line Tools: xcode-select --install" >&2; exit 1; }
 ID="${OPENSKYDIVE_SCREEN_STREAM_ID:-dev.thinkflowlab.openskydive.capture}"
 SRC="$ROOT/bridge/native/screen-stream"

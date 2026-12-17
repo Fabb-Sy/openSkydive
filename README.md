@@ -439,6 +439,10 @@ in Settings → Updates → *Check for updates*.
 - **Notes for one app** stay on your computer and go to the model provider only with a request for that app.
   In Private mode only the shared app's notes are sent.
 - **History** stays on your computer and keeps no screenshots. Private mode writes nothing to it.
+- **The screen stream** (the area mode of `watch_and_click`, where its helper is built: macOS, and Linux under
+  X11) keeps the pixels of the one window it clicks in shared memory on your computer while it runs. The
+  memory is removed when the stream stops. Nothing of it is sent anywhere. On Linux it asks the X server for
+  that window's pixels and the app in front, and needs no permission.
 - **The update check** is one GET request to `api.github.com` for the latest release, at launch and once a
   day, with a generic user agent and nothing else about you. Turn it off in Settings → Updates.
 - **Voice** is turned into text by the system webview's speech recognition, where the webview has it. That

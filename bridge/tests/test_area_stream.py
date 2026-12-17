@@ -81,6 +81,16 @@ def test_a_frame_taken_while_the_window_was_elsewhere_is_not_handed_out():
     assert source.next(1, 0.1).seq == 2
 
 
+def test_a_frame_taken_while_another_window_was_over_it_is_not_handed_out():
+    # Linux: the window's own pixels do not show a window over it; the helper marks such a frame covered.
+    start = screen_stream.Window(10, 20, 600, 500, screen_stream.WINDOW_ON_SCREEN)
+    covered = screen_stream.Window(10, 20, 600, 500, screen_stream.WINDOW_COVERED)
+    frames = Frames([frame((600, 500), window=covered)])
+    frames.start_window = start
+    source = WindowStream(frames, (600, 500))
+    assert "a frame was taken after this: another window is over it" in source.next(0, 0.1)
+
+
 def test_a_stopped_stream_says_why():
     assert "the screen stream stopped: display gone" == WindowStream(Frames([], fail="display gone"), (1, 1)).next(0, 1)
 
@@ -110,7 +120,8 @@ class Module:
         return Stream([])
 
 
-def test_the_stream_is_started_on_the_windows_place_at_the_drivers_scale_or_not_at_all():
+def test_the_stream_is_started_on_the_windows_place_at_the_drivers_scale_or_not_at_all(monkeypatch):
+    monkeypatch.setattr(area_stream.sys, "platform", "darwin")  # Linux takes the window by itself (``MODES``)
     module = Module([window()])
     opened = open_window_stream('Window 0: "Board", App: Board', "Board", (600, 500), module=module)
     assert isinstance(opened, WindowStream) and area_stream.MODE == "region"

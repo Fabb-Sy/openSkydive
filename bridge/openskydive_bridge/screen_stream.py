@@ -1,4 +1,4 @@
-"""A continuous stream of one screen region's or one window's pixels, from a macOS helper: **macOS only**.
+"""A continuous stream of one screen region's or one window's pixels, from a helper: **macOS, and Linux on X11**.
 
 The driver gives a picture only when asked (``window_frames``: one ``read`` per look, 0.2-0.6 s with
 the PNG, the MCP round trip and the text recognition). This stream instead keeps the newest frame
@@ -8,10 +8,22 @@ BGRA, into POSIX shared memory that holds a small ring of slots; a pipe from the
 8-byte sequence number per frame so :meth:`ScreenStream.wait_newer` blocks in ``select`` instead of
 polling. Nothing is copied across the process boundary but the one frame a caller takes.
 
-It is offered on macOS only (:func:`offered` says why not elsewhere, or when the helper is not
-built). The helper needs Screen Recording, granted by the user to its app
+It is offered on macOS and on Linux under X11 (:func:`offered` says why not elsewhere, or when the
+helper is not built). On macOS the helper needs Screen Recording, granted by the user to its app
 (``OpenSkydiveScreenStream.app``) in System Settings; without it :meth:`ScreenStream.start` raises
 :class:`ScreenRecordingPermission` and macOS adds the app to that list for the user to switch on.
+
+**Linux** (``bridge/native/screen-stream-linux``, C, built by the same script): the same arguments, shared
+memory and pipe, over X11. It captures a window by itself only (``window_id`` without ``region``), at its own
+pixels (``scale`` 1: X has no points apart from pixels), from the Composite extension's pixmap of the window
+(what the driver's Linux screenshot reads), copied with MIT-SHM when the Damage extension says the window
+changed. Since those pixels do not show a window over it, the helper reads the stacking order before every frame
+and confirmation, and a window above it that overlaps it makes its state ``WINDOW_COVERED`` (:func:`window_change`
+then says why, so the area mode stops using the stream). Its confirmation (:meth:`ScreenStream.confirmed`) is a
+round trip to the X server that brought no Damage event since the newest frame, while not covered; the app in front is the root window's ``_NET_ACTIVE_WINDOW`` and its
+``_NET_WM_PID``. It needs no permission. A Wayland session is not offered (there, an X client sees only
+other X clients' windows). Screen points there are X pixels on the root window, and window numbers X window
+ids.
 
 **Coordinates.** Three spaces:
 
@@ -31,9 +43,9 @@ changed size, went off screen or closed since the stream started; a region strea
 restarted around the window's new place.
 
 Times are ``CLOCK_UPTIME_RAW`` nanoseconds (:func:`now_ns`), the clock of ScreenCaptureKit's display
-time.
+time; on Linux ``CLOCK_MONOTONIC``, the Linux helper's.
 
-**Failures**, all :class:`ScreenStreamError`: no helper or not macOS (:class:`ScreenStreamUnavailable`),
+**Failures**, all :class:`ScreenStreamError`: no helper, or neither macOS nor X11 (:class:`ScreenStreamUnavailable`),
 no Screen Recording (:class:`ScreenRecordingPermission`), a helper that does not start, refuses its
 arguments or exits later (raised by the next read, with its own reason). :meth:`ScreenStream.close`
 ends the helper (stdin EOF, then kill) and is safe to call twice.
@@ -70,10 +82,13 @@ _FRONT_AT = 216
 _SLOT = struct.Struct("<6Q4dQ")  # gen, seq, display, publish, arrival, pts, window x, y, w, h, state
 
 # Tracked window states.
-WINDOW_NONE, WINDOW_ON_SCREEN, WINDOW_OFF_SCREEN, WINDOW_GONE = 0, 1, 2, 3
+# WINDOW_COVERED (the Linux helper): a window above it overlaps it (a menu or tooltip included), which its own
+# pixels do not show; or the stacking order could not be read.
+WINDOW_NONE, WINDOW_ON_SCREEN, WINDOW_OFF_SCREEN, WINDOW_GONE, WINDOW_COVERED = 0, 1, 2, 3, 4
 _STATE_WORDS = {
     WINDOW_OFF_SCREEN: "the window is not on screen (minimized, hidden or on another desktop space)",
     WINDOW_GONE: "the window was closed",
+    WINDOW_COVERED: "another window is over it (a menu, a tooltip or any window above it)",
 }
 
 _SLICE = 0.25  # the longest wait_newer blocks before it looks whether the stream was closed
@@ -83,6 +98,8 @@ EXE = "openskydive-screen-stream"
 ENV = "OPENSKYDIVE_SCREEN_STREAM"
 _REPO = Path(__file__).resolve().parents[2]
 DEFAULT_HELPER = _REPO / "build" / "native" / APP / "Contents" / "MacOS" / EXE
+DEFAULT_HELPER_LINUX = _REPO / "build" / "native" / "linux" / EXE
+_BUILD = {"darwin": "scripts/build-screen-stream.sh", "linux": "scripts/build-screen-stream.sh"}
 
 
 def now_ns() -> int:
@@ -91,17 +108,25 @@ def now_ns() -> int:
     return time.clock_gettime_ns(clock)
 
 
-def helper_path() -> Path:
-    return Path(os.environ.get(ENV) or DEFAULT_HELPER)
+def helper_path(system: str | None = None) -> Path:
+    default = DEFAULT_HELPER_LINUX if (system or sys.platform) == "linux" else DEFAULT_HELPER
+    return Path(os.environ.get(ENV) or default)
 
 
-def offered(system: str | None = None, helper: Path | None = None) -> str | None:
-    """Why the stream cannot be used here, or None when it can (macOS with the helper built)."""
-    if (system or sys.platform) != "darwin":
-        return "the screen stream is offered on macOS only"
-    path = helper or helper_path()
+def offered(system: str | None = None, helper: Path | None = None, env=None) -> str | None:
+    """Why the stream cannot be used here, or None when it can (macOS, or Linux under X11, with the helper built)."""
+    system = system or sys.platform
+    if system not in _BUILD:
+        return "the screen stream is offered on macOS and on Linux under X11 only"
+    if system == "linux":
+        from .x11 import session_problem
+
+        problem = session_problem(env)
+        if problem is not None:
+            return f"the screen stream is offered on X11 only, and this is {problem}"
+    path = helper or helper_path(system)
     if not os.access(path, os.X_OK):
-        return f"the screen stream helper is not built ({path}); run scripts/build-screen-stream.sh"
+        return f"the screen stream helper is not built ({path}); run {_BUILD[system]}"
     return None
 
 

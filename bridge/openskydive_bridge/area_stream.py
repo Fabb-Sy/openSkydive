@@ -1,4 +1,4 @@
-"""A frame source for the area mode (``frame_source``) on macOS: the agreed window's place on screen as it shows.
+"""A frame source for the area mode (``frame_source``) on macOS and Linux (X11): the agreed window as it shows.
 
 One driver read per click costs about 300 ms, which leaves no room in ``watch_area.MAX_AGE`` for the model and the
 click. A stream of the window's place on screen (``screen_stream``, ScreenCaptureKit) has a new frame within a few
@@ -13,6 +13,11 @@ its first click still has a picture under ``watch_area.MAX_AGE`` without a drive
 place on screen, "region") sends a frame only when something there changed, so a still page brings none; it is kept
 to compare. Either tracks the window's place: a frame taken after it moved or changed size is not used.
 
+On Linux the helper takes the window by itself only (``MODES``): a frame comes
+when the window's contents change, and a still window is confirmed by the helper's round trips to the X server, so
+``again`` works there as with a region stream. ``DELIVERY`` is still taken off its frames' times (it only makes them
+older). A window the driver shows shrunk (``picture_scale`` below 1) is not offered there: the helper takes no scale.
+
 What it is not: the text in the window (no text recognition here) and the window's title. The loop still reads the
 window from the driver for those, in the background (``watch_area.CHECK_EVERY``).
 
@@ -21,6 +26,7 @@ Everything here blocks (a subprocess, a wait on shared memory): the loop calls i
 
 import re
 import subprocess
+import sys
 import time
 
 from . import screen_stream
@@ -32,6 +38,7 @@ SIZE_SLACK = 2  # px a frame may differ from the window picture's size each way 
 # report (its capture time is the refresh the frame goes on glass, often after arrival). One refresh at 60 Hz.
 DELIVERY = 1 / 60
 MODE = "region"  # what the stream captures: "region" (its place on screen) or "window" (the window by itself)
+MODES = {"linux": "window"}  # where the helper offers only the other: Linux takes the window by itself
 # s since the stream's latest confirmation beyond which it vouches for nothing: its callbacks have stopped. On a still
 # region ScreenCaptureKit confirms ~26 times a second (screen-stream session: gap p50 32 ms).
 CONFIRM_GAP = 0.1
@@ -154,8 +161,10 @@ class WindowStream:
 
 
 def open_window_stream(caption: str, title: str, content: tuple[int, int], *, module=screen_stream,
-                       mode: str = MODE) -> WindowStream | str:
-    """A stream of the window the driver's picture (``caption``, ``title``, ``content``) is of, started; or why not."""
+                       mode: str | None = None) -> WindowStream | str:
+    """A stream of the window the driver's picture (``caption``, ``title``, ``content``) is of, started; or why not.
+    ``mode``: this system's (``MODES``, else ``MODE``) when not given."""
+    mode = mode or MODES.get(sys.platform, MODE)
     why = module.offered()
     if why is not None:
         return why
