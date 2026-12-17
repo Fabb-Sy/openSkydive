@@ -574,25 +574,15 @@ def test_the_question_names_the_app_by_the_drivers_name_never_by_the_bare_refere
         assert f"Click in {ref}," not in question
 
 
-def test_without_the_drivers_app_name_the_question_says_this_window_and_its_title():
-    desk = Desk([{"lit": (2, 3), "app": None, "title": "Score board"}], answer="Not run: the user chose Skip.")
+def test_without_the_drivers_app_name_the_question_says_this_window_and_never_its_title():
+    # The title is window text the page controls; the question reaches remote clients, window text never does.
+    desk = Desk([{"lit": (2, 3), "app": None, "title": "Score board token ab12cd34"}],
+                answer="Not run: the user chose Skip.")
     asyncio.run(loop(desk)({"app": 0, "target": "the lit cell", "max_seconds": 30, "max_clicks": 20,
                             "region": REGION}))
     question = asked_about(desk)[0][0]
-    assert question.startswith('Click in this window "Score board", again and again,'), question
-    assert "Click in 0," not in question
-
-
-def test_a_key_in_the_window_title_never_reaches_the_question():
-    from openskydive_bridge.redact import Redactor
-
-    key = "ab12cd34"
-    desk = Desk([{"lit": (2, 3), "app": None, "title": f"token {key}"}], answer="Not run: the user chose Skip.")
-    clicker = loop(desk)
-    clicker._area._scrub = Redactor((key,)).scrub  # noqa: SLF001
-    go(clicker)
-    question = asked_about(desk)[0][0]
-    assert key not in question and question.startswith('Click in this window "token [redacted]"'), question
+    assert question.startswith("Click in this window, again and again,"), question
+    assert "Score board" not in question and "ab12cd34" not in question and "Click in 0," not in question
 
 
 def test_a_key_on_screen_never_reaches_the_question():

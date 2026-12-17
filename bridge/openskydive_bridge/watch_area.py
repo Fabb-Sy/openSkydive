@@ -410,13 +410,11 @@ class AreaClicker:
 
     def _named(self, looked: Look) -> str:
         """The app as the question names it: the driver's own name for it, from the caption of the picture asked
-        about; else this window, by the title the driver gives it. Never the reference a tool was given (a bare
-        number such as 0), nor anything the model or the page wrote. Scrubbed and cut as window text is."""
+        about (the system's name for the process, not anything the page or the model wrote), scrubbed and cut; else
+        "this window". Never the reference a tool was given (a bare number such as 0), and never the window's title:
+        that is window text, which the page controls and which only ``screen_text`` carries."""
         name = app_of(looked.frame.caption)
-        if name:
-            return fit_screen_text([name], self._scrub)[0]
-        title = looked.window[1].strip()
-        return f'this window "{fit_screen_text([title], self._scrub)[0]}"' if title else "this window"
+        return fit_screen_text([name], self._scrub)[0] if name else "this window"
 
     def _question(self, area, looked: Look, block: Block, words: list[str], any_text: bool, most,
                   seconds) -> str:
