@@ -22,15 +22,26 @@ click. [`rerun.py`](../qa/live/click_bench/rerun.py) drives main's own parts aga
 product path (`watch_and_click` in area mode, the local model GUI-Actor-2B, the driver's clicks); `--mode lower`
 is the thinnest loop on the same parts. No cloud model is called.
 
-**How to run it (macOS).** With the bridge's venv (mlx-vlm and the driver installed):
+**Before you run it.**
+
+1. A Mac with Apple Silicon, and the bridge's venv with the MLX backend and the GUI-Actor-2B weights
+   (about 4.5 GB; you download them yourself, at the pinned revision):
+   [docs/local-model.md](local-model.md), sections 1 and 2.
+2. The screen stream helper, built and given Screen Recording:
+   [docs/local-model.md, The screen stream helper](local-model.md#the-screen-stream-helper-macos).
+   Without it every picture comes from the driver, too late to click on, and the area mode stops with
+   `too_slow`.
+3. The driver installed and given Accessibility and Screen Recording, as for the app.
+
+**How to run it.**
 
 ```sh
 bridge/.venv/bin/python qa/live/click_bench/rerun.py --self-check     # no desktop
 bridge/.venv/bin/python qa/live/click_bench/rerun.py --mode area --area-stream on --pointer off --seed 1 --out result.json
 ```
 
-Pass `--pointer off`: with the driver's pointer overlay on, clicks slow down (in one run 43 of 105 clicks took
-over 300 ms, against 0 with it off).
+Pass `--pointer off`: with the driver's pointer overlay on, clicks are much slower (in one run 43 of 105 clicks
+took over 300 ms, against 0 with it off).
 
 **Latest result.**
 
@@ -41,6 +52,12 @@ over 300 ms, against 0 with it off).
 Driver `computer-use` `8f79c0b`. With a screen recording running at the same time, the page counted about 135 a
 minute and 434 ms (read from the recording; the run's own result was lost when the driver's connection ended
 while closing, which `rerun.py` now survives).
+
+**Known gap: through the app.** The 142 a minute is `rerun.py` calling the area mode directly. Started from the
+app's panel through the jiuwen agent, the same page and seed gave 89 a minute, 100% accuracy, mean reaction
+604.9 ms (median 584.5 ms), on product `90be9cd`, the same Mac and model, no recording. The gap is a fixed cost
+per click (the fastest click 552 ms against 386 ms), not a slow tail; where it goes is being investigated. With a
+screen recording running, the app path goes over the 0.6 s limit and the area mode stops early.
 
 ## Local model desktop checks
 

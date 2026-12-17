@@ -332,6 +332,27 @@ the window and the point from the click's own code:
 | Windows | On where the idle time can be read; not yet checked on a Windows machine | Offered where the app in front and the pointer can be read; not yet checked on a Windows machine |
 | Linux | Off: no text recognition | Off |
 
+### The screen stream helper (macOS)
+
+The area mode clicks only on a picture at most 0.6 s old (`watch_area.MAX_AGE`). A picture from the driver
+takes about 300 ms, which leaves too little time for the model and the click, so on macOS the area mode takes
+its pictures from a small helper that streams the window with ScreenCaptureKit. The helper is not built with
+the app; build it once:
+
+```sh
+scripts/build-screen-stream.sh     # needs the Command Line Tools (xcode-select --install)
+```
+
+It writes `build/native/OpenSkydiveScreenStream.app` (set `OPENSKYDIVE_SCREEN_STREAM` to use a helper
+elsewhere). Then give that app Screen Recording: System Settings → Privacy & Security → Screen & System
+Audio Recording. The bundle is signed with a fixed identifier, so the grant survives rebuilds.
+
+Without the helper, the bridge's log says "the screen stream helper is not built … run
+scripts/build-screen-stream.sh", every picture comes from the driver, and the area mode stops after a
+few looks with "the pictures were too old to click on, several in a row" (`too_slow`). If the helper cannot
+start (no grant), the area mode falls back to the driver in the same way. The control mode does not use
+the helper. Windows and Linux have no frame source yet.
+
 ## Memory
 
 Once loaded the model holds about 4.5 GB in 16-bit precision (about 9 GB in float32 on a CPU),
