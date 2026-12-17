@@ -14,7 +14,8 @@ import json
 import os
 import sys
 
-out = {"agent": None, "run_plan": None, "locate": None, "locate_reason": None, "watch": None, "errors": []}
+out = {"agent": None, "run_plan": None, "locate": None, "locate_reason": None, "watch": None, "watch_region": None,
+       "watch_said": [], "errors": []}
 try:
     from openskydive_bridge import jiuwen_agent
     out["agent"] = "jiuwen" if jiuwen_agent.chosen(os.environ) else "default"
@@ -46,6 +47,8 @@ if out["agent"] == "jiuwen":
             ns: dict = {}
             exec(probe, ns)  # run_demo.py's WATCH["probe"], written by us, not read from anywhere else
             out["watch"] = bool(ns.get("offered"))
+            out["watch_region"] = bool(ns.get("region"))
+            out["watch_said"] = list(ns.get("said") or [])
         except Exception as e:  # report it, the runner decides
             out["watch"] = False
             out["errors"].append(f"watch probe: {e!r}"[:300])

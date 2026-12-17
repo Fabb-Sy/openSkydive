@@ -267,9 +267,10 @@ def markdown(s, items) -> str:
             elif cap:
                 lines.append(f"能力自检（{agent}，会话 {d}）：agent={cap.get('agent')}，run_plan={cap.get('run_plan')}，"
                              f"locate={cap.get('locate') or '无（' + str(cap.get('locate_reason')) + '）'}，"
-                             f"连续点击={cap.get('watch') if cap.get('watch') is not None else '未检查'}")
+                             f"连续点击={cap.get('watch') if cap.get('watch') is not None else '未检查'}"
+                             + (f"（区域模式 {cap.get('watch_region')}）" if cap.get("watch") else ""))
         if m.get("capabilities"):
-            lines.append("连续点击开关：" + (m.get("watch") or "未启用（工具未合入或用了 --no-watch）"))
+            lines.append("连续点击：" + (m.get("watch") or "未启用（用了 --no-watch）"))
             lines.append("")
         load = m.get("load") or {}
         if load:

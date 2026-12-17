@@ -100,12 +100,39 @@ CAPABILITY_INVALID = 4  # a worker's exit code when its configuration's tool was
 # Where a real configuration's bridge comes from unless --src names another commit: the head of main, fetched when
 # the suite starts and recorded in meta.json. The three configurations then differ by their switches alone.
 MAIN_REF = "origin/main"
-# The continuous-click tool ("wait for a change, then click once"; its pull request is not merged yet). Fill in
-# from main's README once it is: the switch that turns it on, and Python source for capability_probe.py that sets
-# `offered` to whether the bridge offers it in this environment. jiuwen+local needs it: while either is None a real
-# jiuwen+local run stops before taking the desktop, unless --no-watch runs it without (and the report says so).
-WATCH = {"tool": "watch_and_click", "switch": None, "value": "1", "probe": None}
-# Until the tool is there, the export (wait for the report, then click Download) cannot show the fast path's gain.
+# The continuous-click tool, watch_and_click (main's #40). Per main's README and docs/local-model.md it has no switch
+# of its own: it comes with locate (OPENSKYDIVE_LOCATE=off turns both off), on macOS and Windows, with a readable
+# idle time and the model not on the CPU. Its area mode (region) also needs the app in front and the input by
+# kind to be readable, and a client that declares ui ["confirm_picture"] and answers `hands` busy with
+# `hands_ready` (the overlay stepping its bar aside). The probe asks main's own local_tools() with the arguments
+# jiuwen_agent passes, and sets `offered` (the tool is in the list) and `region` (its area mode is offered).
+WATCH = {
+    "tool": "watch_and_click",
+    "switch": None,  # none of its own: it comes with locate
+    "value": None,
+    "ui": ["confirm_picture"],
+    "probe": """
+import logging, os
+from openskydive_bridge.jiuwen_local_tools import local_tools
+from openskydive_bridge.foreground import front_reader
+lines = []
+class _Keep(logging.Handler):
+    def emit(self, record):
+        lines.append(record.getMessage())
+logging.getLogger("openskydive_bridge").addHandler(_Keep())
+logging.getLogger("openskydive_bridge").setLevel(logging.INFO)
+env = {k: v for k, v in os.environ.items() if k != "OPENSKYDIVE_LOCATE_PRELOAD"}  # build, do not load the model
+_none = lambda *a, **k: None
+tools, _ = local_tools(env, _none, _none, _none, step=_none, holds=lambda: 0, front=front_reader(),
+                       revoke=_none, user_moved=_none, hands_busy=_none, hands_free=_none)
+names = [getattr(getattr(t, "card", None), "name", None) for t in tools]
+offered = "watch_and_click" in names
+region = offered and not any("offered without `region`" in l for l in lines)
+said = [l for l in lines if "watch_and_click" in l]
+""",
+}
+# The export (wait for the report, then click Download) needs "wait for a change, then click once", which no tool
+# does yet (watch_and_click repeats clicks; its area mode stops after 3 s without a target).
 EXPORT_NOTE = "等待后点一下的工具尚未实现，此项暂不体现快速路径的优势。"
 
 
@@ -307,7 +334,13 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
     tag = f"demo-{item}-{n}"  # unique per item and run: a late event of the previous item is not this run's
     events, paused, questions = [], None, []
     t0 = time.time()
-    bridge.send({"type": "start", "task": tag, "text": spec["text"], "mode": "act"})
+    start = {"type": "start", "task": tag, "text": spec["text"], "mode": "act"}
+    ui = os.environ.get("OPENSKYDIVE_AGENT") == "jiuwen" and not os.environ.get("OPENSKYDIVE_LOCATE") \
+        and not os.environ.get("DEMO_NO_WATCH")
+    if ui:  # jiuwen+local: say this client can show the area mode's question with its picture
+        start["ui"] = WATCH["ui"]
+    hands = []
+    bridge.send(start)
     deadline = t0 + spec["timeout"]
     while not events or events[-1]["ev"].get("type") not in bt.ENDINGS:
         left = deadline - time.time()
@@ -326,6 +359,11 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
         if not isinstance(ev, dict) or not bt.belongs(ev, tag):
             continue
         events.append({"t": t, "ev": ev})
+        if ev.get("type") == "hands" and ev.get("state") == "busy":
+            # The area mode's "step the bar aside": there is no overlay bar here (the bridge is this script's own),
+            # so nothing covers the window; answered at once, as the protocol asks, within the bridge's 1 s.
+            bridge.send({"type": "hands_ready", "task": tag, "agreement": ev.get("agreement"), "ok": True})
+            hands.append({"t": t, "agreement": ev.get("agreement")})
         reply = bt.answer_for(ev, confirm, tag)
         if reply is not None:
             questions.append(ev.get("question"))
@@ -343,7 +381,7 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
     rec = {"query": url.split("?", 1)[1], "start": t0, "end": t_end, "wall_s": round(t_end - t0, 2), "ending": ending,
            "end_event": events[-1]["ev"], "n_events": len(events), "reset_ok": reset_ok, "paused": paused,
            "confirm": confirm, "asked": len(questions), "questions": questions, "oracle_ok": bool(page.get("ok")),
-           "ok": ok, "valid": valid, "ax_check": ax, "page": page}
+           "ok": ok, "valid": valid, "ax_check": ax, "page": page, "ui": start.get("ui"), "hands": hands}
     with open(out / f"{stamp(t0)}_{item}_r{n}.events.jsonl", "w") as f:
         for e in events:
             f.write(json.dumps(e, ensure_ascii=False) + "\n")
@@ -373,6 +411,8 @@ def agent_env(agent: str, model: str, port: int, src: Path | None = None, watch:
             env.update(OPENSKYDIVE_LOCATE_PRELOAD="1", OPENSKYDIVE_LOCATE_BACKEND="mlx")
             if watch and WATCH["switch"]:
                 env[WATCH["switch"]] = WATCH["value"]
+            if not watch:  # --no-watch: locate alone, the client does not offer the area mode's picture either
+                env["DEMO_NO_WATCH"] = "1"
     if src is not None:  # the bridge of another checkout: it is imported first (the worker also runs from it)
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(src / "bridge"), env.get("PYTHONPATH")]))
     return env
@@ -436,11 +476,12 @@ def capability_problems(agent: str, found: dict, watch: bool = True) -> list[str
     if want == "jiuwen+local":
         if not found.get("locate"):
             bad.append(f"locate is not offered: {found.get('locate_reason')}")
-        if watch and not (WATCH["switch"] and WATCH["probe"]):
-            bad.append(f"{WATCH['tool']}: its switch and probe are not filled in (WATCH in run_demo.py, from main's "
-                       "README once its pull request is merged); --no-watch runs this configuration without it")
+        if watch and not WATCH["probe"]:
+            bad.append(f"{WATCH['tool']}: its probe is not filled in (WATCH in run_demo.py); --no-watch runs this "
+                       "configuration without it")
         elif watch and not found.get("watch"):
-            bad.append(f"{WATCH['tool']} is not offered with {WATCH['switch']}={WATCH['value']}")
+            bad.append(f"{WATCH['tool']} is not among its tools" + (f": {'; '.join(found.get('watch_said') or [])}"
+                                                                    if found.get("watch_said") else ""))
     return bad
 
 
@@ -646,8 +687,9 @@ def run_real(a, agents, items, out: Path) -> int:
     meta["models"] = {ag: {"provider": PROVIDER, "model": a.model, "upstream": a.pin or "any",
                            "bridge_default": a.bridge_defaults.get(ag)} for ag in agents}
     meta["capabilities"] = {ag: a.capabilities.get(ag) for ag in agents}
-    meta["watch"] = None if a.no_watch else (WATCH["switch"] and f"{WATCH['switch']}={WATCH['value']}")
-    meta["export_note"] = EXPORT_NOTE if not meta["watch"] else None
+    meta["watch"] = None if a.no_watch else (f"{WATCH['tool']} (with locate" + (", area mode too" if any(
+        (c or {}).get("watch_region") for c in a.capabilities.values()) else ", control mode only") + ")")
+    meta["export_note"] = EXPORT_NOTE  # watch_and_click clicks again and again; it does not wait for a change
     meta_path.write_text(json.dumps(meta, indent=1, ensure_ascii=False))
     problems = [] if a.no_desk_checks else desk_checks()
     if problems:

@@ -9,7 +9,7 @@ That is what the comparison is about, and `selftest.mjs` proves it for every pag
 | --- | --- |
 | `default` | the default agent as it ships: screenshots, and the cloud model gives coordinates. Nothing is turned off; this is its best way to do these tasks |
 | `jiuwen` | `OPENSKYDIVE_AGENT=jiuwen`, `OPENSKYDIVE_LOCATE=off`: the fast path (`run_plan`), no local model |
-| `jiuwen+local` | `OPENSKYDIVE_AGENT=jiuwen` with the local model on: `locate`, and the continuous-click tool once its switch is filled in (`WATCH` in `run_demo.py`) |
+| `jiuwen+local` | `OPENSKYDIVE_AGENT=jiuwen` with the local model on: `locate` and `watch_and_click` (no switch of its own: it comes with `locate`) |
 | `fake`, `fake:sloppy` | offline only: a scripted agent drives the page in a headless Chrome, doing the task right or making one typical mistake |
 
 All three real configurations run the same bridge commit, the head of `origin/main` fetched when the suite starts
@@ -91,10 +91,19 @@ functions the bridge calls when it builds its agent; no desktop, no model): `def
 it is meant to stops the suite before anything runs; the report prints each probe. During the runs, a `jiuwen+local`
 bridge that logs "locate is not offered" voids that run and stops the suite.
 
-The continuous-click tool is not merged yet. `WATCH` in `run_demo.py` holds its switch and a probe, both empty:
-until they are filled in from main's README, `jiuwen+local` stops with that message, or runs on `locate` alone with
-`--no-watch` (the report says so). Until then the export section carries the note "等待后点一下的工具尚未实现，此项暂不体现
-快速路径的优势" (waiting for a change and then clicking once is not there yet, so this item cannot show the fast path's gain).
+`watch_and_click` (main's #40) has no switch of its own: per main's README and `docs/local-model.md` it comes
+with `locate`. The probe (`WATCH` in `run_demo.py`) calls main's `local_tools()` with the arguments the jiuwen
+agent passes and checks that `watch_and_click` is in the list it returns (and whether its area mode is); a
+`jiuwen+local` without it stops the suite with the bridge's own reason. `--no-watch` runs `jiuwen+local` without
+declaring the area mode's picture (the report says so). For the area mode the client declares
+`ui: ["confirm_picture"]` on `jiuwen+local`'s tasks and answers the bridge's `hands` busy with `hands_ready` at once:
+there is no overlay bar here (the bridge is the runner's own process), so nothing covers the window; with no overlay
+holding Esc, the area mode stops on mouse movement only. Every question, the area mode's included, is answered
+through the protocol (`answer`, as `--confirm` says), never by clicking a button on screen.
+
+The export section carries the note "等待后点一下的工具尚未实现，此项暂不体现快速路径的优势": waiting for a change and
+then clicking once is still not a tool (`watch_and_click` clicks again and again; its area mode stops after 3 s with
+no target), so this item cannot show the fast path's gain yet.
 
 ```sh
 python3 qa/demo/run_demo.py --preset demo --model anthropic/claude-haiku-5.5 --bridge-python <venv with mlx-vlm>/bin/python
@@ -167,6 +176,8 @@ page's window (the targets were not in it), and `model_proxy.py` against OpenRou
 
 Not verified:
 - `jiuwen` and `jiuwen+local` on the desktop; `capability_probe.py` was checked offline against main (2026-12-17:
-  default, jiuwen with `run_plan` and locate off, jiuwen+local with `run_plan` and `gui-actor-2b-mlx`).
-- The continuous-click tool: `WATCH` is empty until its pull request is merged.
+  default, jiuwen with `run_plan` and locate off, jiuwen+local with `run_plan`, `gui-actor-2b-mlx` and
+  `watch_and_click`).
+- `watch_and_click` on the desktop through this client (`confirm_picture`, `hands_ready`); its probe was checked
+  offline against main 253a62e (offered, area mode too).
 - The desk-time estimates beyond the one pass above.

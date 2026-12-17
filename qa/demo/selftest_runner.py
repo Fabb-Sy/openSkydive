@@ -258,22 +258,26 @@ def capabilities():
     check(cp("jiuwen", {**fast, "locate": "gui-actor-2b-mlx"}) != [], "capability: jiuwen with locate on fails")
     check(cp("jiuwen+local", {**local, "locate": None, "locate_reason": "no weights"}, False) != [],
           "capability: jiuwen+local without locate fails, the reason named")
-    unset = cp("jiuwen+local", local, True)
-    check(not (run_demo.WATCH["switch"] and run_demo.WATCH["probe"]) and unset
-          and "WATCH" in unset[0], "capability: jiuwen+local stops while the continuous-click switch is not filled in", str(unset))
+    check(run_demo.WATCH["switch"] is None and run_demo.WATCH["probe"] and run_demo.WATCH["ui"] == ["confirm_picture"],
+          "watch: no switch of its own (it comes with locate), a probe, and the area mode's ui declared")
+    check(cp("jiuwen+local", {**local, "watch": False, "watch_said": ["watch_and_click is not offered: x"]}, True) != []
+          and "not offered: x" in cp("jiuwen+local", {**local, "watch": False, "watch_said": ["watch_and_click is not offered: x"]})[0],
+          "capability: jiuwen+local without watch_and_click in its tools fails, with the bridge's reason")
+    check(cp("jiuwen+local", {**local, "watch": True, "watch_region": True}, True) == [],
+          "capability: jiuwen+local with locate and watch_and_click passes")
     check(cp("jiuwen+local", local, False) == [], "capability: --no-watch runs jiuwen+local on locate alone")
     saved = dict(run_demo.WATCH)
     try:
-        run_demo.WATCH.update(switch="OPENSKYDIVE_X", probe="offered = True")
-        check(cp("jiuwen+local", {**local, "watch": False}, True) != [] and cp("jiuwen+local", {**local, "watch": True}, True) == [],
-              "capability: once filled in, the probe's answer decides")
-        os.environ.setdefault(run_demo.KEY_VARIABLE, "placeholder-not-a-key")
-        env = run_demo.agent_env("jiuwen+local", "m", 1)
-        check(env.get("OPENSKYDIVE_X") == "1" and "OPENSKYDIVE_X" not in run_demo.agent_env("jiuwen", "m", 1)
-              and "OPENSKYDIVE_X" not in run_demo.agent_env("jiuwen+local", "m", 1, None, False),
-              "env: the continuous-click switch goes to jiuwen+local only, and not with --no-watch")
+        run_demo.WATCH["probe"] = None
+        check(cp("jiuwen+local", {**local, "watch": True}, True) != [], "capability: an empty probe is an error, not a skip")
     finally:
         run_demo.WATCH.clear(); run_demo.WATCH.update(saved)
+    os.environ.setdefault(run_demo.KEY_VARIABLE, "placeholder-not-a-key")
+    try:
+        on, off = run_demo.agent_env("jiuwen+local", "m", 1), run_demo.agent_env("jiuwen+local", "m", 1, None, False)
+        check("OPENSKYDIVE_LOCATE" not in on and "DEMO_NO_WATCH" not in on and off.get("DEMO_NO_WATCH") == "1",
+              "env: jiuwen+local offers watch_and_click with locate; --no-watch tells the client not to declare the picture")
+    finally:
         if os.environ.get(run_demo.KEY_VARIABLE) == "placeholder-not-a-key":
             del os.environ[run_demo.KEY_VARIABLE]
     with tempfile.TemporaryDirectory() as d:
