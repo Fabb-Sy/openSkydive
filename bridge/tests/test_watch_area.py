@@ -13,8 +13,9 @@ from PIL import Image, ImageDraw
 from openskydive_bridge.authorizer import valid_preview
 from openskydive_bridge.frame_source import Shot
 from openskydive_bridge.pixels import decode
-from openskydive_bridge.watch_area import (ABSENT_FRAMES, CHECK_DEADLINE, CHECK_EVERY, HALF_SECOND, MAX_AGE, MODEL_PAD, MODEL_SIDE, NO_REACTION,
-                                          area_box, model_scale, model_view, placed)
+from openskydive_bridge.watch_area import (ABSENT_FRAMES, CHECK_DEADLINE, CHECK_EVERY, HALF_SECOND, MAX_AGE,
+                                          MODEL_PAD, MODEL_SIDE, NO_REACTION, REACT_WAIT, area_box, model_scale,
+                                          model_view, placed)
 from openskydive_bridge.watch_click import WatchAndClick, click_code
 from openskydive_bridge.window_frames import RULERS, Frame
 from openskydive_bridge.locate_model import Located
@@ -910,3 +911,32 @@ def test_a_press_flash_over_by_the_newest_frame_is_not_taken_for_a_reaction():
                            {"lit": (6, 2)}])
     done = go(loop(desk, frames=stream.open), most=3)
     assert clicked(desk) == [at(2, 3), at(5, 1), at(6, 2)]
+
+
+def test_a_source_that_changes_every_frame_does_not_hold_a_cycle_past_react_wait():
+    class Busy(Stream):
+        """Every frame is already there (an animating target): the clicked block changed in each."""
+
+        def next(self, after, wait):
+            if not self.frames:
+                self.frames = [{"lit": ((self.seq % 7) + 1, 1), "ready": True}]
+            self.frames[0] = {**self.frames[0], "ready": True}
+            shot = super().next(after, wait)
+            if isinstance(shot, Shot):
+                self.desk.now += 0.02  # the frame's conversion and the check take time
+            return shot
+
+    desk = StreamDesk([{"lit": (2, 3)}])
+    stream = Busy(desk, [{"lit": (2, 3)}, {"lit": (5, 1)}])
+    done = go(loop(desk, frames=stream.open), most=3)
+    assert done.clicks == 3
+    assert all(c["frame_ms"] <= (REACT_WAIT + 0.03) * 1000 for c in done.record["cycles"] if c.get("source"))
+
+
+def test_an_opener_that_raises_leaves_the_driver_every_cycle():
+    def opener(*args):
+        raise RuntimeError("no helper process")
+
+    desk = StreamDesk([{"lit": (2, 3)}] * 2 + moving(4, start=3))
+    done = go(loop(desk, frames=opener), most=3)
+    assert done.record["frames"] == "the frame source could not open (RuntimeError)" and done.clicks == 3

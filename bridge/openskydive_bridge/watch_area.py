@@ -695,7 +695,10 @@ class AreaClicker:
         around the area, the agreed block in it); else None, with why in the run log (the driver every cycle). A
         source that is not used is closed, whatever happened."""
         started = self._clock()
-        opened = await self._run(self._frames, looked.frame.caption, window[1], looked.content)
+        try:
+            opened = await self._run(self._frames, looked.frame.caption, window[1], looked.content)
+        except Exception as error:  # noqa: BLE001 - an opener that fails leaves the driver every cycle
+            opened = f"the frame source could not open ({type(error).__name__})"
         if isinstance(opened, str):
             record["frames"] = opened
             return None
@@ -741,6 +744,8 @@ class AreaClicker:
                     break
                 if changed(shot.image, clicked):
                     held = shot
+                    if self._clock() - started >= REACT_WAIT:  # frames keep coming: take this one
+                        break
                     continue
                 held = None  # the newest frame shows the block as before (a press flash, or not yet)
                 if self._clock() - started >= REACT_WAIT:
