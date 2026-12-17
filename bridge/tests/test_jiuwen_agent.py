@@ -6,7 +6,7 @@ import time
 import pytest
 
 from openskydive_bridge import __main__ as bridge_main
-from openskydive_bridge.jiuwen_agent import JiuwenAgent, chosen
+from openskydive_bridge.jiuwen_agent import JiuwenAgent, area_possible, chosen, driver_env, with_driver_env
 from openskydive_bridge.real_agent import RealAgent
 
 from .jiuwen_stand_ins import Connection, ScriptedModel, text_reply, tool_reply
@@ -742,3 +742,56 @@ async def test_watch_and_clicks_hooks_reach_the_runs_authorizer_and_only_a_stand
     hooks["user_moved"]()
     hooks["hands_free"](token)
     assert await hooks["hands_busy"](token, 5.0) == NO_OVERLAY and agent.holds() == 0
+
+
+# --- the driver's agent cursor: off where the area mode can run ---------------------------------------------------
+
+def test_the_agent_cursor_is_off_only_where_the_area_mode_can_run_and_an_explicit_setting_wins():
+    assert driver_env({}, area_possible=True) == {"COMPUTER_USE_POINTER": "0"}
+    assert driver_env({}, area_possible=False) == {}  # no local model: the cursor as the driver has it
+    for value in ("1", "0", ""):  # set by whoever starts the bridge: the driver gets it as it is, nothing added
+        assert driver_env({"COMPUTER_USE_POINTER": value}, area_possible=True) == {}
+
+
+def test_the_area_mode_is_possible_only_with_a_local_model_off_the_cpu_on_macos_or_windows():
+    off = {"OPENSKYDIVE_LOCATE": "off"}
+    assert not area_possible(off, system="darwin")
+    assert not area_possible({"OPENSKYDIVE_LOCATE_DEVICE": "cpu"}, system="darwin")
+    assert not area_possible({}, system="linux")
+
+
+def test_the_cursor_setting_goes_into_the_drivers_launch_environment_and_keeps_the_rest():
+    import dataclasses
+
+    @dataclasses.dataclass(frozen=True)
+    class Mcp:
+        command: str
+        env: dict = dataclasses.field(default_factory=dict)
+
+    @dataclasses.dataclass(frozen=True)
+    class Config:
+        pause_on_user_input: bool = False
+        mcp: Mcp | None = None
+
+        def mcp_config(self):
+            return self.mcp or Mcp("python", {"COMPUTER_USE_X": "1"})
+
+    config = Config()
+    assert with_driver_env(config, {}) is config
+    changed = with_driver_env(config, {"COMPUTER_USE_POINTER": "0"})
+    assert changed.mcp == Mcp("python", {"COMPUTER_USE_X": "1", "COMPUTER_USE_POINTER": "0"})
+    assert changed.pause_on_user_input is False and config.mcp is None
+
+
+def test_the_agents_own_configuration_launches_the_driver_without_the_cursor_where_the_area_mode_can_run(
+        monkeypatch):
+    pytest.importorskip("computer_use_agent")
+    from openskydive_bridge import jiuwen_agent
+
+    monkeypatch.setattr(jiuwen_agent, "area_possible", lambda env: True)
+    config = JiuwenAgent({})._config()
+    assert config.mcp_config().env.get("COMPUTER_USE_POINTER") == "0"
+    assert config.pause_on_user_input is False and config.routing.enabled is False  # the rest as RealAgent has it
+    assert "COMPUTER_USE_POINTER" not in (JiuwenAgent({"COMPUTER_USE_POINTER": "1"})._config().mcp_config().env)
+    monkeypatch.setattr(jiuwen_agent, "area_possible", lambda env: False)
+    assert "COMPUTER_USE_POINTER" not in JiuwenAgent({})._config().mcp_config().env

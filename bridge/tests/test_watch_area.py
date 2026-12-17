@@ -10,7 +10,8 @@ from types import SimpleNamespace
 from PIL import Image, ImageDraw
 
 from openskydive_bridge.authorizer import valid_preview
-from openskydive_bridge.watch_area import ABSENT_FRAMES, HALF_SECOND, MAX_AGE, NO_REACTION, area_box, placed
+from openskydive_bridge.watch_area import (ABSENT_FRAMES, HALF_SECOND, MAX_AGE, MODEL_PAD, MODEL_SIDE, NO_REACTION,
+                                          area_box, model_scale, model_view, placed)
 from openskydive_bridge.watch_click import WatchAndClick, click_code
 from openskydive_bridge.window_frames import RULERS, Frame
 from openskydive_bridge.locate_model import Located
@@ -96,7 +97,7 @@ class Desk:
 
 
 class Model:
-    """Points at the lit cell of the picture last read (in the area's crop), or at nothing."""
+    """Points at the lit cell of the picture last read (in the crop it is shown: the area and a band), or at nothing."""
 
     name = "stand-in"
 
@@ -108,7 +109,9 @@ class Model:
         if lit is None:
             return Located(5.0, 5.0, 0.05)
         x, y = cell_middle(*lit)
-        return Located(x - self.desk.region[0], y - self.desk.region[1], self.score)
+        view = model_view(tuple(self.desk.region), self.desk.last.get("size", SIZE))
+        assert image.size == (view[2] - view[0], view[3] - view[1])
+        return Located(x - view[0], y - view[1], self.score)
 
 
 class Hands:
@@ -135,11 +138,11 @@ async def inline(function, *args):
     return function(*args)
 
 
-def loop(desk, *, front=lambda: 5, holds=lambda: 0, hands=None, revoked=None, moved=None):
+def loop(desk, *, model=Model, front=lambda: 5, holds=lambda: 0, hands=None, revoked=None, moved=None):
     async def nap(seconds):
         desk.now += seconds
 
-    return WatchAndClick(desk.read, Model(desk), desk.step, desk.authorize, watch=hands or Hands(), holds=holds,
+    return WatchAndClick(desk.read, model(desk), desk.step, desk.authorize, watch=hands or Hands(), holds=holds,
                          sleep=nap, clock=desk.clock, run=inline, front=front,
                          revoke=(revoked.append if revoked is not None else (lambda agreement: None)),
                          user_moved=moved, desk=StillDesk(), hands_busy=overlay_ready, hands_free=overlay_freed)
@@ -445,14 +448,57 @@ def test_an_area_wider_or_taller_than_90_percent_of_the_window_is_refused_before
 
 
 def test_a_target_smaller_than_16_px_in_the_models_input_is_refused():
-    # An 18 px block: 18 px in a 320 px area (the model sees it at its own size), 15 px in a 540 px one.
+    # An 18 px block, in what the model is shown (the area and its band, ``model_view``): a 320 px area is shown as
+    # 400 px, at its own size (18 px); a 540 px one as the window's 600 px (13 px); a 500 px one as 580 px (13.9 px),
+    # though the area alone would have been 16.1 px: the band is counted.
     desk = Desk([{"lit": (2, 3), "side": 18}], answer="Not run: the user chose Skip.")
     assert go(loop(desk)).ended == "refused"  # asked about: big enough
-    desk = Desk([{"lit": (2, 3), "side": 18}])
-    desk.region = (30, 100, 570, 420)
-    done = go(loop(desk), region=list(desk.region))
-    assert done.ended == "bad_area" and "18x18 px, is too small for the model" in done.text
-    assert not asked_about(desk) and not desk.log
+    for region in ((30, 100, 570, 420), (50, 100, 550, 420)):
+        desk = Desk([{"lit": (2, 3), "side": 18}])
+        desk.region = region
+        done = go(loop(desk), region=list(desk.region))
+        assert done.ended == "bad_area" and "18x18 px, is too small for the model" in done.text, region
+        assert not asked_about(desk) and not desk.log
+
+
+def test_the_model_is_shown_the_area_and_a_band_around_it_kept_inside_the_window():
+    assert MODEL_PAD == 40
+    assert model_view((100, 100, 420, 420), SIZE) == (60, 60, 460, 460)
+    assert model_view((20, 10, 580, 480), SIZE) == (0, 0, 600, 500)  # never past the window's part of the picture
+    assert model_view((0, 0, 200, 200), SIZE) == (0, 0, 240, 240)
+    assert model_scale((100, 100, 420, 420), SIZE) == 1.0  # 400 px: at its own pixels
+    assert model_scale((30, 100, 570, 420), SIZE) == MODEL_SIDE / 600
+
+
+def test_a_lit_cell_at_the_areas_edge_is_clicked_and_a_point_in_the_band_is_not():
+    """The model sees the cells just outside the area (the band); what is clicked is still only inside it."""
+    seen = []
+
+    class Edge(Model):
+        def locate(self, image, description):
+            seen.append(image.size)
+            return super().locate(image, description)
+
+    desk = Desk([{"lit": (7, 7)}] * 2 + [{"lit": (0, 0)}])  # the question, then the area's two corner cells
+    clicker = loop(desk, model=Edge)
+    done = go(clicker, most=2)
+    assert done.clicks == 2 and seen and set(seen) == {(400, 400)}
+    assert clicked(desk) == [click_code(7, *cell_middle(7, 7), 0), click_code(7, *cell_middle(0, 0), 0)]
+
+    class Band(Model):
+        looks = 0
+
+        def locate(self, image, description):
+            self.looks += 1
+            if self.looks > 1:  # after the question's look: in the band, right of the area
+                view = model_view(tuple(self.desk.region), SIZE)
+                return Located(REGION[2] + 20 - view[0], 200 - view[1], self.score)
+            return super().locate(image, description)
+
+    desk = Desk([{"lit": (2, 3)}])
+    clicker = loop(desk, model=Band)
+    done = go(clicker)
+    assert not clicked(desk) and done.ended == "absent" and "the model pointed outside the area" in done.text
 
 
 def test_a_first_candidate_that_is_not_a_block_asks_nothing():

@@ -15,10 +15,10 @@ import pytest
 
 from openskydive_bridge.authorizer import REPEAT_ENDED, agreed_click
 from openskydive_bridge.locate_model import Located
-from openskydive_bridge.watch_area import area_preview
+from openskydive_bridge.watch_area import area_preview, model_view
 from openskydive_bridge.watch_click import WatchAndClick, click_code
 
-from .area_scenes import (AREA, WHOLE_WINDOW, Board, buy_a_life, cell_box, cell_centre, other_size, render,
+from .area_scenes import (AREA, SIZE, WHOLE_WINDOW, Board, buy_a_life, cell_box, cell_centre, other_size, render,
                           with_text)
 from .desk_fakes import StillDesk
 from .test_always_ask import authorizer_for
@@ -96,7 +96,8 @@ def _inside(box, x, y) -> bool:
 class Pointer:
     """The stand-in model: points where ``aim(read, board)`` says (window px; None: nothing stands out).
 
-    It is handed the crop of the area, so its point is given in the crop's pixels, as the real one's.
+    It is handed the area and a band around it (``model_view``), so its point is given in that crop's pixels, as the
+    real one's.
     """
 
     name = "stand-in"
@@ -105,12 +106,13 @@ class Pointer:
         self.game, self.aim, self.think = game, aim or lit_cell, think
 
     def locate(self, image, description):
-        assert image.size == (AREA[2] - AREA[0], AREA[3] - AREA[1])  # it sees the area only
+        view = model_view(AREA, SIZE)
+        assert image.size == (view[2] - view[0], view[3] - view[1])  # the area and its band, no more
         self.game.clock.advance(self.think)
         point = self.aim(self.game.reads - 1, self.game.shown)
         if point is None:
             return Located(image.size[0] / 2, image.size[1] / 2, 0.05)
-        return Located(point[0] - AREA[0], point[1] - AREA[1], 0.9)
+        return Located(point[0] - view[0], point[1] - view[1], 0.9)
 
 
 def lit_cell(read, board):

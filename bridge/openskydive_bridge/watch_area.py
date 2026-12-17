@@ -9,8 +9,9 @@ and how hard:
   asked about (``read(window=n)``, its title and size every time; a resized window stops it, and the
   driver itself refuses a click on a window that changed size). The app in front: the one the first
   click brought there, before every later click; where it cannot be read then, no second click.
-* **What: as well as it can be told, and said so when asked.** The model looks only inside the area
-  (``region``: a target there is seen at its own pixels); the block under its point must be the
+* **What: as well as it can be told, and said so when asked.** The model looks at the area with a band of
+  ``MODEL_PAD`` px of the window around it (``model_view``: a target at the area's edge is seen whole, at its own
+  pixels); a point it gives outside the area is no target. The block under its point must be the
   agreed kind (``color_block``: even, the swatch's colour, the same size, no text on it). It stops
   when the window around the area changes, something comes over the area, or new words show in it
   (``region_guard``). A small pop-up inside the area, or a dimming layer on a dark page, may not be
@@ -69,6 +70,10 @@ from .window_frames import Frame, unusable, window_of
 MAX_AREA_SHARE = 0.60  # of the window: an outer limit, not what keeps a click safe
 MAX_SIDE_SHARE = 0.90
 MODEL_SIDE = 448  # the model's input's longer side (gui_actor.SIDE)
+# px of the window's picture shown to the model around the area, each way, kept inside the window. With the crop
+# cut at the area's edge the model missed targets at that edge (QA, a 16x16 grid: 45/61 found; 61/61 with 40 px).
+# Only what the model sees grows: a point outside the area is still "absent", the Authorizer's limit is the area.
+MODEL_PAD = 40
 MIN_TARGET_IN_INPUT = 16  # px the agreed block must have in the model's input (provisional: 420x300 measured)
 EDGE = 4  # px inside the area's edge a click must be
 MIN_SCORE = 0.15  # only spares a click where nothing stands out; not what tells the target
@@ -225,6 +230,19 @@ def area_preview(content: tuple[int, int], image, area: tuple[int, int, int, int
     return None
 
 
+def model_view(area: tuple[int, int, int, int], content: tuple[int, int]) -> tuple[int, int, int, int]:
+    """What the model is shown: the area grown by ``MODEL_PAD`` each way, kept inside the window's part."""
+    width, height = content
+    return (max(0, area[0] - MODEL_PAD), max(0, area[1] - MODEL_PAD), min(width, area[2] + MODEL_PAD),
+            min(height, area[3] + MODEL_PAD))
+
+
+def model_scale(area: tuple[int, int, int, int], content: tuple[int, int]) -> float:
+    """Model input px per picture px for what it is shown (``gui_actor.fit_size``: only ever made smaller)."""
+    view = model_view(area, content)
+    return min(1.0, MODEL_SIDE / max(view[2] - view[0], view[3] - view[1]))
+
+
 def area_box(region: object, content: tuple[int, int]) -> tuple[int, int, int, int] | str:
     """The area in the picture's pixels, or why it cannot be one."""
     if not (isinstance(region, list) and len(region) == 4
@@ -321,7 +339,7 @@ class AreaClicker:
         block = agreed(looked.image, x, y, area, looked.lines)
         if isinstance(block, str):
             return self._ended(("not_a_block", block), record)
-        scale = min(1.0, MODEL_SIDE / max(area[2] - area[0], area[3] - area[1]))
+        scale = model_scale(area, looked.content)
         if min(block.size) * scale < MIN_TARGET_IN_INPUT:
             return self._ended(("bad_area", f"the target, {block.size[0]}x{block.size[1]} px, is too small for the "
                                             "model in an area this large: give a smaller area around where it shows"),
@@ -586,8 +604,10 @@ class AreaClicker:
                     _as_read(found, view.scale))
 
     async def _point(self, looked: Look, area, target: str, cycle: dict) -> tuple:
-        """The model's point inside the area, in the picture's pixels; or ("absent", why), or an end reason."""
-        crop = looked.image.crop(area)
+        """The model's point inside the area, in the picture's pixels; or ("absent", why), or an end reason. The
+        model is shown ``model_view`` (the area and a band around it); a point in the band is "absent"."""
+        view = model_view(area, looked.content)
+        crop = looked.image.crop(view)
         started = self._clock()
         point = await locate_with(self._backend, crop, target, self._run, cycle)
         cycle["model_ms"] = round((self._clock() - started) * 1000, 1)
@@ -596,7 +616,7 @@ class AreaClicker:
         cycle["confidence"] = round(point.confidence, 3)
         if point.confidence < MIN_SCORE:
             return "absent", Why(f"nothing stood out (score {point.confidence:.2f})", "low_score")
-        x, y = round(point.x) + area[0], round(point.y) + area[1]
+        x, y = round(point.x) + view[0], round(point.y) + view[1]
         if not (area[0] <= x < area[2] and area[1] <= y < area[3]):
             return "absent", Why("the model pointed outside the area", "model_outside_area")
         return x, y
