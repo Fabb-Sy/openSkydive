@@ -122,7 +122,11 @@ def canvas_region(image, content) -> list[int] | None:
     rows = np.nonzero(near.sum(axis=1) >= 0.5 * SIZE * width / 1000)[0]
     if len(cols) < GRID or len(rows) < GRID:
         return None
+    # Columns past the canvas's width (a scrollbar's track is a long grey column too) are not its lines.
+    cols = cols[cols - cols[0] <= SIZE * 1.05]
     side = int(cols[-1]) + 1 - int(cols[0])  # the canvas is square; its top from its bottom line (the title bar's
+    if side < 0.9 * SIZE or int(rows[-1]) + 1 - side < 0:
+        return None
     return [int(cols[0]), int(rows[-1]) + 1 - side, int(cols[-1]) + 1, int(rows[-1]) + 1]  # edge is a long row too
 
 
