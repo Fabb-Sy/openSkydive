@@ -173,7 +173,9 @@ def proxy():
 
         def do_POST(self):
             seen.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-            chunks = [{**answer, "choices": [{"delta": {"content": "hi"}}]},
+            chunks = [{**answer, "choices": [{"delta": {"content": "hi", "tool_calls": [
+                          {"index": 0, "function": {"name": "run_plan", "arguments": ""}}]}}]},
+                      {**answer, "choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{}"}}]}}]},
                       {**answer, "choices": [{"delta": {}}], "usage": {"prompt_tokens": 1000, "completion_tokens": 5,
                                                                       "prompt_tokens_details": {"cached_tokens": 800}}}]
             data = b"".join(b"data: " + json.dumps(c).encode() + b"\n\n" for c in chunks) + b"data: [DONE]\n\n"
@@ -214,6 +216,7 @@ def proxy():
             time.sleep(0.3)
             check(run_demo.model_check(log, t0, time.time()) is None, "proxy: the right model and upstream pass the check")
             rec = json.loads(log.read_text().splitlines()[-1])
+            check(rec.get("tools") == ["run_plan"], "proxy: logs the tool the model called, once per call", str(rec.get("tools")))
             check(rec.get("resp_model") == want and rec.get("served_by") == "Anthropic" and rec.get("cached") == 800,
                   "proxy: logs the answering model, the upstream and the cached tokens", str(rec))
             check("Bearer" not in log.read_text(), "proxy: the key is not logged")
@@ -235,6 +238,7 @@ def proxy():
             px.terminate(); px.wait(); up.shutdown()
         calls = [json.loads(x) for x in log.read_text().splitlines()]
         runs = summarize_demo.with_calls([{"start": t0, "end": t0 + 0.2, "agent": "default", "page": {}}], calls)
+        check(runs[0]["tools"] == {"run_plan": 1}, "summary: tool calls per run", str(runs[0].get("tools")))
         check(runs[0]["tokens_cached"] == 800 and runs[0]["tokens_in"] == 1000 and runs[0]["served_by"] == ["Anthropic"],
               "summary: cached and input tokens and the upstream per run", str(runs[0]))
 

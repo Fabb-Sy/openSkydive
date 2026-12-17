@@ -52,6 +52,11 @@ def with_calls(runs, calls):
         # the model that answered (model_proxy.py's resp_model); qa/live's proxy logs only the one asked for
         r["models_seen"] = sorted({c.get("resp_model") or c["model"] for c in inside if c.get("resp_model") or c.get("model")})
         r["served_by"] = sorted({c["served_by"] for c in inside if c.get("served_by")})
+        tools = {}
+        for c in inside:
+            for name in c.get("tools") or []:
+                tools[name] = tools.get(name, 0) + 1
+        r["tools"] = tools
         usage = [c.get("usage") or {} for c in inside]
         r["tokens_in"] = sum(u.get("prompt_tokens") or u.get("input_tokens") or 0 for u in usage)
         known = [c for c in inside if c.get("cached") is not None or "cache_read_input_tokens" in (c.get("usage") or {})]
@@ -177,7 +182,7 @@ def summarize(out: Path, dirs: list[Path] | None = None) -> dict:
                 "informal": "；".join(sorted({m.get("informal") for m in metas.values() if m.get("informal")}))}
     out.mkdir(parents=True, exist_ok=True)
     summary = {"dir": str(out), "dirs": [str(d) for d in dirs], "runs": len(runs), "configs": configs, "meta": meta,
-               "anchors": anchors(configs), "metas": metas}
+               "anchors": anchors(configs), "metas": metas, "all_runs": runs}
     (out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1))
     (out / "summary.md").write_text(markdown(summary, items))
     return summary
@@ -202,6 +207,48 @@ def anchors(configs) -> list[dict]:
                         "call_ms": [first.get("call_ms_median"), c.get("call_ms_median")],
                         "wall_s": [first.get("wall_s_median"), c.get("wall_s_median")], "call_ms_ratio": ratio})
     return out
+
+
+def tool_lines(s) -> list[str]:
+    """Per configuration: how often the model called each tool, over all its valid runs (the proxy's log)."""
+    per, names = {}, set()
+    for r in s.get("all_runs") or []:
+        if r.get("skipped") or not r.get("tools"):
+            continue
+        t = per.setdefault(r["agent"], {})
+        for k, v in r["tools"].items():
+            t[k] = t.get(k, 0) + v
+            names.add(k)
+    if not per:
+        return []
+    first = ["computer_use", "run_plan", "locate", "watch_and_click"]  # always shown, 0 included
+    cols = first + sorted(names - set(first))
+    out = ["模型实际调用的工具（次数，所有轮合计）：", "", "| 配置 | " + " | ".join(f"`{c}`" for c in cols) + " |",
+           "|---|" + "---|" * len(cols)]
+    for agent, t in per.items():
+        out.append(f"| {agent} | " + " | ".join(str(t.get(c, 0)) for c in cols) + " |")
+    return out + [""]
+
+
+def report_lines(s) -> list[str]:
+    """Each run: what the agent said it did, against the page's own verdict."""
+    rows = []
+    for r in s.get("all_runs") or []:
+        if r.get("skipped"):
+            continue
+        said = ((r.get("end_event") or {}).get("summary") or (r.get("end_event") or {}).get("reason") or "").replace("|", "/")
+        said = " ".join(said.split())
+        page = r.get("page") or {}
+        truth = page.get("reason") if page else ("真值对" if r.get("oracle_ok") else "真值错")
+        page_ok = page.get("ok") if page else r.get("oracle_ok")
+        claims = r.get("ending") == "done"
+        agree = "一致" if claims == bool(page_ok) else "**不一致**"
+        rows.append(f"| {r['agent']} | {r['item']} r{r['run']} | {r.get('ending')} | {said[:120]} | "
+                    f"{'对' if page_ok else '错'}：{(truth or '')[:80]} | {agree} |")
+    if not rows:
+        return []
+    return (["agent 自报与页面真值（自报“完成”而页面不对、或反过来，记为不一致）：", "",
+             "| 配置 | 项 | 结束 | agent 自报 | 页面真值 | 是否一致 |", "|---|---|---|---|---|---|"] + rows + [""])
 
 
 def provider_line(meta) -> str:
@@ -260,6 +307,7 @@ def markdown(s, items) -> str:
     if meta.get("informal"):
         lines[0:0] = [f"> **{meta['informal']}**", ""]
     lines += config_lines(s)
+    lines += tool_lines(s) + report_lines(s)
     for d, m in s.get("metas", {}).items():
         for agent, cap in (m.get("capabilities") or {}).items():
             if cap and cap.get("agent") == "default":

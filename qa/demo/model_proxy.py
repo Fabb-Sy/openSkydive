@@ -16,6 +16,7 @@ stream, req_bytes, status, usage, chars) plus:
   served_by    the upstream OpenRouter says served it
   model_ok     resp_model is MODEL (or MODEL with a -YYYYMMDD snapshot suffix) and, with PIN, served_by is PIN
   cached       usage.prompt_tokens_details.cached_tokens (None when the response does not say)
+  tools        the names of the tools the model called in this response (computer_use, run_plan, locate, ...)
 Headers (the key included) pass through and are never logged; request bodies are not stored.
 """
 from __future__ import annotations
@@ -32,7 +33,7 @@ def model_matches(want: str, got: str | None) -> bool:
 
 
 def summarize(body: bytes, ctype: str) -> dict:
-    out, kinds, usage, model, served = {}, {}, None, None, None
+    out, kinds, usage, model, served, tools = {}, {}, None, None, None, []
     try:
         if "event-stream" in ctype:
             events = []
@@ -52,10 +53,13 @@ def summarize(body: bytes, ctype: str) -> dict:
                     if isinstance(m.get(k), str) and m[k]: kinds[k] = kinds.get(k, 0) + len(m[k])
                 for tc in m.get("tool_calls") or []:
                     kinds["tool_args"] = kinds.get("tool_args", 0) + len((tc.get("function") or {}).get("arguments") or "")
+                    name = (tc.get("function") or {}).get("name")
+                    if name:  # a stream names each call once, in its first piece
+                        tools.append(name)
     except Exception as ex:  # keep the proxy alive
         out["parse_error"] = repr(ex)[:200]
     details = (usage or {}).get("prompt_tokens_details") or {}
-    out.update(chars=kinds, usage=usage, resp_model=model, served_by=served, cached=details.get("cached_tokens"))
+    out.update(chars=kinds, usage=usage, resp_model=model, served_by=served, cached=details.get("cached_tokens"), tools=tools)
     return out
 
 
