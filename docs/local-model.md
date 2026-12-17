@@ -276,7 +276,9 @@ the window and the point from the click's own code:
   wherever it shows. A line that was there when you agreed, read in its own place with one letter swapped
   for a look-alike (`l`/`i`/`I`/`!`/`|`, `f`/`t`, `c`/`e`, `u`/`v`; "buy a lite" for "Buy a life"), does not
   stop it either, if the line has 6 or more characters and no digit or CJK character; "Buy a lift",
-  "Cancel?" or "请关闭电源" still stops it. As before, numbers in a line are not compared ("Score 12" to
+  "Cancel?" or "请关闭电源" still stops it. A real one-letter change between look-alikes in place ("file" to
+  "tile", "fill" to "till") is taken for a misreading and does not stop it. Punctuation that recognition
+  reads on and off ("Buy a life." for "Buy a life") stops it, on the safe side. As before, numbers in a line are not compared ("Score 12" to
   "Score 13", but also "1 item" to "99 item"), and a line that was there, shown again elsewhere in the
   area, does not stop it.
 - **Control mode, your input:** only the desktop's idle time is read, so input right next to one of its
