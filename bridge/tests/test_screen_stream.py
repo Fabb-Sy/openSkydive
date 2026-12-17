@@ -269,6 +269,22 @@ def test_idle_callbacks_confirm_the_last_frame_is_still_current(helper):
         assert 0 <= later.age_ms() < 1000
 
 
+def test_after_a_callback_whose_frame_was_not_published_idle_callbacks_vouch_for_nothing(helper):
+    """Review: a frame received but not published (no pixels, another status), then idle callbacks: those are idle
+    relative to the unpublished frame, so they must not confirm the last published one."""
+    from openskydive_bridge.area_stream import WindowStream
+
+    with stream(helper, "--idle-after", "2", "--unpublished-before-idle") as s:
+        last = s.wait_newer(1, timeout=5)
+        source = WindowStream(s, (8, 4))
+        shot = source.next(1, 5)
+        assert last.seq == shot.seq == 2
+        time.sleep(0.1)
+        latest = s.confirmed()
+        assert latest.seq == 0 and latest.idle_count > 0  # idle callbacks came, vouching for nothing
+        assert source.again(2) is None
+
+
 def test_complete_frames_confirm_themselves(helper):
     with stream(helper) as s:
         frame = s.wait_newer(0, timeout=5)

@@ -55,6 +55,8 @@ def main():
     p.add_argument("--window-script", default="")
     p.add_argument("--idle-after", type=int, default=0)
     p.add_argument("--no-frames", action="store_true")
+    # as the helper: a callback whose frame is not published (no pixels, another status) before the idle ones
+    p.add_argument("--unpublished-before-idle", action="store_true")
     a = p.parse_args()
     if a.fail == "permission":
         fail(3, "permission", "ScreenCaptureKit refused (stand-in). Grant Screen Recording, then retry.")
@@ -107,18 +109,21 @@ def main():
     out.flush()
     os.set_blocking(1, False)
     seq = 0
-    confirm = [0, 0]  # lock, idle count
+    confirm = [0, 0, False]  # lock, idle count, a callback since the last publish was not published
 
     def confirmed(is_idle):
         confirm[1] += is_idle
         confirm[0] += 2
         t = time.clock_gettime_ns(getattr(time, "CLOCK_UPTIME_RAW", time.CLOCK_MONOTONIC))
-        ss._CONFIRM.pack_into(mm, ss._CONFIRM_AT, confirm[0], seq, t, confirm[1])
+        ss._CONFIRM.pack_into(mm, ss._CONFIRM_AT, confirm[0], 0 if confirm[2] else seq, t, confirm[1])
 
     while a.no_frames:  # ready, but no callback ever comes
         time.sleep(0.05)
     while True:
         if a.idle_after and seq >= a.idle_after:
+            if a.unpublished_before_idle and not confirm[2]:
+                confirm[2] = True  # as the helper's ``dropped``: nothing is vouched for until the next publish
+                confirmed(0)
             confirmed(1)  # nothing new on screen: an idle callback each tick
             time.sleep(1 / a.fps)
             continue

@@ -296,6 +296,7 @@ final class FrameSlots {
         let (wr, ws) = window
         windowLock.unlock()
         seq &+= 1
+        unpublished = false
         let slot = Int((seq - 1) % UInt64(slots))
         let meta = kSlotTable + slot * kSlotMetaSize
         let gen = get64(meta + S.gen)
@@ -326,6 +327,10 @@ final class FrameSlots {
     }
 
     private var idle: UInt64 = 0
+    // A callback came whose frame was not published (no pixels, a status other than complete or idle, a sample
+    // that could not be read): what is on screen is no longer known to be frame `seq`, so no callback vouches for it
+    // (confirmedSeq 0) until the next frame is published.
+    private var unpublished = false
 
     /// Record one complete or idle callback: the screen matched frame `latestSeq` at `atNS`.
     /// Called from the capture queue only, after a complete frame's publish.
@@ -334,11 +339,17 @@ final class FrameSlots {
         let g = get64(H.confirmSeq)
         put64(H.confirmSeq, g &+ 1)  // odd: being written
         osd_fence()
-        put64(H.confirmedSeq, seq)
+        put64(H.confirmedSeq, unpublished ? 0 : seq)
         put64(H.confirmedNS, atNS)
         put64(H.idleCount, idle)
         osd_fence()
         put64(H.confirmSeq, g &+ 2)
+    }
+
+    /// A callback whose frame was not published: confirmations vouch for nothing until the next publish.
+    func dropped(atNS: UInt64) {
+        unpublished = true
+        confirm(atNS: atNS, isIdle: false)
     }
 
     func unlink() { shm_unlink(name) }
@@ -400,13 +411,20 @@ func trackWindow(_ id: CGWindowID, _ slot: FrameSlots) {
 
 // MARK: - ScreenCaptureKit stream
 
+// QA only: OSD_SCREEN_STREAM_SLOW_MS makes every callback that long, to check what a backed-up stream confirms.
+let slowNS: UInt64 = UInt64(getenv("OSD_SCREEN_STREAM_SLOW_MS").flatMap { Double(String(cString: $0)) }.map { $0 * 1e6 } ?? 0)
+
 final class Output: NSObject, SCStreamOutput, SCStreamDelegate {
     let slot: FrameSlots
     var seen: UInt64 = 0
     init(slot: FrameSlots) { self.slot = slot }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen, sb.isValid,
+        guard type == .screen else { return }
+        if slowNS > 0 { usleep(useconds_t(slowNS / 1000)) }  // QA only: a slow reader, so ScreenCaptureKit backs up
+        var handled = false  // published, or an idle callback: anything else voids the confirmation (`dropped`)
+        defer { if !handled { slot.dropped(atNS: nowNS()) } }
+        guard sb.isValid,
             let arr = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
             let info = arr.first,
             let raw = info[.status] as? Int, let status = SCFrameStatus(rawValue: raw)
@@ -414,6 +432,7 @@ final class Output: NSObject, SCStreamOutput, SCStreamDelegate {
         let arrivalNS = nowNS()
         if status == .idle {  // no new pixels: the last frame is still what is on screen
             slot.confirm(atNS: arrivalNS, isIdle: true)
+            handled = true
             return
         }
         guard status == .complete, let pb = sb.imageBuffer else { return }
@@ -437,6 +456,7 @@ final class Output: NSObject, SCStreamOutput, SCStreamDelegate {
             }
         }
         slot.confirm(atNS: arrivalNS, isIdle: false)
+        handled = true
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
