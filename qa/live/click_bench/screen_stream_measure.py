@@ -214,9 +214,11 @@ async def stream_click_run(call, app, rect: dict, backend, seconds: float, pad: 
     which = window_of(frame_from_result(selected, time.monotonic()).caption)
     window = which[0] if which else None
     found = [w for w in ss.list_windows() if abs(w["x"] - rect["sx"]) < 1 and abs(w["y"] - rect["sy"]) < 1
-             and w.get("layer") == 0 and str(w.get("app")).startswith("Google Chrome")]
-    if len(found) != 1:
-        return {"error": f"{len(found)} windows at the page's place"}
+             and w.get("layer") == 0 and str(w.get("app")).startswith("Google Chrome")
+             and (w["width"], w["height"]) == rerun.WINDOW["size"]]  # not the user's own Chrome at the same corner
+    if not found:
+        return {"error": "no window at the page's place"}
+    # Chrome may list more than one window with the same bounds; the list is front to back, so the first is the page.
     region = (rect["x"] - pad, rect["y"] - pad, rect["w"] + 2 * pad, rect["h"] + 2 * pad)
     stream = ss.ScreenStream(region=region, window_id=found[0]["id"], fps=60).start()
     pids = helper_pids(stream)
@@ -230,7 +232,7 @@ async def stream_click_run(call, app, rect: dict, backend, seconds: float, pad: 
     try:
         first = await asyncio.to_thread(stream.wait_newer, 0, 5.0)
         meta = {"region_pt": list(region), "frame_px": [first.width, first.height], "frame_scale": list(first.scale),
-                "pad": pad, "pipeline": pipeline, "window": found[0], "start_window": vars(stream.start_window)}
+                "pad": pad, "pipeline": pipeline, "window": found[0], "window_candidates": found, "start_window": vars(stream.start_window)}
         seq = first.seq
         started = time.monotonic()
         with GpuSampler() as gpu:
