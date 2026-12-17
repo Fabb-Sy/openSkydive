@@ -1,0 +1,25 @@
+# Checks a pull request's title and description against .github/pull_request_template.md.
+# pull_request_target runs this file and the script from main, also for a fork's first pull request.
+# Never check out or run the pull request's own code here: the job reads the event's text and nothing else.
+name: pr-text
+
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-text:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 scripts/check_pr_text.py "$GITHUB_EVENT_PATH"
