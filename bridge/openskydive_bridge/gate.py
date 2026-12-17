@@ -102,6 +102,11 @@ def _role_and_name(line: str) -> tuple[str, str]:
     return role.casefold(), name
 
 
+# "Post" also names a place or a thing ("Find a post office", "Read the blog post"): later in a label of more
+# than two words it does not count.
+_POST = re.compile(r"post(?:s|ing)?", re.IGNORECASE)
+
+
 def _risky_label_word(word: str) -> bool:
     return any(p.fullmatch(word) for p in (_RISKY_LABEL, _RISKY_ELSEWHERE, _CONFIRM))
 
@@ -111,8 +116,9 @@ def risky_element(label: str) -> bool:
     line) is one that is pressed and whose label names something hard to take back.
 
     A label's risky word counts as its first word ("Delete everything", "Enviar el formulario"), a risky phrase
-    at its start ("Оформить заказ"), and a risky word in a label of one or two words ("Jetzt bezahlen"), not
-    inside a longer one ("Read the blog post"); Chinese, Japanese and Korean words anywhere."""
+    at its start ("Оформить заказ"), anywhere in a label of up to four words ("Yes, delete everything", "Save
+    and send", "Click here to submit"), but "post" only in one of up to two ("Read the blog post", "Find a
+    post office" do not ask); not inside a longer one; Chinese, Japanese and Korean words anywhere."""
     for line in (label or "").splitlines():
         role, name = _role_and_name(line)
         if role in _NOT_PRESSED or not name:
@@ -121,7 +127,8 @@ def risky_element(label: str) -> bool:
             return True
         words = _LETTERS.findall(name)
         if words and (_risky_label_word(words[0]) or _CHECKOUT.match(" ".join(words))
-                      or (len(words) <= 2 and any(map(_risky_label_word, words)))):
+                      or (len(words) <= 2 and any(map(_risky_label_word, words)))
+                      or (len(words) <= 4 and any(_risky_label_word(w) and not _POST.fullmatch(w) for w in words))):
             return True
     return False
 
