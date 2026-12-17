@@ -230,7 +230,8 @@ the window and the point from the click's own code:
 - **Asked every time it starts**, even with confirmations off. Nothing is read for a click Private mode
   would refuse. The area mode's question is never asked without its picture, and the overlay offers
   Allow only once it has shown the whole picture (when the question is taller than the panel, the panel
-  says to scroll and offers "Show the rest", which only scrolls; earlier requests above it fold to two
+  says which way to scroll and offers "Show the rest", which only scrolls, up or down, towards the part
+  not yet seen; earlier requests above it fold to two
   lines meanwhile); remote clients get the question without the picture
   or the window's text. The control mode's question does quote the text recognised under the point and
   your target as the model was given it (each cut to 80 characters), and remote clients get that

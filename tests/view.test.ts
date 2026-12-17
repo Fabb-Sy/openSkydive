@@ -985,8 +985,8 @@ describe("a question's picture", () => {
     const PARTS: Record<string, [number, number]> = { question: [10, 120], picture: [130, 430], screenText: [440, 500] };
 
     /** A question whose picture is drawn and looked at once, at the top: only the question is seen. */
-    function tall(height = 560): ReturnType<typeof live> & ReturnType<typeof scrollArea> {
-      const view = live([...working, takeOver()]);
+    function tall(height = 560, extra: Record<string, unknown> = {}): ReturnType<typeof live> & ReturnType<typeof scrollArea> {
+      const view = live([...working, takeOver(extra)]);
       load(images()[0], 480, 600);
       const area = scrollArea(height);
       sight.place({ body: [0, 300], actions: [240, 300], ...PARTS });
@@ -1008,10 +1008,7 @@ describe("a question's picture", () => {
     });
 
     it("names the question's own allow button, not Take over", () => {
-      live([...working, ask(PNG, { allow: "Start clicking", screen_text: SCREEN })]);
-      load(images()[0], 480, 600);
-      sight.place({ body: [0, 300], actions: [240, 300], ...PARTS });
-      sight.look();
+      tall(560, { allow: "Start clicking" });
       expect(buttons()).toEqual(["Skip"]);
       expect(hint()?.textContent).toContain("Scroll down to see the whole question; Start clicking appears once you have.");
       expect(hint()?.textContent).not.toContain("Take over");
@@ -1024,13 +1021,14 @@ describe("a question's picture", () => {
       expect(hint()).toBeNull();
     });
 
-    it("scrolls a page per press, reports nothing seen by itself, and goes once Allow is offered", () => {
+    it("scrolls towards what is not seen, a page at most, reports nothing seen by itself, and goes once Allow is offered", () => {
       const view = tall();
       const before = seenIntents().length;
       showRest()?.click();
-      // Scrolled by one visible page (300 - 60 covered - 24 kept), but nothing moved into view yet as far as the
-      // view knows: only the visibility check, on the scroll event, decides what was seen.
-      expect(view.body.scrollTop).toBe(216);
+      // Scrolled down until the picture's bottom is 8 px inside the visible band (430 - 240 + 8), within one page
+      // (300 - 60 covered - 24 kept); but nothing moved into view yet as far as the view knows: only the visibility
+      // check, on the scroll event, decides what was seen.
+      expect(view.body.scrollTop).toBe(198);
       expect(seenIntents()).toHaveLength(before);
       expect(view.current().confirm?.seen).toEqual(["question"]);
       expect(buttons()).toEqual(["Skip"]);
@@ -1073,24 +1071,65 @@ describe("a question's picture", () => {
       expect(root.querySelector("[data-part=ask-foot]")?.firstElementChild).toBe(allow.parentElement);
     });
 
-    it("cannot be pressed at the bottom, when there is nothing more to scroll", () => {
+    it("after a jump to the bottom past parts not seen, says to scroll up and scrolls up to them", () => {
       // A question longer than the area, then a jump straight to the bottom: the question's end and the picture's top
-      // were never in view, so Allow stays away, and there is nothing left to show.
+      // were never in view, so Allow stays away; they are above, so the hint and the button go up.
       const view = live([...working, takeOver()]);
       load(images()[0], 480, 600);
       const area = scrollArea(1120);
       const parts: Record<string, [number, number]> = { question: [10, 280], picture: [290, 990], screenText: [1000, 1060] };
       area.follow(parts);
       sight.look();
-      expect(showRest()?.disabled).toBe(false);
+      expect(hint()?.textContent).toContain("Scroll down to see the whole question;");
       area.body.scrollTop = 10_000;
       area.follow(parts);
+      expect(area.body.scrollTop).toBe(820);
       expect(view.current().confirm?.seen).toEqual(["screenText"]);
       expect(buttons()).toEqual(["Skip"]);
+      expect(hint()?.textContent).toContain("Scroll up to see the whole question; Take over appears once you have.");
+      expect(showRest()?.disabled).toBe(false);
+      const tops: number[] = [];
+      for (let i = 0; i < 10 && showRest() !== null; i += 1) {
+        const before = seenIntents().length;
+        const rest = showRest() as HTMLButtonElement;
+        expect(rest.parentElement).toBe(hint());
+        rest.click();
+        // Up by one page at most (240 visible - 24 kept), and nothing reported seen by the press itself.
+        expect(seenIntents()).toHaveLength(before);
+        tops.push(area.body.scrollTop);
+        area.follow(parts);
+      }
+      expect(tops).toEqual([604, 388, 172]);
+      expect(view.current().confirm?.seen).toEqual(["screenText", "picture", "question"]);
+      expect(buttons()).toEqual(["Take over", "Skip"]);
+      expect(showRest()).toBeNull();
+    });
+
+    it("cannot be pressed when nothing can scroll towards a part not seen", () => {
+      // The text is under the footer and the area cannot scroll: the button can bring nothing into view.
+      const view = live([...working, takeOver()]);
+      load(images()[0], 480, 600);
+      scrollArea(300);
+      sight.place({ body: [0, 300], actions: [240, 300], question: [10, 100], picture: [110, 230], screenText: [235, 290] });
+      sight.look();
+      expect(view.current().confirm?.seen).toEqual(["picture", "question"]);
       expect(hint()).not.toBeNull();
       expect(showRest()?.disabled).toBe(true);
-      showRest()?.click();
-      expect(area.body.scrollTop).toBe(820);
+      expect(hint()?.textContent).toContain("Scroll to see the whole question;");
+    });
+
+    it("counts nothing seen while the footer covers the whole visible area", () => {
+      const view = live([...working, takeOver()]);
+      load(images()[0], 480, 600);
+      sight.place({ body: [0, 300], actions: [0, 300], ...PARTS });
+      sight.look();
+      sight.scroll();
+      expect(view.current().confirm?.seen).toEqual([]);
+      // A footer taller than the area, starting above it, covers it all too.
+      sight.place({ actions: [-40, 300] });
+      sight.scroll();
+      expect(view.current().confirm?.seen).toEqual([]);
+      expect(buttons()).toEqual(["Skip"]);
     });
 
     it("says nothing when the whole question fits and Take over is offered at once", () => {

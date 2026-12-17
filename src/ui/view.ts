@@ -224,7 +224,8 @@ const BRIDGE_LABEL = "openSkydive";
 const SCREEN_TEXT_LABEL = "Text in the area, as read from your window";
 const TARGET_LABEL = "The assistant describes it as";
 /** The scroll hint, naming the question's own allow button. */
-export const scrollHint = (allow: string): string => `Scroll down to see the whole question; ${allow} appears once you have.`;
+export const scrollHint = (allow: string, way: "up" | "down" | ""): string =>
+  `Scroll${way === "" ? "" : ` ${way}`} to see the whole question; ${allow} appears once you have.`;
 export const SHOW_REST = "Show the rest";
 /** How much of the last visible page "Show the rest" keeps in view, so the reader does not lose their place. */
 const PAGE_OVERLAP = 24;
@@ -338,16 +339,58 @@ class SeenParts {
     return id !== "" && this.looked === id;
   }
 
+  /**
+   * The visible band: the scroll area above the footer pinned over its bottom. A footer that covers the whole area
+   * leaves no band (null), as does an area with no height.
+   */
+  private band(): { top: number; bottom: number } | null {
+    const area = this.seeing.edges(this.scroller);
+    const cover = this.seeing.edges(this.cover);
+    const covers = cover.bottom > cover.top && cover.bottom > area.top;
+    const bottom = covers ? Math.min(area.bottom, Math.max(area.top, cover.top)) : area.bottom;
+    return bottom - area.top > 0 ? { top: area.top, bottom } : null;
+  }
+
+  /**
+   * How far to scroll, up (negative) or down, to bring the first part not yet seen, in the page's order, towards
+   * view: at most one band's height less `overlap`, and within `room` (how far the area can scroll each way).
+   * 0 when every part was seen or none can be brought nearer. It only measures: seeing is still `check`'s alone.
+   */
+  towardUnseen(room: { up: number; down: number }, overlap: number): number {
+    const band = this.band();
+    if (band === null) return 0;
+    const page = Math.max(band.bottom - band.top - overlap, overlap);
+    const margin = Math.min(8, (band.bottom - band.top) / 4);
+    const parts = this.wanted
+      .map(([part, node]) => ({ seen: this.edges.get(part) ?? { top: false, bottom: false }, box: this.seeing.edges(node) }))
+      .filter(({ seen, box }) => !(seen.top && seen.bottom) && box.bottom - box.top > 0)
+      .sort((a, b) => a.box.top - b.box.top);
+    for (const { seen, box } of parts) {
+      const missing = [!seen.top ? box.top : null, !seen.bottom ? box.bottom : null].filter((y): y is number => y !== null);
+      let delta = 0;
+      if (missing.some((y) => y > band.bottom)) {
+        // Below: bring its bottom edge in, but not its top edge out if that is not seen yet.
+        delta = box.bottom - band.bottom + margin;
+        if (!seen.top) delta = Math.min(delta, box.top - band.top - margin);
+      } else if (missing.some((y) => y < band.top)) {
+        // Above: bring its top edge in, but not its bottom edge out if that is not seen yet.
+        delta = box.top - band.top - margin;
+        if (!seen.bottom) delta = Math.max(delta, box.bottom - band.bottom + margin);
+      }
+      const moved = Math.max(-Math.min(page, room.up), Math.min(delta, page, room.down));
+      if (Math.abs(moved) >= 1) return moved;
+    }
+    return 0;
+  }
+
   private check(): void {
     if (this.id === "" || this.wanted.length === 0) return;
     // Nothing on a page that cannot be seen has been looked at, however it is laid out.
     if (this.seeing.hidden?.() === true) return;
-    const area = this.seeing.edges(this.scroller);
-    const cover = this.seeing.edges(this.cover);
-    const bottom = cover.bottom > cover.top && cover.top > area.top ? Math.min(area.bottom, cover.top) : area.bottom;
-    if (bottom - area.top <= 0) return;
+    const band = this.band();
+    if (band === null) return;
     this.looked = this.id;
-    const inside = (y: number): boolean => y >= area.top - 1 && y <= bottom + 1;
+    const inside = (y: number): boolean => y >= band.top - 1 && y <= band.bottom + 1;
     for (const [part, node] of this.wanted) {
       const { top, bottom: end } = this.seeing.edges(node);
       if (end - top <= 0) continue;
@@ -624,7 +667,7 @@ class Panel {
     // "Show the rest" only scrolls: it sits in the hint's own line, above the answer buttons and at the opposite
     // end from where Allow appears, and the line goes when Allow comes, so pressing it again never lands on Allow.
     this.showRest = el("button", { type: "button", class: "btn show-rest", "data-part": "show-rest" }, [SHOW_REST]);
-    this.showRest.addEventListener("click", () => this.scrollAPage());
+    this.showRest.addEventListener("click", () => this.showUnseen());
     this.scrollHintText = el("span", { class: "scroll-hint-text" });
     this.scrollHint = el("div", { class: "scroll-hint", "data-part": "scroll-hint", role: "status" }, [
       this.scrollHintText,
@@ -845,16 +888,24 @@ class Panel {
       if (this.scrollHint.parentNode !== null) this.scrollHint.remove();
       return;
     }
-    setText(this.scrollHintText, scrollHint(confirm.allow || "Allow"));
+    const delta = this.towardUnseen();
+    setText(this.scrollHintText, scrollHint(confirm.allow || "Allow", delta < 0 ? "up" : delta > 0 ? "down" : ""));
     if (this.scrollHint.parentNode !== this.askFoot) this.askFoot.insertBefore(this.scrollHint, this.askButtons.node);
-    const atEnd = this.body.scrollTop + this.body.clientHeight >= this.body.scrollHeight - 1;
-    if (this.showRest.disabled !== atEnd) this.showRest.disabled = atEnd;
+    // Disabled only when nothing can be scrolled towards a part not yet seen.
+    if (this.showRest.disabled !== (delta === 0)) this.showRest.disabled = delta === 0;
   }
 
-  /** Scrolls the panel body down by one visible page. What counts as seen is still only what was in view. */
-  private scrollAPage(): void {
-    const page = Math.max(this.body.clientHeight - this.askFoot.offsetHeight - PAGE_OVERLAP, PAGE_OVERLAP);
-    this.body.scrollTop += page;
+  private towardUnseen(): number {
+    const { scrollTop, scrollHeight, clientHeight } = this.body;
+    return this.seenParts.towardUnseen({ up: scrollTop, down: Math.max(0, scrollHeight - clientHeight - scrollTop) }, PAGE_OVERLAP);
+  }
+
+  /**
+   * Scrolls the panel body towards the first part not yet seen, up or down, one visible page at most. What counts as
+   * seen is still only what the visibility check finds in view after the scroll.
+   */
+  private showUnseen(): void {
+    this.body.scrollTop += this.towardUnseen();
   }
 
   /** The parts only a question has: who asks, its picture, the text in the area and the assistant's words. */
