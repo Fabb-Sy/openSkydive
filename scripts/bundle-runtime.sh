@@ -45,6 +45,9 @@ rm -rf "$RUNTIME"
 cp -Rp "$python_home" "$RUNTIME"
 uv pip install -q --python "$RUNTIME/bin/python3" --break-system-packages \
   -r "$ROOT/bridge/pyproject.toml" --extra mcp "$wheel[agent]" opentelemetry-exporter-otlp-proto-common
+# Deletes what nothing the app runs reads: test suites, pip, headers, Tcl/Tk and more (see the script). On macOS
+# this runs before build-dmg.sh signs the app.
+"$RUNTIME/bin/python3" -B -s "$ROOT/scripts/prune_runtime.py" "$RUNTIME"
 # Hash-checked bytecode stays valid after copies reset file times, so Python never rewrites it in the app.
 "$RUNTIME/bin/python3" -m compileall -q -f -j 0 --invalidation-mode unchecked-hash "$RUNTIME/lib"
 
