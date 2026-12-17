@@ -74,7 +74,7 @@ from .desk_input import AreaInput
 from .locate import MIN_REGION, locate_with
 from .locate_model import Backend
 from .pixels import Unreadable, decode
-from .region_guard import Grid, grid, lines_in, new_text, outside, over, wordy
+from .region_guard import Grid, grid, lines_in, new_text, outside, over, placed_lines_in, wordy
 from .same_control import buttons_corner, quoted, seen, touches
 from .window_frames import Frame, unusable, window_of
 
@@ -382,7 +382,7 @@ class AreaClicker:
             return self._ended(("bad_area", f"the target, {block.size[0]}x{block.size[1]} px, is too small for the "
                                             "model in an area this large: give a smaller area around where it shows"),
                                record)
-        words = lines_in(looked.lines, area)
+        words = placed_lines_in(looked.lines, area)  # (text, box): kept for new_text, never logged
         window = looked.window[0]
         inner = (area[0] + EDGE, area[1] + EDGE, area[2] - EDGE, area[3] - EDGE)
         agreement = Agreement(app, inner, most, float("inf"), self._clock, window=window)
@@ -552,7 +552,7 @@ class AreaClicker:
                         break
                 previous = looked.grid
                 if looked.source == "driver":
-                    why = new_text(words, lines_in(looked.lines, area))
+                    why = new_text(words, placed_lines_in(looked.lines, area))
                     if why is not None:
                         ended, detail = "new_text", why
                         break
@@ -706,7 +706,7 @@ class AreaClicker:
         why = outside(reference, got.grid, area)
         if why is not None:
             return "outside_changed", why
-        why = new_text(words, lines_in(got.lines, area))
+        why = new_text(words, placed_lines_in(got.lines, area))
         if why is not None:
             return "new_text", why
         return None

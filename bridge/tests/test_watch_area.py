@@ -547,6 +547,15 @@ def test_new_words_in_the_area_stop_it_and_a_changing_score_does_not():
     assert done.ended == "new_text" and done.clicks == 2 and "'game over'" in done.text
 
 
+def test_a_misread_line_in_its_place_goes_on_and_a_near_one_elsewhere_stops():
+    life = ("Buy a life", 200, 410)
+    desk = Desk([{"lit": (2, 3), "lines": [life]}, {"lit": (4, 4), "lines": [("buy a lite", 201, 411)]},
+                 {"lit": (5, 1), "lines": [("Buy a Iife", 198, 409)]},
+                 {"lit": (6, 2), "lines": [life, ("Buy a lift", 200, 300)]}])
+    done = go(loop(desk))
+    assert done.ended == "new_text" and done.clicks == 2 and "'buy a lift'" in done.text
+
+
 def test_the_question_warns_of_words_in_the_area_without_quoting_them_and_not_of_numbers_alone():
     def question(lines):
         desk = Desk([{"lit": (2, 3), "lines": lines}], answer="Not run: the user chose Skip.")

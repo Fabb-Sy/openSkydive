@@ -121,14 +121,19 @@ def wordy(text: str) -> bool:
     return any(ch.isalpha() for ch in text)
 
 
-def lines_in(lines, area: Box) -> list[str]:
-    """The text lines inside the area (their middle in it), as recognised."""
+def placed_lines_in(lines, area: Box) -> list[tuple[str, Box]]:
+    """The text lines inside the area (their middle in it), as recognised, each with its box."""
     found = []
     for text, box in lines:
         mx, my = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
         if area[0] <= mx < area[2] and area[1] <= my < area[3]:
-            found.append(text)
+            found.append((text, tuple(box)))
     return found
+
+
+def lines_in(lines, area: Box) -> list[str]:
+    """The text lines inside the area (their middle in it), as recognised."""
+    return [text for text, _ in placed_lines_in(lines, area)]
 
 
 def _edits(a: str, b: str, limit: int) -> int:
@@ -154,22 +159,41 @@ def _misread_limit(known: str) -> int:
     return 0 if len(known) < 6 else 1 if len(known) < 12 else 2
 
 
-def new_text(reference: list[str], now: list[str]) -> str | None:
-    """A line in the area the reference did not have, numbers aside (a score may count), or None.
+def same_place(a: Box, b: Box) -> bool:
+    """Whether two recognised lines' boxes are the same line read twice: their vertical middles within
+    half the taller line's height (a line above or below is a whole line height away), and their widths
+    overlapping by at least half the narrower one (a line beside it overlaps little or not at all).
+    Recognition's boxes move by a few px between pictures; both bounds allow that for lines of 8 px and
+    more, and text recognition reads nothing smaller."""
+    height = max(a[3] - a[1], b[3] - b[1])
+    if abs((a[1] + a[3]) - (b[1] + b[3])) / 2 > height / 2:
+        return False
+    overlap = min(a[2], b[2]) - max(a[0], b[0])
+    return overlap >= 0.5 * min(a[2] - a[0], b[2] - b[0])
 
-    Not new: a line with no letter or digit (``||``, ``-``, ``·``: grid lines and dots read as text),
-    and a line within ``_misread_limit`` edits of a reference line (a misreading of it). Any other line
-    with a letter is new, so a message over the area still stops: its line is either short (then it must
-    match a reference line exactly) or differs from every reference line by more than a misreading.
+
+def new_text(reference: list[tuple[str, Box]], now: list[tuple[str, Box]]) -> str | None:
+    """A line in the area the reference did not have, numbers aside (a score may count), or None. Both
+    are (text, box) as ``placed_lines_in`` gives them.
+
+    Not new: a line with no letter or digit (``||``, ``-``, ``·``: grid lines and dots read as text,
+    wherever they are), and a line within ``_misread_limit`` edits of a reference line in that line's
+    place (``same_place``: a misreading of it). Any other line with a letter is new, so a message over
+    the area still stops: its line is short (then it must match a reference line exactly), differs from
+    every reference line by more than a misreading, or is somewhere no near one was ("Buy a lift" as a
+    new button under "Buy a life"). A line the same as a reference line, as compared, is not new
+    wherever it is, as before: an exact copy of an old line showing elsewhere is not caught.
     """
-    known = {_words(text) for text in reference}
-    for text in now:
+    known = [(_words(text), box) for text, box in reference]
+    exact = {words for words, _ in known}
+    for text, box in now:
         if not any(ch.isalnum() for ch in text):
             continue
         words = _words(text)
-        if not words.strip("# ") or words in known:
+        if not words.strip("# ") or words in exact:
             continue
-        if any(_edits(words, line, _misread_limit(line)) <= _misread_limit(line) for line in known):
+        if any(_edits(words, line, _misread_limit(line)) <= _misread_limit(line) and same_place(box, place)
+               for line, place in known):
             continue
         return f"new text appeared in the area ({text[:40]!r})"
     return None
