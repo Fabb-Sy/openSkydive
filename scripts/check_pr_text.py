@@ -13,6 +13,8 @@ HEADING = re.compile(r"^## +(.+?)[ \t]*$", re.MULTILINE)
 # Every list marker that GitHub draws as a checkbox: "- [x]", "* [x]", "+ [x]", "1. [x]", indented or not.
 BOX = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[([ xX])\][ \t]+(.*)$", re.MULTILINE)
 READ_DIFF = "I read every line of the diff"
+# How the template's two checklist lines start: under any heading, those boxes are not a section's answer.
+CHECKLIST = (READ_DIFF, "`scripts/test.sh` passes")
 AI_TOOLS = re.compile(r"AI tools used:[ \t]*\S")
 
 
@@ -22,20 +24,24 @@ def read_event(path: Path) -> tuple[str, str]:
 
 
 def sections(markdown: str) -> dict[str, str]:
-    """The text under each `## ` heading, without comments; a heading written twice keeps its first text."""
+    """The text under each `## ` heading, without comments; a heading written twice has both texts."""
     parts = HEADING.split(COMMENT.sub("", markdown))
     found: dict[str, str] = {}
     for heading, text in zip(parts[1::2], parts[2::2]):
-        found.setdefault(heading, text)
+        found[heading] = found.get(heading, "") + text
     return found
 
 
+def in_checklist(line: str) -> bool:
+    box = BOX.match(line)
+    return box is not None and box.group(2).startswith(CHECKLIST)
+
+
 def own_lines(written: str, untouched: str) -> list[str]:
-    """The lines an author added under a heading; a checklist the template puts there is not an answer."""
-    if BOX.search(untouched):
-        written = BOX.sub("", written)
+    """The lines an author added under a heading: not the template's lines there, and not its checklist."""
     given = {line.strip() for line in untouched.splitlines()}
-    return [line for line in map(str.strip, written.splitlines()) if line and line not in given]
+    return [line for line in map(str.strip, written.splitlines())
+            if line and line not in given and not in_checklist(line)]
 
 
 def title_problems(title: str) -> list[str]:

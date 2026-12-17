@@ -116,10 +116,23 @@ class TheSections(Checked):
         last = HEADINGS[-1]
         self.one_problem(TITLE, filled().replace(f"## {last}\n\n{ANSWER}", f"## {last}"), f'"{last}" is not filled in')
 
-    def test_a_heading_written_twice_keeps_its_first_answer(self):
+    def test_a_heading_written_twice_is_filled_in_when_either_has_an_answer(self):
+        empty_first = filled().replace(f"## Why\n\n{ANSWER}", "## Why")
         self.passes(TITLE, filled() + "\n## Why\n")
-        self.one_problem(TITLE, filled().replace(f"## Why\n\n{ANSWER}", "## Why") + f"\n## Why\n\n{ANSWER}\n",
-                         '"Why" is not filled in')
+        self.passes(TITLE, empty_first + f"\n## Why\n\n{ANSWER}\n")
+        self.one_problem(TITLE, empty_first + "\n## Why\n", '"Why" is not filled in')
+
+    def test_a_task_list_answer_under_the_last_heading_is_filled_in(self):
+        last = HEADINGS[-1]
+        self.passes(TITLE, filled().replace(f"## {last}\n\n{ANSWER}", f"## {last}\n\n- [x] No, nothing changes"))
+
+    def test_an_answer_that_uses_the_checklist_s_words_is_filled_in(self):
+        for answer in ("`scripts/test.sh` passes: 65 tests OK", "- `scripts/test.sh` passes on macOS 15"):
+            self.passes(TITLE, with_how(f"{HOW}\n\n{answer}\n"))
+
+    def test_the_checklist_moved_under_another_heading_is_not_its_answer(self):
+        body = with_how("").replace(TESTS_LINE, "").replace(READ_LINE, "") + f"\n{HOW}\n\n{TESTS_LINE}\n{READ_LINE}\n"
+        self.one_problem(TITLE, body, '"How I checked it" is not filled in')
 
     def test_no_description_at_all_is_reported_and_does_not_crash(self):
         for body in (None, ""):
@@ -156,11 +169,12 @@ class TheChecklist(Checked):
         self.assertIn("I read every line of the diff", found[0])
         self.assertIn("AI tools used:", found[1])
 
-    def test_the_read_line_written_as_a_plain_sentence_is_not_a_tick(self):
-        self.one_problem(TITLE, filled().replace(READ_LINE, READ_LINE[6:]), 'tick "I read every line of the diff"')
+    def test_the_read_line_written_without_a_list_marker_or_a_space_is_not_a_tick(self):
+        for line in (READ_LINE[6:], READ_LINE[2:], READ_LINE.replace("] I", "]I")):
+            self.one_problem(TITLE, filled().replace(READ_LINE, line), 'tick "I read every line of the diff"')
 
     def test_a_read_line_inside_a_comment_is_not_a_tick(self):
-        self.one_problem(TITLE, filled().replace(READ_LINE, f"<!-- {READ_LINE} -->\nAI tools used: none"),
+        self.one_problem(TITLE, filled().replace(READ_LINE, f"<!--\n{READ_LINE}\n-->\nAI tools used: none"),
                          'tick "I read every line of the diff"')
 
 
