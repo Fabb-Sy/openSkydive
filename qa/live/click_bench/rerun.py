@@ -53,7 +53,11 @@ HOST = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>__TITLE__</tit
 display:block}</style></head><body><iframe id="f" src="__SRC__"></iframe><script>
 var f=document.getElementById('f'),sent=false;
 setInterval(function(){var d=f.contentDocument;if(!d)return;var t=d.title;
-if(!sent&&t.charAt(0)==='{'){sent=true;fetch('/result',{method:'POST',body:t});}},200);
+if(!sent&&t.charAt(0)==='{'){sent=true;fetch('/result',{method:'POST',body:t});}
+var c=d.getElementById('grid');if(!c)return;var r=c.getBoundingClientRect(),fr=f.getBoundingClientRect();
+var ox=window.screenX+(window.outerWidth-window.innerWidth)/2,oy=window.screenY+(window.outerHeight-window.innerHeight);
+fetch('/rect',{method:'POST',body:JSON.stringify({x:ox+fr.left+r.left,y:oy+fr.top+r.top,w:r.width,h:r.height,
+sx:window.screenX,sy:window.screenY})});},200);
 </script></body></html>"""
 
 
@@ -62,6 +66,7 @@ class Server:
 
     def __init__(self, query: dict):
         self.result = None
+        self.rect = None
         owner = self
         src = "click_benchmark.html?" + urlencode(query)
 
@@ -90,6 +95,8 @@ class Server:
                 body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 if urlsplit(self.path).path == "/result":
                     owner.result = json.loads(body)
+                elif urlsplit(self.path).path == "/rect":
+                    owner.rect = json.loads(body)
                 self._send(204)
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -198,7 +205,7 @@ def _count(items) -> dict:
     return found
 
 
-async def lower_run(call, app, region, backend, seconds: float, read: str = "plain") -> dict:
+async def lower_run(call, app, region, backend, seconds: float, read: str = "plain", pad: int = 0) -> dict:
     """Read, locate in the canvas crop, click; for ``seconds``. Nothing else. ``read``: the driver's plain picture
     read, or ``text``: the product's read with text recognition (point_check.check_code), lines not used."""
     from openskydive_bridge.pixels import decode
@@ -206,6 +213,7 @@ async def lower_run(call, app, region, backend, seconds: float, read: str = "pla
     from openskydive_bridge.watch_click import click_code
     from openskydive_bridge.window_frames import frame_from_result, image_code, window_of
 
+    region = [region[0] - pad, region[1] - pad, region[2] + pad, region[3] + pad]
     cycles = []
     started = time.monotonic()
     while time.monotonic() - started < seconds:
@@ -240,6 +248,187 @@ async def lower_run(call, app, region, backend, seconds: float, read: str = "pla
             "cycles": cycles}
 
 
+FRAME_URI = "computer-use-preview://session/frame"  # the driver's per-window preview stream (8 frames/s, JPEG)
+
+
+def _blue(px) -> bool:
+    r, g, b = px[:3]
+    return b > 190 and r < 110 and 70 < g < 150
+
+
+async def stream_run(call, read_resource, app, region, content, backend, seconds: float, pad: int,
+                     pipeline: bool) -> dict:
+    """Frames from the driver's preview stream instead of one read per cycle; locate in the canvas crop grown by
+    ``pad`` px of the window's picture; the driver's click. ``pipeline``: the click is not waited for; the next frame
+    is taken once the clicked point is no longer blue (or 0.5 s). No guards: a floor, not the product."""
+    import base64
+    from io import BytesIO
+
+    from PIL import Image
+    from openskydive_bridge.watch_click import click_code
+    from openskydive_bridge.window_frames import frame_from_result, image_code, window_of
+
+    selected = await call("computer_use", {"title": "Look", "code": image_code(app)})  # selects the stream's window
+    which = window_of(frame_from_result(selected, time.monotonic()).caption)
+    window = which[0] if which else None
+    last = None
+
+    async def latest(after):
+        while True:
+            answer = await read_resource(FRAME_URI + (f"?after={after}" if after is not None else ""))
+            frame = json.loads(answer.contents[0].text)
+            if frame.get("available") and frame.get("image") and frame["sequence"] != after:
+                return frame["sequence"], Image.open(BytesIO(base64.b64decode(frame["image"]))).convert("RGB")
+            await asyncio.sleep(0.004)
+
+    last, first = await latest(None)
+    scale = first.width / content[0]
+    grown = [max(0, region[0] - pad), max(0, region[1] - pad), min(content[0], region[2] + pad),
+             min(content[1], region[3] + pad)]
+    box = tuple(round(v * scale) for v in grown)
+    meta = {"preview_size": [first.width, first.height], "scale": round(scale, 4), "crop_window_px": grown,
+            "crop_preview_px": list(box), "pad": pad, "pipeline": pipeline}
+    cycles, pending, clicked_at = [], None, None
+    click_ms: list[float] = []
+
+    async def click(code, sent):
+        await call("computer_use", {"title": "Click", "code": code})
+        click_ms.append(round((time.monotonic() - sent) * 1000, 1))
+
+    started = time.monotonic()
+    while time.monotonic() - started < seconds:
+        cycle = {}
+        t0 = time.monotonic()
+        frames = 0
+        while True:  # the newest frame, and after a click one where the clicked point changed
+            last, image = await latest(last)
+            frames += 1
+            if clicked_at is None or not _blue(image.getpixel(clicked_at)):
+                break
+            if time.monotonic() - t0 > 0.5:
+                cycle["unchanged"] = True
+                break
+        t1 = time.monotonic()
+        point = await asyncio.to_thread(backend.locate, image.crop(box), INSTRUCTION)
+        t2 = time.monotonic()
+        px, py = point.x + box[0], point.y + box[1]
+        x, y = round(px / scale), round(py / scale)
+        code = click_code(app, x, y, window)
+        if pending is not None and not pending.done():
+            await pending  # one click in flight at a time
+        pending = asyncio.ensure_future(click(code, time.monotonic()))
+        if not pipeline:
+            await pending
+        clicked_at = (min(image.width - 1, max(0, round(px))), min(image.height - 1, max(0, round(py))))
+        t3 = time.monotonic()
+        cycle.update(frame_wait_ms=round((t1 - t0) * 1000, 1), frames_seen=frames, model_ms=round((t2 - t1) * 1000, 1),
+                     after_model_ms=round((t3 - t2) * 1000, 1), cycle_ms=round((t3 - t0) * 1000, 1),
+                     confidence=round(point.confidence, 3))
+        cycles.append(cycle)
+    if pending is not None:
+        await pending
+    return {**meta, "cycles_run": len(cycles), "unchanged": sum(1 for c in cycles if c.get("unchanged")),
+            "parts": {name: common.percentiles([c[name] for c in cycles if name in c])
+                      for name in ("frame_wait_ms", "model_ms", "after_model_ms", "cycle_ms")}
+            | {"click_ms": common.percentiles(click_ms)},
+            "cycles": cycles}
+
+
+PR6_SCREEN = Path("/Users/hongxing/Projects/openSkydive-upstream/.claude/worktrees/pr6-verify-f24c2c/agent/openskydive/"
+                  "streams/screen.py")  # PR #6's capture helper wrapper (812ba40), loaded by path: frames only
+
+
+def pr6_stream_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("pr6_screen", PR6_SCREEN)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["pr6_screen"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+async def sck_run(call, app, rect: dict, backend, seconds: float, pad: int, pipeline: bool) -> dict:
+    """PR #6's frame source (its ScreenCaptureKit helper, raw frames in shared memory, 60 fps cap) with main's model
+    and main's driver click. Everything else as ``stream_run``. No guards: a floor, not the product."""
+    from PIL import Image
+    from openskydive_bridge.watch_click import click_code
+    from openskydive_bridge.window_frames import frame_from_result, image_code, window_of
+
+    screen = pr6_stream_module()
+    selected = await call("computer_use", {"title": "Look", "code": image_code(app)})
+    which = window_of(frame_from_result(selected, time.monotonic()).caption)
+    window = which[0] if which else None
+    region = (rect["x"] - pad, rect["y"] - pad, rect["w"] + 2 * pad, rect["h"] + 2 * pad)
+    stream = screen.ScreenStream(region=region, fps=60).start()
+    cycles, pending, clicked_at, click_ms = [], None, None, []
+
+    async def click(code, sent):
+        await call("computer_use", {"title": "Click", "code": code})
+        click_ms.append(round((time.monotonic() - sent) * 1000, 1))
+
+    def image_of(frame):
+        return Image.fromarray(frame.pixels[..., 2::-1].copy())
+
+    try:
+        first = await asyncio.to_thread(stream.wait_newer, 0, 5.0)
+        meta = {"sck_region_pt": list(region), "frame_px": [first.pixels.shape[1], first.pixels.shape[0]],
+                "frame_scale": list(first.scale), "pad": pad, "pipeline": pipeline, "window_origin": [rect["sx"], rect["sy"]]}
+        seq = first.seq
+        started = time.monotonic()
+        while time.monotonic() - started < seconds:
+            cycle = {}
+            t0 = time.monotonic()
+            frames = 0
+            while True:
+                frame = await asyncio.to_thread(stream.wait_newer, seq, 0.5)
+                if frame is None:  # nothing changed on screen: the newest frame is still the one to look at
+                    frame = stream.latest()
+                    cycle["no_new_frame"] = True
+                    break
+                seq = frame.seq
+                frames += 1
+                if clicked_at is None:
+                    break
+                b, g, r = frame.pixels[clicked_at[1], clicked_at[0], :3]
+                if not _blue((r, g, b)):
+                    break
+                if time.monotonic() - t0 > 0.5:
+                    cycle["unchanged"] = True
+                    break
+            t1 = time.monotonic()
+            cycle["frame_age_ms"] = round((screen.now_ns() - frame.arrival_ns) / 1e6, 1)
+            image = image_of(frame)
+            t1b = time.monotonic()
+            point = await asyncio.to_thread(backend.locate, image, INSTRUCTION)
+            t2 = time.monotonic()
+            sx, sy = frame.to_point(point.x, point.y)
+            x, y = round(sx - rect["sx"]), round(sy - rect["sy"])
+            code = click_code(app, x, y, window)
+            if pending is not None and not pending.done():
+                await pending
+            pending = asyncio.ensure_future(click(code, time.monotonic()))
+            if not pipeline:
+                await pending
+            clicked_at = (min(frame.pixels.shape[1] - 1, max(0, round(point.x))),
+                          min(frame.pixels.shape[0] - 1, max(0, round(point.y))))
+            t3 = time.monotonic()
+            cycle.update(frame_wait_ms=round((t1 - t0) * 1000, 1), frames_seen=frames,
+                         convert_ms=round((t1b - t1) * 1000, 1), model_ms=round((t2 - t1b) * 1000, 1),
+                         after_model_ms=round((t3 - t2) * 1000, 1), cycle_ms=round((t3 - t0) * 1000, 1),
+                         confidence=round(point.confidence, 3), click_pt=[x, y])
+            cycles.append(cycle)
+        if pending is not None:
+            await pending
+    finally:
+        stream.close()
+    return {**meta, "cycles_run": len(cycles), "unchanged": sum(1 for c in cycles if c.get("unchanged")),
+            "parts": {name: common.percentiles([c[name] for c in cycles if name in c])
+                      for name in ("frame_wait_ms", "frame_age_ms", "convert_ms", "model_ms", "after_model_ms",
+                                   "cycle_ms")} | {"click_ms": common.percentiles(click_ms)},
+            "cycles": cycles}
+
+
 class Desk:
     def __init__(self):
         from openskydive_bridge.desk_input import desk_input
@@ -261,6 +450,8 @@ async def real(args) -> dict:
         return {"not_ready": backend.reason}
     t = time.monotonic()
     backend.load()
+    if args.side:  # the model's input side (main: gui_actor.SIDE, 448)
+        backend._loaded.side = args.side  # noqa: SLF001
     load_ms = round((time.monotonic() - t) * 1000)
     from PIL import Image
 
@@ -271,9 +462,16 @@ async def real(args) -> dict:
         warm.append(round((time.monotonic() - t) * 1000))
     query = {"grid": GRID, "size": SIZE, "duration": DURATION, "seed": args.seed,
              "label": f"main {args.mode} s{args.seed}"}
+    if args.label:
+        query["label"] = args.label
     server = Server(query)
     title = f"OSD click rerun {args.mode} {secrets.token_hex(3)}"
-    connection = await common.real_driver()
+    if args.pointer == "default":
+        connection = await common.real_driver()
+    else:  # the driver's pointer overlay set in its launch configuration, as click_bench.py --pointer does
+        from click_bench import pointer_driver
+
+        connection = await pointer_driver(args.pointer == "on")
     window = None
     try:
         call = connection.call
@@ -300,8 +498,19 @@ async def real(args) -> dict:
         seconds = DURATION + 5  # the page starts on the first hit and ends itself at 60 s
         if args.mode == "area":
             out = await area_run(call, app, region, backend, seconds, Desk())
+        elif args.mode == "sck":
+            for _ in range(40):
+                if server.rect:
+                    break
+                await asyncio.sleep(0.1)
+            meta["canvas_rect_pt"] = server.rect
+            out = await sck_run(call, app, server.rect, backend, seconds, args.pad, args.pipeline)
+        elif args.mode == "stream":
+            content = (frame.width - frame.margins[0], frame.height - frame.margins[1])
+            out = await stream_run(call, connection.session.read_resource, app, region, content, backend, seconds,
+                                   args.pad, args.pipeline)
         else:
-            out = await lower_run(call, app, region, backend, seconds, args.read)
+            out = await lower_run(call, app, region, backend, seconds, args.read, args.pad)
         page = await wait_result(server, 8)
         return {**meta, "page": page_numbers(page), "page_raw": page, "loop": out}
     finally:
@@ -336,18 +545,25 @@ def self_check() -> None:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--mode", choices=("area", "lower"))
+    parser.add_argument("--mode", choices=("area", "lower", "stream", "sck"))
+    parser.add_argument("--pad", type=int, default=0, help="stream mode: px of the window grown around the canvas crop")
+    parser.add_argument("--pipeline", action="store_true", help="stream mode: do not wait for the click to return")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--read", choices=("plain", "text"), default="plain", help="lower mode's picture read")
     parser.add_argument("--self-check", action="store_true")
+    parser.add_argument("--label", default="")
+    parser.add_argument("--pointer", choices=("default", "on", "off"), default="default",
+                        help="the driver's pointer overlay")
+    parser.add_argument("--side", type=int, default=0, help="the model's input side (default: main's 448)")
     args = parser.parse_args()
     if args.self_check:
         return self_check()
     if not args.mode or not args.out:
         parser.error("--mode and --out are needed for a real run")
     result = asyncio.run(real(args))
-    result = {"mode": args.mode, "seed": args.seed, "read": args.read, "when": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+    result = {"mode": args.mode, "seed": args.seed, "read": args.read, "pad": args.pad,
+              "pipeline": args.pipeline, "side": args.side or 448, "pointer": args.pointer, "when": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
               "source": common.git_state(), "driver": common.driver_version(),
               "machine": {"system": sys.platform, "machine": platform.machine()}, **result}
     args.out.parent.mkdir(parents=True, exist_ok=True)
