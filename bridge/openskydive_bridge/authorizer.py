@@ -4,6 +4,7 @@ YOU_MOVED = "Paused: you used the mouse or keyboard"
 
 import ast
 import asyncio
+import concurrent.futures
 import logging
 import os
 import re
@@ -35,6 +36,8 @@ from .hands_off import HandsOff
 from .redact import Redactor
 from .run import Run
 
+# One thread for the reads of the front app a step left (``Authorizer.step_ended``): they stay in order.
+_READS = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="front-app")
 log = logging.getLogger(__name__)
 
 # After a question, the bar may hand the focus back to another app (src/core/windowEffects.ts,
@@ -237,6 +240,7 @@ class Authorizer:
         self._aimed = False  # a global click or drag of the agent's has said where keys go
         self._keys_go_to: int | None = None  # in front when that click or drag ended (macOS)
         self._step: str | None = None  # the code of the step that took over and is running
+        self._step_repeats = False  # that step is a click of repeated clicking the user agreed to
         self._missed = False  # a step used global input that the gate did not see
         self._labels = ElementLabels()  # what the trees this run read show on each element
         self._drags: set[str] = set()  # names of drags begun through computer in a step that took over
@@ -244,6 +248,9 @@ class Authorizer:
         self._give_back_after_step = False  # paused with Pause while a step that took over ran
         # Repeated clicking the user agreed to: id -> (the agreement, the run's hold count then).
         self._repeats: dict[int, tuple[Agreement, int]] = {}
+        # Where the step that just ended left the front app, still being read (see ``step_ended``): the read, the
+        # step's code, and whether it used global input.
+        self._noting: tuple[concurrent.futures.Future, str, bool] | None = None
 
     async def __call__(
         self,
@@ -295,6 +302,7 @@ class Authorizer:
                 case Decision.REFUSE:
                     return NOT_RUN[self._gate.mode]
             return None
+        await self._noted()  # where the last step left the front app is in before anything this call decides
         await self._arbiter.admit()
         agreed = repeat is not None and not always_ask
         if repeat is not None and not repeat.covers(code):
@@ -337,6 +345,7 @@ class Authorizer:
         if presses_keys(code):
             await self._run.keys.hold()
         self._step = code if taking_over or continuing else None
+        self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
         self._on_allowed(title, code)
         if repeat is not None:
@@ -412,15 +421,39 @@ class Authorizer:
         if used and code is None:
             log.warning("A step used the mouse and keyboard but was not recognised as doing so before it ran")
             self._missed = True
+        self._noted_now()  # an earlier read still going is applied first, in order
         if code is not None:  # a step the gate missed may have left the user's own choice in front: not noted
-            front = self._front()
-            self._agent_app = front
-            if used and points_globally(code):
-                # Where the front app can be read, a step whose end it cannot read aims nothing.
-                self._aimed = self._foreground is None or front is not None
-                self._keys_go_to = front
+            if self._foreground is None or self._give_back_after_step or not self._step_repeats:
+                self._note(self._front(), code, used)
+            else:
+                # A click of repeated clicking: read now, off the loop's path (a subprocess on macOS, ~6 ms). The
+                # next step, the loop's next click included, waits for it in ``__call__`` before deciding anything,
+                # and ``give_back`` before it compares. Any other step is read here, before this returns.
+                self._noting = (_READS.submit(self._front), code, used)
         if self._give_back_after_step:
             self.give_back()
+
+    def _note(self, front: int | None, code: str, used: bool) -> None:
+        self._agent_app = front
+        if used and points_globally(code):
+            # Where the front app can be read, a step whose end it cannot read aims nothing.
+            self._aimed = self._foreground is None or front is not None
+            self._keys_go_to = front
+
+    async def _noted(self) -> None:
+        """Wait for the read of where the last step left the front app, and apply it."""
+        if self._noting is not None:
+            read, code, used = self._noting
+            front = await asyncio.wrap_future(read)
+            if self._noting is not None and self._noting[0] is read:
+                self._noting = None
+                self._note(front, code, used)
+
+    def _noted_now(self) -> None:
+        """As ``_noted``, from code that cannot wait: blocks until the read is in (a few ms)."""
+        if self._noting is not None:
+            (read, code, used), self._noting = self._noting, None
+            self._note(read.result(), code, used)
 
     def paused(self, by_your_input: bool) -> None:
         """The task is paused. On Pause, bring your app back now, or when a step that took over ends."""
@@ -446,6 +479,7 @@ class Authorizer:
     def give_back(self) -> None:
         """Bring your app back, if the app in front is still the one the agent left there."""
         self._give_back_after_step = False
+        self._noted_now()
         app, left = self._user_app, self._agent_app
         if app is None or left is None or self._foreground is None:
             return
