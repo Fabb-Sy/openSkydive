@@ -38,6 +38,12 @@ from .run import Run
 
 # One thread for the reads of the front app a step left (``Authorizer.step_ended``): they stay in order.
 _READS = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="front-app")
+
+
+def _cancelling() -> bool:
+    task = asyncio.current_task()
+    return task is not None and task.cancelling() > 0
+
 log = logging.getLogger(__name__)
 
 # After a question, the bar may hand the focus back to another app (src/core/windowEffects.ts,
@@ -441,19 +447,35 @@ class Authorizer:
             self._keys_go_to = front
 
     async def _noted(self) -> None:
-        """Wait for the read of where the last step left the front app, and apply it."""
-        if self._noting is not None:
-            read, code, used = self._noting
+        """Wait for the read of where the last step left the front app, and apply it.
+
+        Whatever happens to the read (it fails, the pool cancels it, this call is cancelled while waiting), it is
+        taken off and counts as None, as ``_front`` gives for a read that fails; a cancellation of this call goes on.
+        """
+        if self._noting is None:
+            return
+        (read, code, used), self._noting = self._noting, None
+        try:
             front = await asyncio.wrap_future(read)
-            if self._noting is not None and self._noting[0] is read:
-                self._noting = None
-                self._note(front, code, used)
+        except asyncio.CancelledError:
+            self._note(None, code, used)
+            if read.cancelled() and not _cancelling():
+                return  # the pool cancelled the read, not this call: None, and this call goes on
+            raise
+        except Exception:  # noqa: BLE001 - as _front: an unreadable front app is None
+            front = None
+        self._note(front, code, used)
 
     def _noted_now(self) -> None:
         """As ``_noted``, from code that cannot wait: blocks until the read is in (a few ms)."""
-        if self._noting is not None:
-            (read, code, used), self._noting = self._noting, None
-            self._note(read.result(), code, used)
+        if self._noting is None:
+            return
+        (read, code, used), self._noting = self._noting, None
+        try:
+            front = read.result()
+        except (Exception, concurrent.futures.CancelledError):  # noqa: BLE001 - failed or cancelled: None, as _front
+            front = None
+        self._note(front, code, used)
 
     def paused(self, by_your_input: bool) -> None:
         """The task is paused. On Pause, bring your app back now, or when a step that took over ends."""

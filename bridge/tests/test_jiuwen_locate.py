@@ -266,3 +266,25 @@ async def test_watch_and_click_clicks_through_the_toolkit_so_the_bridge_sees_its
     assert clicks_asked[1] == {"always_ask": True, "repeat": token}
     assert clicks_asked[2:] == [{"repeat": token}] * 2  # each click through the bridge, with the agreement
     assert [inputs["code"] for _, inputs in connection.calls].count(click) == 2
+
+
+def test_watch_and_clicks_looks_are_asked_of_the_look_answer_not_the_step_one(monkeypatch):
+    """Review: a background read during the loop's click went through Authorizer.__call__ and ended that click's
+    accounting. Its looks go through ``look`` (jiuwen_agent passes ``_looked``: Authorizer.may_look)."""
+    monkeypatch.setattr(jiuwen_local_tools, "desktop_idle", lambda: lambda: 5.0)
+    monkeypatch.setattr(jiuwen_local_tools.sys, "platform", "darwin")
+    monkeypatch.setattr(jiuwen_local_tools, "desk_input", lambda system=None: StillDesk())
+    monkeypatch.setattr(jiuwen_local_tools, "choose", lambda env: Model())
+    monkeypatch.setattr(jiuwen_local_tools, "area_frames", lambda: None)
+
+    async def authorize(title, code):
+        return None
+
+    async def look(title, code):
+        return None
+
+    tools, _ = jiuwen_local_tools.local_tools({}, lambda name, arguments: None, authorize, lambda kind, data: None,
+                                              step=lambda name, arguments: None, holds=lambda: 0, front=lambda: 5,
+                                              look=look)
+    loop = next(tool for tool in tools if isinstance(tool, jiuwen_local_tools.WatchAndClickTool))._loop
+    assert loop._read._authorize is look  # noqa: SLF001

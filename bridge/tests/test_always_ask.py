@@ -379,3 +379,57 @@ async def test_giving_your_app_back_waits_for_the_read_of_where_the_loop_left_th
     asyncio.get_running_loop().call_later(0.05, front.go.set)
     await asyncio.to_thread(authorizer.ended, False)
     assert front.brought_back == [3]  # the read said the loop left app 7 in front, and 7 is still there
+
+
+async def test_a_look_during_a_loop_click_leaves_the_clicks_accounting_alone():
+    """Review: the loop's background read runs while its click is in flight. Through may_look it keeps the click's
+    code, so step_ended notes where the click left the front app, and a pause waits for the click to end."""
+    import threading
+
+    front = SlowFront()
+    front.go.set()
+    authorizer, _, _ = authorizer_for(foreground=front)
+    authorizer._user_app = 3  # noqa: SLF001
+    token = agreement()
+    assert await authorizer("Click Next repeatedly", CLICK, always_ask=True, repeat=token) is None
+    assert await authorizer("Click Next", CLICK, repeat=token) is None
+    assert await authorizer.may_look('computer.app("Wizard").read(view="image")') is None  # the background read
+    assert authorizer._step == CLICK  # noqa: SLF001
+    authorizer.paused(by_your_input=False)
+    assert front.brought_back == [] and authorizer._give_back_after_step  # noqa: SLF001 - not under the click
+    authorizer.step_ended("tool_result", {"result": "A desktop input event was sent."})
+    assert front.brought_back == [3] and authorizer._agent_app == 3  # noqa: SLF001 - then, after it
+
+
+async def test_a_front_read_that_fails_or_is_cancelled_counts_as_none_and_never_sticks():
+    import asyncio
+    import concurrent.futures
+
+    authorizer, _, _ = authorizer_for(foreground=SlowFront())
+    token = agreement()
+    authorizer._foreground.go.set()  # noqa: SLF001
+    assert await authorizer("Click Next repeatedly", CLICK, always_ask=True, repeat=token) is None
+    broken = concurrent.futures.Future()
+    broken.set_exception(RuntimeError("pool"))
+    authorizer._noting = (broken, CLICK, True)  # noqa: SLF001
+    assert await authorizer("Click Next", CLICK, repeat=token) is None
+    assert authorizer._noting is None and authorizer._agent_app is None  # noqa: SLF001
+    cancelled = concurrent.futures.Future()
+    cancelled.cancel()
+    authorizer._noting = (cancelled, CLICK, True)  # noqa: SLF001
+    assert await authorizer("Click Next", CLICK, repeat=token) is None and authorizer._noting is None  # noqa: SLF001
+    authorizer._noting = (concurrent.futures.Future(), CLICK, True)  # noqa: SLF001 - never answers
+    waiting = asyncio.ensure_future(authorizer("Click Next", CLICK, repeat=token))
+    await asyncio.sleep(0.02)
+    waiting.cancel()
+    try:
+        await waiting
+    except asyncio.CancelledError:
+        pass
+    assert authorizer._noting is None  # noqa: SLF001
+    assert await authorizer("Click Next", CLICK, repeat=token) is None  # later calls are not stuck
+    pending = concurrent.futures.Future()
+    pending.set_exception(OSError("x"))
+    authorizer._noting = (pending, CLICK, True)  # noqa: SLF001
+    authorizer.give_back()
+    assert authorizer._noting is None  # noqa: SLF001

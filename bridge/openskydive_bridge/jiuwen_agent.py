@@ -232,7 +232,7 @@ class JiuwenAgent(RealAgent):
 
         local, local_prompt = local_tools(
             self._env, call, self._gated, self._record_local, step=step, holds=self.holds, front=front_reader(),
-            **self._agreement_hooks())
+            look=self._looked, **self._agreement_hooks())
         options = {
             "card": card,
             "tools": [*toolkit.tools,

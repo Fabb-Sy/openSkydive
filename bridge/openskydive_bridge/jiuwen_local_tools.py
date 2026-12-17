@@ -104,10 +104,14 @@ def area_frames():
 def local_tools(env: Mapping[str, str], call: Callable[[str, dict], Any], authorize,
                 record: Callable[[str, dict], None], *, step: Callable[[str, dict], Any] | None = None,
                 holds: Callable[[], int] | None = None, system: str | None = None, front=None, revoke=None,
-                user_moved=None, hands_busy=None, hands_free=None) -> tuple[list, str]:
+                user_moved=None, hands_busy=None, hands_free=None, look=None) -> tuple[list, str]:
     """The local-model tools this machine can offer, and the prompt text that goes with them.
 
     ``call`` reaches the agent's one driver connection; ``authorize`` is the bridge's answer for a call.
+    ``look`` is its answer for a look of the bridge's own (``Authorizer.may_look``): watch_and_click's reads go
+    through it, since one can run while the loop's click is in flight, and ``authorize`` would end that click's
+    accounting as a step (its code, the front app it left, a pause giving your app back under it). Default:
+    ``authorize``.
     ``step`` is the toolkit's call, which reports what it sends to the bridge as the agent's own input:
     watch_and_click clicks through it, and is offered only with it, ``holds`` (the run's pauses so far),
     a readable idle time, text recognition (``system``) and a model not on the CPU. ``front`` reads the
@@ -137,7 +141,7 @@ def local_tools(env: Mapping[str, str], call: Callable[[str, dict], Any], author
         log.info("watch_and_click is not offered: the desktop's idle time cannot be read here")
         return tools, prompt
     desk = desk_input(system) if front is not None else None
-    loop = WatchAndClick(TextFrames(call, authorize), backend, reported(step), authorize, watch=watch, holds=holds,
+    loop = WatchAndClick(TextFrames(call, look or authorize), backend, reported(step), authorize, watch=watch, holds=holds,
                          min_score=min_score(env), front=front, revoke=revoke or (lambda agreement: None),
                          user_moved=user_moved, desk=desk, hands_busy=hands_busy, hands_free=hands_free,
                          frames=area_frames())
