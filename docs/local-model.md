@@ -27,8 +27,11 @@ on an Apple silicon Mac: `local-mlx` about 780 MB (69 packages: mlx and mlx-meta
 transformers, datasets, scipy and what they need); `local-torch` about 770 MB with the macOS build of
 torch. A CUDA build of torch on Linux or Windows is several GB more (not measured here).
 
-The installers (`scripts/build-*.sh`, `build-exe.ps1`) bundle neither backend nor the model's
-files, so an installed app does not offer `locate` until both are added to its environment.
+**The macOS app for Apple silicon** (`scripts/build-dmg.sh`, the DMG on the Releases page) includes the MLX
+backend in its runtime, and the screen stream helper that `watch_and_click`'s area mode reads frames from
+(below). It does not include the model's files: download them as in step 2, and the installed app finds
+them in the same place. The other installers (`--universal`, `build-linux.sh`, `build-exe.ps1`) bundle no
+backend, so they do not offer `locate` until one is added to their environment.
 
 Install `torchvision` from the same place as `torch`: the model's processor needs it, and a
 `torchvision` from elsewhere can replace your `torch` with another build. PyTorch needs
@@ -42,14 +45,20 @@ Another version makes the backend unavailable, with that reason.
 hf download microsoft/GUI-Actor-2B-Qwen2-VL "model.safetensors" "config.json" "generation_config.json" "preprocessor_config.json" "chat_template.json" "tokenizer.json" "tokenizer_config.json" "vocab.json" "merges.txt" "added_tokens.json" "special_tokens_map.json" --revision 8f87b366d004425a9823502553e2097c71116ece
 ```
 
-`hf` comes with `huggingface_hub` (older versions call it `huggingface-cli download`). Name the files as above, not after `--include`: with `--include`, `hf` 2.x
+`hf` comes with `huggingface_hub` (older versions call it `huggingface-cli download`); without it,
+`uvx --from huggingface_hub hf download …` runs it once without installing anything. Name the files as above, not after `--include`: with `--include`, `hf` 2.x
 takes the first name as the pattern and the rest as files, and skips `model.safetensors`. The files go
 to the Hugging Face cache (`~/.cache/huggingface/hub`, or `HF_HUB_CACHE` / `HF_HOME`), where the
 bridge looks for them. Both backends use these same files.
 
 Without them, `locate` is not offered, and the bridge's log says so when the agent starts:
-"locate is not offered: the model's files are not on this machine (missing …)". The command above
-is what fetches them; nothing else changes.
+"locate is not offered: the model's files are not on this machine (missing …); download them (about
+4.5 GB) as docs/local-model.md says: …", with a link to this step. The command above is what fetches
+them; nothing else changes.
+
+| What | Where | Size |
+| --- | --- | --- |
+| The 11 files above, revision `8f87b366` | `~/.cache/huggingface/hub/models--microsoft--GUI-Actor-2B-Qwen2-VL/snapshots/8f87b366…/` (what `hf download` makes), or any folder named by `OPENSKYDIVE_LOCATE_WEIGHTS` | about 4.5 GB, almost all `model.safetensors` |
 
 ### Licences
 
@@ -177,6 +186,26 @@ Its area mode (`region`) also needs:
 
 The bridge's log says which when the agent starts: "watch_and_click is not offered: …" with the
 reason, or "watch_and_click is offered without `region`: …".
+
+### The screen stream (macOS)
+
+On macOS the area mode reads its frames from a screen stream instead of asking the driver for a picture
+before every click (about 300 ms a read): a small helper, `OpenSkydiveScreenStream.app`, keeps the agreed
+window's newest frame ready through ScreenCaptureKit, within a few ms of every change. It is how the area
+mode keeps up with a target that moves on each click. The driver is still read now and then for the
+window's text and title.
+
+- **The macOS app** has the helper inside (`openSkydive.app/Contents/Helpers/OpenSkydiveScreenStream.app`).
+  **A checkout** builds it with `scripts/build-screen-stream.sh` (Command Line Tools; it goes to
+  `build/native/`). `OPENSKYDIVE_SCREEN_STREAM=<path to its executable>` names another copy.
+- **Screen Recording**: the helper asks for it the first time the area mode starts a stream; macOS then lists
+  `OpenSkydiveScreenStream` in System Settings → Privacy & Security → Screen & System Audio Recording, and you
+  switch it on there. Until then that run reads from the driver every cycle and says why. The helper keeps the
+  same signature identifier across builds and updates, so the permission is asked for once. (A build signed
+  with a Developer ID, `APPLE_SIGNING_IDENTITY`, has a different signature from an ad-hoc one: moving between
+  the two asks once more.)
+- Without the helper (Windows, Linux, a checkout that has not built it) the area mode reads a picture from the
+  driver every cycle, as before; the bridge's log says why.
 
 Limits for both modes: `max_seconds` (default 30, at most 120) and `max_clicks` (default 200, at most
 1000), and a `target` of at most 80 characters.

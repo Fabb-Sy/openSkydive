@@ -82,7 +82,7 @@ APP = "OpenSkydiveScreenStream.app"
 EXE = "openskydive-screen-stream"
 ENV = "OPENSKYDIVE_SCREEN_STREAM"
 _REPO = Path(__file__).resolve().parents[2]
-DEFAULT_HELPER = _REPO / "build" / "native" / APP / "Contents" / "MacOS" / EXE
+DEFAULT_HELPER = _REPO / "build" / "native" / APP / "Contents" / "MacOS" / EXE  # a checkout's build-screen-stream.sh
 
 
 def now_ns() -> int:
@@ -91,8 +91,20 @@ def now_ns() -> int:
     return time.clock_gettime_ns(clock)
 
 
+def bundled_helper(module_file: Path | str = __file__) -> Path | None:
+    """Where the installed app keeps the helper: ``openSkydive.app/Contents/Helpers`` (build-dmg.sh puts it there;
+    the bridge is ``Contents/Resources/bridge``). None when this bridge is not inside an app."""
+    contents = Path(module_file).resolve().parents[3]
+    if contents.name != "Contents" or contents.parent.suffix != ".app":
+        return None
+    return contents / "Helpers" / APP / "Contents" / "MacOS" / EXE
+
+
 def helper_path() -> Path:
-    return Path(os.environ.get(ENV) or DEFAULT_HELPER)
+    """The helper to run: ``OPENSKYDIVE_SCREEN_STREAM``, else the app's own copy, else a checkout's build."""
+    if os.environ.get(ENV):
+        return Path(os.environ[ENV])
+    return bundled_helper() or DEFAULT_HELPER
 
 
 def offered(system: str | None = None, helper: Path | None = None) -> str | None:

@@ -43,8 +43,14 @@ python="$(uv python find --managed-python 3.12)"
 python_home="$(cd "$(dirname "$python")/.." && pwd -P)"
 rm -rf "$RUNTIME"
 cp -Rp "$python_home" "$RUNTIME"
+# On Apple silicon Macs the local model's MLX backend comes too (about 790 MB unpacked), so the installed app
+# needs only the weights, which the user downloads (docs/local-model.md).
+extras=(--extra mcp)
+if [ "$(uname)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ]; then
+  extras+=(--extra local-mlx)
+fi
 uv pip install -q --python "$RUNTIME/bin/python3" --break-system-packages \
-  -r "$ROOT/bridge/pyproject.toml" --extra mcp "$wheel[agent]" opentelemetry-exporter-otlp-proto-common
+  -r "$ROOT/bridge/pyproject.toml" "${extras[@]}" "$wheel[agent]" opentelemetry-exporter-otlp-proto-common
 # Hash-checked bytecode stays valid after copies reset file times, so Python never rewrites it in the app.
 "$RUNTIME/bin/python3" -m compileall -q -f -j 0 --invalidation-mode unchecked-hash "$RUNTIME/lib"
 

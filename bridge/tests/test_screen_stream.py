@@ -378,3 +378,28 @@ def test_no_confirmation_before_the_first_callback(helper):
     with stream(helper, "--no-frames") as s:
         time.sleep(0.1)
         assert s.confirmed() is None and s.latest() is None
+
+
+# -- where the helper is found ---------------------------------------------------------------
+
+
+def test_the_installed_app_runs_its_own_helper(tmp_path, monkeypatch):
+    module = tmp_path / "openSkydive.app" / "Contents" / "Resources" / "bridge" / "openskydive_bridge" / "screen_stream.py"
+    module.parent.mkdir(parents=True)
+    module.touch()
+    expected = (tmp_path / "openSkydive.app" / "Contents" / "Helpers" / ss.APP / "Contents" / "MacOS" / ss.EXE).resolve()
+    assert ss.bundled_helper(module) == expected
+    checkout = tmp_path / "checkout" / "bridge" / "openskydive_bridge" / "screen_stream.py"
+    checkout.parent.mkdir(parents=True)
+    checkout.touch()
+    assert ss.bundled_helper(checkout) is None
+
+
+def test_the_setting_comes_first_then_the_app_then_the_checkout(tmp_path, monkeypatch):
+    monkeypatch.setenv(ss.ENV, str(tmp_path / "mine"))
+    assert ss.helper_path() == tmp_path / "mine"
+    monkeypatch.delenv(ss.ENV)
+    monkeypatch.setattr(ss, "bundled_helper", lambda: tmp_path / "app-helper")
+    assert ss.helper_path() == tmp_path / "app-helper"
+    monkeypatch.setattr(ss, "bundled_helper", lambda: None)
+    assert ss.helper_path() == ss.DEFAULT_HELPER

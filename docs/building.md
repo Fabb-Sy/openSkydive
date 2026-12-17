@@ -10,12 +10,17 @@ scripts/build-dmg.sh
 
 This builds `openSkydive.app` and a disk image you drag into Applications. The app includes the agent: a
 portable Python 3.12 with computer-use and its helper, built by `scripts/bundle-runtime.sh` (about 4 minutes on an
-Apple silicon Mac). Add `--install` to copy the app into `/Applications` straight away. Without `APPLE_SIGNING_IDENTITY`
+Apple silicon Mac). On Apple silicon the runtime also has the local model's MLX backend (about 790 MB unpacked,
+the DMG grows from about 410 MB to about 850 MB); the model's weights are not bundled ([docs/local-model.md](local-model.md)). The app
+also includes the screen stream helper, `Contents/Helpers/OpenSkydiveScreenStream.app`, built by
+`scripts/build-screen-stream.sh` and signed on its own with the fixed identifier `dev.thinkflowlab.openskydive.capture`
+(with `APPLE_SIGNING_IDENTITY`: that identity and the hardened runtime), so the user's Screen Recording permission
+for it survives updates. Add `--install` to copy the app into `/Applications` straight away. Without `APPLE_SIGNING_IDENTITY`
 the build is ad-hoc signed. The first time, open it, then choose Open Anyway in System Settings → Privacy &
 Security.
 
-`--universal` builds one app for Apple silicon and Intel. It has no bundled agent, because the agent is built for
-one architecture. Run `scripts/start.sh` in a checkout before opening it.
+`--universal` builds one app for Apple silicon and Intel. It has no bundled agent (and no screen stream helper or
+MLX backend), because the agent is built for one architecture. Run `scripts/start.sh` in a checkout before opening it.
 
 ## Windows setup .exe
 
