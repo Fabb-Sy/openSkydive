@@ -1,0 +1,39 @@
+name: Proposal
+description: An idea for openSkydive. Agree on a small first step here before writing a large change.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check [open issues](https://github.com/ThinkFlowLab/openSkydive/issues) and
+        [Ideas](https://github.com/ThinkFlowLab/openSkydive/discussions/categories/ideas) first.
+        Not sure yet? Start in Ideas; a proposal can come later.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is hard today?
+      description: One real example. Which app, which system, and what you would like openSkydive to do.
+    validations:
+      required: true
+  - type: textarea
+    id: smallest
+    attributes:
+      label: What is the smallest change we could try?
+      description: The first step someone could build and test in one pull request.
+    validations:
+      required: true
+  - type: textarea
+    id: trust
+    attributes:
+      label: Does it change what the agent can see, do or send?
+      description: |
+        A new permission, network destination, stored data, or a change to when the agent asks first,
+        pauses or stops. How would the user stop it or undo it?
+  - type: dropdown
+    id: help
+    attributes:
+      label: Would you like to work on it?
+      options:
+        - Yes, I would like to build it
+        - I can help test it
+        - No, just suggesting

@@ -616,14 +616,16 @@ brand/           logo, app icon and menu bar glyph sources
 
 ## Contributing
 
-Pull requests are welcome. Every part with a decision in it is tested:
+Pull requests are welcome, and so are test results from your system. [CONTRIBUTING.md](CONTRIBUTING.md) covers
+setup, the checks, where things live and how to add a language or a model provider. Start with an issue labelled
+[`good first issue`](https://github.com/ThinkFlowLab/openSkydive/issues?q=is%3Aopen+label%3A%22good+first+issue%22),
+or ask in [Discussions](https://github.com/ThinkFlowLab/openSkydive/discussions).
 
 ```bash
+scripts/start.sh --demo  # set up a checkout and run the scripted agent: no key, clicks nothing
 scripts/test.sh          # all suites: TypeScript, Rust and Python
-scripts/test-live.sh     # the real agent and model: a dry run on your screen and a refused key
 ```
 
-`test-live.sh` needs `OPENROUTER_API_KEY`, the macOS permissions and a few cents of credit.
 `scripts/record-overlay.sh` records the demo agent and measures how the bar moves between frames, to catch
 flicker (it needs ffmpeg, uv and Screen Recording permission).
 

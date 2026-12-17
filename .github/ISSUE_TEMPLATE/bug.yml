@@ -1,0 +1,67 @@
+name: Bug report
+description: Something openSkydive did, or did not do, that it should not have.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. Please use sample data in steps, logs and pictures: no real messages, names or keys.
+        Report a security problem [privately](https://github.com/ThinkFlowLab/openSkydive/security/advisories/new), not here.
+  - type: input
+    id: system
+    attributes:
+      label: Which system?
+      description: Version, and on Linux the desktop and session type. Add the display scale if a click or a ring landed off target.
+      placeholder: macOS 15.4 on Apple silicon / Windows 11 24H2 / Ubuntu 24.04, GNOME on Xorg, 150%
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install it?
+      options:
+        - Downloaded installer (.dmg, .exe or .deb)
+        - From a checkout (scripts/start.sh)
+        - Installer built from a checkout
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Which version or commit?
+      placeholder: v0.1.0, or the output of git rev-parse --short HEAD
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Which model, mode and agent?
+      description: From Settings → Models. Mode is Act, Dry run or Guide. Say if Private mode was on or OPENSKYDIVE_AGENT=jiuwen was set.
+      placeholder: openrouter/anthropic/claude-haiku-5.5, Act, default agent
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen?
+      description: The task you gave, the app it worked in, and each step.
+      placeholder: |
+        1. Open TextEdit with a new document.
+        2. Ask "type hello and save it to the desktop".
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect, and what happened instead?
+      description: A picture or a short clip helps a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of --doctor
+      description: |
+        It prints the names of keys, never the keys. The command for each install is in the README's
+        [Check your setup](https://github.com/ThinkFlowLab/openSkydive#check-your-setup); from a checkout it is
+        `cargo run --manifest-path src-tauri/Cargo.toml --quiet -- --doctor`.
+      render: text
