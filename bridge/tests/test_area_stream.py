@@ -27,6 +27,10 @@ def test_the_app_is_read_from_the_drivers_caption():
 def test_exactly_one_window_of_the_app_with_the_title_and_size_is_taken_never_a_guess():
     assert match_window([window(), window(id=2, title="Other")], "board", "Board", (600, 500)) == (window(), 1.0)
     assert "2 windows" in match_window([window(), window(id=2, x=50)], "Board", "Board", (600, 500))
+    # Titles that cannot be read (empty): app and size alone, still exactly one.
+    unread = [window(title=""), window(id=2, title="", width=640)]
+    assert match_window(unread, "Board", "Board", (600, 500))[0]["id"] == 1
+    assert "2 windows" in match_window([window(title=""), window(id=2, title="")], "Board", "Board", (600, 500))
     for others in ([window(width=640)], [window(app="Other")], [window(layer=3)], [window(on_screen=False)], []):
         assert "no on-screen window" in match_window(others, "Board", "Board", (600, 500)), others
     # A window larger than the driver's picture limit comes smaller: matched at that scale.

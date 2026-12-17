@@ -37,12 +37,16 @@ def app_of(caption: str) -> str | None:
 
 def match_window(windows: list[dict], app: str, title: str, content: tuple[int, int]) -> tuple[dict, float] | str:
     """The one normal on-screen window of ``app`` with ``title`` whose size gives the driver's picture ``content``
-    (at the scale the driver shrinks large windows by), and that scale; or why there is not exactly one."""
+    (at the scale the driver shrinks large windows by), and that scale; or why there is not exactly one.
+
+    A window whose title cannot be read (empty: the helper's listing without Screen Recording for the process that
+    runs it, as on the desktop run) is matched by app and size alone, still exactly one. A wrong one would not get
+    past the loop's check of the first frame against the driver's picture."""
     found = []
     for window in windows:
         if window.get("layer", 0) != 0 or not window.get("on_screen", True):
             continue
-        if str(window.get("app", "")).casefold() != app.casefold() or window.get("title") != title:
+        if str(window.get("app", "")).casefold() != app.casefold() or window.get("title") not in (title, ""):
             continue
         size = (float(window.get("width", 0)), float(window.get("height", 0)))
         if min(size) <= 0:
