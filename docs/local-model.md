@@ -205,7 +205,9 @@ Every click of either mode goes through the bridge with the agreement: it is not
 but Private mode, the mode, a pause and your hands still apply. Its clicks are the agent's own input,
 so they do not pause the run, and it never brings an app to the front itself (the first click does,
 as the question says). The run log keeps the number of clicks, why it stopped and each cycle's times
-(for a picture without a target, a reason code such as `text_on_block`); not the target's words (only
+(for a picture without a target, a reason code such as `text_on_block`); in the area mode each cycle is
+its own `watch_cycle` line, written as the cycle ends, and a call stopped from outside (a new
+instruction, the app closing) still writes what it did, as `stopped`; not the target's words (only
 their length), never the window's text, and never the question's picture.
 
 ### How to stop it

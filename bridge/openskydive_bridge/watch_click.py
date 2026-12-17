@@ -262,8 +262,10 @@ class WatchAndClick:
         hands_busy: Callable[[Agreement, float], Awaitable[str | None]] | None = None,
         hands_free: Callable[[Agreement], None] | None = None,
         frames=None,
+        on_cycle: Callable[[dict], None] | None = None,
     ):
-        """``desk``, ``hands_busy``, ``hands_free`` and ``frames`` are for the area mode alone (``AreaClicker``)."""
+        """``desk``, ``hands_busy``, ``hands_free``, ``frames`` and ``on_cycle`` are for the area mode alone
+        (``AreaClicker``)."""
         self._read = read
         self._backend = backend
         self._step = step
@@ -283,9 +285,15 @@ class WatchAndClick:
         self._area = AreaClicker(read, backend, step, authorize, watch=watch, holds=holds, front=front,
                                  revoke=revoke, user_moved=user_moved, run=run, clock=clock, sleep=sleep,
                                  preview=preview, system=system, desk=desk, hands_busy=hands_busy,
-                                 hands_free=hands_free, frames=frames)
+                                 hands_free=hands_free, frames=frames, on_cycle=on_cycle)
+        self._record_now: dict | None = None
+
+    def partial(self) -> dict | None:
+        """The record of the call in progress (or the last one), which a cancelled call never returns."""
+        return self._record_now
 
     async def __call__(self, arguments: object) -> Clicked:
+        self._record_now = self._area.last_record = None
         read = _arguments(arguments)
         if isinstance(read, str):
             return Clicked(f"Not run: {read}.", ended="invalid")
@@ -294,10 +302,14 @@ class WatchAndClick:
             return Clicked("Not run: watch_and_click cannot read when you last used the mouse or keyboard here, so "
                            "it could not stop for them.", ended="unsafe", record={"result": "unsafe"})
         if region is not None:
-            done = await self._area(app, target, region, seconds, most, click_code,
-                                    f"Click {quoted(target)} in {app} repeatedly, inside an area")
+            try:
+                done = await self._area(app, target, region, seconds, most, click_code,
+                                        f"Click {quoted(target)} in {app} repeatedly, inside an area")
+            finally:
+                self._record_now = self._area.last_record
             return Clicked(done.text, done.clicks, done.ended, done.record)
         record: dict = {"target_len": len(target), "max_seconds": seconds, "max_clicks": most, "cycles": []}
+        self._record_now = record
         title = f"Click {quoted(target)} in {app} repeatedly"
         note = await self._authorize(title, click_code(app, 0, 0), probe=True)
         if note is not None:  # Private mode, dry run, guide: nothing is read or run for a click that cannot happen
