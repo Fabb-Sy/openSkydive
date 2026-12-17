@@ -185,9 +185,8 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
 
 ## Features
 
-- **Built for long tasks.** The agent, [openJiuwen computer-use](https://github.com/openJiuwen-ai/computer-use),
-  reads each app's accessibility tree as well as screenshots, and its harness is made for long work across
-  several apps ([paper](https://arxiv.org/abs/2611.36988)).
+- **Built for long tasks.** The agent reads each app's accessibility tree as well as screenshots, and its
+  harness is made for long work across several apps ([paper](https://arxiv.org/abs/2611.36988)).
 - **Voice or text.** Speak while the bar is open, or type. A finished sentence starts the task.
 - **Three modes.** Act does the task. Dry run shows each step and clicks nothing. Guide shows you each step to
   do yourself.
@@ -494,12 +493,11 @@ Yes. openSkydive is an MCP server. Another agent can drive each click itself, or
 openSkydive's agent. Each step shows in the overlay, and risky ones wait for your Allow or Skip. See
 [Use it from other agents](#use-it-from-other-agents-mcp).
 
-### How is it different from other open-source Skydive alternatives?
+### What agent does openSkydive use?
 
-Several projects answer OpenAI Skydive. openSkydive's agent is
-[openJiuwen computer-use](https://github.com/openJiuwen-ai/computer-use), which reads each app's accessibility
-tree as well as screenshots and is made for long tasks across several apps. Around it are installers for all
-three systems, an MCP server, Private mode for one app, and Dry run and Guide modes.
+openJiuwen computer-use. It reads each app's accessibility tree as well as screenshots, and it is made for
+long tasks across several apps. openSkydive adds the overlay, installers for all three systems, an MCP server,
+Private mode for one app, and Dry run and Guide modes. See [Acknowledgements](#acknowledgements).
 
 ### Is openSkydive affiliated with OpenAI?
 
