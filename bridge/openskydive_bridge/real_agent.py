@@ -111,12 +111,14 @@ class RealAgent:
 
         key = self._env[settings.api_key_env] if settings.api_key_env else KEYLESS
         headers, thinking = None, {}
+        # Only when set: the other providers' config stays as it was, whatever fields this openJiuwen accepts.
+        profile = {"endpoint_profile": settings.endpoint_profile} if settings.endpoint_profile else {}
         if settings.client_provider == ANTHROPIC_CLIENT and checks_thinking_history(settings.model):
             headers, thinking = {"anthropic-beta": THINKING_BINDING_BETA}, {"thinking": DROP_OUTDATED_THINKING}
         model = Model(
             model_client_config=ModelClientConfig(
                 client_provider=settings.client_provider, api_base=settings.api_base, api_key=key,
-                custom_headers=headers, endpoint_profile=settings.endpoint_profile,
+                custom_headers=headers, **profile,
             ),
             model_config=ModelRequestConfig(model=settings.model, max_tokens=settings.max_tokens, **thinking),
         )

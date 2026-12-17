@@ -81,9 +81,14 @@ async def test_openrouter_marks_the_tools_and_the_conversation_for_anthropics_pr
 
 
 @pytest.mark.parametrize("agent_type", [RealAgent, JiuwenAgent])
-async def test_openrouter_sends_no_marks_for_a_model_that_does_not_take_them(agent_type):
-    body = await _openai_body(agent_type, {"OPENROUTER_API_KEY": "k", "OPENSKYDIVE_MODEL": "openai/gpt-5.6"})
+async def test_openrouter_sends_no_marks_and_logs_no_warning_for_a_model_that_does_not_take_them(agent_type, caplog):
+    import logging
+
+    with caplog.at_level(logging.WARNING):
+        body = await _openai_body(agent_type, {"OPENROUTER_API_KEY": "k", "OPENSKYDIVE_MODEL": "openai/gpt-5.6"})
     assert _marks(body) == []
+    assert body["messages"] == _messages()
+    assert not [r for r in caplog.records if "prompt caching" in r.getMessage()]
 
 
 async def test_another_openai_compatible_provider_sends_its_body_as_before():

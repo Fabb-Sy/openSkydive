@@ -30,12 +30,40 @@ def test_anthropic_goes_through_the_anthropic_client_which_caches_the_prompt():
     )
 
 
-@pytest.mark.parametrize("model", ["anthropic/claude-haiku-5.5", "openai/gpt-5.6", "moonshotai/kimi-k3"])
+@pytest.mark.parametrize("model", ["anthropic/claude-haiku-5.5", "~anthropic/claude-sonnet-latest", "qwen/qwen3-max"])
 def test_openrouter_stays_on_the_openai_compatible_endpoint_and_names_it_for_prompt_caching(model):
     assert resolve("openrouter", model, KEYS) == ModelSettings(
         api_base="https://openrouter.ai/api/v1", api_key_env="OPENROUTER_API_KEY", model=model, client_provider="OpenAI",
         endpoint_profile="openrouter",
     )
+
+
+@pytest.mark.parametrize("model", ["openai/gpt-5.6", "moonshotai/kimi-k3", "claude-haiku-5.5", "openrouter/auto"])
+def test_openrouter_models_it_does_not_cache_get_no_profile_so_no_warning_each_call(model):
+    assert resolve("openrouter", model, KEYS) == ModelSettings(
+        api_base="https://openrouter.ai/api/v1", api_key_env="OPENROUTER_API_KEY", model=model, client_provider="OpenAI"
+    )
+
+
+@pytest.mark.parametrize(("provider", "model"), [
+    ("anthropic", "claude-sonnet-5-5"), ("openai", "gpt-5.6"), ("openrouter", "openai/gpt-5.6"),
+    ("ollama", "llama"),
+])
+def test_a_config_without_a_profile_sends_no_endpoint_profile_field(provider, model):
+    pytest.importorskip("openjiuwen")
+    from openskydive_bridge.real_agent import RealAgent
+
+    config = RealAgent(KEYS)._model(resolve(provider, model, KEYS)).model_client_config
+    assert "endpoint_profile" not in config.model_fields_set
+    assert config.endpoint_profile is None
+
+
+def test_an_openrouter_model_it_caches_sends_the_profile():
+    pytest.importorskip("openjiuwen")
+    from openskydive_bridge.real_agent import RealAgent
+
+    config = RealAgent(KEYS)._model(resolve("openrouter", "anthropic/claude-haiku-5.5", KEYS)).model_client_config
+    assert config.endpoint_profile == "openrouter"
 
 
 @pytest.mark.parametrize("provider", ["openai", "anthropic", "google", "ollama", "lmstudio"])
