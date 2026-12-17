@@ -281,3 +281,19 @@ def test_a_large_tree_is_read_quickly():
     started = time.monotonic()
     ElementLabels().saw(tree)
     assert time.monotonic() - started < 2.0
+
+
+def test_a_risky_label_outlives_max_elements_minus_one_risky_numbers():
+    """The risky table holds at least as many numbers as the ordinary one: n, then 4999 other risky numbers."""
+    others = "Tree: full\n" + "".join(f"\t{n} button Delete\n" for n in range(2, MAX_ELEMENTS + 1))
+    assert _clicks_first(["Tree: full\n\t1 button Delete\n", others], 1)
+
+
+def test_a_plain_sighting_keeps_a_risky_label():
+    """n seen once as a button Delete, then in three reads of 4000 new risky numbers only as text: each
+    sighting counts, as it did for the old table, so n is never the oldest."""
+    reads = ["Tree: full\n\t1 button Delete\n"]
+    for r in range(3):
+        start = 2 + r * 4000
+        reads.append("Tree: full\n\t1 text note\n" + "".join(f"\t{n} button Remove\n" for n in range(start, start + 4000)))
+    assert _clicks_first(reads, 1)
