@@ -2,6 +2,7 @@
 
 import sys
 import threading
+import os
 import time
 from pathlib import Path
 
@@ -259,6 +260,50 @@ def test_the_helper_publishes_the_app_in_front_and_a_stalled_one_is_not_believed
     with stream(helper) as s:
         s.wait_newer(0, timeout=5)
         assert s.front() is None  # not asked to publish it
+
+
+@pytest.mark.skipif(os.environ.get("OSD_LIVE_FRONT_SWITCH") != "1" or ss.offered() is not None,
+                    reason="switches the app in front on this desktop: OSD_LIVE_FRONT_SWITCH=1, macOS helper built")
+def test_the_real_helper_follows_an_app_switch_within_the_gap():
+    """Bring other apps to the front (``open -a``) while the helper runs, under load if OSD_LIVE_FRONT_LOAD=1:
+    once lsappinfo names the new app, the helper's answer that WindowStream would use names it too, and every
+    answer read is younger than FRONT_GAP. Prints the measured lag and stamp ages."""
+    import statistics
+    import subprocess
+
+    from openskydive_bridge.area_stream import FRONT_GAP, WindowStream
+    from openskydive_bridge.foreground import OWN_BUNDLE_ID, MacForeground
+
+    load = []
+    if os.environ.get("OSD_LIVE_FRONT_LOAD") == "1":
+        load = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(os.cpu_count() or 4)]
+    apps = os.environ.get("OSD_LIVE_FRONT_APPS", "TextEdit,Finder").split(",")
+    lags, ages = [], []
+    try:
+        with ss.ScreenStream(region=(10, 20, 32, 16), synthetic=(64, 32), fps=60, front_own=OWN_BUNDLE_ID) as s:
+            s.wait_newer(0, timeout=5)
+            source = WindowStream(s, (64, 32))
+            system = MacForeground()
+            for app in apps * 3:
+                subprocess.run(["open", "-a", app], check=True)
+                end = time.monotonic() + 5
+                while (truth := system.front()) == source.front()[1] or truth is None:
+                    assert time.monotonic() < end
+                seen = time.monotonic()
+                while source.front() != (True, truth):
+                    assert time.monotonic() < seen + FRONT_GAP, f"helper still names another app after {FRONT_GAP}s"
+                    time.sleep(0.001)
+                lags.append(time.monotonic() - seen)
+                for _ in range(200):
+                    latest = s.front()
+                    ages.append((ss.now_ns() - latest.ns) / 1e9)
+                    time.sleep(0.002)
+    finally:
+        for p in load:
+            p.kill()
+    print(f"lag after lsappinfo: max {max(lags) * 1000:.1f} ms; stamp age p50 "
+          f"{statistics.median(ages) * 1000:.1f} max {max(ages) * 1000:.1f} ms ({len(ages)} reads, load={bool(load)})")
+    assert max(ages) < FRONT_GAP
 
 
 @pytest.mark.skipif(ss.offered() is not None or sys.platform != "darwin", reason="the macOS helper is not built here")

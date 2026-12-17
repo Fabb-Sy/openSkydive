@@ -159,7 +159,8 @@ class Confirmed:
 @dataclass(frozen=True)
 class FrontApp:
     """The app in front as the helper read it at ``ns`` (:func:`now_ns` clock): ``pid`` (0: none), and whether it is
-    openSkydive's own bar (``own``). The helper reads it on every activation and every 20 ms."""
+    openSkydive's own bar (``own``). The helper reads it anew from Launch Services every 10 ms; ``ns`` is when that
+    read began."""
 
     pid: int
     ns: int

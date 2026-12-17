@@ -21,7 +21,6 @@
 //   * It exits (and unlinks the shared memory) on stdin EOF (the parent closed it or died),
 //     SIGTERM/SIGINT/SIGHUP, or a broken stdout.
 
-import AppKit
 import CShim
 import CoreGraphics
 import CoreMedia
@@ -47,7 +46,7 @@ enum H {  // header field offsets
     // The latest ScreenCaptureKit callback that was complete or idle (idle: nothing changed since the last
     // frame): its arrival time, the newest published seq at that time, and how many idle callbacks came.
     static let confirmSeq = 184, confirmedSeq = 192, confirmedNS = 200, idleCount = 208
-    // The app in front (``--front-own``): a sequence lock, its pid (0: none), when it was last read, and flags
+    // The app in front (``--front-own``): a sequence lock, its pid (0: none), when that read began, and flags
     // (1: it is the app whose bundle id --front-own names, i.e. openSkydive's own bar).
     static let frontSeq = 216, frontPID = 224, frontNS = 232, frontFlags = 240
 }
@@ -352,7 +351,8 @@ final class FrameSlots {
         put64(H.confirmSeq, g &+ 2)
     }
 
-    /// The app in front as last read: its pid (0: none) and whether it is openSkydive's own bar. Main queue only.
+    /// The app in front as last read: its pid (0: none) and whether it is openSkydive's own bar. One writer (the
+    /// front-app queue).
     func setFront(pid: UInt64, own: Bool, atNS: UInt64) {
         let g = get64(H.frontSeq)
         put64(H.frontSeq, g &+ 1)  // odd: being written
@@ -406,28 +406,55 @@ func announceReady(_ slot: FrameSlots, extra: [String: Any]) {
         "pid": Int(getpid()),
     ]
     for (k, v) in extra { obj[k] = v }
-    if let own = opts.frontOwn { DispatchQueue.main.async { trackFront(slot, own: own) } }
+    if let own = opts.frontOwn { trackFront(slot, own: own) }
     var line = try! JSONSerialization.data(withJSONObject: obj)
     line.append(0x0A)
     line.withUnsafeBytes { p in _ = write(STDOUT_FILENO, p.baseAddress, p.count) }
     slot.startNotifying()
 }
 
-/// Publish the app in front (NSWorkspace, kept current by its activation notifications on the main run loop): at
-/// once, on every activation, and every 20 ms, so the reader can tell a current answer from a stalled helper.
-func trackFront(_ slot: FrameSlots, own: String) {
-    func write() {
-        let app = NSWorkspace.shared.frontmostApplication
-        slot.setFront(pid: app.map { UInt64(max(0, $0.processIdentifier)) } ?? 0, own: app?.bundleIdentifier == own,
-                      atNS: nowNS())
+/// Launch Services' own answer to "which app is in front", the one `lsappinfo front` prints (private calls,
+/// looked up at run time), or nil where they are not there: the app in front is then not published at all.
+final class LaunchServicesFront {
+    typealias Front = @convention(c) (Int32) -> Unmanaged<CFTypeRef>?
+    typealias Info = @convention(c) (Int32, CFTypeRef, CFString) -> Unmanaged<CFTypeRef>?
+    let front: Front, info: Info, pidKey: CFString
+    static let session: Int32 = -2  // kLSDefaultSessionID
+
+    init?() {
+        guard let h = dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_NOW),
+              let f = dlsym(h, "_LSCopyFrontApplication"), let i = dlsym(h, "_LSCopyApplicationInformationItem"),
+              let k = dlsym(h, "_kLSPIDKey") else { return nil }
+        front = unsafeBitCast(f, to: Front.self)
+        info = unsafeBitCast(i, to: Info.self)
+        pidKey = k.assumingMemoryBound(to: CFString.self).pointee
     }
-    write()
-    let center = NSWorkspace.shared.notificationCenter
-    keep.append(center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil,
-                                   queue: .main) { _ in write() })
-    let t = DispatchSource.makeTimerSource(queue: .main)
-    t.schedule(deadline: .now() + .milliseconds(20), repeating: .milliseconds(20))
-    t.setEventHandler { write() }
+
+    /// The pid and bundle id in front now (pid 0: none), or nil when the answer cannot be read.
+    func read() -> (pid: UInt64, bundle: String?)? {
+        guard let asn = front(Self.session)?.takeRetainedValue() else { return (0, nil) }
+        guard let pid = info(Self.session, asn, pidKey)?.takeRetainedValue() as? NSNumber else { return nil }
+        let bundle = info(Self.session, asn, "CFBundleIdentifier" as CFString)?.takeRetainedValue() as? String
+        return (UInt64(max(0, pid.int64Value)), bundle)
+    }
+}
+
+/// Publish the app in front every 10 ms, each time read anew from Launch Services (no cached value is ever
+/// stamped again): a reader that finds the stamp older than it allows knows the helper stopped reading it.
+/// A read that fails publishes nothing, so the stamp ages and the reader asks the system itself.
+func trackFront(_ slot: FrameSlots, own: String) {
+    guard let ls = LaunchServicesFront() else {
+        FileHandle.standardError.write("openskydive-screen-stream: Launch Services front app calls not found\n".data(using: .utf8)!)
+        return
+    }
+    let q = DispatchQueue(label: "front-app")
+    let t = DispatchSource.makeTimerSource(queue: q)
+    t.schedule(deadline: .now(), repeating: .milliseconds(10))
+    t.setEventHandler {
+        let at = nowNS()  // before the read: the answer is at least this new
+        guard let now = ls.read() else { return }
+        slot.setFront(pid: now.pid, own: now.bundle == own, atNS: at)
+    }
     t.resume()
     keep.append(t)
 }
@@ -670,4 +697,4 @@ if let (w, h) = opts.synthetic {
 } else {
     Task { await runCapture(opts) }
 }
-RunLoop.main.run()  // not dispatchMain(): NSWorkspace's activation notifications need the main run loop
+dispatchMain()

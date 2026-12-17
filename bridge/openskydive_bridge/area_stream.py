@@ -34,9 +34,10 @@ MODE = "region"  # what the stream captures: "region" (its place on screen) or "
 # s since the stream's latest confirmation beyond which it vouches for nothing: its callbacks have stopped. On a still
 # region ScreenCaptureKit confirms ~26 times a second (screen-stream session: gap p50 32 ms).
 CONFIRM_GAP = 0.1
-# s since the helper last read the app in front beyond which its answer is not used (it reads every 20 ms): the
-# loop then asks the system itself (``foreground``), as without a stream.
-FRONT_GAP = 0.1
+# s since the helper's latest read of the app in front began beyond which its answer is not used: the loop then
+# asks the system itself (``foreground``), as without a stream. The helper reads Launch Services anew every 10 ms
+# (the source lsappinfo reads); the per-click lsappinfo read it replaces took ~14 ms on the desktop.
+FRONT_GAP = 0.05
 # The driver's own lines (plan_steps): its header ``App: "X".`` alone on a line, or its window line
 # ``Window 0: "Title", App: "X"`` (plain in older drivers), at a line's start: text the window shows (its recognised
 # lines are in the same caption, quoted inside a list) is not read for it.

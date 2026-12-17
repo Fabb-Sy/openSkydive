@@ -789,7 +789,8 @@ class AreaClicker:
 
     def _front_now(self, source: FrameSource | None, cycle: dict):
         """The app in front before a click: from the frame source where it vouches for a current answer (its helper
-        reads it every 20 ms), else from the system (``front``), as without a source. The same answer either way."""
+        reads Launch Services every 10 ms), else from the system (``front``), as without a source. The same answer
+        either way."""
         read = getattr(source, "front", None) if source is not None else None
         if read is not None:
             try:
