@@ -369,8 +369,14 @@ This writes `build/native/OpenSkydiveScreenStream.app` (`OPENSKYDIVE_SCREEN_STRE
 build elsewhere). Either way, switch it on in System Settings → Privacy & Security → Screen & System Audio
 Recording, where it shows as `OpenSkydiveScreenStream` (macOS adds it to that list the first time it starts
 without the permission). It is signed with a fixed identifier, so the permission survives rebuilds and app
-updates. (A build signed with a Developer ID, `APPLE_SIGNING_IDENTITY`, has a different signature from an ad-hoc
-one: moving between the two asks once more.)
+updates.
+
+What macOS keeps with the permission is the requirement the helper was signed with when it was granted. For an
+ad-hoc build (no `APPLE_SIGNING_IDENTITY`, today's DMG) that is only the identifier
+`dev.thinkflowlab.openskydive.capture`: any program you run that is ad-hoc signed with that identifier gets the
+same Screen Recording permission. A build signed with a Developer ID also names the signing team, so only that
+team's builds match. Going from an ad-hoc build to a Developer ID one should keep the permission (the kept
+requirement names only the identifier); going back asks again. Neither move has been tried yet.
 
 Without it the bridge's log says "the screen stream helper is not built … run scripts/build-screen-stream.sh",
 and the area mode uses the driver for every look as above; the same happens if it cannot start (no

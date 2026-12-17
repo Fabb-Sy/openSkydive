@@ -125,59 +125,99 @@ def _bundle_of(executable: Path) -> Path:
 
 
 def _same_tree(a: Path, b: Path) -> bool:
-    """Whether two bundles hold the same files with the same bytes."""
-    def files(root: Path) -> dict[str, Path]:
-        return {str(f.relative_to(root)): f for f in root.rglob("*") if f.is_file() and not f.is_symlink()}
+    """Whether two bundles hold the same files with the same bytes, and the same links to the same targets."""
+    def entries(root: Path) -> dict[str, Path]:
+        return {str(f.relative_to(root)): f for f in root.rglob("*") if f.is_symlink() or f.is_file()}
 
-    left, right = files(a), files(b)
-    return left.keys() == right.keys() and all(left[k].read_bytes() == right[k].read_bytes() for k in left)
+    def same(x: Path, y: Path) -> bool:
+        if x.is_symlink() or y.is_symlink():
+            return x.is_symlink() and y.is_symlink() and os.readlink(x) == os.readlink(y)
+        return x.read_bytes() == y.read_bytes()
+
+    left, right = entries(a), entries(b)
+    return left.keys() == right.keys() and all(same(left[k], right[k]) for k in left)
 
 
-def _running(executable: Path) -> bool:
-    """Whether a helper from this path runs now (it is not replaced under a running stream)."""
-    found = subprocess.run(["pgrep", "-f", str(executable)], capture_output=True, text=True)
-    return found.returncode == 0
+def _process_paths() -> list[str]:
+    """The executable path of every process this user can see (macOS libproc; empty elsewhere)."""
+    if sys.platform != "darwin":
+        return []
+    import ctypes
+
+    lib = ctypes.CDLL("/usr/lib/libproc.dylib")
+    count = lib.proc_listallpids(None, 0)
+    pids = (ctypes.c_int * (count * 2))()
+    count = lib.proc_listallpids(pids, ctypes.sizeof(pids))
+    path = ctypes.create_string_buffer(4096)
+    found = []
+    for pid in pids[:max(count, 0)]:
+        if lib.proc_pidpath(pid, path, len(path)) > 0:
+            found.append(path.value.decode(errors="replace"))
+    return found
+
+
+def _running(executable: Path, paths=_process_paths) -> bool:
+    """Whether a process runs this very executable (its path, not a command line that mentions it)."""
+    wanted = os.path.realpath(executable)
+    return any(os.path.realpath(found) == wanted for found in paths())
 
 
 def _verify(bundle: Path) -> str | None:
-    """Why the copy's signature is not the helper's (fixed identifier, intact), or None."""
-    check = subprocess.run(["codesign", "--verify", "--strict", str(bundle)], capture_output=True, text=True)
+    """Why the bundle is not the helper (an intact signature with exactly the fixed identifier), or None."""
+    check = subprocess.run(
+        ["codesign", "--verify", "--strict", f"-R=identifier \"{IDENTIFIER}\"", str(bundle)],
+        capture_output=True, text=True, timeout=30,
+    )
     if check.returncode:
-        return f"its signature does not verify: {check.stderr.strip()[:200]}"
-    shown = subprocess.run(["codesign", "-d", "-v", str(bundle)], capture_output=True, text=True)
-    if f"Identifier={IDENTIFIER}" not in shown.stderr:
-        return f"it is not signed as {IDENTIFIER}"
+        return f"its signature does not verify as {IDENTIFIER}: {check.stderr.strip()[:200]}"
     return None
 
 
-def install_helper(source: Path, target: Path, running=_running, verify=_verify) -> str | None:
+def _ditto(src: Path, dst: Path) -> None:
+    """Copy a bundle without the quarantine attribute (or any other extended attribute)."""
+    subprocess.run(["ditto", "--noqtn", str(src), str(dst)], check=True, capture_output=True, timeout=30)
+    subprocess.run(["xattr", "-cr", str(dst)], capture_output=True, timeout=30)
+
+
+def install_helper(source: Path, target: Path, running=_running, verify=_verify, copy=_ditto) -> str | None:
     """Make ``target`` (an executable in a bundle) a verified copy of ``source``'s bundle; why not, or None.
 
-    Copied only when the files differ (byte for byte), never over a running helper (that one is used as it is),
-    into a temporary folder first and moved into place, without the quarantine attribute.
+    Copied only when the files differ, into a temporary folder first and moved into place. A copy that is
+    running now is not replaced (the next start brings the new one) but is checked like a new one; nothing is
+    used that does not verify, and no temporary or old folder is left behind, whatever fails.
     """
     src, dst = _bundle_of(source), _bundle_of(target)
     if dst.exists() and _same_tree(src, dst):
         return None
     if dst.exists() and running(target):
-        return None  # an older copy is streaming now; the next start, after it ends, brings the new one
+        why = verify(dst)
+        return f"the screen stream helper at {dst} cannot be used: {why}" if why else None
     parent = dst.parent
+    tmp = parent / f".{dst.name}.{os.getpid()}.{secrets.token_hex(3)}"
+    old = parent / f".{dst.name}.old.{secrets.token_hex(3)}"
     try:
         parent.mkdir(parents=True, exist_ok=True)
-        tmp = parent / f".{dst.name}.{os.getpid()}.{secrets.token_hex(3)}"
-        subprocess.run(["ditto", "--noqtn", str(src), str(tmp)], check=True, capture_output=True, timeout=30)
-        subprocess.run(["xattr", "-cr", str(tmp)], capture_output=True, timeout=30)
+        copy(src, tmp)
         why = verify(tmp)
         if why:
-            shutil.rmtree(tmp, ignore_errors=True)
             return f"the screen stream helper copied to {dst} cannot be used: {why}"
-        old = parent / f".{dst.name}.old.{secrets.token_hex(3)}"
         if dst.exists():
             os.rename(dst, old)
-        os.rename(tmp, dst)
-        shutil.rmtree(old, ignore_errors=True)
+        try:
+            os.rename(tmp, dst)
+        except OSError:
+            if old.exists() and not dst.exists():
+                os.rename(old, dst)
+            if not (dst.exists() and _same_tree(src, dst)):  # not another start that copied the same at once
+                raise
     except (OSError, subprocess.SubprocessError) as error:
         return f"could not copy the screen stream helper to {dst}: {error}"
+    finally:
+        for leftover in (tmp, old):
+            if leftover.is_symlink() or leftover.is_file():
+                leftover.unlink(missing_ok=True)
+            elif leftover.exists():
+                shutil.rmtree(leftover, ignore_errors=True)
     return None
 
 

@@ -12,7 +12,7 @@ This builds `openSkydive.app` and a disk image you drag into Applications. The a
 portable Python 3.12 with computer-use and its helper, built by `scripts/bundle-runtime.sh` (about 4 minutes on an
 Apple silicon Mac). On Apple silicon the runtime also has the local model's MLX backend (about 460 MB unpacked,
 without the dataset, audio and video packages mlx-vlm asks for and GUI-Actor never loads; the DMG grows from
-about 410 MB to about 690 MB); the model's weights are not bundled ([docs/local-model.md](local-model.md)). The app
+about 410 MB to about 710 MB); the model's weights are not bundled ([docs/local-model.md](local-model.md)). The app
 also includes the screen stream helper, `Contents/Helpers/OpenSkydiveScreenStream.app`, built by
 `scripts/build-screen-stream.sh` and signed on its own with the fixed identifier `dev.thinkflowlab.openskydive.capture`
 (with `APPLE_SIGNING_IDENTITY`: that identity and the hardened runtime), so the user's Screen Recording permission
