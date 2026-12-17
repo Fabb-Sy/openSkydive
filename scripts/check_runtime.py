@@ -19,7 +19,11 @@ print(f"The agent runtime is ready: {sys.prefix}")
 if sys.platform == "darwin" and platform.machine() == "arm64":
     # The local model's MLX backend is in the runtime on Apple silicon (bundle-runtime.sh); the weights are not.
     try:
-        importlib.import_module("mlx_vlm")
+        # What gui_actor_mlx loads: mlx_vlm.load builds Qwen2-VL and its processor; the prompt cache after it.
+        for name in ("mlx_vlm", "mlx_vlm.utils", "mlx_vlm.models.qwen2_vl", "mlx_vlm.models.cache",
+                     "openskydive_bridge.gui_actor_mlx"):
+            importlib.import_module(name)
+        from transformers import AutoProcessor  # noqa: F401  (mlx_vlm.load's processor)
     except ImportError as error:
         sys.exit(f"the local model's MLX backend does not load: {error}")
     print("The local model's MLX backend loads (its weights are downloaded by the user).")
