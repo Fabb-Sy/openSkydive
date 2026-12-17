@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from PIL import Image
 
 from openskydive_bridge import screen_stream
-from openskydive_bridge.area_stream import WindowStream, app_of, match_window, open_window_stream
+from openskydive_bridge.area_stream import DELIVERY, WindowStream, app_of, match_window, open_window_stream
 
 
 def window(id=1, app="Board", title="Board", width=600, height=500, x=10, y=20, layer=0, on_screen=True):
@@ -45,19 +45,31 @@ class Frames:
         self.closed = True
 
 
-def frame(size, seq=1, arrival=1_000_000_000):
+def frame(size, seq=1, arrival=1_000_000_000, window=None):
     image = Image.new("RGB", size, (1, 2, 3))
-    return SimpleNamespace(image=lambda: image, seq=seq, arrival_ns=arrival)
+    return SimpleNamespace(image=lambda: image, seq=seq, arrival_ns=arrival, window=window)
 
 
-def test_a_frame_is_handed_out_at_the_window_pictures_size_with_its_age():
+def test_a_frame_is_handed_out_at_the_window_pictures_size_with_its_time():
     source = WindowStream(Frames([frame((600, 500)), frame((601, 499), seq=2), frame((640, 500), seq=3)]),
-                          (600, 500), now_ns=lambda: 1_250_000_000)
+                          (600, 500), now_ns=lambda: 1_250_000_000, monotonic=lambda: 100.0)
     shot = source.next(0, 0.1)
-    assert shot.image.size == (600, 500) and shot.seq == 1 and abs(shot.age - 0.25) < 1e-9
+    # got 0.25 s before it was handed out, less one refresh for the delivery the helper cannot see
+    assert shot.image.size == (600, 500) and shot.seq == 1 and abs(shot.got_at - (100.0 - 0.25 - DELIVERY)) < 1e-9
+    assert abs(shot.age(now=101.0) - (1.25 + DELIVERY)) < 1e-9
     assert source.next(1, 0.1).image.size == (600, 500)  # a px of rounding is made good
     assert "not the window's 600x500" in source.next(2, 0.1)
     assert source.next(3, 0.1) is None  # a still screen
+
+
+def test_a_frame_taken_while_the_window_was_elsewhere_is_not_handed_out():
+    start = screen_stream.Window(10, 20, 600, 500, 0)
+    frames = Frames([frame((600, 500), window=screen_stream.Window(30, 20, 600, 500, 0)),
+                     frame((600, 500), seq=2, window=start)])
+    frames.start_window = start
+    source = WindowStream(frames, (600, 500))
+    assert "a frame was taken after this: the window moved" in source.next(0, 0.1)
+    assert source.next(1, 0.1).seq == 2
 
 
 def test_a_stopped_stream_says_why():

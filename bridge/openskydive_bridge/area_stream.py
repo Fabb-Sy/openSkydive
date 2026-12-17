@@ -14,11 +14,15 @@ Everything here blocks (a subprocess, a wait on shared memory): the loop calls i
 
 import re
 import subprocess
+import time
 
 from . import screen_stream
 from .frame_source import Shot
 
 SIZE_SLACK = 2  # px a frame may differ from the window picture's size each way (rounding); more: not the window
+# s taken off a frame's arrival for its time: ScreenCaptureKit's delivery before the helper got it, which it does not
+# report (its capture time is the refresh the frame goes on glass, often after arrival). One refresh at 60 Hz.
+DELIVERY = 1 / 60
 _APP = re.compile(r"App: ([^\n,]+)")
 
 
@@ -52,10 +56,12 @@ def match_window(windows: list[dict], app: str, title: str, content: tuple[int, 
 class WindowStream:
     """One stream of the agreed window's place on screen (a ``frame_source.FrameSource``)."""
 
-    def __init__(self, stream, content: tuple[int, int], now_ns=screen_stream.now_ns):
+    def __init__(self, stream, content: tuple[int, int], now_ns=screen_stream.now_ns, monotonic=time.monotonic):
         self._stream = stream
         self._content = content
         self._now_ns = now_ns
+        self._monotonic = monotonic
+        self._start = getattr(stream, "start_window", None)  # where the window was when the stream started
 
     def next(self, after: int, wait: float) -> Shot | str | None:
         """The newest frame after ``after``; None when none came within ``wait`` s (a still screen); or why the
@@ -66,13 +72,17 @@ class WindowStream:
             return f"the screen stream stopped: {error}"
         if frame is None:
             return None
+        moved = screen_stream.window_change(self._start, getattr(frame, "window", None))
+        if moved is not None:  # its pixels are not where the window picture's are
+            return f"a frame was taken after this: {moved}"
         image = frame.image()
         width, height = self._content
         if image.size != (width, height):
             if abs(image.width - width) > SIZE_SLACK or abs(image.height - height) > SIZE_SLACK:
                 return f"the screen stream's frame is {image.width}x{image.height} px, not the window's {width}x{height}"
             image = image.resize((width, height))
-        return Shot(image, max(0.0, (self._now_ns() - frame.arrival_ns) / 1e9), frame.seq)
+        since = max(0.0, (self._now_ns() - frame.arrival_ns) / 1e9)
+        return Shot(image, self._monotonic() - since - DELIVERY, frame.seq)
 
     def window_change(self) -> str | None:
         return self._stream.window_change()

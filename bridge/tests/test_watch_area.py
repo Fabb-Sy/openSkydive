@@ -4,6 +4,7 @@ The pictures are a small game board drawn here (the end-to-end negatives are in 
 """
 
 import asyncio
+import time
 from io import BytesIO
 from types import SimpleNamespace
 
@@ -12,7 +13,7 @@ from PIL import Image, ImageDraw
 from openskydive_bridge.authorizer import valid_preview
 from openskydive_bridge.frame_source import Shot
 from openskydive_bridge.pixels import decode
-from openskydive_bridge.watch_area import (ABSENT_FRAMES, CHECK_EVERY, HALF_SECOND, MAX_AGE, MODEL_PAD, MODEL_SIDE, NO_REACTION,
+from openskydive_bridge.watch_area import (ABSENT_FRAMES, CHECK_DEADLINE, CHECK_EVERY, HALF_SECOND, MAX_AGE, MODEL_PAD, MODEL_SIDE, NO_REACTION,
                                           area_box, model_scale, model_view, placed)
 from openskydive_bridge.watch_click import WatchAndClick, click_code
 from openskydive_bridge.window_frames import RULERS, Frame
@@ -707,6 +708,9 @@ class Stream:
         return self
 
     def next(self, after, wait):
+        """``wait`` 0: a frame only when one is already there (a scene with ``ready``)."""
+        if wait == 0 and not (self.frames and isinstance(self.frames[0], dict) and self.frames[0].get("ready")):
+            return None
         self.calls += 1
         item = self.frames.pop(0) if self.frames else None
         if not isinstance(item, dict):
@@ -714,13 +718,14 @@ class Stream:
             return item
         self.seq += 1
         self.desk.now += 0.005
+        item = {key: value for key, value in item.items() if key != "ready"}
         self.desk.last = item
         frame, _ = board(**item)
         image = decode(frame.data).crop((0, 0, *item.get("size", SIZE)))
-        return Shot(image, self.age, self.seq)
+        return Shot(image, time.monotonic() - self.age, self.seq)
 
     def window_change(self):
-        return "moved" if self.change_after is not None and self.calls >= self.change_after else None
+        return "the window moved" if self.change_after is not None and self.calls >= self.change_after else None
 
     def close(self):
         self.closed = True
@@ -815,3 +820,93 @@ def test_the_area_loop_depends_on_the_frame_source_interface_only():
     imported = {node.module for node in ast.walk(ast.parse(inspect.getsource(watch_area)))
                 if isinstance(node, ast.ImportFrom) and node.module}
     assert "frame_source" in imported and not imported & {"area_stream", "screen_stream"}
+
+
+# --- the background driver read: late, slow, failing (review of fe3dedb) -------------------------------------------
+
+class CheckDesk(StreamDesk):
+    """Reads after the first two (the question's, the first after the yes) are the background ones: ``how`` says
+    what the first of them does ("stall": never answers; ("slow", s): answers after s of the clock; "raise")."""
+
+    def __init__(self, scenes, how, **options):
+        super().__init__(scenes, **options)
+        self.how, self.reads = how, 0
+
+    async def read(self, app, window=None):
+        self.reads += 1
+        if self.reads == 3:
+            if self.how == "stall":
+                await asyncio.Event().wait()
+            elif self.how == "raise":
+                raise RuntimeError("driver gone")
+            else:
+                until = self.now + self.how[1]
+                while self.now < until:
+                    await asyncio.sleep(0)
+        return await super().read(app, window)
+
+
+def test_a_background_read_past_its_deadline_leaves_the_driver_every_cycle_before_any_more_frame_clicks():
+    desk = CheckDesk([{"lit": (2, 3)}] * 2 + moving(20, start=1), "stall", click_takes=0.3)
+    stream = Stream(desk, [{"lit": (2, 3)}] + moving(40, start=3))
+    done = go(loop(desk, frames=stream.open), most=12)
+    assert "took over 1 s" in done.record["frames_stopped"] and stream.closed and done.clicks == 12
+    cycles = done.record["cycles"]
+    late = next(i for i, c in enumerate(cycles) if "source" not in c and i > 0)
+    assert all("source" not in c for c in cycles[late:])  # the driver from there on
+    # Frame clicks in all: up to the first background read, then up to its deadline (a cycle here is about 0.3 s).
+    frame_clicks = sum(1 for c in cycles if c.get("source") == "frames" and "read_to_click_ms" in c)
+    assert frame_clicks <= (CHECK_EVERY + CHECK_DEADLINE) / 0.3 + 2
+
+
+def test_a_slow_background_read_within_its_deadline_keeps_the_frames():
+    desk = CheckDesk([{"lit": (2, 3)}], ("slow", 0.6), click_takes=0.3)
+    stream = Stream(desk, [{"lit": (2, 3)}] + moving(40, start=3))
+    done = go(loop(desk, frames=stream.open), most=12)
+    assert "frames_stopped" not in done.record and done.clicks == 12 and len(done.record["checks"]) >= 2
+
+
+def test_a_background_read_that_raises_ends_it_with_why():
+    desk = CheckDesk([{"lit": (2, 3)}], "raise", click_takes=0.3)
+    stream = Stream(desk, [{"lit": (2, 3)}] + moving(40, start=3))
+    done = go(loop(desk, frames=stream.open))
+    assert done.ended == "no_picture" and "background read of the window failed (RuntimeError)" in done.text
+    assert stream.closed
+
+
+def test_a_frame_source_that_raises_is_dropped_and_closed():
+    class Raising(Stream):
+        def __init__(self, *args, fail="window_change", **options):
+            super().__init__(*args, **options)
+            self.fail = fail
+
+        def window_change(self):
+            if self.fail == "window_change" and self.calls >= 2:
+                raise OSError("shared memory gone")
+            return None
+
+        def next(self, after, wait):
+            if self.fail == "next" and self.calls >= 1:
+                self.calls += 1
+                raise OSError("helper gone")
+            return super().next(after, wait)
+
+    for fail, where in (("window_change", "frames_stopped"), ("next", "frames_stopped")):
+        desk = StreamDesk([{"lit": (2, 3)}] * 2 + moving(6, start=3))
+        stream = Raising(desk, [{"lit": (2, 3)}] + moving(6, start=5), fail=fail)
+        done = go(loop(desk, frames=stream.open), most=4)
+        assert "failed (OSError)" in done.record[where] and stream.closed and done.clicks == 4, fail
+    # Failing on its first frame: not used, and closed.
+    desk = StreamDesk([{"lit": (2, 3)}] * 2 + moving(6, start=3))
+    stream = Raising(desk, [], fail="next")
+    stream.calls = 1
+    done = go(loop(desk, frames=stream.open), most=2)
+    assert done.record["frames"] == "not used: it failed (OSError)" and stream.closed and done.clicks == 2
+
+
+def test_a_press_flash_over_by_the_newest_frame_is_not_taken_for_a_reaction():
+    desk = StreamDesk([{"lit": (2, 3)}])
+    stream = Stream(desk, [{"lit": (2, 3)}, {"lit": None}, {"lit": (2, 3), "ready": True}, {"lit": (5, 1)},
+                           {"lit": (6, 2)}])
+    done = go(loop(desk, frames=stream.open), most=3)
+    assert clicked(desk) == [at(2, 3), at(5, 1), at(6, 2)]

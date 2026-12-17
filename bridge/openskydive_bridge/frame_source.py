@@ -12,6 +12,7 @@ says why and the area mode reads the driver every cycle, as it always has.
 Every method may block: the loop calls them through its ``run`` (a thread).
 """
 
+import time
 from dataclasses import dataclass
 from typing import Any, Callable, Protocol
 
@@ -19,18 +20,23 @@ from typing import Any, Callable, Protocol
 @dataclass(frozen=True)
 class Shot:
     """One frame, mapped to the driver picture: ``image`` (RGB) is the window's part of the picture at the driver
-    picture's size and scale; ``age`` is the s from when the source got the frame to when it was handed out (the
-    frame's time for ``watch_area.MAX_AGE``: never earlier than its capture); ``seq`` grows with every frame."""
+    picture's size and scale; ``got_at`` is when the source got it, on ``time.monotonic`` (the frame's time for
+    ``watch_area.MAX_AGE``: no later than its capture, so a source subtracts what delivery it cannot see); ``seq``
+    grows with every frame."""
 
     image: Any
-    age: float
+    got_at: float
     seq: int
+
+    def age(self, now: float | None = None) -> float:
+        return max(0.0, (time.monotonic() if now is None else now) - self.got_at)
 
 
 class FrameSource(Protocol):
     def next(self, after: int, wait: float) -> Shot | str | None:
         """The newest frame with ``seq`` above ``after``; None when none came within ``wait`` s (a still screen,
-        the loop then reads the driver); or why the source cannot be used any more."""
+        the loop then reads the driver); or why the source cannot be used any more (also: a frame taken while the
+        window was not where it was when the source opened). It may raise: the loop then stops using it."""
 
     def window_change(self) -> str | None:
         """Why the window is not where and as large as when the source opened (``moved``, ``changed size``, ``not

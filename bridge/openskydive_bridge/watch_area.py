@@ -104,6 +104,9 @@ STILL_WAIT = 0.15
 REACT_WAIT = 0.3
 FIRST_FRAME_WAIT = 1.0
 CHECK_EVERY = 1.0
+# s a background driver read may take: longer, and the source is dropped and the driver read every cycle (a click
+# is never sent while the text and title checks are older than CHECK_EVERY + CHECK_DEADLINE + one cycle).
+CHECK_DEADLINE = 1.0
 WORST_EXTRA_CLICKS = 1  # clicks sent after your input began, at most
 
 
@@ -469,19 +472,33 @@ class AreaClicker:
                 cycle: dict = {}
                 record["cycles"].append(cycle)
                 if check is not None and check.done():  # the background driver read: title, size, around, words
-                    got, check = check.result(), None
+                    try:
+                        got = check.result()
+                    except Exception as error:  # noqa: BLE001 - a read that fails ends the loop with why
+                        got = ("no_picture", f"the background read of the window failed ({type(error).__name__})")
+                    check = None
                     found_why = self._checked(got, window, asked.content, reference, words, area)
                     if found_why is not None:
                         ended, detail = found_why
                         cycle["by_check"] = True
                         break
                     lines = got.lines
+                if source is not None and self._check_late(check, last_check):
+                    record["frames_stopped"] = (f"the background read of the window took over {CHECK_DEADLINE:g} s, "
+                                                "so the driver is read every cycle")
+                    check = self._drop_check(check)
+                    source = self._close_source(source)
                 looked = None
                 if source is not None:
-                    why = source.window_change()
+                    try:
+                        why = source.window_change()
+                    except Exception as error:  # noqa: BLE001 - unknown is not unchanged: stop using the source
+                        record["frames_stopped"] = f"the frame source failed ({type(error).__name__})"
+                        source, why = self._close_source(source), None
                     if why is not None:
-                        ended, detail = "window_changed", f"the window {why}"
+                        ended, detail = "window_changed", why
                         break
+                if source is not None:
                     looked = await self._source_look(source, seen_seq, clicked_block, asked, lines, cycle)
                     if isinstance(looked, str):  # the source stopped: the driver every cycle from here on
                         record["frames_stopped"] = looked
@@ -577,6 +594,8 @@ class AreaClicker:
                 if stop is not None:
                     ended, detail = stop
                     break
+                if source is not None and self._check_late(check, last_check):  # dropped at the next cycle's top
+                    continue
                 if clicks and front is None:
                     ended, detail = "front_unknown", ("after the first click the app in front could not be read, so "
                                                       "another app coming to the front could not be told")
@@ -634,8 +653,7 @@ class AreaClicker:
             record.update(clicks=clicks, ended="stopped", seconds=round(self._clock() - started, 3))
             raise
         finally:
-            if check is not None:
-                check.cancel()
+            self._drop_check(check)
             if source is not None:
                 self._close_source(source)
         if ended == "user_input" and self._user_moved is not None:
@@ -647,6 +665,15 @@ class AreaClicker:
             record["read_to_click_ms"] = sorted(ages)
         text = f"Clicked {quoted(target)} {clicks} times in {elapsed:.1f} s inside the area; stopped: {WHY[ended]}"
         return Done(text + (f" ({detail})." if detail else "."), clicks, ended, record)
+
+    def _check_late(self, check, started: float) -> bool:
+        """Whether the background driver read in flight is past ``CHECK_DEADLINE``."""
+        return check is not None and not check.done() and self._clock() - started > CHECK_DEADLINE
+
+    def _drop_check(self, check) -> None:
+        if check is not None and not check.done():
+            check.cancel()
+        return None
 
     def _checked(self, got, window, content, reference: Grid, words, area) -> tuple[str, str] | None:
         """Why the background driver read ends the loop, or None: the checks of a driver picture."""
@@ -665,20 +692,27 @@ class AreaClicker:
     async def _open_source(self, looked: Look, window, area, block: Block, reference: Grid,
                            record: dict) -> tuple[FrameSource, int] | None:
         """The window's frame source, once its first frame agrees with the driver's picture ``looked`` (the window
-        around the area, the agreed block in it); else None, with why in the run log (the driver every cycle)."""
+        around the area, the agreed block in it); else None, with why in the run log (the driver every cycle). A
+        source that is not used is closed, whatever happened."""
         started = self._clock()
         opened = await self._run(self._frames, looked.frame.caption, window[1], looked.content)
         if isinstance(opened, str):
             record["frames"] = opened
             return None
-        shot = await self._run(opened.next, -1, FIRST_FRAME_WAIT)
-        why = ("no frame came" if shot is None else shot if isinstance(shot, str)
-               else outside(reference, grid(shot.image, looked.content), area))
-        if why is None and find(shot.image, area, block, looked.lines) is None:
-            why = f"{block.describe()} does not show in the source's frame"
+        why: str | None = "it was not checked"
+        try:
+            shot = await self._run(opened.next, -1, FIRST_FRAME_WAIT)
+            why = ("no frame came" if shot is None else shot if isinstance(shot, str)
+                   else outside(reference, grid(shot.image, looked.content), area))
+            if why is None and find(shot.image, area, block, looked.lines) is None:
+                why = f"{block.describe()} does not show in the source's frame"
+        except Exception as error:  # noqa: BLE001 - a source that fails is not used
+            why = f"it failed ({type(error).__name__})"
+        finally:
+            if why is not None:
+                self._close_source(opened)
         if why is not None:
             record["frames"] = f"not used: {why}"
-            self._close_source(opened)
             return None
         record["frames"] = "used"
         record["frames_open_ms"] = round((self._clock() - started) * 1000, 1)
@@ -686,22 +720,38 @@ class AreaClicker:
 
     async def _source_look(self, source: FrameSource, after: int, clicked: Block | None, asked: Look, lines,
                            cycle: dict) -> Look | str | None:
-        """The newest source frame after ``after`` as a picture; once a click went, the first in which its block
-        changed (up to ``REACT_WAIT``). None: no new frame within ``STILL_WAIT`` (the driver is read instead)."""
+        """The newest source frame after ``after`` as a picture; once a click went, the newest in which its block
+        changed (up to ``REACT_WAIT``: a press flash that is over by the newest frame is not taken for a reaction).
+        None: no new frame within ``STILL_WAIT`` (the driver is read instead); text: the source cannot be used."""
         started = self._clock()
-        while True:
-            shot = await self._run(source.next, after, STILL_WAIT)
-            if shot is None or isinstance(shot, str):
-                cycle["still"] = shot is None
-                return shot
-            after = shot.seq
-            if clicked is not None and not changed(shot.image, clicked) and self._clock() - started < REACT_WAIT:
-                continue
-            cycle.update(source="frames", frame_ms=round((self._clock() - started) * 1000, 1),
-                         frame_age_ms=round(shot.age * 1000, 1))
-            return Look(Taken(self._clock() - shot.age), shot.image, lines, asked.window,
-                        grid(shot.image, asked.content), asked.content, asked.scale, (), source="frames",
-                        seq=shot.seq)
+        held = None  # a frame in which the clicked block changed, while a newer one is looked for
+        try:
+            while True:
+                shot = await self._run(source.next, after, 0 if held is not None else STILL_WAIT)
+                if isinstance(shot, str):
+                    return shot
+                if shot is None:
+                    if held is None:
+                        cycle["still"] = True
+                        return None
+                    shot = held  # nothing newer: the changed frame is the newest
+                    break
+                after = shot.seq
+                if clicked is None:
+                    break
+                if changed(shot.image, clicked):
+                    held = shot
+                    continue
+                held = None  # the newest frame shows the block as before (a press flash, or not yet)
+                if self._clock() - started >= REACT_WAIT:
+                    break
+        except Exception as error:  # noqa: BLE001 - a source that fails is not used any more
+            return f"the frame source failed ({type(error).__name__})"
+        age = shot.age()
+        cycle.update(source="frames", frame_ms=round((self._clock() - started) * 1000, 1),
+                     frame_age_ms=round(age * 1000, 1))
+        return Look(Taken(self._clock() - age), shot.image, lines, asked.window, grid(shot.image, asked.content),
+                    asked.content, asked.scale, (), source="frames", seq=shot.seq)
 
     def _close_source(self, source: FrameSource) -> None:
         try:
