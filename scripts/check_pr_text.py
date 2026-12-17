@@ -4,39 +4,38 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import NamedTuple
 
 TEMPLATE = Path(__file__).resolve().parents[1] / ".github" / "pull_request_template.md"
 TITLE = re.compile(r"\[(Fix|Feat|Docs|CI|Chore)\] \S.*")
 COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 # ponytail: a "## " line inside a pasted code block ends its section early; skip fenced blocks if that misfires.
 HEADING = re.compile(r"^## +(.+?)[ \t]*$", re.MULTILINE)
-BOX = re.compile(r"^- \[([ xX])\] (.*)$", re.MULTILINE)
+# Every list marker that GitHub draws as a checkbox: "- [x]", "* [x]", "+ [x]", "1. [x]", indented or not.
+BOX = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[([ xX])\][ \t]+(.*)$", re.MULTILINE)
 READ_DIFF = "I read every line of the diff"
 AI_TOOLS = re.compile(r"AI tools used:[ \t]*\S")
 
 
-class PullRequest(NamedTuple):
-    title: str
-    body: str
-    by_bot: bool
-    draft: bool
-
-
-def read_event(path: Path) -> PullRequest:
+def read_event(path: Path) -> tuple[str, str]:
     pull = json.loads(path.read_text(encoding="utf-8"))["pull_request"]
-    return PullRequest(
-        title=pull["title"],
-        body=(pull["body"] or "").replace("\r\n", "\n"),
-        by_bot=pull["user"]["type"] == "Bot",
-        draft=pull["draft"],
-    )
+    return pull["title"], (pull["body"] or "").replace("\r\n", "\n")
 
 
 def sections(markdown: str) -> dict[str, str]:
-    """Each `## ` heading with the words under it; comments and checklist lines are not words."""
-    parts = HEADING.split(BOX.sub("", COMMENT.sub("", markdown)))
-    return {heading: " ".join(text.split()) for heading, text in zip(parts[1::2], parts[2::2])}
+    """The text under each `## ` heading, without comments; a heading written twice keeps its first text."""
+    parts = HEADING.split(COMMENT.sub("", markdown))
+    found: dict[str, str] = {}
+    for heading, text in zip(parts[1::2], parts[2::2]):
+        found.setdefault(heading, text)
+    return found
+
+
+def own_lines(written: str, untouched: str) -> list[str]:
+    """The lines an author added under a heading; a checklist the template puts there is not an answer."""
+    if BOX.search(untouched):
+        written = BOX.sub("", written)
+    given = {line.strip() for line in untouched.splitlines()}
+    return [line for line in map(str.strip, written.splitlines()) if line and line not in given]
 
 
 def title_problems(title: str) -> list[str]:
@@ -50,31 +49,28 @@ def section_problems(body: str, template: str) -> list[str]:
     missing = [f'Section "{heading}" is missing. Keep every heading of the template.'
                for heading in wanted if heading not in written]
     unfilled = [f'Section "{heading}" is not filled in.'
-                for heading, untouched in wanted.items() if written.get(heading) in ("", untouched)]
+                for heading, untouched in wanted.items()
+                if heading in written and not own_lines(written[heading], untouched)]
     return missing + unfilled
 
 
 def checklist_problems(body: str) -> list[str]:
     plain = COMMENT.sub("", body)
-    boxes = BOX.findall(plain)
     found: list[str] = []
-    if not any(READ_DIFF in text and mark != " " for mark, text in boxes):
+    if not any(READ_DIFF in text and mark != " " for mark, text in BOX.findall(plain)):
         found.append('Checklist: tick "I read every line of the diff".')
     if not AI_TOOLS.search(plain):
         found.append('Checklist: after "AI tools used:" write "none", or the tool and what it did.')
     return found
 
 
-def problems(pull: PullRequest, template: str) -> list[str]:
-    return title_problems(pull.title) + section_problems(pull.body, template) + checklist_problems(pull.body)
+def problems(title: str, body: str, template: str) -> list[str]:
+    return title_problems(title) + section_problems(body, template) + checklist_problems(body)
 
 
 def main(argv: list[str]) -> int:
-    pull = read_event(Path(argv[1]))
-    if pull.by_bot or pull.draft:
-        print("Not checked: this pull request is a draft, or a bot opened it.")
-        return 0
-    found = problems(pull, TEMPLATE.read_text(encoding="utf-8"))
+    title, body = read_event(Path(argv[1]))
+    found = problems(title, body, TEMPLATE.read_text(encoding="utf-8"))
     if not found:
         print("The title and the description follow the template.")
         return 0

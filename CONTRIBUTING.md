@@ -140,7 +140,8 @@ describe the tool in the README's [MCP section](README.md#use-it-from-other-agen
   `[Fix] Grey out the mic and say so when voice is not available`. Pull requests are squash-merged, so the
   title becomes the commit on `main`.
 - **Fill in the template.** Start with why: the problem, and who has it. The `pr-text` check reads the title
-  and the description and lists what is still missing. Edit them and it runs again.
+  and the description and lists what is still missing. Edit them and it runs again. It starts without a
+  maintainer's approval and does not block a merge.
 - **A fix comes with a test** that fails without it.
 - **Anything you can see** comes with a before and after picture or clip.
 - **Licence.** Contributions are licensed under [Apache-2.0](LICENSE). No sign-off line is needed.
