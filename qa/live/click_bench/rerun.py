@@ -182,7 +182,10 @@ async def area_run(call, app, region, backend, seconds: float, desk, stream: str
         authorizer.step_ended("tool_result", {"result": text})
         return result
 
-    tool = WatchAndClick(TextFrames(clicks, authorizer), backend, step, authorizer, watch=input_watch(desk.idle),
+    async def look(title, code):  # the product's looks: may_look, as jiuwen_agent._looked
+        return await authorizer.may_look(code)
+
+    tool = WatchAndClick(TextFrames(clicks, look), backend, step, authorizer, watch=input_watch(desk.idle),
                          holds=lambda: authorizer.holds, front=desk.foreground.front, revoke=authorizer.revoke,
                          desk=desk.desk, hands_busy=authorizer.hands_busy, hands_free=authorizer.hands_free,
                          frames=_area_frames(stream) if stream else None)
