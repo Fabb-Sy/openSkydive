@@ -323,7 +323,7 @@ def cycle_line(n: int, cycle: dict) -> dict:
     for key, value in cycle.items():
         if isinstance(value, bool) or (isinstance(value, (int, float)) and not isinstance(value, bool)):
             line[key] = value
-        elif key == "at" and isinstance(value, dict):
+        elif key in ("at", "model_parts") and isinstance(value, dict):
             line[key] = {k: v for k, v in value.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
         elif key in CYCLE_CODES and isinstance(value, str) and len(value) <= 40:
             line[key] = value

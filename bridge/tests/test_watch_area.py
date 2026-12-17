@@ -1153,8 +1153,10 @@ def test_each_cycle_goes_to_the_run_log_as_it_ends_with_numbers_and_codes_alone(
     written = json.dumps(told).lower()
     assert "score" not in written and "game" not in written
     kept = cycle_line(3, {"model_ms": 1.5, "reacted": True, "miss": "low_score", "at": {"model": 2.0, "x": "y"},
-                          "detail": "Game over", "source": "x" * 41, "lines": [("Game over", 1, 2)]})
-    assert kept == {"n": 3, "model_ms": 1.5, "reacted": True, "miss": "low_score", "at": {"model": 2.0}}
+                          "detail": "Game over", "source": "x" * 41, "lines": [("Game over", 1, 2)],
+                          "model_parts": {"queue": 0.4, "vision": 90.0, "note": "Game over"}})
+    assert kept == {"n": 3, "model_ms": 1.5, "reacted": True, "miss": "low_score", "at": {"model": 2.0},
+                    "model_parts": {"queue": 0.4, "vision": 90.0}}
 
 
 def test_a_run_log_that_fails_never_stops_the_clicking():
