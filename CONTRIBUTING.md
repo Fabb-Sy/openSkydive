@@ -54,7 +54,7 @@ request can merge:
 | `actionlint` | the workflow files in `.github/workflows` | CI only |
 
 CI does not run on draft pull requests. Mark yours ready for review when you want the checks. Until your first
-pull request is merged, the checks on a pull request from a fork start after a maintainer approves the run.
+pull request is merged, these four checks start on a pull request from a fork after a maintainer approves the run.
 
 `scripts/test-live.sh` runs the real agent and model in Dry run. It needs `OPENROUTER_API_KEY`, the macOS
 permissions and a few cents of credit. It is optional; say in the pull request whether you ran it.
@@ -137,8 +137,8 @@ describe the tool in the README's [MCP section](README.md#use-it-from-other-agen
 ## Pull requests
 
 - **One change per pull request.** Two fixes are two pull requests.
-- **Keep it small.** Aim for under 300 changed lines of code, with tests and docs not counted. Above 500,
-  say in the description why it is one pull request.
+- **Keep it small.** Aim for under 300 changed lines of code. Tests, docs and generated files such as lock
+  files are not counted. Above 500, say in the description why it is one pull request.
 - **Title:** `[Fix]`, `[Feat]`, `[Docs]`, `[CI]` or `[Chore]`, then what changes for the user, for example
   `[Fix] Grey out the mic and say so when voice is not available`. Pull requests are squash-merged, so the
   title becomes the commit on `main`.
