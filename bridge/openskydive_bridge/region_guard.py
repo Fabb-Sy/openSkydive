@@ -10,8 +10,8 @@ difference; a block differs above ``DIFFERS``. A changed block's neighbours are 
   a patch of more than ``INSIDE_SHARE`` of the area is something that came over it.
 * **Text in the area** that the reference had not (numbers aside): a message over the area. Text
   recognition's misreadings are not new text: a line with no letter or digit (``||`` read off a grid
-  line), or a line within ``_misread_limit`` edits of a line the reference had ("buy a lite" for
-  "Buy a life").
+  line, but also ``?`` or ``✕``), or a line the reference had, read in its place with one letter
+  swapped for a look-alike (``_misread``: "buy a lite" for "Buy a life").
 
 What these cannot see is said to the user when asked: a dimming overlay on a dark page, a small
 pop-up inside the area (the colour check of every click is what holds there), anything under
@@ -136,27 +136,31 @@ def lines_in(lines, area: Box) -> list[str]:
     return [text for text, _ in placed_lines_in(lines, area)]
 
 
-def _edits(a: str, b: str, limit: int) -> int:
-    """The edit distance of ``a`` and ``b`` (one character added, removed or replaced is one), or
-    ``limit + 1`` once it is known to be more than ``limit``."""
-    if abs(len(a) - len(b)) > limit:
-        return limit + 1
-    row = list(range(len(b) + 1))
-    for i, ca in enumerate(a, 1):
-        prev, row[0] = row[0], i
-        for j, cb in enumerate(b, 1):
-            prev, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, prev + (ca != cb))
-        if min(row) > limit:
-            return limit + 1
-    return row[-1]
+# Letters text recognition swaps for each other, case folded: they differ by a small stroke or a
+# gap. Only letters: a line with a digit is never taken as a misreading.
+LOOK_ALIKE = ("il|!", "ft", "ce", "uv")
+MISREAD_FROM = 6  # characters: a shorter line ("OK", "Win", "Start") must be read exactly
 
 
-def _misread_limit(known: str) -> int:
-    """How many characters a reading may differ from a line the reference had and still be that line:
-    none under 6 characters (a short word, "OK", "Win", "x2", changed by one letter is another word),
-    1 up to 11, 2 from 12 (about one in six). Counted on the line as compared: case folded, spaces
-    joined, every run of digits one character."""
-    return 0 if len(known) < 6 else 1 if len(known) < 12 else 2
+def _cjk(text: str) -> bool:
+    """Whether a line has a Han, Hiragana, Katakana or Hangul character: one of them is a word."""
+    return bool(re.search("[\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u31f0-\u31ff\u3400-\u4dbf"
+                          "\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\U00020000-\U0003ffff]", text))
+
+
+def _misread(now: str, known: str) -> bool:
+    """Whether the line ``now`` can be the reference line ``known`` misread: no digit and no CJK
+    character in either (digits are merged in the comparison, and a CJK character is a whole word),
+    ``known`` at least ``MISREAD_FROM`` characters, and the two, case folded and spaces joined, the
+    same but for one letter swapped for its look-alike (``LOOK_ALIKE``). Nothing added or taken away:
+    "Cancel?" for "Cancel" or "You lost" for "You lose" is not a misreading."""
+    if any(ch.isdigit() for ch in now + known) or _cjk(now + known):
+        return False
+    a, b = " ".join(now.split()).casefold(), " ".join(known.split()).casefold()
+    if len(b) < MISREAD_FROM or len(a) != len(b):
+        return False
+    swapped = [(x, y) for x, y in zip(a, b) if x != y]
+    return len(swapped) == 1 and any(swapped[0][0] in group and swapped[0][1] in group for group in LOOK_ALIKE)
 
 
 def same_place(a: Box, b: Box) -> bool:
@@ -176,24 +180,23 @@ def new_text(reference: list[tuple[str, Box]], now: list[tuple[str, Box]]) -> st
     """A line in the area the reference did not have, numbers aside (a score may count), or None. Both
     are (text, box) as ``placed_lines_in`` gives them.
 
-    Not new: a line with no letter or digit (``||``, ``-``, ``·``: grid lines and dots read as text,
-    wherever they are), and a line within ``_misread_limit`` edits of a reference line in that line's
-    place (``same_place``: a misreading of it). Any other line with a letter is new, so a message over
-    the area still stops: its line is short (then it must match a reference line exactly), differs from
-    every reference line by more than a misreading, or is somewhere no near one was ("Buy a lift" as a
-    new button under "Buy a life"). A line the same as a reference line, as compared, is not new
-    wherever it is, as before: an exact copy of an old line showing elsewhere is not caught.
+    Not new: a line with no letter or digit (``||``, ``-``, ``?``, ``✕``: grid lines and symbols,
+    wherever they are), and a reference line misread in its own place (``_misread`` and
+    ``same_place``). Any other line with a letter is new, so a message over the area still stops: it
+    is not one look-alike letter off a reference line of 6 or more characters without digits or CJK,
+    or it is not where that line was ("buy a lite" as a new button under "Buy a life"). A line the same
+    as a reference line, as compared (digits merged), is not new wherever it is, as before: an exact
+    copy of an old line showing elsewhere is not caught, nor a number changing in a line.
     """
-    known = [(_words(text), box) for text, box in reference]
-    exact = {words for words, _ in known}
+    known = [(text, _words(text), box) for text, box in reference]
+    exact = {words for _, words, _ in known}
     for text, box in now:
         if not any(ch.isalnum() for ch in text):
             continue
         words = _words(text)
         if not words.strip("# ") or words in exact:
             continue
-        if any(_edits(words, line, _misread_limit(line)) <= _misread_limit(line) and same_place(box, place)
-               for line, place in known):
+        if any(_misread(text, line) and same_place(box, place) for line, _, place in known):
             continue
         return f"new text appeared in the area ({text[:40]!r})"
     return None

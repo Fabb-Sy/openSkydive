@@ -272,11 +272,13 @@ the window and the point from the click's own code:
 - **Area mode:** each click's block must look like the first one (colour, size, no text), so something
   else in the area that looks the same may be clicked. It stops when the window around the area changes,
   something large comes over the area, or new words show in it; a small pop-up inside the area may not be
-  noticed. Text recognition's misreadings are not new words: a line with no letter or digit (`||` off a
-  grid line), or one at most 1 character (2 from 12 characters) off a line that was there when you agreed,
-  read in that line's place, so a one-letter change of such a line in place ("Buy a life" to "Buy a lift")
-  does not stop it, while the same near line shown elsewhere does. An exact copy of a line that was there,
-  shown elsewhere in the area, does not stop it either.
+  noticed. A line of symbols only (`?`, `✕`, `⚠`, `||`), with no letter or digit, no longer stops it,
+  wherever it shows. A line that was there when you agreed, read in its own place with one letter swapped
+  for a look-alike (`l`/`i`/`I`/`!`/`|`, `f`/`t`, `c`/`e`, `u`/`v`; "buy a lite" for "Buy a life"), does not
+  stop it either, if the line has 6 or more characters and no digit or CJK character; "Buy a lift",
+  "Cancel?" or "请关闭电源" still stops it. As before, numbers in a line are not compared ("Score 12" to
+  "Score 13", but also "1 item" to "99 item"), and a line that was there, shown again elsewhere in the
+  area, does not stop it.
 - **Control mode, your input:** only the desktop's idle time is read, so input right next to one of its
   own clicks is hidden by it. The desktop check allows at most 2 clicks after the first key; a short key
   tap that falls on one of its clicks can go unnoticed.
