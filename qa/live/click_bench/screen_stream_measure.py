@@ -8,6 +8,8 @@ granted to its app):
   with the stream capturing the animated window (60 fps cap, a reader taking every frame), and without again. While
   the stream runs: frames per second, frame age at pick-up (read - arrival), the helper's CPU (both processes), this
   process's reader CPU, and the GPU's "Device Utilization %" (ioreg, no sudo).
+* ``--part idle`` (does not touch mouse or keyboard): a still page; how often the helper gets ScreenCaptureKit's
+  idle callbacks (``ScreenStream.confirmed``), for a region stream and a window stream.
 * ``--part click`` (TAKES YOUR MOUSE AND THE FRONT, ~75 s): rerun.py's ``sck`` mode with this stream in place of
   PR #6's: the canvas plus ``--pad`` points, the window tracked, each model point mapped with
   ``Frame.to_window_picture`` and clicked with main's ``click_code``. The page's own result counts.
@@ -204,6 +206,55 @@ def cost(args) -> dict:
         server.shutdown()
 
 
+STILL = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>T</title><style>
+html,body{margin:0;height:100%;background:#0b0d12}#b{position:absolute;top:80px;left:120px;width:60px;height:60px;
+background:#2f6bff}</style></head><body><div id="b"></div></body></html>"""
+
+
+def watch_confirmations(stream: ss.ScreenStream, seconds: float) -> dict:
+    """Poll the helper's confirmation every 2 ms: idle callbacks per second and the gaps between confirmations."""
+    start = stream.confirmed()
+    seq0 = stream.latest_seq
+    gaps, last, t_end = [], start.ns if start else None, time.monotonic() + seconds
+    while time.monotonic() < t_end:
+        c = stream.confirmed()
+        if c is not None and c.ns != last:
+            if last is not None:
+                gaps.append(round((c.ns - last) / 1e6, 1))
+            last = c.ns
+        time.sleep(0.002)
+    end = stream.confirmed()
+    idle = (end.idle_count - (start.idle_count if start else 0)) if end else 0
+    return {"seconds": seconds, "frames": stream.latest_seq - seq0, "idle_callbacks": idle,
+            "idle_per_s": round(idle / seconds, 2), "confirmation_gap_ms": common.percentiles(gaps),
+            "confirmed_age_ms_at_end": round(end.age_ms(), 1) if end else None}
+
+
+def idle(args) -> dict:
+    """A still window (nothing moves): how often idle callbacks come, in a region stream and a window stream."""
+    server = serve(STILL)
+    window = common.ChromeWindow(f"http://127.0.0.1:{server.server_address[1]}/", "OSD stream idle",
+                                 position=(40, 40), size=(720, 520))
+    out = {"machine": platform.platform(), "fps_cap": args.fps}
+    try:
+        time.sleep(4)
+        found = chrome_window(ss.list_windows(), window.process.pid)
+        if found is None:
+            return {**out, "error": "the still window was not found"}
+        out["window"] = found
+        region = (found["x"] + 20, found["y"] + 60, 640, 400)  # inside the page: no title bar, no cursor
+        for name, kw in (("region", {"region": region, "window_id": found["id"]}),
+                         ("window", {"window_id": found["id"]})):
+            with ss.ScreenStream(fps=args.fps, **kw) as stream:
+                stream.wait_newer(0, timeout=5)
+                time.sleep(1)
+                out[name] = watch_confirmations(stream, args.seconds)
+        return out
+    finally:
+        window.close()
+        server.shutdown()
+
+
 async def stream_click_run(call, app, rect: dict, backend, seconds: float, pad: int, pipeline: bool) -> dict:
     """rerun.sck_run with the bridge's screen stream: the canvas grown by ``pad`` points, the window tracked, each
     point mapped with Frame.to_window_picture (window picture at 1x) and clicked with main's click_code."""
@@ -295,7 +346,7 @@ async def stream_click_run(call, app, rect: dict, backend, seconds: float, pad: 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--part", choices=("cost", "click"), required=True)
+    parser.add_argument("--part", choices=("cost", "click", "idle"), required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--fps", type=int, default=60)
     parser.add_argument("--calls", type=int, default=40)
@@ -309,6 +360,8 @@ def main():
         sys.exit(reason)
     if args.part == "cost":
         result = cost(args)
+    elif args.part == "idle":
+        result = idle(args)
     else:
         rerun.sck_run = stream_click_run  # rerun.real's sck mode, with this stream
         ns = argparse.Namespace(mode="sck", pad=args.pad, pipeline=args.pipeline, seed=args.seed, out=args.out,

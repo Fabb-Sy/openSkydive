@@ -63,6 +63,8 @@ _HEAD = struct.Struct("<8I2Q6d2Q3I4x")  # magic..displayID, slotOffset, slotStri
 _LATEST, _SEEN = 96, 104
 _WINDOW = struct.Struct("<Q4dQQ")  # windowSeq, x, y, w, h, state, checked_ns at 128
 _WINDOW_AT = 128
+_CONFIRM = struct.Struct("<4Q")  # confirmSeq (lock), confirmed_seq, confirmed_ns, idle_count at 184
+_CONFIRM_AT = 184
 _SLOT = struct.Struct("<6Q4dQ")  # gen, seq, display, publish, arrival, pts, window x, y, w, h, state
 
 # Tracked window states.
@@ -133,6 +135,23 @@ class Window:
     @property
     def size(self) -> tuple[float, float]:
         return self.width, self.height
+
+
+@dataclass(frozen=True)
+class Confirmed:
+    """The helper's latest ScreenCaptureKit callback that was complete or idle.
+
+    At ``ns`` (helper arrival time, :func:`now_ns` clock) the screen still showed frame ``seq``: an idle
+    callback means nothing changed since that frame. ``idle_count`` counts idle callbacks since the start.
+    A frame ``f`` is known current up to ``ns`` when ``seq == f.seq``.
+    """
+
+    seq: int
+    ns: int
+    idle_count: int
+
+    def age_ms(self, now: int | None = None) -> float:
+        return ((now_ns() if now is None else now) - self.ns) / 1e6
 
 
 @dataclass(frozen=True)
@@ -469,6 +488,15 @@ class ScreenStream:
             if seq & 1 == 0 and struct.unpack_from("<Q", mm, _WINDOW_AT)[0] == seq:
                 return Window(x, y, w, h, state)
         raise ScreenStreamError("could not read the tracked window's place")
+
+    def confirmed(self) -> Confirmed | None:
+        """The latest complete-or-idle callback (see :class:`Confirmed`), or None before the first."""
+        mm = self._live()
+        for _ in range(100):
+            lock, seq, ns, idle = _CONFIRM.unpack_from(mm, _CONFIRM_AT)
+            if lock & 1 == 0 and struct.unpack_from("<Q", mm, _CONFIRM_AT)[0] == lock:
+                return None if lock == 0 else Confirmed(seq, ns, idle)
+        raise ScreenStreamError("could not read the helper's latest confirmation")
 
     def window_change(self) -> str | None:
         """Why the tracked window is not where it was when the stream started (None: it is, or none is tracked)."""

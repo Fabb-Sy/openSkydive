@@ -53,6 +53,8 @@ def main():
     p.add_argument("--frames", type=int, default=0)
     p.add_argument("--exit-after", type=int, default=0)
     p.add_argument("--window-script", default="")
+    p.add_argument("--idle-after", type=int, default=0)
+    p.add_argument("--no-frames", action="store_true")
     a = p.parse_args()
     if a.fail == "permission":
         fail(3, "permission", "ScreenCaptureKit refused (stand-in). Grant Screen Recording, then retry.")
@@ -105,7 +107,21 @@ def main():
     out.flush()
     os.set_blocking(1, False)
     seq = 0
+    confirm = [0, 0]  # lock, idle count
+
+    def confirmed(is_idle):
+        confirm[1] += is_idle
+        confirm[0] += 2
+        t = time.clock_gettime_ns(getattr(time, "CLOCK_UPTIME_RAW", time.CLOCK_MONOTONIC))
+        ss._CONFIRM.pack_into(mm, ss._CONFIRM_AT, confirm[0], seq, t, confirm[1])
+
+    while a.no_frames:  # ready, but no callback ever comes
+        time.sleep(0.05)
     while True:
+        if a.idle_after and seq >= a.idle_after:
+            confirmed(1)  # nothing new on screen: an idle callback each tick
+            time.sleep(1 / a.fps)
+            continue
         if (a.frames and seq >= a.frames) or (a.exit_after and seq >= a.exit_after):
             if a.exit_after:
                 unlink(a.shm)
@@ -125,6 +141,7 @@ def main():
         struct.pack_into("<Q", mm, meta, gen + 2)
         struct.pack_into("<Q", mm, ss._SEEN, seq)
         struct.pack_into("<Q", mm, ss._LATEST, seq)
+        confirmed(0)
         try:
             os.write(1, struct.pack("<Q", seq))
         except BlockingIOError:

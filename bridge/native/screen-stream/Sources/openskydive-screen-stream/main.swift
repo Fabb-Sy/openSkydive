@@ -13,6 +13,9 @@
 //     (generation odd while writing). The header's latest_seq names the newest complete frame.
 //   * With --window or --track-window the helper polls that window's bounds (CoreGraphics, no
 //     Screen Recording needed) and writes them into the header and into every frame's slot.
+//   * Every complete or idle ScreenCaptureKit callback is recorded in the header (confirmed_ns, confirmed_seq,
+//     idle_count; guarded by its own sequence lock), so a reader can tell "still the same picture as of T"
+//     from "no callback since T".
 //   * On failure it prints one JSON line {"error": kind, "message": ...} on stderr and exits:
 //     2 usage, 3 permission, 4 stream stopped, 5 system.
 //   * It exits (and unlinks the shared memory) on stdin EOF (the parent closed it or died),
@@ -40,6 +43,9 @@ enum H {  // header field offsets
     static let regionX = 48, regionY = 56, regionW = 64, regionH = 72, scaleX = 80, scaleY = 88
     static let latestSeq = 96, framesSeen = 104, helperPID = 112, windowID = 116, mode = 120
     static let windowSeq = 128, winX = 136, winY = 144, winW = 152, winH = 160, winState = 168, winCheckedNS = 176
+    // The latest ScreenCaptureKit callback that was complete or idle (idle: nothing changed since the last
+    // frame): its arrival time, the newest published seq at that time, and how many idle callbacks came.
+    static let confirmSeq = 184, confirmedSeq = 192, confirmedNS = 200, idleCount = 208
 }
 
 enum S {  // per-slot meta offsets
@@ -319,6 +325,22 @@ final class FrameSlots {
         }
     }
 
+    private var idle: UInt64 = 0
+
+    /// Record one complete or idle callback: the screen matched frame `latestSeq` at `atNS`.
+    /// Called from the capture queue only, after a complete frame's publish.
+    func confirm(atNS: UInt64, isIdle: Bool) {
+        if isIdle { idle &+= 1 }
+        let g = get64(H.confirmSeq)
+        put64(H.confirmSeq, g &+ 1)  // odd: being written
+        osd_fence()
+        put64(H.confirmedSeq, seq)
+        put64(H.confirmedNS, atNS)
+        put64(H.idleCount, idle)
+        osd_fence()
+        put64(H.confirmSeq, g &+ 2)
+    }
+
     func unlink() { shm_unlink(name) }
 }
 
@@ -387,10 +409,14 @@ final class Output: NSObject, SCStreamOutput, SCStreamDelegate {
         guard type == .screen, sb.isValid,
             let arr = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
             let info = arr.first,
-            let raw = info[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
-            let pb = sb.imageBuffer
+            let raw = info[.status] as? Int, let status = SCFrameStatus(rawValue: raw)
         else { return }
         let arrivalNS = nowNS()
+        if status == .idle {  // no new pixels: the last frame is still what is on screen
+            slot.confirm(atNS: arrivalNS, isIdle: true)
+            return
+        }
+        guard status == .complete, let pb = sb.imageBuffer else { return }
         seen &+= 1
         let displayNS = (info[.displayTime] as? UInt64).map(machToNS) ?? 0
         let pts = CMSampleBufferGetPresentationTimeStamp(sb)
@@ -410,6 +436,7 @@ final class Output: NSObject, SCStreamOutput, SCStreamDelegate {
                 for r in 0..<rows { memcpy(dst + r * dstBPR, src + r * srcBPR, rowBytes) }
             }
         }
+        slot.confirm(atNS: arrivalNS, isIdle: false)
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
@@ -524,6 +551,7 @@ func runSynthetic(_ o: Options, _ w: Int, _ h: Int) {
         let v = Int32(n & 0xFF)
         let t = nowNS()
         slot.publish(displayNS: t, arrivalNS: t, ptsNS: t, framesSeen: n) { dst in memset(dst, v, slot.bytesPerRow * slot.height) }
+        slot.confirm(atNS: t, isIdle: false)
     }
     announceReady(slot, extra: ["display": 0, "fps": o.fps, "source": "synthetic", "mode": "region",
                                 "window": o.trackWindow ?? 0])

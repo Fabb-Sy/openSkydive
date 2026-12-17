@@ -249,4 +249,34 @@ def test_the_real_helper_with_synthetic_frames():
         frame = s.wait_newer(0, timeout=5)
         newer = s.wait_newer(frame.seq, timeout=5)
         assert newer.seq > frame.seq and newer.bgr(63, 31) == (newer.seq & 0xFF,) * 3
+        assert s.confirmed().seq >= newer.seq and s.confirmed().idle_count == 0
     assert ss.list_displays() and isinstance(ss.list_windows(), list)
+
+
+# -- confirmations: complete and idle callbacks --------------------------------------------
+
+
+def test_idle_callbacks_confirm_the_last_frame_is_still_current(helper):
+    with stream(helper, "--idle-after", "2") as s:
+        last = s.wait_newer(1, timeout=5)
+        assert last.seq == 2
+        assert s.wait_newer(2, timeout=0.2) is None  # idle callbacks bring no frame
+        first = s.confirmed()
+        time.sleep(0.1)
+        later = s.confirmed()
+        assert first.seq == later.seq == last.seq
+        assert later.ns > first.ns >= last.arrival_ns and later.idle_count > first.idle_count > 0
+        assert 0 <= later.age_ms() < 1000
+
+
+def test_complete_frames_confirm_themselves(helper):
+    with stream(helper) as s:
+        frame = s.wait_newer(0, timeout=5)
+        confirmed = s.confirmed()
+        assert confirmed.seq >= frame.seq and confirmed.idle_count == 0 and confirmed.ns >= frame.arrival_ns
+
+
+def test_no_confirmation_before_the_first_callback(helper):
+    with stream(helper, "--no-frames") as s:
+        time.sleep(0.1)
+        assert s.confirmed() is None and s.latest() is None
