@@ -1,6 +1,7 @@
 """Runs scripts/prune_runtime.py on small fake runtimes in the Windows and the POSIX layout."""
 
 import contextlib
+import importlib.util
 import io
 import os
 import shutil
@@ -359,6 +360,8 @@ class Refusals(unittest.TestCase):
         self.assertTrue(keep.exists())
 
     def test_a_virtual_environment_is_refused_and_left_alone(self) -> None:
+        if importlib.util.find_spec("venv") is None:
+            self.skipTest("this python has no venv module (a pruned runtime)")
         venv = self.base / "venv"
         subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
         scripts = venv / ("Scripts" if os.name == "nt" else "bin")
