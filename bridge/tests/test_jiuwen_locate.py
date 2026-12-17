@@ -321,3 +321,16 @@ async def test_a_control_run_that_ended_on_a_moved_target_says_to_give_region_wh
     output = await jiuwen_local_tools.WatchAndClickTool(loop, region=region).invoke({})
     assert output.success and output.data["content"].startswith("Clicked “cell” 1 times")
     assert (watch_click.MOVED_HINT in output.data["content"]) is said
+
+
+def test_with_region_the_model_is_told_to_give_the_whole_grid_not_where_the_target_is_now():
+    """On the desktop a region that left out the grid's last column and rows ended the clicking 7 s in, and the cloud
+    model took 10 s to call again; the schema, description and prompt all say to give the whole grid."""
+    from openskydive_bridge import watch_click
+
+    schema, description, section = watch_click.offered(True)
+    for text in (schema["properties"]["region"]["description"], description, section):
+        flat = " ".join(text.split())
+        assert "whole" in flat and "grid" in flat and "not only where" in flat, flat
+    _, bare_description, bare_section = watch_click.offered(False)
+    assert "whole" not in bare_description + bare_section

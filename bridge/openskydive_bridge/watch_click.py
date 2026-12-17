@@ -91,8 +91,10 @@ TOOL_SCHEMA = {
                                                          f"at most {MAX_CLICKS}."},
         "region": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4,
                    "description": "Only for a target with no text that shows somewhere new each time (a game's lit "
-                                  "cell): [x0, y0, x1, y1] in the window picture's pixels, the part where it shows "
-                                  "(at least 112 px each way, at most 60% of the window). Every click stays inside."},
+                                  "cell): [x0, y0, x1, y1] in the window picture's pixels, the whole part where it can show: all "
+                                  "of the grid or game area, edges included, not only where it is now (at least 112 "
+                                  "px each way, at most 60% of the window). Every click stays inside; a target that "
+                                  "shows outside it ends the clicking."},
     },
 }
 
@@ -113,8 +115,9 @@ CONTROL_DESCRIPTION = (
 # that moves" took it for the whole tool and clicked a game's moving cell one computer_use step at a time.
 REGION_DESCRIPTION = (
     "Two ways. With `region`: keep clicking a target with no text that shows somewhere new each time (a game's "
-    "lit cell): it clicks blocks like the first one found, only inside that part of the window, and the user is "
-    "shown the part when asked. Without `region`: "
+    "lit cell): give the whole grid or game area as `region`, edges included, not only where the target is now; "
+    "it clicks blocks like the first one found, only inside that part of the window, and the user is shown the "
+    "part when asked. Without `region`: "
 )
 _STAYS_PUT = "so it does not follow a target that moves (a game's moving cell)"
 _CONTROL_WITH_REGION = CONTROL_DESCRIPTION.replace(_STAYS_PUT, "so without `region` it does not follow a target that moves")
@@ -133,7 +136,9 @@ found. It stops at `max_seconds` (default {DEFAULT_SECONDS:g}, at most {MAX_SECO
 changes or moves: read the app then, rather than starting it again.
 """
 REGION_SECTION = """For a target with no text that shows somewhere new each time (a game's lit cell), give `region=[x0, y0, x1, y1]`:
-the part of the window it shows in (at least 112 px each way, at most 60% of the window). It then clicks blocks of
+the whole part of the window it can show in: all of the grid or game area, its last row and column included, not
+only where the target is now, since a target that shows outside the region ends the clicking (at least 112 px each
+way, at most 60% of the window). It then clicks blocks of
 the same colour and size as the first one found, only inside that part, and stops when the window around it
 changes, something comes over it, or the target stops showing.
 """
