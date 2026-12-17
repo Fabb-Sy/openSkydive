@@ -165,6 +165,7 @@ class JiuwenAgent(RealAgent):
         log = self._run_log = RunLog.start(self._log_folder)
         log.mark("task_received", query_len=len(query))
         result = "failed"
+        self._runs += 1  # from the start, waiting for the build included (RealAgent._close_when_built)
         try:
             # Taken from the start: a follow-up during the build is this run's next instruction, not a new task.
             self._steering.started()
@@ -185,6 +186,7 @@ class JiuwenAgent(RealAgent):
             result = type(error).__name__
             raise
         finally:
+            self._runs -= 1
             self._steering.ended()
             log.mark("run_ended", result=result)
             self._run_log = RunLog.off()

@@ -24,18 +24,24 @@ TICK = 0.02
 class Built:
     """What a build leaves: an agent whose run answers at once."""
 
-    def __init__(self):
+    def __init__(self, close_fails=False):
         self.invoked = 0
         self.queries = []
         self.closed = False
+        self.happened = []
+        self._close_fails = close_fails
 
     async def invoke(self, inputs):
         self.invoked += 1
         self.queries.append(inputs["query"])
+        self.happened.append("acted")
         return {"output": "Done."}
 
     async def close(self):
         self.closed = True
+        self.happened.append("closed")
+        if self._close_fails:
+            raise OSError("driver gone")
 
 
 def slow(cls):
@@ -47,6 +53,7 @@ def slow(cls):
             self.builds = 0
             self.threads = []
             self.fail_next = False
+            self.close_fails = False
 
         def _build(self):
             self.builds += 1
@@ -55,7 +62,7 @@ def slow(cls):
             if self.fail_next:
                 self.fail_next = False
                 raise RuntimeError("build failed")
-            return Built()
+            return Built(self.close_fails)
 
     return Slow
 
@@ -153,6 +160,49 @@ async def test_a_close_cancelled_during_the_build_still_closes_what_it_builds(cl
     for _ in range(5):
         await asyncio.sleep(0)
     assert built.closed and agent._agent is None
+
+
+async def _close_cancelled_during_the_build(agent):
+    """A run stopped during the build, then a close of the agent cancelled while it waits for that build."""
+    run = _run(agent)
+    await asyncio.sleep(BUILD / 4)
+    building = agent._building
+    closing = asyncio.create_task(agent.close())
+    await asyncio.sleep(0)
+    run.cancel()
+    closing.cancel()
+    await asyncio.gather(run, closing, return_exceptions=True)
+    return building
+
+
+@pytest.mark.parametrize("cls", AGENTS)
+async def test_a_run_that_starts_during_the_build_keeps_the_agent_a_cancelled_close_put_off(cls):
+    agent = cls()
+    building = await _close_cancelled_during_the_build(agent)
+    assert await _run(agent, "c2") == "Done."
+    built = await building
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert built.happened == ["acted"] and agent._agent is built
+
+
+@pytest.mark.parametrize("cls", AGENTS)
+async def test_a_put_off_close_that_fails_is_logged_not_left_unretrieved(cls, caplog):
+    loop = asyncio.get_running_loop()
+    reported = []
+    loop.set_exception_handler(lambda loop, context: reported.append(context))
+    try:
+        agent = cls()
+        agent.close_fails = True
+        built = await (await _close_cancelled_during_the_build(agent))
+        for _ in range(5):
+            await asyncio.sleep(0)
+        gc.collect()
+        await asyncio.sleep(0)
+        assert built.happened == ["closed"] and reported == []
+        assert "Closing the agent after its build failed: OSError" in caplog.text
+    finally:
+        loop.set_exception_handler(None)
 
 
 @pytest.mark.parametrize("cls", AGENTS)
