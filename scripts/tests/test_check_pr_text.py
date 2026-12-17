@@ -130,6 +130,14 @@ class TheSections(Checked):
         for answer in ("`scripts/test.sh` passes: 65 tests OK", "- `scripts/test.sh` passes on macOS 15"):
             self.passes(TITLE, with_how(f"{HOW}\n\n{answer}\n"))
 
+    def test_a_box_answer_with_the_checklist_s_words_inside_it_is_filled_in(self):
+        self.passes(TITLE, with_how(f"{HOW}\n\n- [x] macOS 15: `scripts/test.sh` passes\n"))
+
+    def test_a_checklist_line_cut_short_is_not_the_last_heading_s_answer(self):
+        last = HEADINGS[-1]
+        body = filled().replace(f"## {last}\n\n{ANSWER}", f"## {last}").replace(TESTS_LINE, "- [ ] `scripts/test.sh` passes")
+        self.one_problem(TITLE, body, f'"{last}" is not filled in')
+
     def test_the_checklist_moved_under_another_heading_is_not_its_answer(self):
         body = with_how("").replace(TESTS_LINE, "").replace(READ_LINE, "") + f"\n{HOW}\n\n{TESTS_LINE}\n{READ_LINE}\n"
         self.one_problem(TITLE, body, '"How I checked it" is not filled in')
