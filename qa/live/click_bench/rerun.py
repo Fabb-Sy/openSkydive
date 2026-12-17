@@ -17,6 +17,7 @@ Two modes, reported apart:
 
 Usage (bridge venv with mlx-vlm and computer_use_agent; this checkout's bridge is put first on the path):
   <venv>/bin/python qa/live/click_bench/rerun.py --mode area --seed 1 --out <file.json>
+  <venv>/bin/python qa/live/click_bench/rerun.py --mode area --area-stream on --pointer off --seed 1 --out <file.json>
   <venv>/bin/python qa/live/click_bench/rerun.py --mode lower --seed 1 --out <file.json>
   <venv>/bin/python qa/live/click_bench/rerun.py --self-check     # host page and region finder, no desktop
 """
@@ -140,8 +141,9 @@ def page_numbers(result: dict | None) -> dict:
     return {k: result.get(k) for k in keep}
 
 
-async def area_run(call, app, region, backend, seconds: float, desk) -> dict:
-    """watch_and_click(region=...) as qa/local-model/click_bench.py's area_scenario runs it, on this page."""
+async def area_run(call, app, region, backend, seconds: float, desk, stream: bool = False) -> dict:
+    """watch_and_click(region=...) as qa/local-model/click_bench.py's area_scenario runs it, on this page. ``stream``:
+    with the screen stream as the product wires it (``jiuwen_local_tools.window_stream``)."""
     from click_bench import Clicks, area_speed, outside_points, question_problem, unpictured
     from openskydive_bridge.arbiter import Arbiter
     from openskydive_bridge.authorizer import Authorizer
@@ -178,7 +180,8 @@ async def area_run(call, app, region, backend, seconds: float, desk) -> dict:
 
     tool = WatchAndClick(TextFrames(clicks, authorizer), backend, step, authorizer, watch=input_watch(desk.idle),
                          holds=lambda: authorizer.holds, front=desk.foreground.front, revoke=authorizer.revoke,
-                         desk=desk.desk, hands_busy=authorizer.hands_busy, hands_free=authorizer.hands_free)
+                         desk=desk.desk, hands_busy=authorizer.hands_busy, hands_free=authorizer.hands_free,
+                         stream=_window_stream() if stream else None)
     started = time.monotonic()
     done = await tool({"app": app, "target": INSTRUCTION, "region": region, "max_seconds": seconds,
                        "max_clicks": 1000})
@@ -189,13 +192,24 @@ async def area_run(call, app, region, backend, seconds: float, desk) -> dict:
     return {"ended": done.ended, "text": done.text, "clicks": done.clicks, "click_calls": len(clicks.spans),
             "asked": asked, "hands": hands, "missed": authorizer._missed,  # noqa: SLF001
             "loop_seconds": round(finished - started, 3), "outside_area": outside_points(clicks.points, region),
-            "first": record.get("first"),
+            "first": record.get("first"), "stream": record.get("stream"),
+            "stream_stopped": record.get("stream_stopped"), "checks": record.get("checks"),
+            "sources": _count(c.get("source", "driver") for c in cycles),
             "parts": {name: common.percentiles([c[name] for c in cycles if name in c])
-                      for name in ("frame_ms", "model_ms", "read_to_click_ms", "click_ms")},
+                      for name in ("frame_ms", "frame_age_ms", "model_ms", "read_to_click_ms", "click_ms")},
             "late": sum(1 for c in cycles if "late_ms" in c),
             "misses_by_code": _count(c.get("miss") for c in cycles if "miss" in c),
             "speed": area_speed(cycles, clicks.spans, None, len(clicks.spans), finished - started),
             "cycles": cycles}
+
+
+def _window_stream():
+    from openskydive_bridge.jiuwen_local_tools import window_stream
+
+    opener = window_stream()
+    if opener is None:
+        raise SystemExit("--area-stream on: the screen stream helper is not offered here (scripts/build-screen-stream.sh)")
+    return opener
 
 
 def _count(items) -> dict:
@@ -497,7 +511,7 @@ async def real(args) -> dict:
             return {**meta, "error": "the canvas was not found in the picture"}
         seconds = DURATION + 5  # the page starts on the first hit and ends itself at 60 s
         if args.mode == "area":
-            out = await area_run(call, app, region, backend, seconds, Desk())
+            out = await area_run(call, app, region, backend, seconds, Desk(), stream=args.area_stream == "on")
         elif args.mode == "sck":
             for _ in range(40):
                 if server.rect:
@@ -551,6 +565,8 @@ def main():
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--read", choices=("plain", "text"), default="plain", help="lower mode's picture read")
+    parser.add_argument("--area-stream", choices=("off", "on"), default="off",
+                        help="area mode: the screen stream frame source (the product's, where its helper is built)")
     parser.add_argument("--self-check", action="store_true")
     parser.add_argument("--label", default="")
     parser.add_argument("--pointer", choices=("default", "on", "off"), default="default",
@@ -562,7 +578,7 @@ def main():
     if not args.mode or not args.out:
         parser.error("--mode and --out are needed for a real run")
     result = asyncio.run(real(args))
-    result = {"mode": args.mode, "seed": args.seed, "read": args.read, "pad": args.pad,
+    result = {"mode": args.mode, "seed": args.seed, "read": args.read, "pad": args.pad, "area_stream": args.area_stream,
               "pipeline": args.pipeline, "side": args.side or 448, "pointer": args.pointer, "when": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
               "source": common.git_state(), "driver": common.driver_version(),
               "machine": {"system": sys.platform, "machine": platform.machine()}, **result}
