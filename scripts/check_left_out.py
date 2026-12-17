@@ -1,9 +1,6 @@
-"""Exits non-zero when a site-packages folder still holds a distribution that scripts/left-out-packages.txt names,
-or when the list names one the app needs: a requirement of the distributions its walked packages come from, or
-the distribution of a package it imports only when it calls the model (openskydive_bridge.doctor).
+"""Fails if a listed distribution is installed, is a direct requirement of the app's, or provides a call-time package."""
 
-Usage: check_left_out.py <list> <site-packages folder>, with PYTHONPATH set to the bridge folder.
-"""
+# Usage: check_left_out.py <list> <site-packages folder>, with PYTHONPATH set to the bridge folder.
 
 import re
 import sys
@@ -32,12 +29,13 @@ def listed_names(text: str) -> dict[str, str]:
 
 
 def imports(dist: Distribution) -> set[str]:
-    """The top-level modules and packages a distribution installed, from its RECORD."""
+    """The top-level modules and packages a distribution installed, from its RECORD, whose files are still there."""
     tops: set[str] = set()
     for file in dist.files or []:
         top = file.parts[0]
-        # RECORD also lists launchers outside site-packages (..) and the distribution's own metadata.
-        if top != ".." and not top.endswith(".dist-info") and top != "__pycache__":
+        # RECORD also lists launchers outside site-packages (..), the distribution's own metadata, and files the
+        # prune step deleted; Python 3.12 drops the deleted ones itself, 3.11 does not.
+        if top != ".." and not top.endswith(".dist-info") and top != "__pycache__" and Path(file.locate()).exists():
             tops.add(top.removesuffix(".py"))
     return tops
 
@@ -49,8 +47,11 @@ def problems(listed: dict[str, str], site: Path) -> list[str]:
         for top in imports(dist):
             providers.setdefault(top, []).append(dist)
     found = [f"{dist.name} is on the list and still installed" for name, dist in installed.items() if name in listed]
-    walked = {package.partition(".")[0] for package in WALKED}
-    for app in {dist.name: dist for package in walked for dist in providers.get(package, [])}.values():
+    app_dists: dict[str, Distribution] = {}
+    for package in WALKED:
+        for dist in providers.get(package.partition(".")[0], []):
+            app_dists[dist.name] = dist
+    for app in app_dists.values():
         # Every requirement counts, whatever its marker: the guard errs towards keeping a distribution.
         for requirement in app.requires or []:
             name = NAME.match(requirement)
@@ -58,10 +59,10 @@ def problems(listed: dict[str, str], site: Path) -> list[str]:
                 found.append(f"{listed[canonical(name.group())]} is a requirement of {app.name}, whose code the app runs")
     for package in CALL_TIME_PACKAGES:
         if package not in providers:
-            found.append(f"no installed distribution provides {package}, which the app imports when it calls the model")
+            found.append(f"no installed distribution provides {package}, which the app imports only at call time")
         for dist in providers.get(package, []):
             if canonical(dist.name) in listed:
-                found.append(f"{dist.name} provides {package}, which the app imports when it calls the model")
+                found.append(f"{dist.name} provides {package}, which the app imports only at call time")
     return found
 
 

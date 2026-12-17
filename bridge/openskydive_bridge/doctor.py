@@ -32,10 +32,12 @@ WALKED = (
 )
 # A package's __main__ is its program: importing computer_use_mcp.__main__ starts the MCP server on stdin.
 ENTRY_POINT = "__main__"
-# Packages that code on a model call's path imports only inside a function, so the walk never loads them:
+# Packages that code on an agent turn's path imports only inside a function, so the walk never loads them:
 # - anthropic: openJiuwen's Anthropic client, which provider anthropic uses (model_config.ANTHROPIC_CLIENT).
 # - httpcore: httpx imports it when it builds a client, for every provider.
-CALL_TIME_PACKAGES = ("anthropic", "httpcore")
+# - trafilatura: openJiuwen's context engine imports it by name in a try when it compresses HTML; without it the
+#   compression is skipped and nothing fails.
+CALL_TIME_PACKAGES = ("anthropic", "httpcore", "trafilatura")
 PING_TIMEOUT = 20.0
 PING_MAX_TOKENS = 16
 

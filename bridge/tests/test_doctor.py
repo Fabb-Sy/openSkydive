@@ -111,9 +111,9 @@ def test_modules_that_fail_alike_share_one_error_and_each_error_is_named_once(tm
     )
 
 
-# The walk never loads these: openJiuwen's Anthropic client imports anthropic, and httpx imports httpcore, inside
-# the functions a model call runs.
-@pytest.mark.parametrize("package", ["anthropic", "httpcore"])
+# The walk never loads these: openJiuwen's Anthropic client imports anthropic, httpx imports httpcore, and openJiuwen's
+# HTML compression imports trafilatura, inside the functions an agent turn runs.
+@pytest.mark.parametrize("package", ["anthropic", "httpcore", "trafilatura"])
 def test_a_package_imported_only_when_the_model_is_called_is_named(package: str) -> None:
     assert doctor.runtime_problem(missing(package)) == f"ModuleNotFoundError: No module named '{package}' (in {package})"
 

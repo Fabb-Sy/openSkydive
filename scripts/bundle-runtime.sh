@@ -45,7 +45,7 @@ rm -rf "$RUNTIME"
 cp -Rp "$python_home" "$RUNTIME"
 uv pip install -q --python "$RUNTIME/bin/python3" --break-system-packages \
   -r "$ROOT/bridge/pyproject.toml" --extra mcp "$wheel[agent]" opentelemetry-exporter-otlp-proto-common
-uv pip uninstall -q --python "$RUNTIME/bin/python3" --break-system-packages -r "$ROOT/scripts/left-out-packages.txt"
+uv pip uninstall --python "$RUNTIME/bin/python3" --break-system-packages -r "$ROOT/scripts/left-out-packages.txt"
 # Hash-checked bytecode stays valid after copies reset file times, so Python never rewrites it in the app.
 "$RUNTIME/bin/python3" -m compileall -q -f -j 0 --invalidation-mode unchecked-hash "$RUNTIME/lib"
 

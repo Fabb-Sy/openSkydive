@@ -52,7 +52,7 @@ Copy-Item -Recurse (Split-Path -Parent $python) $Runtime
 uv pip install -q --python "$Runtime\python.exe" --break-system-packages `
   -r "$Root\bridge\pyproject.toml" --extra mcp "$wheel[agent]" opentelemetry-exporter-otlp-proto-common
 Run "Installing computer-use into the runtime"
-uv pip uninstall -q --python "$Runtime\python.exe" --break-system-packages -r "$PSScriptRoot\left-out-packages.txt"
+uv pip uninstall --python "$Runtime\python.exe" --break-system-packages -r "$PSScriptRoot\left-out-packages.txt"
 Run "Leaving out the packages the app never imports"
 # Hash-checked bytecode stays valid after copies reset file times, so Python never rewrites it in the app.
 & "$Runtime\python.exe" -m compileall -q -f -j 0 --invalidation-mode unchecked-hash "$Runtime\Lib"

@@ -2,7 +2,7 @@
 # line, the same list on every system. They come with openjiuwen's requirements and serve parts of openJiuwen and of
 # its requirements that neither agent calls: both agents' turns run, against each model client, without
 # them. A name not installed on a system is skipped. check_left_out.py fails the build if one is still installed,
-# or if the list names a requirement of computer-use or a package the app imports when it calls the model.
+# or if the list names a requirement of computer-use or a package the app imports only at call time.
 
 # Plotting: matplotlib and what only it requires.
 matplotlib
@@ -76,11 +76,11 @@ pypdfium2
 markdownify
 mermaid_py
 
-# Command-line frameworks, and the syntax highlighter rich uses only to colour code.
+# Command-line frameworks. pygments stays: rich's logging handler, which mcp's FastMCP installs, imports it when it
+# logs an exception.
 typer
 shellingham
 annotated_doc
-pygments
 
 # Other openJiuwen features: program optimisation, GitCode pull requests, the IntelliRouter model client, a loguru
 # logger, ontology extraction, agent teams' database; openjiuwen never imports cacheout.
