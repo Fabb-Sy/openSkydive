@@ -1,10 +1,10 @@
 # Checks a pull request's title and description against .github/pull_request_template.md.
-# pull_request_target runs this file and the script from main, also for a fork's first pull request.
-# Never check out or run the pull request's own code here: the job reads the event's text and nothing else.
+# GitHub blocks pull_request_target on public repositories by default.
+# The pull request's own copy of this file and the script run, with a read-only token and no secrets.
 name: pr-text
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened, ready_for_review, converted_to_draft]
 
 permissions:
