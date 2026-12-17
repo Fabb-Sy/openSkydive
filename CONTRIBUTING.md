@@ -141,8 +141,7 @@ describe the tool in the README's [MCP section](README.md#use-it-from-other-agen
 - **Fill in the template.** Start with why: the problem, and who has it.
 - **A fix comes with a test** that fails without it.
 - **Anything you can see** comes with a before and after picture or clip.
-- **Licence.** Your contribution is licensed under [Apache-2.0](LICENSE), like the rest of the project. No
-  sign-off line is needed.
+- **Licence.** Contributions are licensed under [Apache-2.0](LICENSE). No sign-off line is needed.
 
 The maintainers in [`.github/CODEOWNERS`](.github/CODEOWNERS) are asked for a review automatically. If a week
 passes without a reply, mention one of them on the pull request.
@@ -158,8 +157,7 @@ AI tools are welcome. You are responsible for what you submit:
 - **Edit what it wrote** in issues and comments, so they are accurate and short.
 
 Coding agents should read [AGENTS.md](AGENTS.md). A pull request its author has not checked or cannot
-explain may be closed. This policy follows [vLLM-Omni's](https://github.com/vllm-project/vllm-omni/blob/main/docs/contributing/README.md#ai-usage-policy),
-which is adapted from Ghostty's.
+explain may be closed.
 
 ## Safety when you review
 
