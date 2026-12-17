@@ -618,7 +618,7 @@ class AreaClicker:
                                                       "another app coming to the front could not be told")
                     break
                 stage("before_front")
-                if front is not None and self._front() != front:
+                if front is not None and self._front_now(source, cycle) != front:
                     ended = "front_changed"
                     break
                 stage("front")
@@ -786,6 +786,21 @@ class AreaClicker:
         image = _pasted(backdrop, shot.image)
         return Look(Taken(self._clock() - age), image, lines, asked.window, grid(image, asked.content),
                     asked.content, asked.scale, (), source="frames", seq=shot.seq)
+
+    def _front_now(self, source: FrameSource | None, cycle: dict):
+        """The app in front before a click: from the frame source where it vouches for a current answer (its helper
+        reads it every 20 ms), else from the system (``front``), as without a source. The same answer either way."""
+        read = getattr(source, "front", None) if source is not None else None
+        if read is not None:
+            try:
+                known, app = read()
+            except Exception:  # noqa: BLE001 - a source that cannot tell: the system is asked
+                known, app = False, None
+            if known:
+                cycle["front_from"] = "source"
+                return app
+        cycle["front_from"] = "system"
+        return self._front()
 
     def _close_source(self, source: FrameSource) -> None:
         try:

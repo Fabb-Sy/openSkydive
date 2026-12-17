@@ -203,6 +203,7 @@ async def area_run(call, app, region, backend, seconds: float, desk, stream: str
             "frames_stopped": record.get("frames_stopped"), "checks": record.get("checks"),
             "sources": _count(c.get("source", "driver") for c in cycles),
             "confirmed": sum(1 for c in cycles if c.get("confirmed")),  # a still frame used again on the stream's word
+            "front_from": _count(c["front_from"] for c in cycles if "front_from" in c),  # helper or system read
             # ms from a clicked cycle's start to each stage (watch_area's ``at``), p50: where the cycle's time goes
             "stages_p50": {name: common.percentiles([c["at"][name] for c in cycles if "clicked" in c.get("at", {})
                                                      and name in c["at"]]).get("p50")

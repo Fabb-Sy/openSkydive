@@ -57,6 +57,11 @@ def main():
     p.add_argument("--no-frames", action="store_true")
     # as the helper: a callback whose frame is not published (no pixels, another status) before the idle ones
     p.add_argument("--unpublished-before-idle", action="store_true")
+    # as the helper: the app in front, published each tick (--front-pid; --front-is-own flags it as openSkydive's)
+    p.add_argument("--front-own")
+    p.add_argument("--front-pid", type=int, default=4242)
+    p.add_argument("--front-is-own", action="store_true")
+    p.add_argument("--front-once", action="store_true")  # read once, then never again (a stalled helper)
     a = p.parse_args()
     if a.fail == "permission":
         fail(3, "permission", "ScreenCaptureKit refused (stand-in). Grant Screen Recording, then retry.")
@@ -111,6 +116,17 @@ def main():
     seq = 0
     confirm = [0, 0, False]  # lock, idle count, a callback since the last publish was not published
 
+    front = [0]
+
+    def front_now():
+        if not a.front_own or (a.front_once and front[0]):
+            return
+        front[0] += 2
+        t = time.clock_gettime_ns(getattr(time, "CLOCK_UPTIME_RAW", time.CLOCK_MONOTONIC))
+        ss._FRONT.pack_into(mm, ss._FRONT_AT, front[0], a.front_pid, t, 1 if a.front_is_own else 0)
+
+    front_now()
+
     def confirmed(is_idle):
         confirm[1] += is_idle
         confirm[0] += 2
@@ -120,6 +136,7 @@ def main():
     while a.no_frames:  # ready, but no callback ever comes
         time.sleep(0.05)
     while True:
+        front_now()
         if a.idle_after and seq >= a.idle_after:
             if a.unpublished_before_idle and not confirm[2]:
                 confirm[2] = True  # as the helper's ``dropped``: nothing is vouched for until the next publish

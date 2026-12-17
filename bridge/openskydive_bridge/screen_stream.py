@@ -65,6 +65,8 @@ _WINDOW = struct.Struct("<Q4dQQ")  # windowSeq, x, y, w, h, state, checked_ns at
 _WINDOW_AT = 128
 _CONFIRM = struct.Struct("<4Q")  # confirmSeq (lock), confirmed_seq, confirmed_ns, idle_count at 184
 _CONFIRM_AT = 184
+_FRONT = struct.Struct("<4Q")  # frontSeq (lock), pid, read_ns, flags (1: openSkydive's own) at 216 (``front_own``)
+_FRONT_AT = 216
 _SLOT = struct.Struct("<6Q4dQ")  # gen, seq, display, publish, arrival, pts, window x, y, w, h, state
 
 # Tracked window states.
@@ -152,6 +154,16 @@ class Confirmed:
 
     def age_ms(self, now: int | None = None) -> float:
         return ((now_ns() if now is None else now) - self.ns) / 1e6
+
+
+@dataclass(frozen=True)
+class FrontApp:
+    """The app in front as the helper read it at ``ns`` (:func:`now_ns` clock): ``pid`` (0: none), and whether it is
+    openSkydive's own bar (``own``). The helper reads it on every activation and every 20 ms."""
+
+    pid: int
+    ns: int
+    own: bool
 
 
 @dataclass(frozen=True)
@@ -320,7 +332,7 @@ class ScreenStream:
     def __init__(self, region: Rect | None = None, window_id: int | None = None, fps: int = 60,
                  scale: float | None = None, cursor: bool = False, slots: int = 3,
                  helper: Path | str | None = None, synthetic: tuple[int, int] | None = None,
-                 start_timeout: float = 10.0, extra_args: list[str] | None = None):
+                 start_timeout: float = 10.0, extra_args: list[str] | None = None, front_own: str | None = None):
         if region is None and window_id is None and synthetic is None:
             raise ValueError("give a region, a window, or both")
         self._helper = Path(helper) if helper is not None else helper_path()
@@ -333,6 +345,8 @@ class ScreenStream:
             args += ["--scale", repr(float(scale))]
         if cursor:
             args.append("--cursor")
+        if front_own:  # the helper also publishes the app in front; this bundle id is flagged as openSkydive's own
+            args += ["--front-own", front_own]
         if synthetic is not None:
             args += ["--synthetic", f"{synthetic[0]}x{synthetic[1]}"]
         self._args = args + list(extra_args or [])
@@ -488,6 +502,15 @@ class ScreenStream:
             if seq & 1 == 0 and struct.unpack_from("<Q", mm, _WINDOW_AT)[0] == seq:
                 return Window(x, y, w, h, state)
         raise ScreenStreamError("could not read the tracked window's place")
+
+    def front(self) -> FrontApp | None:
+        """The app in front as the helper last read it (started with ``front_own``), or None before its first read."""
+        mm = self._live()
+        for _ in range(100):
+            lock, pid, ns, flags = _FRONT.unpack_from(mm, _FRONT_AT)
+            if lock & 1 == 0 and struct.unpack_from("<Q", mm, _FRONT_AT)[0] == lock:
+                return None if lock == 0 else FrontApp(pid, ns, bool(flags & 1))
+        raise ScreenStreamError("could not read the helper's front app")
 
     def confirmed(self) -> Confirmed | None:
         """The latest complete-or-idle callback (see :class:`Confirmed`), or None before the first."""

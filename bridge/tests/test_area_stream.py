@@ -114,10 +114,10 @@ def test_the_stream_is_started_on_the_windows_place_at_the_drivers_scale_or_not_
     module = Module([window()])
     opened = open_window_stream('Window 0: "Board", App: Board', "Board", (600, 500), module=module)
     assert isinstance(opened, WindowStream) and area_stream.MODE == "region"
-    assert module.started == [{"region": (10, 20, 600, 500), "window_id": 1, "scale": 1.0}]  # its place on screen
+    assert module.started == [{"region": (10, 20, 600, 500), "window_id": 1, "scale": 1.0, "front_own": "dev.thinkflowlab.openskydive"}]
     module = Module([window()])
     open_window_stream('Window 0: "Board", App: Board', "Board", (600, 500), module=module, mode="window")
-    assert module.started == [{"region": None, "window_id": 1, "scale": 1.0}]  # its own pixels, as the driver's picture
+    assert module.started == [{"region": None, "window_id": 1, "scale": 1.0, "front_own": "dev.thinkflowlab.openskydive"}]  # its own pixels
     caption = 'Window 0: "Board", App: Board'
     assert open_window_stream(caption, "Board", (600, 500), module=Module([], offered="not macOS")) == "not macOS"
     assert "no on-screen window" in open_window_stream(caption, "Board", (600, 500), module=Module([]))
@@ -160,3 +160,31 @@ def test_a_still_frame_is_handed_out_again_only_on_the_streams_own_recent_confir
     assert source.again(4) is None
     del frames.confirmed  # a stream that keeps no confirmations
     assert source.again(4) is None
+
+
+def test_the_app_in_front_comes_from_the_helper_only_while_its_answer_is_current():
+    """``front``: as foreground.MacForeground.front (the pid; None for openSkydive's own bar or none), from the
+    helper's read if at most FRONT_GAP old; otherwise not known, and the loop asks the system."""
+    from openskydive_bridge.area_stream import FRONT_GAP
+
+    now = 2_000_000_000
+    frames = Frames([])
+    source = WindowStream(frames, (600, 500), now_ns=lambda: now, monotonic=lambda: 100.0)
+    assert source.front() == (False, None)  # a stream that does not publish it
+    frames.front = lambda: frames.latest
+    frames.latest = None
+    assert source.front() == (False, None)  # no read yet
+    frames.latest = screen_stream.FrontApp(77, now - 20_000_000, False)
+    assert source.front() == (True, 77)
+    frames.latest = screen_stream.FrontApp(77, now - 20_000_000, True)
+    assert source.front() == (True, None)  # openSkydive's own bar: None, as MacForeground gives
+    frames.latest = screen_stream.FrontApp(0, now - 20_000_000, False)
+    assert source.front() == (True, None)  # no app in front
+    frames.latest = screen_stream.FrontApp(77, now - int((FRONT_GAP + 0.01) * 1e9), False)
+    assert source.front() == (False, None)  # the helper stopped reading it
+
+    def broken():
+        raise screen_stream.ScreenStreamError("closed")
+
+    frames.front = broken
+    assert source.front() == (False, None)

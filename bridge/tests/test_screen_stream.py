@@ -241,6 +241,39 @@ def test_find_window():
 # -- the real helper, when built (macOS) --------------------------------------------------
 
 
+def test_the_helper_publishes_the_app_in_front_and_a_stalled_one_is_not_believed(helper):
+    from openskydive_bridge.area_stream import WindowStream
+
+    with stream(helper, "--front-pid", "77", front_own="dev.own") as s:
+        s.wait_newer(0, timeout=5)
+        latest = s.front()
+        assert latest.pid == 77 and not latest.own and 0 <= (ss.now_ns() - latest.ns) / 1e9 < 1
+        assert WindowStream(s, (8, 4)).front() == (True, 77)
+    with stream(helper, "--front-pid", "77", "--front-is-own", front_own="dev.own") as s:
+        s.wait_newer(0, timeout=5)
+        assert s.front().own and WindowStream(s, (8, 4)).front() == (True, None)
+    with stream(helper, "--front-pid", "77", "--front-once", front_own="dev.own") as s:
+        s.wait_newer(0, timeout=5)
+        time.sleep(0.2)
+        assert WindowStream(s, (8, 4)).front() == (False, None)  # read once, long ago: the system is asked
+    with stream(helper) as s:
+        s.wait_newer(0, timeout=5)
+        assert s.front() is None  # not asked to publish it
+
+
+@pytest.mark.skipif(ss.offered() is not None or sys.platform != "darwin", reason="the macOS helper is not built here")
+def test_the_real_helpers_front_app_is_the_one_launch_services_gives():
+    """The helper's NSWorkspace answer against foreground.MacForeground (lsappinfo) on this Mac, the desktop as it is."""
+    from openskydive_bridge.foreground import OWN_BUNDLE_ID, MacForeground
+
+    with ss.ScreenStream(region=(10, 20, 32, 16), synthetic=(64, 32), fps=60, front_own=OWN_BUNDLE_ID) as s:
+        s.wait_newer(0, timeout=5)
+        time.sleep(0.1)
+        latest = s.front()
+        helper = None if latest.own or latest.pid <= 0 else latest.pid
+        assert helper == MacForeground().front()
+
+
 @pytest.mark.skipif(ss.offered() is not None, reason="the macOS helper is not built here")
 def test_the_real_helper_with_synthetic_frames():
     """The Swift helper's own synthetic source: its layout and pipe as this reader reads them (no Screen Recording)."""

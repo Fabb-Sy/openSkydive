@@ -41,6 +41,8 @@ class FrameSource(Protocol):
     # Optional: ``again(seq) -> Shot | None``, the frame ``seq`` (the newest handed out) once more, timed at the
     # latest moment the source itself confirmed the screen still showed it, or None when it cannot vouch for that.
     # A source without it is read anew from the driver on a still screen. (``watch_area`` asks with getattr.)
+    # Optional: ``front() -> (known, pid)``, the app in front as ``foreground`` reads it, where the source can tell it
+    # cheaply and currently; ``known`` False: the loop asks the system itself.
 
     def window_change(self) -> str | None:
         """Why the window is not where and as large as when the source opened (``moved``, ``changed size``, ``not

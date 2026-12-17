@@ -1022,3 +1022,41 @@ def test_every_clicked_cycle_records_when_it_reached_each_stage_in_order():
     for cycle in done.record["cycles"]:
         at = cycle["at"]
         assert list(at) == order and [at[name] for name in order] == sorted(at.values())
+
+
+class FrontStream(Stream):
+    """As ``Stream``, telling the app in front: ``fronts`` in turn ((known, pid)), the last one repeated."""
+
+    def __init__(self, desk, frames, fronts, **kwargs):
+        super().__init__(desk, frames, **kwargs)
+        self.fronts, self.asked_front = list(fronts), 0
+
+    def front(self):
+        self.asked_front += 1
+        return self.fronts.pop(0) if len(self.fronts) > 1 else self.fronts[0]
+
+
+def test_the_app_in_front_comes_from_the_source_where_it_can_tell_else_from_the_system():
+    desk = StreamDesk([{"lit": (2, 3)}])
+    system = []
+
+    def front():
+        system.append(1)
+        return 5
+
+    stream = FrontStream(desk, [{"lit": (2, 3)}] + moving(6, start=3), [(True, 5), (False, None), (True, 5)])
+    done = go(loop(desk, frames=stream.open, front=front), most=4)
+    assert done.clicks == 4 and stream.asked_front == 3
+    assert [c.get("front_from") for c in done.record["cycles"] if "front_from" in c] == ["source", "system", "source"]
+    # the check that it can be read at all, where the first click left it, and once when the source could not tell
+    assert len(system) == 3
+
+
+def test_another_app_in_front_by_the_sources_word_ends_it_before_the_click():
+    desk = StreamDesk([{"lit": (2, 3)}])
+    stream = FrontStream(desk, [{"lit": (2, 3)}] + moving(6, start=3), [(True, 5), (True, 9)])
+    done = go(loop(desk, frames=stream.open, front=lambda: 5), most=5)
+    assert done.ended == "front_changed" and done.clicks == 2
+    stream = FrontStream(desk := StreamDesk([{"lit": (2, 3)}]), [{"lit": (2, 3)}] + moving(6, start=3), [(True, None)])
+    done = go(loop(desk, frames=stream.open, front=lambda: 5), most=5)
+    assert done.ended == "front_changed" and done.clicks == 1  # openSkydive's own bar, or none: not the app

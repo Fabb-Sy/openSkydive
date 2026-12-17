@@ -34,6 +34,9 @@ MODE = "region"  # what the stream captures: "region" (its place on screen) or "
 # s since the stream's latest confirmation beyond which it vouches for nothing: its callbacks have stopped. On a still
 # region ScreenCaptureKit confirms ~26 times a second (screen-stream session: gap p50 32 ms).
 CONFIRM_GAP = 0.1
+# s since the helper last read the app in front beyond which its answer is not used (it reads every 20 ms): the
+# loop then asks the system itself (``foreground``), as without a stream.
+FRONT_GAP = 0.1
 # The driver's own lines (plan_steps): its header ``App: "X".`` alone on a line, or its window line
 # ``Window 0: "Title", App: "X"`` (plain in older drivers), at a line's start: text the window shows (its recognised
 # lines are in the same caption, quoted inside a list) is not read for it.
@@ -137,6 +140,22 @@ class WindowStream:
             return None
         return Shot(self._last[1], self._monotonic() - since - DELIVERY, seq)
 
+    def front(self) -> tuple[bool, int | None]:
+        """The app in front, as ``foreground.MacForeground.front`` gives it (its pid; None for openSkydive's own bar
+        or none), from the helper's latest read: ``(True, pid)``. ``(False, None)`` when the helper cannot vouch for
+        it (no read yet, the latest older than ``FRONT_GAP``, the stream unreadable): ask the system instead."""
+        read = getattr(self._stream, "front", None)
+        try:
+            latest = read() if read is not None else None
+        except screen_stream.ScreenStreamError:
+            return False, None
+        if latest is None:
+            return False, None
+        since = (self._now_ns() - latest.ns) / 1e9
+        if since < 0 or since > FRONT_GAP:
+            return False, None
+        return True, (None if latest.own or latest.pid <= 0 else latest.pid)
+
     def window_change(self) -> str | None:
         return self._stream.window_change()
 
@@ -159,7 +178,9 @@ def open_window_stream(caption: str, title: str, content: tuple[int, int], *, mo
             return found
         window, scale = found
         region = (window["x"], window["y"], window["width"], window["height"]) if mode == "region" else None
-        stream = module.ScreenStream(region=region, window_id=window["id"], scale=scale)
+        from .foreground import OWN_BUNDLE_ID
+
+        stream = module.ScreenStream(region=region, window_id=window["id"], scale=scale, front_own=OWN_BUNDLE_ID)
         stream.start()
     except (module.ScreenStreamError, OSError, ValueError, subprocess.SubprocessError) as error:  # no permission, no helper, a bad answer
         return f"the screen stream could not start: {error}"

@@ -21,6 +21,7 @@
 //   * It exits (and unlinks the shared memory) on stdin EOF (the parent closed it or died),
 //     SIGTERM/SIGINT/SIGHUP, or a broken stdout.
 
+import AppKit
 import CShim
 import CoreGraphics
 import CoreMedia
@@ -46,6 +47,9 @@ enum H {  // header field offsets
     // The latest ScreenCaptureKit callback that was complete or idle (idle: nothing changed since the last
     // frame): its arrival time, the newest published seq at that time, and how many idle callbacks came.
     static let confirmSeq = 184, confirmedSeq = 192, confirmedNS = 200, idleCount = 208
+    // The app in front (``--front-own``): a sequence lock, its pid (0: none), when it was last read, and flags
+    // (1: it is the app whose bundle id --front-own names, i.e. openSkydive's own bar).
+    static let frontSeq = 216, frontPID = 224, frontNS = 232, frontFlags = 240
 }
 
 enum S {  // per-slot meta offsets
@@ -89,6 +93,7 @@ struct Options {
     var synthetic: (Int, Int)? = nil  // generate frames without ScreenCaptureKit (tests)
     var listDisplays = false
     var listWindows = false
+    var frontOwn: String? = nil  // publish the app in front; this bundle id is flagged as openSkydive's own
 }
 
 func parseArgs() -> Options {
@@ -122,6 +127,7 @@ func parseArgs() -> Options {
             o.synthetic = (p[0], p[1])
         case "--list-displays": o.listDisplays = true
         case "--list-windows": o.listWindows = true
+        case "--front-own": o.frontOwn = next(a)
         default: fail(2, "usage", "unknown argument \(a)")
         }
     }
@@ -346,6 +352,18 @@ final class FrameSlots {
         put64(H.confirmSeq, g &+ 2)
     }
 
+    /// The app in front as last read: its pid (0: none) and whether it is openSkydive's own bar. Main queue only.
+    func setFront(pid: UInt64, own: Bool, atNS: UInt64) {
+        let g = get64(H.frontSeq)
+        put64(H.frontSeq, g &+ 1)  // odd: being written
+        osd_fence()
+        put64(H.frontPID, pid)
+        put64(H.frontNS, atNS)
+        put64(H.frontFlags, own ? 1 : 0)
+        osd_fence()
+        put64(H.frontSeq, g &+ 2)
+    }
+
     /// A callback whose frame was not published: confirmations vouch for nothing until the next publish.
     func dropped(atNS: UInt64) {
         unpublished = true
@@ -388,10 +406,30 @@ func announceReady(_ slot: FrameSlots, extra: [String: Any]) {
         "pid": Int(getpid()),
     ]
     for (k, v) in extra { obj[k] = v }
+    if let own = opts.frontOwn { DispatchQueue.main.async { trackFront(slot, own: own) } }
     var line = try! JSONSerialization.data(withJSONObject: obj)
     line.append(0x0A)
     line.withUnsafeBytes { p in _ = write(STDOUT_FILENO, p.baseAddress, p.count) }
     slot.startNotifying()
+}
+
+/// Publish the app in front (NSWorkspace, kept current by its activation notifications on the main run loop): at
+/// once, on every activation, and every 20 ms, so the reader can tell a current answer from a stalled helper.
+func trackFront(_ slot: FrameSlots, own: String) {
+    func write() {
+        let app = NSWorkspace.shared.frontmostApplication
+        slot.setFront(pid: app.map { UInt64(max(0, $0.processIdentifier)) } ?? 0, own: app?.bundleIdentifier == own,
+                      atNS: nowNS())
+    }
+    write()
+    let center = NSWorkspace.shared.notificationCenter
+    keep.append(center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil,
+                                   queue: .main) { _ in write() })
+    let t = DispatchSource.makeTimerSource(queue: .main)
+    t.schedule(deadline: .now() + .milliseconds(20), repeating: .milliseconds(20))
+    t.setEventHandler { write() }
+    t.resume()
+    keep.append(t)
 }
 
 /// Poll the window's bounds 20 times a second (and once now).
@@ -632,4 +670,4 @@ if let (w, h) = opts.synthetic {
 } else {
     Task { await runCapture(opts) }
 }
-dispatchMain()
+RunLoop.main.run()  // not dispatchMain(): NSWorkspace's activation notifications need the main run loop
