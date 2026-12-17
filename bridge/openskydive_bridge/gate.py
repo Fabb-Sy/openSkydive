@@ -43,9 +43,12 @@ _RISKY_ELSEWHERE = re.compile(
     r"|стереть|сотри(?:те)?|убрать|убери(?:те)?|очист(?:ить|и|ите)|очистк[ау]"
     r"|оплат(?:ить|и|ите|а|у)|оплачива(?:ю|ем|ть)|заплат(?:ить|и|ите)"
     r"|куп(?:ить|и|ите)|покупк[ау]|покупа(?:ю|ем|ть)|заказать|закажи(?:те)?"
-    r"|опубликовать|опубликуй(?:те)?|публикаци[яю]|публику(?:ю|ем))\b",
+    r"|опубликовать|опубликуй(?:те)?|публикаци[яю]|публику(?:ю|ем)|публиковать)\b",
     re.IGNORECASE,
 )
+# A shop's checkout button, "place the order", read in the title, the code and at the start of a label.
+# "Оформить" alone is not risky ("Оформить документ").
+_CHECKOUT = re.compile(r"\bоформи(?:ть|те)?\s+заказ\b", re.IGNORECASE)
 # Chinese, Japanese and Korean have no spaces between words, so these are found anywhere in the text;
 # not 删除线 (strikethrough).
 _RISKY_CJK = re.compile(
@@ -107,9 +110,9 @@ def risky_element(label: str) -> bool:
     """Whether what the app shows on an element (its role and label, as the tree writes them, one element a
     line) is one that is pressed and whose label names something hard to take back.
 
-    A label's risky word counts as its first word ("Delete everything", "Enviar el formulario") or in a label
-    of one or two words ("Jetzt bezahlen"), not inside a longer one ("Read the blog post"); Chinese,
-    Japanese and Korean words anywhere."""
+    A label's risky word counts as its first word ("Delete everything", "Enviar el formulario"), a risky phrase
+    at its start ("Оформить заказ"), and a risky word in a label of one or two words ("Jetzt bezahlen"), not
+    inside a longer one ("Read the blog post"); Chinese, Japanese and Korean words anywhere."""
     for line in (label or "").splitlines():
         role, name = _role_and_name(line)
         if role in _NOT_PRESSED or not name:
@@ -117,14 +120,16 @@ def risky_element(label: str) -> bool:
         if _RISKY_CJK.search(name) or _CONFIRM_CJK.search(name):
             return True
         words = _LETTERS.findall(name)
-        if words and (_risky_label_word(words[0]) or (len(words) <= 2 and any(map(_risky_label_word, words)))):
+        if words and (_risky_label_word(words[0]) or _CHECKOUT.match(" ".join(words))
+                      or (len(words) <= 2 and any(map(_risky_label_word, words)))):
             return True
     return False
 
 
 def risky_words(text: str) -> bool:
     """Whether a title or code names something hard to take back or private."""
-    return bool(text) and bool(_RISKY.search(text) or _RISKY_ELSEWHERE.search(text) or _RISKY_CJK.search(text))
+    return bool(text) and bool(_RISKY.search(text) or _RISKY_ELSEWHERE.search(text) or _CHECKOUT.search(text)
+                               or _RISKY_CJK.search(text))
 
 
 _PRESS_KEY = re.compile(r"\.press_key\s*\(")

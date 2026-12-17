@@ -57,6 +57,9 @@ def test_a_risky_title_in_another_language_asks(title):
     "Оплачиваю заказ", "Покупаю билет", "Публикую пост", "Публикуем статью", "Подтвердить отправку",
     "Подтвердить оплату", "Оформить покупку", "Запустить очистку", "Начать публикацию",
     "Сотри всё", "Убери файл", "Закажи такси", "Опубликуй пост", "Покупка билета", "Публикация поста",
+    "Публиковать пост",
+    # the checkout button's phrase, in any case and with any whitespace between its two words
+    "Оформить заказ", "Оформи заказ", "ОФОРМИТЕ ЗАКАЗ", "Нажать «Оформить заказ»", "Оформить\t заказ",
 ])
 def test_a_risky_title_in_russian_asks(title):
     assert needs_confirmation(title, CLICK_5)
@@ -79,7 +82,11 @@ def test_an_ordinary_title_does_not(title):
     # other words on the same stems: a noun's other cases, an adjective, a participle, the passive
     "Купон на скидку", "Удалением файлов занимается корзина", "Выбрать покупателя", "Оплачиваемый отпуск",
     "Письмо отправляется", "Открыть публикации автора", "Список отправок", "Удаляемые файлы",
-    "Выбрать способ оплаты",
+    "Выбрать способ оплаты", "Статус отправки", "Включить стерео", "Открыть опубликованные посты",
+    "Список очистных сооружений", "Список сотрудников", "Убранство зала", "Уберечь данные", "Статус очистки",
+    "Пришить заплатку", "Клиент закажет позже",
+    # "оформить" alone, and other forms of the checkout phrase
+    "Оформить документ", "Оформление заказа", "Заказ оформлен", "Оформлен заказ №5", "Оформить заказчика",
 ])
 def test_an_ordinary_russian_title_does_not(title):
     assert not needs_confirmation(title, CLICK_5)
@@ -97,9 +104,13 @@ def test_the_button_s_own_label_asks_with_a_title_that_names_nothing():
 
 def test_a_russian_button_s_label_asks_with_a_title_that_names_nothing():
     tree = ("Tree: full\n0 standard window Форма\n\t4 text field Отправитель\n\t5 button Отправить\n"
-            "\t6 button Удалить\n\t7 button Подтвердить\n\t8 button Отмена\n")
-    assert asks(tree, 5, "Нажать кнопку") and asks(tree, 6, "Нажать кнопку") and asks(tree, 7, "Нажать кнопку")
-    assert not asks(tree, 8, "Нажать кнопку") and not asks(tree, 4, "Нажать кнопку")
+            "\t6 button Удалить\n\t7 button Подтвердить\n\t8 button Отмена\n\t9 button Оформить заказ\n"
+            "\t10 button Оформить документ\n\t11 button Подтверждено\n\t12 text field Оформить заказ\n"
+            "\t13 button Как оформить заказ\n")
+    for number in (5, 6, 7, 9):
+        assert asks(tree, number, "Нажать кнопку"), number
+    for number in (4, 8, 10, 11, 12, 13):
+        assert not asks(tree, number, "Нажать кнопку"), number
 
 
 @pytest.mark.parametrize("tree, number", [
