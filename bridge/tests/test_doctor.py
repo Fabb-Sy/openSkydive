@@ -1,7 +1,11 @@
+import importlib
 import json
 import os
 import subprocess
 import sys
+import tempfile
+from collections.abc import Iterator
+from importlib.machinery import ModuleSpec
 from pathlib import Path
 from types import ModuleType
 from urllib.request import Request
@@ -68,10 +72,47 @@ def test_a_module_that_does_not_import_is_named() -> None:
     assert result.runtime is not None and "computer_use_native_tools.native" in result.runtime
 
 
-def test_the_module_that_builds_the_agent_is_named_when_only_its_package_imports() -> None:
+def package(name: str, folder: Path) -> ModuleType:
+    module = ModuleType(name)
+    module.__spec__ = ModuleSpec(name, None, is_package=True)
+    module.__spec__.submodule_search_locations = [str(folder)]
+    return module
+
+
+def test_the_module_that_builds_the_agent_is_named_when_only_its_package_imports(tmp_path: Path) -> None:
     # computer_use_agent resolves create_agent from .agent only when asked, so its package imports either way.
-    result = probe(False, OPENROUTER, missing("computer_use_agent.agent"), never)
-    assert result.runtime == "computer_use_agent.agent does not load: No module named 'computer_use_agent.agent'"
+    (tmp_path / "agent.py").write_text("", encoding="utf-8")
+    cua = package("computer_use_agent", tmp_path)
+
+    def load(name: str) -> ModuleType:
+        return cua if name == cua.__name__ else missing("computer_use_agent.agent")(name)
+
+    result = probe(False, OPENROUTER, load, never)
+    assert result.runtime == "computer_use_agent.agent does not load: ModuleNotFoundError: No module named 'computer_use_agent.agent'"
+
+
+def test_modules_that_fail_alike_share_one_error_and_each_error_is_named_once(tmp_path: Path) -> None:
+    for module in ("agent", "toolkit", "fine", "cli"):
+        (tmp_path / f"{module}.py").write_text("", encoding="utf-8")
+    cua = package("computer_use_agent", tmp_path)
+    errors = {"computer_use_agent.agent": ModuleNotFoundError("No module named 'tqdm'"),
+              "computer_use_agent.toolkit": ModuleNotFoundError("No module named 'tqdm'"),
+              "computer_use_agent.cli": SyntaxError("invalid syntax")}
+
+    def load(name: str) -> ModuleType:
+        if name in errors:
+            raise errors[name]
+        return cua if name == cua.__name__ else READY(name)
+
+    assert doctor.runtime_problem(load) == (
+        "computer_use_agent.agent, computer_use_agent.toolkit do not load: ModuleNotFoundError: No module named 'tqdm'; "
+        "computer_use_agent.cli does not load: SyntaxError: invalid syntax"
+    )
+
+
+def test_a_package_openjiuwen_imports_only_when_it_calls_the_model_is_named() -> None:
+    # The walk never loads anthropic: openJiuwen's Anthropic client imports it inside its functions.
+    assert doctor.runtime_problem(missing("anthropic")) == "anthropic does not load: ModuleNotFoundError: No module named 'anthropic'"
 
 
 def test_openjiuwen_logs_go_to_the_root_logger_before_the_agent_loads() -> None:
@@ -89,9 +130,48 @@ def test_openjiuwen_logs_go_to_the_root_logger_before_the_agent_loads() -> None:
     assert configured == [(OPENJIUWEN_LOGS, ["openjiuwen.core.common.logging.log_config"])]
 
 
-def test_the_optional_local_model_backends_are_not_needed() -> None:
-    for backend in ("torch", "mlx", "mlx_vlm"):
-        assert doctor.runtime_problem(missing(backend)) is None
+TREE = {
+    "__init__.py": "",
+    "good.py": "VALUE = 1\n",
+    "broken.py": "import a_module_this_runtime_lacks\n",
+    "__main__.py": "raise SystemExit('the entry point ran')\n",
+    "sub/__init__.py": "",
+    "sub/deep.py": "raise ImportError('deep needs a library this runtime lacks')\n",
+    "sub/fine.py": "",
+    "lost/__init__.py": "raise ModuleNotFoundError(\"No module named 'gone'\")\n",
+    "lost/child.py": "",
+}
+
+
+@pytest.fixture
+def walked_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    for name, text in TREE.items():
+        path = tmp_path / "walked_tree" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    yield "walked_tree"
+    for name in [name for name in sys.modules if name.split(".")[0] == "walked_tree"]:
+        del sys.modules[name]
+
+
+def test_the_walk_names_each_module_that_does_not_import_with_its_error(walked_tree: str) -> None:
+    assert doctor.import_failures((walked_tree,), importlib.import_module) == {
+        "walked_tree.broken": "ModuleNotFoundError: No module named 'a_module_this_runtime_lacks'",
+        "walked_tree.sub.deep": "ImportError: deep needs a library this runtime lacks",
+        "walked_tree.lost": "ModuleNotFoundError: No module named 'gone'",
+    }
+
+
+def test_the_walk_loads_the_modules_that_import(walked_tree: str) -> None:
+    doctor.import_failures((walked_tree,), importlib.import_module)
+    assert {"walked_tree.good", "walked_tree.sub.fine"} <= sys.modules.keys()
+
+
+def test_the_walk_names_a_package_that_is_not_there() -> None:
+    assert doctor.import_failures(("walked_tree_absent",), importlib.import_module) == {
+        "walked_tree_absent": "ModuleNotFoundError: No module named 'walked_tree_absent'"
+    }
 
 
 def test_a_helper_that_cannot_run_gives_its_reason() -> None:
@@ -170,7 +250,11 @@ def test_the_probe_prints_one_json_line_without_the_key(capsys: pytest.CaptureFi
 def run_module(model: dict[str, str], *arguments: str) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, "OPENSKYDIVE_PROVIDER": "custom", "OPENSKYDIVE_MODEL": "m", **model}
     command = [sys.executable, "-m", "openskydive_bridge.doctor", *arguments]
-    return subprocess.run(command, env=env, cwd=Path(__file__).parents[1], capture_output=True, text=True, timeout=60)
+    # The probe runs from a folder of its own, which it must leave empty: openJiuwen writes ./logs unless told not to.
+    with tempfile.TemporaryDirectory() as folder:
+        result = subprocess.run(command, env=env, cwd=folder, capture_output=True, text=True, timeout=60)
+        assert os.listdir(folder) == []
+    return result
 
 
 def run_probe(*arguments: str) -> subprocess.CompletedProcess[str]:

@@ -6,6 +6,7 @@ import argparse
 import importlib
 import json
 import os
+import pkgutil
 from dataclasses import asdict, dataclass
 from types import ModuleType
 from typing import Callable, Mapping
@@ -23,19 +24,17 @@ Sender = Callable[[Request, float], bytes]
 # Loaded first and configured as real_agent.send_openjiuwen_logs_to_root does: otherwise the modules below
 # make openJiuwen write ./logs files.
 LOG_CONFIG = "openjiuwen.core.common.logging.log_config"
-# The modules holding what the bridge imports when it builds either agent (real_agent.py, jiuwen_agent.py) or
-# the desktop connection (real_desktop.py). The computer_use_agent package alone proves nothing: it resolves
-# create_agent and ComputerUseToolkit from .agent and .toolkit only when they are asked for. The local model
-# backends (torch, mlx) are optional and stay out.
-RUNTIME_MODULES = (
-    "computer_use_agent.agent",
-    "computer_use_agent.resilience",
-    "openskydive_bridge.jiuwen_tools",
-    "openskydive_bridge.jiuwen_local_tools",
-    "openskydive_bridge.jiuwen_rails",
-    "computer_use_native_tools.native",
-    "openskydive_bridge.mcp_server",
+# The code the app runs, walked module by module: a package such as computer_use_agent resolves what it exports
+# only when asked, so importing it alone proves nothing. Of computer_use_native_tools the app loads only .native;
+# its other modules are build-time tools that import packages the runtime does not carry.
+WALKED = (
+    "openskydive_bridge", "computer_use_agent", "computer_use_mcp", "computer_use", "computer_use_native_tools.native",
 )
+# A package's __main__ is its program: importing computer_use_mcp.__main__ starts the MCP server on stdin.
+ENTRY_POINT = "__main__"
+# Packages openJiuwen imports only inside the functions that use them, so the walk never loads them:
+# - anthropic: openJiuwen's Anthropic client, which provider anthropic uses (model_config.ANTHROPIC_CLIENT).
+CALL_TIME_PACKAGES = ("anthropic",)
 PING_TIMEOUT = 20.0
 PING_MAX_TOKENS = 16
 
@@ -58,18 +57,55 @@ class Probe:
 
 
 def runtime_problem(load: Importer) -> str | None:
-    """Why this Python cannot run the agent, or None when it can."""
+    """Why this Python cannot run the agent, or None; sends openJiuwen's logs to the root logger first."""
     try:
         load(LOG_CONFIG).configure_log_config(OPENJIUWEN_LOGS)
     except ImportError as error:
-        return f"{LOG_CONFIG} does not load: {error}"
-    for name in RUNTIME_MODULES:
-        try:
-            load(name)
-        except ImportError as error:
-            return f"{name} does not load: {error}"
+        return f"{LOG_CONFIG} does not load: {type(error).__name__}: {error}"
+    failures = import_failures(WALKED, load)
+    for package in CALL_TIME_PACKAGES:
+        _load(package, load, failures)
+    if failures:
+        return _describe(failures)
     reason = load("computer_use.paths").installed_backend_unavailable_reason()
     return f"The agent's native helper is not usable: {reason}" if reason else None
+
+
+def import_failures(packages: tuple[str, ...], load: Importer) -> dict[str, str]:
+    """Each module of these packages and their subpackages that does not import, with its error."""
+    failures: dict[str, str] = {}
+    for package in packages:
+        _walk(package, load, failures)
+    return failures
+
+
+def _walk(name: str, load: Importer, failures: dict[str, str]) -> None:
+    module = _load(name, load, failures)
+    # A plain module has no search locations; a package's modules are walked below it.
+    folders = module.__spec__.submodule_search_locations if module is not None and module.__spec__ is not None else None
+    for found in pkgutil.iter_modules(folders or [], f"{name}."):
+        if found.name.rpartition(".")[2] != ENTRY_POINT:
+            _walk(found.name, load, failures)
+
+
+def _load(name: str, load: Importer, failures: dict[str, str]) -> ModuleType | None:
+    try:
+        return load(name)
+    # Any error stops the module from loading; it is reported, with its type, not raised.
+    except Exception as error:
+        failures[name] = f"{type(error).__name__}: {error}"
+        return None
+
+
+def _describe(failures: dict[str, str]) -> str:
+    # One line for the --doctor report: modules that fail with the same error share it.
+    names_by_error: dict[str, list[str]] = {}
+    for name, error in failures.items():
+        names_by_error.setdefault(error, []).append(name)
+    return "; ".join(
+        f"{names[0]} does not load: {error}" if len(names) == 1 else f"{', '.join(names)} do not load: {error}"
+        for error, names in names_by_error.items()
+    )
 
 
 # Provider anthropic goes through the Anthropic client (model_config.ANTHROPIC_CLIENT), whose address is the
