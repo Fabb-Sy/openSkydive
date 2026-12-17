@@ -1,6 +1,7 @@
 # Builds the Windows screen stream helper (bridge/native/screen-stream-win) that
 # bridge/openskydive_bridge/screen_stream.py starts.
-# Output: build/native/screen-stream-win/openskydive-screen-stream.exe (Windows 10 1903 or later).
+# Output: build/native/screen-stream-win/openskydive-screen-stream.exe (Windows 10 2004 or later: the helper
+# turns the cursor off in the capture, which the WinRT metadata has from 2004).
 #
 # Needs nothing to install: it compiles with the .NET Framework 4.8 C# compiler that ships with Windows, against
 # the WinRT metadata in System32\WinMetadata, as the openJiuwen computer-use driver builds its capture worker.
@@ -16,7 +17,7 @@ $references = @(
 $references += @("Windows.Foundation.winmd", "Windows.Graphics.winmd") | ForEach-Object { Join-Path $metadata $_ }
 foreach ($path in @($compiler) + $references) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-        Write-Error "Missing $path. The screen stream needs Windows 10 1903 or later with .NET Framework 4.8."
+        Write-Error "Missing $path. The screen stream needs Windows 10 2004 or later with .NET Framework 4.8."
     }
 }
 $out = Join-Path $root "build\native\screen-stream-win"

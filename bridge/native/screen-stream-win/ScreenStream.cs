@@ -658,7 +658,7 @@ namespace OpenSkydive.ScreenStream
         static void RunCapture(Options o)
         {
             if (!GraphicsCaptureSession.IsSupported())
-                Fail(5, "system", "Windows.Graphics.Capture is not available here (Windows 10 1903 or later is needed)");
+                Fail(5, "system", "Windows.Graphics.Capture is not available here (Windows 10 2004 or later is needed)");
             int x = (int)Math.Round(o.Rect[0]), y = (int)Math.Round(o.Rect[1]);
             int w = (int)Math.Round(o.Rect[2]), h = (int)Math.Round(o.Rect[3]);
             var centre = new Native.POINT { X = x + w / 2, Y = y + h / 2 };

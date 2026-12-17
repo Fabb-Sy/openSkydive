@@ -533,7 +533,9 @@ class _PipeReader:
     one wake-up per notification. ``ended`` once the pipe closed (the helper exited)."""
 
     def __init__(self, pipe):
-        self._fd = pipe.fileno()
+        # Its own copy of the descriptor, closed by the thread: a close() of the pipe cannot hand this number to
+        # another stream's pipe while the thread still reads it.
+        self._fd = os.dup(pipe.fileno())
         self._lines: queue.Queue = queue.Queue()
         self._wake = threading.Event()
         self.ended = False
@@ -551,9 +553,10 @@ class _PipeReader:
             line = b""
             while os.read(self._fd, 65536):
                 self._wake.set()
-        except OSError:  # the pipe closed under a close()
+        except OSError:
             pass
         finally:
+            os.close(self._fd)
             self.ended = True
             self._lines.put(b"")  # the end, for a handshake still waiting
             self._wake.set()
