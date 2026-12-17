@@ -39,9 +39,10 @@ under `xvfb-run -a`.
 
 The agent's AT-SPI driver runs on the system Python. The build prepares the driver for one Python version: the
 system `python3` when it is 3.11 or newer, else the bundled 3.12. The `.deb` depends on that `python3` version
-and on `python3-gi`, `gir1.2-atspi-2.0`, `at-spi2-core`, `libx11-6`, `libxss1` and `libxkbcommon0`. apt installs
-them with it. `libxss1` lets the agent see that the mouse or keyboard was used on X11 and pause; without it, the
-agent does not pause for the user.
+and on `python3-gi`, `gir1.2-atspi-2.0`, `at-spi2-core`, `libx11-6`, `libxi6`, `libxss1` and `libxkbcommon0`. apt
+installs them with it. `libxss1` lets the agent see that the mouse or keyboard was used on X11 and pause; without it,
+the agent does not pause for the user. `libxi6` tells your keys, wheel and other buttons apart by kind for the area
+mode of `watch_and_click`.
 
 `.github/workflows/build.yml` builds the installers for all three systems on GitHub
 every night from `main`, and on demand with `gh workflow run build.yml --ref <branch>`. It attaches them to the
