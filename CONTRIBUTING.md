@@ -111,7 +111,8 @@ deleting, paying, buying, publishing.
 3. Add cases to `bridge/tests/test_risky_elsewhere.py`: titles and labels that must ask, and harmless ones that
    must not.
 
-[#41](https://github.com/ThinkFlowLab/openSkydive/pull/41) added Russian this way.
+[#41](https://github.com/ThinkFlowLab/openSkydive/pull/41) added Russian this way. Say on
+[#83](https://github.com/ThinkFlowLab/openSkydive/issues/83) which language you are taking.
 
 ### Add a model provider
 
