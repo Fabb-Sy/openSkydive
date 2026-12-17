@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="brand/banner.svg" width="840" alt="openSkydive. Command your desktop as fast as you can say it. Any model, on macOS, Windows and Linux.">
+  <img src="brand/banner.svg" width="840" alt="openSkydive. Command your desktop as fast as you can say it. Any model. 10x faster than traditional computer-use agents.">
 </p>
 
 # openSkydive: the open-source alternative to OpenAI Skydive
