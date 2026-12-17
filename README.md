@@ -341,7 +341,10 @@ which carries out several steps in one app in one model call, each with its own 
 
 With a vision model that runs on this computer (GUI-Actor-2B, off by default, about 4.5 GB, not shipped), the
 jiuwen agent can also find a described target such as "the third star" in a window (`locate`), and click the
-same kind of target again and again (`watch_and_click`).
+same kind of target again and again (`watch_and_click`). On macOS, clicking a target that moves inside an area
+needs the screen stream, a small native program built from source (not in the installer yet) that keeps the
+newest frame of the window in shared memory for the local model. It writes no file and records no video; it
+asks for Screen Recording because macOS puts reading the screen's pixels under that permission.
 
 [The jiuwen agent, `locate` and `watch_and_click`](docs/jiuwen-agent.md) · [The local model's settings and limits](docs/local-model.md)
 

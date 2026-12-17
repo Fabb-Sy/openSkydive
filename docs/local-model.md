@@ -332,26 +332,34 @@ the window and the point from the click's own code:
 | Windows | On where the idle time can be read; not yet checked on a Windows machine | Offered where the app in front and the pointer can be read; not yet checked on a Windows machine |
 | Linux | Off: no text recognition | Off |
 
-### The screen stream helper (macOS)
+### The screen stream (macOS)
 
-The area mode clicks only on a picture at most 0.6 s old (`watch_area.MAX_AGE`). A picture from the driver
-takes about 300 ms, which leaves too little time for the model and the click, so on macOS the area mode takes
-its pictures from a small helper that streams the window with ScreenCaptureKit. The helper is not built with
-the app; build it once:
+The screen stream is a small native macOS program (ScreenCaptureKit, in `bridge/native/screen-stream`). While
+the area mode runs it keeps capturing the agreed window and puts the newest frame in shared memory, where the
+local model takes it for each look. The same frames go to the checks made on every picture (the window moved
+or changed size, something came over the area), and it publishes the app in front every 10 ms. It writes no
+file and records no video. It needs macOS's Screen Recording permission only because macOS puts reading the
+screen's pixels under that permission.
+
+Why it is needed: the area mode clicks only on a picture at most 0.6 s old (`watch_area.MAX_AGE`). Without the
+screen stream each look asks the driver for a picture, which takes 0.2–0.6 s, so pictures come too late to
+click on and the area mode stops with "the pictures were too old to click on, several in a row" (`too_slow`).
+None of the checks is relaxed with or without it.
+
+It is macOS only and not in the installer yet: build it from source, once.
 
 ```sh
 scripts/build-screen-stream.sh     # needs the Command Line Tools (xcode-select --install)
 ```
 
-It writes `build/native/OpenSkydiveScreenStream.app` (set `OPENSKYDIVE_SCREEN_STREAM` to use a helper
-elsewhere). Then give that app Screen Recording: System Settings → Privacy & Security → Screen & System
-Audio Recording. The bundle is signed with a fixed identifier, so the grant survives rebuilds.
+This writes `build/native/OpenSkydiveScreenStream.app` (`OPENSKYDIVE_SCREEN_STREAM` points the bridge at a
+build elsewhere). Then switch it on in System Settings → Privacy & Security → Screen & System Audio Recording
+(macOS adds it to that list the first time it starts without the permission). It is signed with a fixed
+identifier, so the permission survives rebuilds.
 
-Without the helper, the bridge's log says "the screen stream helper is not built … run
-scripts/build-screen-stream.sh", every picture comes from the driver, and the area mode stops after a
-few looks with "the pictures were too old to click on, several in a row" (`too_slow`). If the helper cannot
-start (no grant), the area mode falls back to the driver in the same way. The control mode does not use
-the helper. Windows and Linux have no frame source yet.
+Without it the bridge's log says "the screen stream helper is not built … run scripts/build-screen-stream.sh",
+and the area mode uses the driver for every look as above; the same happens if it cannot start (no
+permission). The control mode does not use it. Windows and Linux have no screen stream yet.
 
 ## Memory
 

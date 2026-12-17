@@ -27,10 +27,11 @@ is the thinnest loop on the same parts. No cloud model is called.
 1. A Mac with Apple Silicon, and the bridge's venv with the MLX backend and the GUI-Actor-2B weights
    (about 4.5 GB; you download them yourself, at the pinned revision):
    [docs/local-model.md](local-model.md), sections 1 and 2.
-2. The screen stream helper, built and given Screen Recording:
-   [docs/local-model.md, The screen stream helper](local-model.md#the-screen-stream-helper-macos).
-   Without it every picture comes from the driver, too late to click on, and the area mode stops with
-   `too_slow`.
+2. The screen stream, built from source and given Screen Recording:
+   [docs/local-model.md, The screen stream](local-model.md#the-screen-stream-macos). It is a small native
+   program that keeps the newest frame of the window in shared memory for the local model; it records nothing.
+   Without it each look asks the driver for a picture (0.2–0.6 s), too late to click on, and the area mode
+   stops with `too_slow`.
 3. The driver installed and given Accessibility and Screen Recording, as for the app.
 
 **How to run it.**
@@ -49,15 +50,15 @@ took over 300 ms, against 0 with it off).
 |---|---|---|---|---|---|---|---|---|
 | product `8f06ce1` (main), 2026-12-17 | Apple M5, 32 GB, macOS 26.6 | GUI-Actor-2B, MLX, weights `8f87b366`, input side 448 | `--mode area --area-stream on --pointer off --seed 1`, 60 s | 142 | 100% | 411.2 / 405.1 / 440.2 ms | 295 ms | 0 of 144 |
 
-Driver `computer-use` `8f79c0b`. With a screen recording running at the same time, the page counted about 135 a
+Driver `computer-use` `8f79c0b`. With a video of the screen being recorded at the same time (ffmpeg, for a demo; not the screen stream), the page counted about 135 a
 minute and 434 ms (read from the recording; the run's own result was lost when the driver's connection ended
 while closing, which `rerun.py` now survives).
 
 **Known gap: through the app.** The 142 a minute is `rerun.py` calling the area mode directly. Started from the
 app's panel through the jiuwen agent, the same page and seed gave 89 a minute, 100% accuracy, mean reaction
-604.9 ms (median 584.5 ms), on product `90be9cd`, the same Mac and model, no recording. The gap is a fixed cost
+604.9 ms (median 584.5 ms), on product `90be9cd`, the same Mac and model, no video being recorded. The gap is a fixed cost
 per click (the fastest click 552 ms against 386 ms), not a slow tail; where it goes is being investigated. With a
-screen recording running, the app path goes over the 0.6 s limit and the area mode stops early.
+video of the screen being recorded (ffmpeg), the app path goes over the 0.6 s limit and the area mode stops early.
 
 ## Local model desktop checks
 
