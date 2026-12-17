@@ -940,3 +940,20 @@ def test_an_opener_that_raises_leaves_the_driver_every_cycle():
     desk = StreamDesk([{"lit": (2, 3)}] * 2 + moving(4, start=3))
     done = go(loop(desk, frames=opener), most=3)
     assert done.record["frames"] == "the frame source could not open (RuntimeError)" and done.clicks == 3
+
+
+def test_frames_are_pasted_on_the_rulers_when_the_drivers_content_holds_them():
+    """On the desktop the driver's ``content`` was the whole picture, rulers too (964x918 for a 900x880 window):
+    the source is opened for the window's own part, and its frames are pasted on the rulers alone."""
+    from openskydive_bridge.watch_area import Look, _pasted, _window_part
+
+    frame, _ = board(lit=(2, 3))
+    picture = decode(frame.data)
+    content = picture.size  # the rulers counted in, as the driver's content was there
+    looked = Look(frame, picture, (), (0, "Board"), None, content, 1.0)
+    part, backdrop = _window_part(looked)
+    assert part == SIZE and backdrop.size == content
+    assert backdrop.crop((0, 0, *SIZE)).getextrema() == ((0, 0), (0, 0), (0, 0))  # no window pixels kept
+    assert backdrop.crop((SIZE[0], 0, *content)).tobytes() == picture.crop((SIZE[0], 0, *content)).tobytes()
+    shot = picture.crop((0, 0, *SIZE))
+    assert _pasted(backdrop, shot).tobytes() == picture.convert("RGB").tobytes()  # the driver's picture again

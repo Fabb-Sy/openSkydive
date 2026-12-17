@@ -453,6 +453,7 @@ class AreaClicker:
         no_reaction = stale = misses = 0
         last_seen = started
         source: FrameSource | None = None
+        backdrop = None  # what the frames are pasted on: the driver picture's rulers only (the window's part is cleared)
         seen_seq = -1
         lines: tuple = asked.lines  # the text lines of the last driver read (stream frames have none of their own)
         check: asyncio.Future | None = None  # the background driver read, with a frame source
@@ -499,7 +500,7 @@ class AreaClicker:
                         ended, detail = "window_changed", why
                         break
                 if source is not None:
-                    looked = await self._source_look(source, seen_seq, clicked_block, asked, lines, cycle)
+                    looked = await self._source_look(source, seen_seq, clicked_block, asked, lines, cycle, backdrop)
                     if isinstance(looked, str):  # the source stopped: the driver every cycle from here on
                         record["frames_stopped"] = looked
                         source = self._close_source(source)
@@ -525,7 +526,7 @@ class AreaClicker:
                     if self._frames is not None:
                         opened = await self._open_source(looked, window, area, block, reference, record)
                         if opened is not None:
-                            source, seen_seq = opened
+                            source, seen_seq, backdrop = opened
                             last_check = self._clock()
                 why = outside(reference, looked.grid, area)
                 if why is not None:
@@ -690,13 +691,14 @@ class AreaClicker:
         return None
 
     async def _open_source(self, looked: Look, window, area, block: Block, reference: Grid,
-                           record: dict) -> tuple[FrameSource, int] | None:
+                           record: dict) -> tuple[FrameSource, int, Any] | None:
         """The window's frame source, once its first frame agrees with the driver's picture ``looked`` (the window
         around the area, the agreed block in it); else None, with why in the run log (the driver every cycle). A
         source that is not used is closed, whatever happened."""
         started = self._clock()
         try:
-            opened = await self._run(self._frames, looked.frame.caption, window[1], looked.content)
+            part, backdrop = _window_part(looked)
+            opened = await self._run(self._frames, looked.frame.caption, window[1], part)
         except Exception as error:  # noqa: BLE001 - an opener that fails leaves the driver every cycle
             opened = f"the frame source could not open ({type(error).__name__})"
         if isinstance(opened, str):
@@ -706,8 +708,8 @@ class AreaClicker:
         try:
             shot = await self._run(opened.next, -1, FIRST_FRAME_WAIT)
             why = ("no frame came" if shot is None else shot if isinstance(shot, str)
-                   else outside(reference, grid(shot.image, looked.content), area))
-            if why is None and find(shot.image, area, block, looked.lines) is None:
+                   else outside(reference, grid(_pasted(backdrop, shot.image), looked.content), area))
+            if why is None and find(_pasted(backdrop, shot.image), area, block, looked.lines) is None:
                 why = f"{block.describe()} does not show in the source's frame"
         except Exception as error:  # noqa: BLE001 - a source that fails is not used
             why = f"it failed ({type(error).__name__})"
@@ -719,10 +721,10 @@ class AreaClicker:
             return None
         record["frames"] = "used"
         record["frames_open_ms"] = round((self._clock() - started) * 1000, 1)
-        return opened, shot.seq
+        return opened, shot.seq, backdrop
 
     async def _source_look(self, source: FrameSource, after: int, clicked: Block | None, asked: Look, lines,
-                           cycle: dict) -> Look | str | None:
+                           cycle: dict, backdrop) -> Look | str | None:
         """The newest source frame after ``after`` as a picture; once a click went, the newest in which its block
         changed (up to ``REACT_WAIT``: a press flash that is over by the newest frame is not taken for a reaction).
         None: no new frame within ``STILL_WAIT`` (the driver is read instead); text: the source cannot be used."""
@@ -742,7 +744,7 @@ class AreaClicker:
                 after = shot.seq
                 if clicked is None:
                     break
-                if changed(shot.image, clicked):
+                if changed(_pasted(backdrop, shot.image), clicked):
                     held = shot
                     if self._clock() - started >= REACT_WAIT:  # frames keep coming: take this one
                         break
@@ -755,7 +757,8 @@ class AreaClicker:
         age = shot.age()
         cycle.update(source="frames", frame_ms=round((self._clock() - started) * 1000, 1),
                      frame_age_ms=round(age * 1000, 1))
-        return Look(Taken(self._clock() - age), shot.image, lines, asked.window, grid(shot.image, asked.content),
+        image = _pasted(backdrop, shot.image)
+        return Look(Taken(self._clock() - age), image, lines, asked.window, grid(image, asked.content),
                     asked.content, asked.scale, (), source="frames", seq=shot.seq)
 
     def _close_source(self, source: FrameSource) -> None:
@@ -810,6 +813,26 @@ class AreaClicker:
         if not (area[0] <= x < area[2] and area[1] <= y < area[3]):
             return "absent", Why("the model pointed outside the area", "model_outside_area")
         return x, y
+
+
+def _window_part(looked: Look) -> tuple[tuple[int, int], Any]:
+    """The window's own part of a driver picture (without the driver's rulers, which ``content`` may hold), and a
+    picture of ``content``'s size with the rulers alone, to paste frames on: what is compared stays the same."""
+    width, height = looked.content
+    margins = getattr(looked.frame, "margins", None) or (0, 0)
+    part = (min(width, looked.image.width - margins[0]), min(height, looked.image.height - margins[1]))
+    backdrop = looked.image.crop((0, 0, width, height)).convert("RGB")
+    backdrop.paste((0, 0, 0), (0, 0, *part))  # nothing of the window is kept
+    return part, backdrop
+
+
+def _pasted(backdrop, image):
+    """A frame of the window's part on the rulers' backdrop: a picture like the driver's."""
+    if backdrop is None or image.size == backdrop.size:
+        return image
+    out = backdrop.copy()
+    out.paste(image, (0, 0))
+    return out
 
 
 def _as_read(found: dict, scale: float) -> tuple:
