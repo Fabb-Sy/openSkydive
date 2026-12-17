@@ -57,7 +57,16 @@ def match_window(windows: list[dict], app: str, title: str, content: tuple[int, 
     if len(found) == 1:
         return found[0]
     return (f"{len(found)} windows of {app} with that title and size are on screen" if found
-            else f"no on-screen window of {app} with that title and size")
+            else f"no on-screen window of {app} with that title and size ({_sizes(windows, app)} for "
+                 f"{content[0]}x{content[1]})")
+
+
+def _sizes(windows: list[dict], app: str) -> str:
+    """The app's windows' sizes and layers, for why none matched (no titles: the window's own text)."""
+    sizes = [f"{w.get('width', 0):g}x{w.get('height', 0):g}" + ("" if w.get("layer", 0) == 0 else f" layer {w['layer']}")
+             + ("" if w.get("on_screen", True) else " off screen")
+             for w in windows if str(w.get("app", "")).casefold() == app.casefold()]
+    return ", ".join(sizes) or "none of its windows listed"
 
 
 class WindowStream:
