@@ -109,12 +109,17 @@ CONTROL_DESCRIPTION = (
     "the mouse or keyboard or pauses. Answers how many clicks it made and why it stopped. Not for "
     "one click: use computer_use or run_plan."
 )
+# With `region` the two ways are named first, the area one first: a model that read only "does not follow a target
+# that moves" took it for the whole tool and clicked a game's moving cell one computer_use step at a time.
 REGION_DESCRIPTION = (
-    " With `region`, for a target with no text that shows "
-    "somewhere new each time (a game's lit cell): it clicks blocks like the first one found, only "
-    "inside that part of the window, and the user is shown the part when asked."
+    "Two ways. With `region`: keep clicking a target with no text that shows somewhere new each time (a game's "
+    "lit cell): it clicks blocks like the first one found, only inside that part of the window, and the user is "
+    "shown the part when asked. Without `region`: "
 )
-TOOL_DESCRIPTION = CONTROL_DESCRIPTION + REGION_DESCRIPTION
+_STAYS_PUT = "so it does not follow a target that moves (a game's moving cell)"
+_CONTROL_WITH_REGION = CONTROL_DESCRIPTION.replace(_STAYS_PUT, "so without `region` it does not follow a target that moves")
+TOOL_DESCRIPTION = REGION_DESCRIPTION + _CONTROL_WITH_REGION[0].lower() + _CONTROL_WITH_REGION[1:]
+
 
 CONTROL_SECTION = f"""
 
@@ -132,7 +137,23 @@ the part of the window it shows in (at least 112 px each way, at most 60% of the
 the same colour and size as the first one found, only inside that part, and stops when the window around it
 changes, something comes over it, or the target stops showing.
 """
-PROMPT_SECTION = CONTROL_SECTION + REGION_SECTION
+# With `region` the heading and the opening name both ways, the area one first (see REGION_DESCRIPTION).
+PROMPT_SECTION = f"""
+
+## watch_and_click: keep clicking a target, in an area or on one control that stays put
+
+Two ways. With `region`, a target that shows somewhere new each time; use it rather than clicking such a target
+again and again with computer_use. {REGION_SECTION}
+Without `region`, `watch_and_click(app, target)` clicks the control `target` describes (at most {TARGET_LIMIT}
+characters), again and again in the same place, checking before each click that it is still the same control.
+Not for one click, and without `region` not for a target that moves. The user is asked once, with the control it
+found. It stops at `max_seconds` (default {DEFAULT_SECONDS:g}, at most {MAX_SECONDS:g}) or `max_clicks` (default
+{DEFAULT_CLICKS}, at most {MAX_CLICKS}), when the user uses the mouse or keyboard, and when the control
+changes or moves: read the app then, rather than starting it again.
+"""
+# Said after a control-mode run that ended on a changed or moved control, where `region` is offered.
+MOVED_HINT = (" If the target shows somewhere new each time (a game's moving cell), call watch_and_click again "
+              "with `region` around where it shows, rather than clicking it with computer_use.")
 
 
 def offered(region: bool) -> tuple[dict, str, str]:

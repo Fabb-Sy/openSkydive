@@ -64,12 +64,16 @@ class WatchAndClickTool(Tool):
         )
         self._loop = loop
         self._record = record
+        self._region = region
 
     async def invoke(self, inputs, **kwargs):
         done = await self._loop(inputs)
         self._record(done)
         ran = done.ended not in ("invalid", "unsafe", "refused")
-        return ToolOutput(success=ran, data={"content": done.text}, error=None if ran else done.text)
+        text = done.text
+        if self._region and done.ended == "changed":
+            text += watch_click.MOVED_HINT  # the control mode stopped on a target that moved: the area mode follows it
+        return ToolOutput(success=ran, data={"content": text}, error=None if ran else text)
 
     async def stream(self, inputs, **kwargs):
         yield await self.invoke(inputs, **kwargs)
