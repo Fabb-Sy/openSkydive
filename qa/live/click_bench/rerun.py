@@ -186,7 +186,7 @@ async def area_run(call, app, region, backend, seconds: float, desk, stream: str
         return await authorizer.may_look(code)
 
     tool = WatchAndClick(TextFrames(clicks, look), backend, step, authorizer, watch=input_watch(desk.idle),
-                         holds=lambda: authorizer.holds, front=desk.foreground.front, revoke=authorizer.revoke,
+                         holds=lambda: authorizer.holds, front=desk.front, revoke=authorizer.revoke,
                          desk=desk.desk, hands_busy=authorizer.hands_busy, hands_free=authorizer.hands_free,
                          frames=_area_frames(stream) if stream else None)
     started = time.monotonic()
@@ -465,10 +465,11 @@ async def sck_run(call, app, rect: dict, backend, seconds: float, pad: int, pipe
 class Desk:
     def __init__(self):
         from openskydive_bridge.desk_input import desk_input
-        from openskydive_bridge.foreground import MacForeground
+        from openskydive_bridge.foreground import desktop_foreground, front_reader
         from openskydive_bridge.hands_off import desktop_idle
 
-        self.foreground = MacForeground()
+        self.foreground = desktop_foreground()  # as the bridge: macOS brings your app back; None on Windows
+        self.front = front_reader()  # the loop's reader of the app in front (macOS, Windows)
         self.idle = desktop_idle()
         self.desk = desk_input()
 

@@ -9,6 +9,7 @@ Run with the bridge's venv, from anywhere:  bridge/.venv/bin/python qa/local-mod
 
 import argparse
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -25,8 +26,23 @@ ROOT = HERE.parent.parent
 sys.path.insert(0, str(ROOT / "bridge"))
 
 PAGES = HERE / "pages"
-CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-CHROME_APP = "Google Chrome"
+def chrome_path(system: str | None = None, environ=os.environ) -> str:
+    """Google Chrome's program here (``OSK_CHROME`` overrides): macOS's app, on Windows the first installed of the
+    usual places, on Linux ``google-chrome`` on the path."""
+    if environ.get("OSK_CHROME"):
+        return environ["OSK_CHROME"]
+    system = system or sys.platform
+    if system == "darwin":
+        return "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    if system == "win32":
+        places = [Path(environ[name]) / "Google" / "Chrome" / "Application" / "chrome.exe"
+                  for name in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA") if environ.get(name)]
+        return str(next((place for place in places if place.is_file()), places[0] if places else "chrome.exe"))
+    return "google-chrome"
+
+
+CHROME = chrome_path()
+CHROME_APP = "Google Chrome"  # the driver's name for it; on Windows not yet checked against the driver's caption
 
 
 def arguments(description: str, extra=None) -> argparse.Namespace:
@@ -254,11 +270,23 @@ async def real_driver():
 
 
 def front_app() -> str | None:
-    from openskydive_bridge.foreground import MacForeground
+    """The app in front by its program's name, as the bridge reads it (``foreground.front_reader``: macOS, Windows)."""
+    from openskydive_bridge.foreground import front_reader
 
-    pid = MacForeground().front()
+    read = front_reader()
+    pid = read() if read is not None else None
     if pid is None:
         return None
+    return process_name(pid)
+
+
+def process_name(pid: int, system: str | None = None) -> str:
+    """A process's program name (``ps`` on macOS and Linux, ``tasklist`` on Windows), or the pid when not found."""
+    if (system or sys.platform) == "win32":
+        row = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                             capture_output=True, text=True).stdout.strip()
+        name = row.split('","')[0].strip('"') if row.startswith('"') else ""
+        return name or str(pid)
     name = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True).stdout.strip()
     return name.rsplit("/", 1)[-1] or str(pid)
 

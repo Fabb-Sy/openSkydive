@@ -798,11 +798,14 @@ class RealDesk:
     """The real driver and two throwaway Chrome windows per scenario."""
 
     def __init__(self, connection):
-        from openskydive_bridge.foreground import MacForeground
+        from openskydive_bridge.foreground import desktop_foreground, front_reader
         from openskydive_bridge.hands_off import desktop_idle
 
         self.connection = connection
-        self.foreground = MacForeground()
+        # As the bridge: the Authorizer's (brings your app back; macOS only, None on Windows) and the loop's reader of
+        # the app in front (macOS, Windows).
+        self.foreground = desktop_foreground()
+        self._front = front_reader()
         self.idle = desktop_idle()
         from openskydive_bridge.desk_input import desk_input
 
@@ -810,7 +813,7 @@ class RealDesk:
         self.windows, self.server, self.others = [], None, []
 
     def front(self):
-        return self.foreground.front()
+        return self._front() if self._front is not None else None
 
     def page_hits(self):
         """The page's hits so far, as it last posted them (no wait)."""
