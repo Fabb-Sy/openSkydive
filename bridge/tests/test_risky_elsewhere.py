@@ -49,6 +49,15 @@ def test_a_risky_title_in_another_language_asks(title):
 
 
 @pytest.mark.parametrize("title", [
+    "Отправить ответ Маре", "Отправь письмо", "Отправка формы", "ОТПРАВИТЬ", "Удалить старые черновики",
+    "Удаление аккаунта", "Стереть всё", "Убрать файл из списка", "Очистить корзину", "Оплатить заказ",
+    "Оплата картой", "Заплатить сейчас", "Купить в один клик", "Заказать доставку", "Опубликовать пост",
+])
+def test_a_risky_title_in_russian_asks(title):
+    assert needs_confirmation(title, CLICK_5)
+
+
+@pytest.mark.parametrize("title", [
     "Rellena nombre, fruta y estrella", "Lee el formulario", "按 7", "Press 7",
     # (review 6, item 4) "confirm" said for "check", and words that only look like a risky one
     "Confirm the display shows 84", "結果を確認する", "确认显示 84", "Zahlen eingeben", "删除线",
@@ -57,13 +66,31 @@ def test_an_ordinary_title_does_not(title):
     assert not needs_confirmation(title, CLICK_5)
 
 
+@pytest.mark.parametrize("title", [
+    # words that only begin like a risky one, "перевести" ("transfer" or "translate"), and "confirm" for "check"
+    "Открыть папку Отправленные", "Выбрать отправителя", "Подключиться к удалённому серверу",
+    "Перевести текст на английский", "Открыть раздел Покупки", "Открыть Заказы", "Показать оплаченные счета",
+    "Нажать 7", "Ввести имя", "Подтвердить, что на экране 84",
+])
+def test_an_ordinary_russian_title_does_not(title):
+    assert not needs_confirmation(title, CLICK_5)
+
+
 def test_typed_text_with_a_confirm_word_does_not_ask():
     assert not needs_confirmation("Type the code", 'app.element(4).type_text("输入确认码 확인")')
+    assert not needs_confirmation("Type the code", 'app.element(4).type_text("Подтвердите код")')
 
 
 def test_the_button_s_own_label_asks_with_a_title_that_names_nothing():
     assert asks(TREE, 5)
     assert not asks(TREE, 6) and not asks(TREE, 4)
+
+
+def test_a_russian_button_s_label_asks_with_a_title_that_names_nothing():
+    tree = ("Tree: full\n0 standard window Форма\n\t4 text field Отправитель\n\t5 button Отправить\n"
+            "\t6 button Удалить\n\t7 button Подтвердить\n\t8 button Отмена\n")
+    assert asks(tree, 5, "Нажать кнопку") and asks(tree, 6, "Нажать кнопку") and asks(tree, 7, "Нажать кнопку")
+    assert not asks(tree, 8, "Нажать кнопку") and not asks(tree, 4, "Нажать кнопку")
 
 
 @pytest.mark.parametrize("tree, number", [
