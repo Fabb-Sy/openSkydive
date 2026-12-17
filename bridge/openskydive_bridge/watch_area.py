@@ -88,6 +88,11 @@ MIN_TARGET_IN_INPUT = 16  # px the agreed block must have in the model's input (
 EDGE = 4  # px inside the area's edge a click must be
 MIN_SCORE = 0.15  # only spares a click where nothing stands out; not what tells the target
 MAX_AGE = 0.6  # s from asking for the picture to sending the click
+# Pictures too old to click on in a row before it stops (``too_slow``); one more before the first click: a page that
+# waits for its first click brings no new frame, so those looks are driver reads, near MAX_AGE (desktop run, seed 3).
+# No picture older than MAX_AGE is ever clicked on.
+STALE_LIMIT = 2
+FIRST_STALE_LIMIT = 3
 CLICK_TIMEOUT = 2.0  # each read is bounded by its reader (``TextFrames``: ``watch_click.CALL_TIMEOUT``)
 MIN_GAP = 0.1  # s between the starts of two clicks
 NO_REACTION = 3
@@ -177,7 +182,7 @@ WHY = {
     "click_failed": "a click failed",
     "driver_timeout": "the driver did not answer in time",
     "model": "the local model could not answer",
-    "too_slow": "the pictures were too old to click on, twice",
+    "too_slow": "the pictures were too old to click on, several in a row",
     "changed_while_asked": "the window changed while you were asked, so nothing was clicked",
     "not_a_block": "the first candidate is not a block that can be held to",
     "bad_area": "the area cannot be used",
@@ -607,7 +612,7 @@ class AreaClicker:
                 if self._clock() - looked.frame.taken_at > MAX_AGE:  # look again rather than ask about an old one
                     stale += 1
                     cycle["late_ms"] = round((self._clock() - looked.frame.taken_at) * 1000, 1)
-                    if stale >= 2:
+                    if stale >= (STALE_LIMIT if clicks else FIRST_STALE_LIMIT):
                         ended = "too_slow"
                         detail = f"{self._clock() - looked.frame.taken_at:.2f} s from asking for the picture"
                         break

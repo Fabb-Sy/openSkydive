@@ -13,7 +13,8 @@ from PIL import Image, ImageDraw
 from openskydive_bridge.authorizer import valid_preview
 from openskydive_bridge.frame_source import Shot
 from openskydive_bridge.pixels import decode
-from openskydive_bridge.watch_area import (ABSENT_FRAMES, CHECK_DEADLINE, CHECK_EVERY, HALF_SECOND, MAX_AGE,
+from openskydive_bridge.watch_area import (ABSENT_FRAMES, CHECK_DEADLINE, CHECK_EVERY, FIRST_STALE_LIMIT, HALF_SECOND,
+                                          MAX_AGE,
                                           MODEL_PAD, MODEL_SIDE, NO_REACTION, REACT_WAIT, area_box, model_scale,
                                           model_view, placed)
 from openskydive_bridge.watch_click import WatchAndClick, click_code
@@ -211,6 +212,27 @@ def test_a_picture_too_old_to_click_is_looked_at_again_and_twice_in_a_row_ends_i
     desk = Desk(moving(10), read_takes=0.7)
     done = go(loop(desk))
     assert done.ended == "too_slow" and done.clicks == 0 and not desk.log
+    stale = [c for c in done.record["cycles"] if "late_ms" in c]
+    assert len(stale) == FIRST_STALE_LIMIT == 3 and all(c["late_ms"] > MAX_AGE * 1000 for c in stale)
+
+
+def test_before_the_first_click_one_more_old_picture_is_let_pass_never_clicked_on():
+    """The desktop run's seed 3: a page that waits for its first click brings no new frame, so the first looks are
+    driver reads near MAX_AGE. Two too old and the third in time: clicked. After a click, two in a row end it."""
+    class Reads(Desk):
+        async def read(self, app, window=None):
+            self.read_takes = self.slow.pop(0) if self.slow else 0.05
+            return await super().read(app, window)
+
+    desk = Reads(moving(10))
+    desk.slow = [0.05, 0.7, 0.7, 0.05]  # the question's, then two too old, then one in time
+    done = go(loop(desk), most=2)
+    assert done.clicks == 2 and len(clicked(desk)) == 2
+    assert all(c["read_to_click_ms"] <= MAX_AGE * 1000 for c in done.record["cycles"] if "read_to_click_ms" in c)
+    desk = Reads(moving(10))
+    desk.slow = [0.05, 0.05, 0.7, 0.7]  # a click, then two too old in a row
+    done = go(loop(desk))
+    assert done.ended == "too_slow" and done.clicks == 1
 
 
 def test_a_slow_answer_from_the_bridge_leaves_the_click_unsent():

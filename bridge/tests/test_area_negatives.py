@@ -15,7 +15,7 @@ import pytest
 
 from openskydive_bridge.authorizer import REPEAT_ENDED, agreed_click
 from openskydive_bridge.locate_model import Located
-from openskydive_bridge.watch_area import area_preview, model_view
+from openskydive_bridge.watch_area import FIRST_STALE_LIMIT, area_preview, model_view
 from openskydive_bridge.watch_click import WatchAndClick, click_code
 
 from .area_scenes import (AREA, SIZE, WHOLE_WINDOW, Board, buy_a_life, cell_box, cell_centre, other_size, render,
@@ -376,7 +376,8 @@ async def test_a_picture_older_than_0_6_s_when_the_click_would_be_sent_is_not_cl
         assert all(c["read_to_click_ms"] <= 600 for c in click_cycles(done))
     else:
         assert game.clicks == [] and done.ended == "too_slow"
-        assert all(c["late_ms"] > 600 for c in done.record["cycles"]) and len(done.record["cycles"]) == 2
+        assert all(c["late_ms"] > 600 for c in done.record["cycles"])
+        assert len(done.record["cycles"]) == FIRST_STALE_LIMIT  # before the first click: one more look
 
 
 async def test_a_bridge_answer_that_makes_the_picture_too_old_sends_no_click():

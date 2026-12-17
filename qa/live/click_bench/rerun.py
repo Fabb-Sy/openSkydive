@@ -200,7 +200,9 @@ async def area_run(call, app, region, backend, seconds: float, desk, stream: boo
             "frames_stopped": record.get("frames_stopped"), "checks": record.get("checks"),
             "sources": _count(c.get("source", "driver") for c in cycles),
             "parts": {name: common.percentiles([c[name] for c in cycles if name in c])
-                      for name in ("frame_ms", "frame_age_ms", "model_ms", "read_to_click_ms", "click_ms")},
+                      for name in ("frame_ms", "frame_age_ms", "model_ms", "read_to_click_ms", "click_ms")}
+            # The driver's click call alone (``Clicks``), next to click_ms (the step: the call and step_ended).
+            | {"driver_click_ms": common.percentiles([round((end - start) * 1000, 1) for start, end in clicks.spans])},
             "late": sum(1 for c in cycles if "late_ms" in c),
             "misses_by_code": _count(c.get("miss") for c in cycles if "miss" in c),
             "speed": area_speed(cycles, clicks.spans, None, len(clicks.spans), finished - started),
