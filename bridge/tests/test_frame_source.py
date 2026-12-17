@@ -4,11 +4,6 @@ from openskydive_bridge import frame_source, screen_stream
 from openskydive_bridge.area_stream import open_window_stream
 
 
-def test_no_frame_source_on_windows_yet():
-    found, why = frame_source.opener("win32")
-    assert found is None and "win32" in why
-
-
 def test_on_linux_the_screen_stream_where_offered_else_why_not(monkeypatch):
     asked = []
     monkeypatch.setattr(screen_stream, "offered", lambda *args, **kwargs: asked.append(args) or None)
@@ -47,6 +42,15 @@ def test_on_linux_the_window_is_taken_by_itself(monkeypatch):
     monkeypatch.setattr(area_stream.sys, "platform", "darwin")
     area_stream.open_window_stream(caption, "t", (80, 40), module=Module)
     assert opened[-1]["region"] == (1, 2, 80, 40)  # macOS: its place on screen (``MODE``)
+
+
+def test_on_windows_the_screen_stream_where_its_helper_is_else_why_not(monkeypatch):
+    asked = []
+    monkeypatch.setattr(screen_stream, "offered", lambda *args, **kwargs: asked.append(args) or None)
+    assert frame_source.opener("win32") == (open_window_stream, "screen stream")
+    assert asked == [("win32",)]
+    monkeypatch.setattr(screen_stream, "offered", lambda *args, **kwargs: "run scripts/build-screen-stream-win.ps1")
+    assert frame_source.opener("win32") == (None, "run scripts/build-screen-stream-win.ps1")
 
 
 def test_on_macos_the_screen_stream_where_its_helper_is_else_why_not(monkeypatch):

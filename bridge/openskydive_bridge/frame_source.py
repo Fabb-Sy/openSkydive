@@ -3,9 +3,9 @@
 ``watch_area`` depends on this interface only. An implementation is opened for the window a driver picture is of
 and hands out frames already mapped to that driver picture's pixels (the window's part, no rulers), so the loop's
 coordinates, checks and clicks are the same as on a driver picture. The first implementation is the macOS screen
-stream (``area_stream``, ScreenCaptureKit), and Linux under X11 the same stream from its own helper (the window by
-itself, ``area_stream.MODES``); another (the driver's own preview stream, Windows) needs only an opener here, not
-a change to the loop.
+stream (``area_stream``, ScreenCaptureKit); Linux under X11 gets the same stream from its own helper (the window by
+itself, ``area_stream.MODES``) and Windows from its Windows.Graphics.Capture helper (the window's place on screen).
+Another source (the driver's own preview stream) needs only an opener here, not a change to the loop.
 
 Where no source can be opened (no implementation on this system, no permission, the window not found), the opener
 says why and the area mode reads the driver every cycle, as it always has.
@@ -61,7 +61,7 @@ def opener(system: str | None = None) -> tuple[Opener | None, str]:
     """The opener this machine has, and what it is (or why there is none: the driver every cycle)."""
     import sys
 
-    if (system or sys.platform) in ("darwin", "linux"):
+    if (system or sys.platform) in ("darwin", "linux", "win32"):
         from . import screen_stream
 
         why = screen_stream.offered(system)

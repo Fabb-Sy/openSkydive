@@ -34,8 +34,8 @@ def stream(helper, *extra, region=(100.0, 200.0, 4.0, 2.0), size=(8, 4), window_
 # -- where it is offered --------------------------------------------------------------
 
 
-def test_offered_on_macos_and_linux_x11_only(tmp_path, helper):
-    assert ss.offered("win32") == "the screen stream is offered on macOS and on Linux under X11 only"
+def test_offered_on_macos_linux_x11_and_windows_only(tmp_path, helper):
+    assert ss.offered("freebsd") == "the screen stream is offered on macOS, on Linux under X11 and on Windows only"
     missing = tmp_path / "nothing"
     assert "not built" in ss.offered("darwin", missing) and "scripts/build-screen-stream.sh" in ss.offered("darwin", missing)
     x11 = {"DISPLAY": ":99", "XDG_SESSION_TYPE": "x11"}
@@ -44,6 +44,12 @@ def test_offered_on_macos_and_linux_x11_only(tmp_path, helper):
     for env in ({"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"}, {"DISPLAY": ":0", "XDG_SESSION_TYPE": "wayland"},
                 {}):
         assert "X11 only" in ss.offered("linux", helper, env=env)
+    assert "not built" in ss.offered("win32", missing)
+    assert "scripts/build-screen-stream-win.ps1" in ss.offered("win32", missing)
+    built = tmp_path / "openskydive-screen-stream.exe"
+    built.write_bytes(b"")
+    built.chmod(0o755)
+    assert ss.offered("win32", built) is None
 
 
 def test_the_linux_helper_is_looked_for_in_its_own_place(monkeypatch):
@@ -52,6 +58,31 @@ def test_the_linux_helper_is_looked_for_in_its_own_place(monkeypatch):
     assert ss.helper_path("darwin") == ss.DEFAULT_HELPER
     monkeypatch.setenv(ss.ENV, "/opt/helper")
     assert ss.helper_path("linux") == Path("/opt/helper")
+
+
+def test_each_system_has_its_own_helper(monkeypatch):
+    monkeypatch.delenv(ss.ENV, raising=False)
+    assert ss.helper_path("darwin") == ss.DEFAULT_HELPER
+    assert ss.helper_path("win32") == ss.DEFAULT_HELPER_WINDOWS
+    assert ss.DEFAULT_HELPER_WINDOWS.parts[-3:] == ("native", "screen-stream-win", "openskydive-screen-stream.exe")
+    monkeypatch.setenv(ss.ENV, "/elsewhere/helper")
+    assert ss.helper_path("win32") == Path("/elsewhere/helper")
+
+
+def test_on_windows_times_are_query_performance_counter_nanoseconds(monkeypatch):
+    """No clock_gettime there: the clock of the helper's capture times (QueryPerformanceCounter), as perf_counter_ns."""
+    monkeypatch.setattr(ss.sys, "platform", "win32")
+    monkeypatch.setattr(ss.time, "perf_counter_ns", lambda: 123_456_789)
+    assert ss.now_ns() == 123_456_789
+
+
+def test_on_windows_the_shared_memory_is_the_helpers_named_mapping_opened_read_only(monkeypatch):
+    monkeypatch.setattr(ss.sys, "platform", "win32")
+    assert ss._shm_name().startswith("Local\\osss")
+    opened = []
+    monkeypatch.setattr(ss.mmap, "mmap", lambda *args, **kwargs: opened.append((args, kwargs)) or "mapping")
+    assert ss._map_shared("Local\\osss1_ab", 4096) == "mapping"
+    assert opened == [((-1, 4096), {"tagname": "Local\\osss1_ab", "access": ss.mmap.ACCESS_READ})]
 
 
 def test_a_capture_without_a_helper_does_not_start(tmp_path, monkeypatch):
@@ -570,3 +601,61 @@ def test_offered_in_the_app_copies_the_helper_first(tmp_path, monkeypatch):
     monkeypatch.setattr(ss, "install_helper", lambda s, t: calls.append((s, t)) or "could not copy (stand-in)")
     assert ss.offered("darwin") == "could not copy (stand-in)"
     assert calls == [(source, ss.support_helper())]
+
+
+# -- the pipe read by a thread (Windows), run here against the stand-in -----------------------------
+
+
+@pytest.fixture
+def threaded(monkeypatch):
+    monkeypatch.setattr(ss, "_PIPE_THREAD", True)
+
+
+def test_through_a_reading_thread_frames_come_and_a_still_screen_brings_none(helper, threaded):
+    with stream(helper, "--frames", "3") as s:
+        assert s._pipe is not None
+        first = s.wait_newer(0, timeout=5)
+        assert first is not None and first.seq >= 1
+        last = first
+        while last.seq < 3:
+            last = s.wait_newer(last.seq, timeout=5)
+        started = time.monotonic()
+        assert s.wait_newer(3, timeout=0.3) is None
+        assert time.monotonic() - started >= 0.29
+
+
+def test_through_a_reading_thread_a_helper_that_exits_says_why(helper, threaded):
+    with stream(helper, "--exit-after", "3") as s:
+        with pytest.raises(ss.ScreenStreamError, match="display was disconnected"):
+            seq = 0
+            for _ in range(50):
+                frame = s.wait_newer(seq, timeout=2)
+                seq = frame.seq if frame else seq
+
+
+def test_through_a_reading_thread_a_helper_that_fails_or_never_starts(helper, threaded):
+    with pytest.raises(ss.ScreenStreamError, match="not inside any display"):
+        stream(helper, "--fail", "usage").start()
+    s = stream(helper, "--silent", start_timeout=0.5)
+    with pytest.raises(ss.ScreenStreamError, match="did not start within 0.5 s"):
+        s.start()
+    assert s.pid is None and not s.alive
+
+
+def test_through_a_reading_thread_close_from_another_thread_ends_a_wait(helper, threaded):
+    s = stream(helper, "--frames", "1").start()
+    s.wait_newer(0, timeout=5)
+    got = []
+
+    def wait():
+        try:
+            s.wait_newer(1, timeout=None)
+        except ss.ScreenStreamError as error:
+            got.append(error)
+
+    waiter = threading.Thread(target=wait)
+    waiter.start()
+    time.sleep(0.1)
+    s.close()
+    waiter.join(timeout=2)
+    assert not waiter.is_alive() and got and "closed" in str(got[0])
