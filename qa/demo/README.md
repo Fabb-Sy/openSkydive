@@ -166,7 +166,7 @@ failed). Each run opens its own Chrome window (own throwaway profile) titled `os
 not touched. Before each run it reads that window's tree through the driver and records whether any
 target word is in it (`ax_check`).
 
-Estimated desk time for `full` (not measured): 2–3 hours, mostly the default agent on the inbox.
+Desk time for `full`: about 65 minutes (measured once, macOS, 2026-12-17).
 
 ## On Windows and Linux
 
