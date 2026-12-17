@@ -4,6 +4,7 @@ import ast
 import re
 from dataclasses import dataclass
 from enum import Enum
+from functools import lru_cache
 from typing import Any
 
 from .protocol import MODES
@@ -107,8 +108,17 @@ def _role_and_name(line: str) -> tuple[str, str]:
 _POST = re.compile(r"post(?:s|ing)?", re.IGNORECASE)
 
 
+@lru_cache(maxsize=8192)  # labels repeat their words, and a tree near 2 MB is read on the event loop
 def _risky_label_word(word: str) -> bool:
     return any(p.fullmatch(word) for p in (_RISKY_LABEL, _RISKY_ELSEWHERE, _CONFIRM))
+
+
+def _may_be_risky(label: str) -> bool:
+    """Whether risky_element could ask about this label: each word of a line's name is one of the label's
+    runs of letters (the role, the states and what follows a comma are cut at characters that are not
+    letters), so one of them is a risky word, or starts the checkout phrase, or a CJK word is in it."""
+    return bool(_RISKY_CJK.search(label) or _CONFIRM_CJK.search(label)) or any(
+        _risky_label_word(w) or w[:6].casefold() == "оформи" for w in _LETTERS.findall(label))
 
 
 def risky_element(label: str) -> bool:
@@ -119,7 +129,9 @@ def risky_element(label: str) -> bool:
     at its start ("Оформить заказ"), anywhere in a label of up to four words ("Yes, delete everything", "Save
     and send", "Click here to submit"), but "post" only in one of up to two ("Read the blog post", "Find a
     post office" do not ask); not inside a longer one; Chinese, Japanese and Korean words anywhere."""
-    for line in (label or "").splitlines():
+    if not label or not _may_be_risky(label):
+        return False
+    for line in label.splitlines():
         role, name = _role_and_name(line)
         if role in _NOT_PRESSED or not name:
             continue

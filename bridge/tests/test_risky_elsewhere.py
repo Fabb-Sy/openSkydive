@@ -261,3 +261,20 @@ def test_every_label_asked_about_before_is_still_asked_about():
     before = [label for label in labels if _risky_element_before_review_7(label)]
     assert len(before) > 1000
     assert all(risky_element(label) for label in before)
+
+
+def test_the_quick_exit_lets_go_only_labels_the_full_reading_would_not_ask_about(monkeypatch):
+    """risky_element first looks for a risky word among the label's runs of letters; with that look always
+    passing, it decides the same for labels with roles, states, quotes, commas, underscores and CJK."""
+    import random
+    from openskydive_bridge import gate
+    pieces = ["Delete", "delete_all", '"Send"', "(collapsed)", "[x]", ", Actions: AXPress", "Value: Submit", "post",
+              "Оформить", "заказ", "ОФОРМИТЕ", "提交", "确定", "删除线", "Confirm", "Yes,", "now", "7", "Key", "Enviar",
+              "Zahlen", "the", "blog", "secure text field", "button", "text", "row", "按钮", "\n"]
+    rng = random.Random(11)
+    labels = [" ".join(rng.choices(pieces, k=rng.randint(1, 7))) for _ in range(30000)]
+    quick = [risky_element(label) for label in labels]
+    monkeypatch.setattr(gate, "_may_be_risky", lambda label: True)
+    full = [risky_element(label) for label in labels]
+    assert quick == full
+    assert sum(full) > 3000
