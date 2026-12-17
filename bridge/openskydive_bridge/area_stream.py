@@ -30,7 +30,10 @@ SIZE_SLACK = 2  # px a frame may differ from the window picture's size each way 
 # s taken off a frame's arrival for its time: ScreenCaptureKit's delivery before the helper got it, which it does not
 # report (its capture time is the refresh the frame goes on glass, often after arrival). One refresh at 60 Hz.
 DELIVERY = 1 / 60
-MODE = "window"  # what the stream captures: "window" (the window by itself) or "region" (its place on screen)
+MODE = "region"  # what the stream captures: "region" (its place on screen) or "window" (the window by itself)
+# s since the stream's latest confirmation beyond which it vouches for nothing: its callbacks have stopped. On a still
+# region ScreenCaptureKit confirms ~26 times a second (screen-stream session: gap p50 32 ms).
+CONFIRM_GAP = 0.1
 # The driver's own lines (plan_steps): its header ``App: "X".`` alone on a line, or its window line
 # ``Window 0: "Title", App: "X"`` (plain in older drivers), at a line's start: text the window shows (its recognised
 # lines are in the same caption, quoted inside a list) is not read for it.
@@ -86,6 +89,7 @@ class WindowStream:
         self._now_ns = now_ns
         self._monotonic = monotonic
         self._start = getattr(stream, "start_window", None)  # where the window was when the stream started
+        self._last: tuple[int, object] | None = None  # the newest frame handed out: its seq and image
 
     def next(self, after: int, wait: float) -> Shot | str | None:
         """The newest frame after ``after``; None when none came within ``wait`` s (a still screen); or why the
@@ -106,7 +110,32 @@ class WindowStream:
                 return f"the screen stream's frame is {image.width}x{image.height} px, not the window's {width}x{height}"
             image = image.resize((width, height))
         since = max(0.0, (self._now_ns() - frame.arrival_ns) / 1e9)
+        self._last = (frame.seq, image)
         return Shot(image, self._monotonic() - since - DELIVERY, frame.seq)
+
+    def again(self, seq: int) -> Shot | None:
+        """Frame ``seq`` (the newest handed out) once more, timed at the stream's latest confirmation that the screen
+        still showed it; None when there is none to vouch for it.
+
+        Only the helper's record of an explicit ScreenCaptureKit callback counts, *complete* or *idle* ("nothing
+        changed since the last frame"), and only one for this very frame (a newer frame means the screen changed).
+        Its time is the callback's arrival, less ``DELIVERY`` as for a frame. None as well when the latest is more than
+        ``CONFIRM_GAP`` s old (the callbacks stopped: the stream may be stalled), when the window moved or changed
+        size, or when the stream cannot be read: the loop then reads the driver, as with no source."""
+        if self._last is None or self._last[0] != seq:
+            return None
+        confirmed = getattr(self._stream, "confirmed", None)
+        try:
+            latest = confirmed() if confirmed is not None else None
+            moved = self._stream.window_change()
+        except screen_stream.ScreenStreamError:
+            return None
+        if latest is None or latest.seq != seq or moved is not None:
+            return None
+        since = (self._now_ns() - latest.ns) / 1e9
+        if since < 0 or since > CONFIRM_GAP:
+            return None
+        return Shot(self._last[1], self._monotonic() - since - DELIVERY, seq)
 
     def window_change(self) -> str | None:
         return self._stream.window_change()

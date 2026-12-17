@@ -791,6 +791,39 @@ def test_with_a_stream_the_window_moving_ends_it_at_once():
     assert done.clicks == 3  # the driver's picture, then the two frames before the move was seen
 
 
+class ConfirmingStream(Stream):
+    """As ``Stream``, vouching on a still screen that its newest frame is still the screen (``again``), ``vouch`` in
+    turn (True: confirmed ``age`` s ago; False: it cannot vouch)."""
+
+    def __init__(self, desk, frames, vouch, **kwargs):
+        super().__init__(desk, frames, **kwargs)
+        self.vouch, self.last, self.asked = list(vouch), None, []
+
+    def next(self, after, wait):
+        shot = super().next(after, wait)
+        if isinstance(shot, Shot):
+            self.last = shot
+        return shot
+
+    def again(self, seq):
+        self.asked.append(seq)
+        if not (self.vouch and self.vouch.pop(0)) or self.last is None or self.last.seq != seq:
+            return None
+        return Shot(self.last.image, time.monotonic() - 0.03, seq)
+
+
+def test_on_a_still_screen_the_newest_frame_is_used_again_only_where_the_source_vouches_for_it():
+    desk = StreamDesk([{"lit": (2, 3)}] * 2 + [{"lit": (6, 6)}] * 3)
+    stream = ConfirmingStream(desk, [{"lit": (2, 3)}, {"lit": (4, 4)}, None, None], vouch=[True, False])
+    done = go(loop(desk, frames=stream.open), most=4)
+    cycles = done.record["cycles"]
+    assert stream.asked == [2, 2]  # the newest frame handed out
+    assert cycles[2].get("confirmed") is True and cycles[2]["source"] == "frames"  # vouched: no driver read
+    assert cycles[2]["frame_age_ms"] < 100
+    assert cycles[3].get("still") is True and "source" not in cycles[3]  # not vouched: the driver, as before
+    assert clicked(desk) == [at(2, 3), at(4, 4), at(4, 4), at(6, 6)]
+
+
 def test_a_still_screen_is_read_from_the_driver_and_a_stopped_stream_leaves_the_driver_every_cycle():
     desk = StreamDesk([{"lit": (2, 3)}] * 2 + [{"lit": (6, 6)}, {"lit": (1, 1)}, {"lit": (0, 5)}])
     stream = Stream(desk, [{"lit": (2, 3)}, {"lit": (4, 4)}, None, "the screen stream stopped: gone"])

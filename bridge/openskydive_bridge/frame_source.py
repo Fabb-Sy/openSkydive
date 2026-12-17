@@ -38,6 +38,10 @@ class FrameSource(Protocol):
         the loop then reads the driver); or why the source cannot be used any more (also: a frame taken while the
         window was not where it was when the source opened). It may raise: the loop then stops using it."""
 
+    # Optional: ``again(seq) -> Shot | None``, the frame ``seq`` (the newest handed out) once more, timed at the
+    # latest moment the source itself confirmed the screen still showed it, or None when it cannot vouch for that.
+    # A source without it is read anew from the driver on a still screen. (``watch_area`` asks with getattr.)
+
     def window_change(self) -> str | None:
         """Why the window is not where and as large as when the source opened (``moved``, ``changed size``, ``not
         on screen``, ``closed``), or None. Cheap: called every cycle."""

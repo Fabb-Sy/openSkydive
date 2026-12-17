@@ -22,10 +22,11 @@ and how hard:
   (the window around the area, the agreed block in it), else the driver is read every cycle as before. Every
   frame gets the checks of every picture (the window's place and size every cycle, around and over the
   area, the block); the window's title and the new words in the area are read from the driver in the background,
-  every ``CHECK_EVERY`` (the run log's ``checks``), and on every cycle the screen was still (no new frame within
-  ``STILL_WAIT``).
+  every ``CHECK_EVERY`` (the run log's ``checks``). On a still screen (no new frame within ``STILL_WAIT``) the
+  newest frame is used again only where the source itself confirms the screen still shows it (``again``; the run
+  log's ``confirmed``), timed at that confirmation; otherwise the driver is read that cycle.
 * **When: within ``MAX_AGE`` of the picture.** A driver picture's time is when it was asked for; a source frame's,
-  when the source got it; a click
+  when the source got it (a frame used again: when the source last confirmed it); a click
   is sent at most ``MAX_AGE`` after it (checked after the bridge's answer), and each click's time
   from picture to click is in the run log. Between the picture and the click, changes are not seen:
   the question says so, in the bridge's own words.
@@ -742,8 +743,13 @@ class AreaClicker:
                     return shot
                 if shot is None:
                     if held is None:
-                        cycle["still"] = True
-                        return None
+                        again = getattr(source, "again", None)
+                        shot = await self._run(again, after) if again is not None and after else None
+                        if shot is None:
+                            cycle["still"] = True
+                            return None
+                        cycle["confirmed"] = True  # the same frame, which the source vouches is still the screen
+                        break
                     shot = held  # nothing newer: the changed frame is the newest
                     break
                 after = shot.seq

@@ -110,17 +110,53 @@ class Module:
         return Stream([])
 
 
-def test_the_stream_captures_the_window_by_itself_at_the_drivers_scale_or_not_at_all():
+def test_the_stream_is_started_on_the_windows_place_at_the_drivers_scale_or_not_at_all():
     module = Module([window()])
     opened = open_window_stream('Window 0: "Board", App: Board', "Board", (600, 500), module=module)
-    assert isinstance(opened, WindowStream) and area_stream.MODE == "window"
-    assert module.started == [{"region": None, "window_id": 1, "scale": 1.0}]  # its own pixels, as the driver's picture
-    module = Module([window()])
-    open_window_stream('Window 0: "Board", App: Board', "Board", (600, 500), module=module, mode="region")
+    assert isinstance(opened, WindowStream) and area_stream.MODE == "region"
     assert module.started == [{"region": (10, 20, 600, 500), "window_id": 1, "scale": 1.0}]  # its place on screen
+    module = Module([window()])
+    open_window_stream('Window 0: "Board", App: Board', "Board", (600, 500), module=module, mode="window")
+    assert module.started == [{"region": None, "window_id": 1, "scale": 1.0}]  # its own pixels, as the driver's picture
     caption = 'Window 0: "Board", App: Board'
     assert open_window_stream(caption, "Board", (600, 500), module=Module([], offered="not macOS")) == "not macOS"
     assert "no on-screen window" in open_window_stream(caption, "Board", (600, 500), module=Module([]))
     assert "does not name its app" in open_window_stream("Window 0", "Board", (600, 500), module=Module([window()]))
     refused = open_window_stream(caption, "Board", (600, 500), module=Module([window()], fail="no Screen Recording"))
     assert refused.startswith("the screen stream could not start") and "Screen Recording" in refused
+
+
+def test_a_still_frame_is_handed_out_again_only_on_the_streams_own_recent_confirmation_of_it():
+    """``again``: only the helper's record of a complete or idle ScreenCaptureKit callback for this very frame, at most
+    CONFIRM_GAP old, the window where it was; timed at that callback, less DELIVERY."""
+    from openskydive_bridge.area_stream import CONFIRM_GAP
+
+    now = [1_250_000_000]
+    frames = Frames([frame((600, 500), seq=4)])
+    frames.confirmed = lambda: frames.latest
+    frames.latest = screen_stream.Confirmed(4, 1_230_000_000, 7)  # 20 ms before now
+    source = WindowStream(frames, (600, 500), now_ns=lambda: now[0], monotonic=lambda: 100.0)
+    assert source.again(4) is None  # nothing handed out yet
+    shot = source.next(0, 0.1)
+    again = source.again(4)
+    assert again.image is shot.image and again.seq == 4 and abs(again.got_at - (100.0 - 0.02 - DELIVERY)) < 1e-9
+    assert source.again(3) is None  # not the newest handed out
+    frames.latest = screen_stream.Confirmed(5, 1_240_000_000, 7)  # a newer frame came: the screen changed
+    assert source.again(4) is None
+    frames.latest = screen_stream.Confirmed(4, now[0] - int((CONFIRM_GAP + 0.01) * 1e9), 7)  # callbacks stopped
+    assert source.again(4) is None
+    frames.latest = None  # no callback yet
+    assert source.again(4) is None
+    frames.latest = screen_stream.Confirmed(4, 1_240_000_000, 7)
+    frames.change = "the window moved"
+    assert source.again(4) is None
+    frames.change = None
+    assert source.again(4) is not None
+
+    def broken():
+        raise screen_stream.ScreenStreamError("closed")
+
+    frames.confirmed = broken
+    assert source.again(4) is None
+    del frames.confirmed  # a stream that keeps no confirmations
+    assert source.again(4) is None
