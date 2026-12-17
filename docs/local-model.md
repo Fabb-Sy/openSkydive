@@ -375,7 +375,8 @@ What macOS keeps with the permission is the requirement the helper was signed wi
 ad-hoc build (no `APPLE_SIGNING_IDENTITY`, today's DMG) that is only the identifier
 `dev.thinkflowlab.openskydive.capture`: any program you run that is ad-hoc signed with that identifier gets the
 same Screen Recording permission. A build signed with a Developer ID also names the signing team, so only that
-team's builds match. Going from an ad-hoc build to a Developer ID one should keep the permission (the kept
+team's builds match. The ad-hoc gap is accepted for now; signing the app with a Developer ID will close
+it. Going from an ad-hoc build to a Developer ID one should keep the permission (the kept
 requirement names only the identifier); going back asks again. Neither move has been tried yet.
 
 Without it the bridge's log says "the screen stream helper is not built … run scripts/build-screen-stream.sh",
