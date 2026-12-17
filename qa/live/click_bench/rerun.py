@@ -143,7 +143,7 @@ def page_numbers(result: dict | None) -> dict:
 
 async def area_run(call, app, region, backend, seconds: float, desk, stream: bool = False) -> dict:
     """watch_and_click(region=...) as qa/local-model/click_bench.py's area_scenario runs it, on this page. ``stream``:
-    with the screen stream as the product wires it (``jiuwen_local_tools.window_stream``)."""
+    with the frame source as the product wires it (``jiuwen_local_tools.area_frames``)."""
     from click_bench import Clicks, area_speed, outside_points, question_problem, unpictured
     from openskydive_bridge.arbiter import Arbiter
     from openskydive_bridge.authorizer import Authorizer
@@ -181,7 +181,7 @@ async def area_run(call, app, region, backend, seconds: float, desk, stream: boo
     tool = WatchAndClick(TextFrames(clicks, authorizer), backend, step, authorizer, watch=input_watch(desk.idle),
                          holds=lambda: authorizer.holds, front=desk.foreground.front, revoke=authorizer.revoke,
                          desk=desk.desk, hands_busy=authorizer.hands_busy, hands_free=authorizer.hands_free,
-                         stream=_window_stream() if stream else None)
+                         frames=_area_frames() if stream else None)
     started = time.monotonic()
     done = await tool({"app": app, "target": INSTRUCTION, "region": region, "max_seconds": seconds,
                        "max_clicks": 1000})
@@ -192,8 +192,8 @@ async def area_run(call, app, region, backend, seconds: float, desk, stream: boo
     return {"ended": done.ended, "text": done.text, "clicks": done.clicks, "click_calls": len(clicks.spans),
             "asked": asked, "hands": hands, "missed": authorizer._missed,  # noqa: SLF001
             "loop_seconds": round(finished - started, 3), "outside_area": outside_points(clicks.points, region),
-            "first": record.get("first"), "stream": record.get("stream"),
-            "stream_stopped": record.get("stream_stopped"), "checks": record.get("checks"),
+            "first": record.get("first"), "frames": record.get("frames"),
+            "frames_stopped": record.get("frames_stopped"), "checks": record.get("checks"),
             "sources": _count(c.get("source", "driver") for c in cycles),
             "parts": {name: common.percentiles([c[name] for c in cycles if name in c])
                       for name in ("frame_ms", "frame_age_ms", "model_ms", "read_to_click_ms", "click_ms")},
@@ -203,12 +203,12 @@ async def area_run(call, app, region, backend, seconds: float, desk, stream: boo
             "cycles": cycles}
 
 
-def _window_stream():
-    from openskydive_bridge.jiuwen_local_tools import window_stream
+def _area_frames():
+    from openskydive_bridge.jiuwen_local_tools import area_frames
 
-    opener = window_stream()
+    opener = area_frames()
     if opener is None:
-        raise SystemExit("--area-stream on: the screen stream helper is not offered here (scripts/build-screen-stream.sh)")
+        raise SystemExit("--area-stream on: no frame source here (macOS: build the screen stream helper, scripts/build-screen-stream.sh)")
     return opener
 
 

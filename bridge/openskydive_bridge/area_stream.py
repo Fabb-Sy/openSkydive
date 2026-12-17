@@ -1,10 +1,10 @@
-"""The area mode's pictures from a screen stream (macOS): the agreed window's place on screen as it shows.
+"""A frame source for the area mode (``frame_source``) on macOS: the agreed window's place on screen as it shows.
 
 One driver read per click costs about 300 ms, which leaves no room in ``watch_area.MAX_AGE`` for the model and the
 click. A stream of the window's place on screen (``screen_stream``, ScreenCaptureKit) has a new frame within a few
 ms of every change. This module finds the window the driver read (its app, title and size: exactly one, never a
 guess), starts the stream at the driver picture's scale, so a frame's pixels are the window picture's pixels, and
-hands out frames as pictures the area loop can check like the driver's (``Shot``).
+hands out frames as pictures the area loop can check like the driver's (``frame_source.Shot``).
 
 What it is not: the text in the window (no text recognition here) and the window's title. The loop still reads the
 window from the driver for those, in the background (``watch_area.CHECK_EVERY``).
@@ -14,20 +14,12 @@ Everything here blocks (a subprocess, a wait on shared memory): the loop calls i
 
 import re
 import subprocess
-from dataclasses import dataclass
-from typing import Any
 
 from . import screen_stream
+from .frame_source import Shot
 
 SIZE_SLACK = 2  # px a frame may differ from the window picture's size each way (rounding); more: not the window
 _APP = re.compile(r"App: ([^\n,]+)")
-
-
-@dataclass(frozen=True)
-class Shot:
-    image: Any  # RGB, the window's part of the picture, in the driver picture's px (no rulers)
-    age: float  # s from when the helper got the frame to now
-    seq: int
 
 
 def app_of(caption: str) -> str | None:
@@ -58,7 +50,7 @@ def match_window(windows: list[dict], app: str, title: str, content: tuple[int, 
 
 
 class WindowStream:
-    """One stream of the agreed window's place on screen. ``next`` and ``close`` block."""
+    """One stream of the agreed window's place on screen (a ``frame_source.FrameSource``)."""
 
     def __init__(self, stream, content: tuple[int, int], now_ns=screen_stream.now_ns):
         self._stream = stream

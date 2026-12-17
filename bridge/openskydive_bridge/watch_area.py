@@ -16,16 +16,16 @@ and how hard:
   when the window around the area changes, something comes over the area, or new words show in it
   (``region_guard``). A small pop-up inside the area, or a dimming layer on a dark page, may not be
   seen: the question says so.
-* **Pictures: a screen stream where there is one, else a driver read per click.** Where the screen stream runs
-  (``area_stream``, macOS), the first picture after the yes is still read from the driver and checked as below;
-  then the stream of the window's place on screen is started, and its first frame must agree with that picture
+* **Pictures: a frame source where there is one, else a driver read per click.** Where a frame source opens
+  (``frame_source``; on macOS the screen stream), the first picture after the yes is still read from the driver and
+  checked as below; then the source is opened for that window, and its first frame must agree with that picture
   (the window around the area, the agreed block in it), else the driver is read every cycle as before. Every
-  stream frame gets the checks of every picture (the window's place and size every cycle, around and over the
+  frame gets the checks of every picture (the window's place and size every cycle, around and over the
   area, the block); the window's title and the new words in the area are read from the driver in the background,
   every ``CHECK_EVERY`` (the run log's ``checks``), and on every cycle the screen was still (no new frame within
   ``STILL_WAIT``).
-* **When: within ``MAX_AGE`` of the picture.** A driver picture's time is when it was asked for; a stream frame's,
-  when the stream's helper got it; a click
+* **When: within ``MAX_AGE`` of the picture.** A driver picture's time is when it was asked for; a source frame's,
+  when the source got it; a click
   is sent at most ``MAX_AGE`` after it (checked after the bridge's answer), and each click's time
   from picture to click is in the run log. Between the picture and the click, changes are not seen:
   the question says so, in the bridge's own words.
@@ -67,7 +67,7 @@ from typing import Any, Awaitable, Callable
 from PIL import Image, ImageDraw
 
 from .authorizer import MORE_TEXT, PREVIEW_LIMIT, Agreement, fit_screen_text, fit_target, sent_scrub
-from .area_stream import WindowStream
+from .frame_source import FrameSource, Opener
 from .color_block import Block, Why, agreed, changed, find, matches
 from .desk_input import AreaInput
 from .locate import MIN_REGION, locate_with
@@ -97,9 +97,9 @@ ABSENT_SECONDS = 3.0
 # the yes counts as the answer's only up to here, not up to the bridge's 2 s (hands_off.GRACE).
 GRACE = 0.5
 TO_STOP = "To stop: press Esc, or move the mouse."
-# The screen stream (area_stream): s for a newer frame before the window is read from the driver instead (a still
+# The frame source (frame_source): s for a newer frame before the window is read from the driver instead (a still
 # screen); s at most for a frame in which the block last clicked has changed (frames from before the click's effect
-# are passed over, up to this); s for the stream's first frame; s between the background driver reads (title, text).
+# are passed over, up to this); s for the source's first frame; s between the background driver reads (title, text).
 STILL_WAIT = 0.15
 REACT_WAIT = 0.3
 FIRST_FRAME_WAIT = 1.0
@@ -139,13 +139,13 @@ class Look:
     content: tuple[int, int]  # the window's part of the picture (without the rulers)
     scale: float  # capture px per picture px
     raw: tuple = ()  # (text as read, box): what the question shows
-    source: str = "driver"  # or "stream": a frame of the screen stream (its lines are the last driver read's)
-    seq: int = -1  # the stream frame's number
+    source: str = "driver"  # or "frames": from the frame source (its lines are the last driver read's)
+    seq: int = -1  # the source frame's number
 
 
 @dataclass(frozen=True)
 class Taken:
-    """A stream frame's time, on the loop's clock (what ``MAX_AGE`` is held to)."""
+    """A source frame's time, on the loop's clock (what ``MAX_AGE`` is held to)."""
 
     taken_at: float
 
@@ -303,12 +303,12 @@ def placed(area: tuple[int, int, int, int], content: tuple[int, int]) -> str:
 class AreaClicker:
     def __init__(self, read: Read, backend: Backend, step: Call, authorize: Authorize, *, watch, holds, front,
                  revoke, user_moved=None, run=asyncio.to_thread, clock=time.monotonic, sleep=asyncio.sleep,
-                 preview=None, system=None, scrub=None, desk=None, hands_busy=None, hands_free=None, stream=None):
+                 preview=None, system=None, scrub=None, desk=None, hands_busy=None, hands_free=None,
+                 frames: Opener | None = None):
         """``desk``: the input by kind (``desk_input``); ``hands_busy(agreement, seconds)`` asks the app to step its
         bar aside (None once it has, else why not), ``hands_free(agreement)`` says it is over. Without them the
-        area mode does not run. ``stream(caption, title, content)``: the window's screen stream
-        (``area_stream.open_window_stream``, blocking) or why there is none; without it every picture is a driver
-        read."""
+        area mode does not run. ``frames``: opens the window's frame source (``frame_source.Opener``, which may
+        block) or says why there is none; without it every picture is a driver read."""
         self._read = read
         self._backend = backend
         self._step = step
@@ -327,7 +327,7 @@ class AreaClicker:
         self._desk = desk
         self._hands_busy = hands_busy
         self._hands_free = hands_free
-        self._stream = stream
+        self._frames = frames
 
     async def __call__(self, app, target: str, region: object, seconds: float, most: int, click_code,
                        title: str) -> Done:
@@ -449,10 +449,10 @@ class AreaClicker:
         front: int | None = None
         no_reaction = stale = misses = 0
         last_seen = started
-        source: WindowStream | None = None
+        source: FrameSource | None = None
         seen_seq = -1
         lines: tuple = asked.lines  # the text lines of the last driver read (stream frames have none of their own)
-        check: asyncio.Future | None = None  # the background driver read, with a stream
+        check: asyncio.Future | None = None  # the background driver read, with a frame source
         last_check = started
         try:
             while True:
@@ -482,10 +482,10 @@ class AreaClicker:
                     if why is not None:
                         ended, detail = "window_changed", f"the window {why}"
                         break
-                    looked = await self._stream_look(source, seen_seq, clicked_block, asked, lines, cycle)
-                    if isinstance(looked, str):  # the stream stopped: the driver every cycle from here on
-                        record["stream_stopped"] = looked
-                        source = self._close_stream(source)
+                    looked = await self._source_look(source, seen_seq, clicked_block, asked, lines, cycle)
+                    if isinstance(looked, str):  # the source stopped: the driver every cycle from here on
+                        record["frames_stopped"] = looked
+                        source = self._close_source(source)
                         looked = None
                     elif looked is not None:
                         seen_seq = looked.seq
@@ -505,8 +505,8 @@ class AreaClicker:
                         ended, detail = "changed_while_asked", why
                         break
                     reference = looked.grid
-                    if self._stream is not None:
-                        opened = await self._open_stream(looked, window, area, block, reference, record)
+                    if self._frames is not None:
+                        opened = await self._open_source(looked, window, area, block, reference, record)
                         if opened is not None:
                             source, seen_seq = opened
                             last_check = self._clock()
@@ -637,7 +637,7 @@ class AreaClicker:
             if check is not None:
                 check.cancel()
             if source is not None:
-                self._close_stream(source)
+                self._close_source(source)
         if ended == "user_input" and self._user_moved is not None:
             self._user_moved()  # as the bridge does for any step: the run pauses for you
         elapsed = self._clock() - started
@@ -662,31 +662,31 @@ class AreaClicker:
             return "new_text", why
         return None
 
-    async def _open_stream(self, looked: Look, window, area, block: Block, reference: Grid,
-                           record: dict) -> tuple[WindowStream, int] | None:
-        """The window's screen stream, once its first frame agrees with the driver's picture ``looked`` (the window
+    async def _open_source(self, looked: Look, window, area, block: Block, reference: Grid,
+                           record: dict) -> tuple[FrameSource, int] | None:
+        """The window's frame source, once its first frame agrees with the driver's picture ``looked`` (the window
         around the area, the agreed block in it); else None, with why in the run log (the driver every cycle)."""
         started = self._clock()
-        opened = await self._run(self._stream, looked.frame.caption, window[1], looked.content)
+        opened = await self._run(self._frames, looked.frame.caption, window[1], looked.content)
         if isinstance(opened, str):
-            record["stream"] = opened
+            record["frames"] = opened
             return None
         shot = await self._run(opened.next, -1, FIRST_FRAME_WAIT)
         why = ("no frame came" if shot is None else shot if isinstance(shot, str)
                else outside(reference, grid(shot.image, looked.content), area))
         if why is None and find(shot.image, area, block, looked.lines) is None:
-            why = f"{block.describe()} does not show in the stream's frame"
+            why = f"{block.describe()} does not show in the source's frame"
         if why is not None:
-            record["stream"] = f"not used: {why}"
-            self._close_stream(opened)
+            record["frames"] = f"not used: {why}"
+            self._close_source(opened)
             return None
-        record["stream"] = "used"
-        record["stream_open_ms"] = round((self._clock() - started) * 1000, 1)
+        record["frames"] = "used"
+        record["frames_open_ms"] = round((self._clock() - started) * 1000, 1)
         return opened, shot.seq
 
-    async def _stream_look(self, source: WindowStream, after: int, clicked: Block | None, asked: Look, lines,
+    async def _source_look(self, source: FrameSource, after: int, clicked: Block | None, asked: Look, lines,
                            cycle: dict) -> Look | str | None:
-        """The newest stream frame after ``after`` as a picture; once a click went, the first in which its block
+        """The newest source frame after ``after`` as a picture; once a click went, the first in which its block
         changed (up to ``REACT_WAIT``). None: no new frame within ``STILL_WAIT`` (the driver is read instead)."""
         started = self._clock()
         while True:
@@ -697,13 +697,13 @@ class AreaClicker:
             after = shot.seq
             if clicked is not None and not changed(shot.image, clicked) and self._clock() - started < REACT_WAIT:
                 continue
-            cycle.update(source="stream", frame_ms=round((self._clock() - started) * 1000, 1),
+            cycle.update(source="frames", frame_ms=round((self._clock() - started) * 1000, 1),
                          frame_age_ms=round(shot.age * 1000, 1))
             return Look(Taken(self._clock() - shot.age), shot.image, lines, asked.window,
-                        grid(shot.image, asked.content), asked.content, asked.scale, (), source="stream",
+                        grid(shot.image, asked.content), asked.content, asked.scale, (), source="frames",
                         seq=shot.seq)
 
-    def _close_stream(self, source: WindowStream) -> None:
+    def _close_source(self, source: FrameSource) -> None:
         try:
             source.close()
         except Exception:  # noqa: BLE001 - the helper ends with its own exit; the loop's answer stands
