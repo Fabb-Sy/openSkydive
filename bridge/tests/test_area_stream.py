@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from PIL import Image
 
-from openskydive_bridge import screen_stream
+from openskydive_bridge import area_stream, screen_stream
 from openskydive_bridge.area_stream import DELIVERY, WindowStream, app_of, match_window, open_window_stream
 
 
@@ -110,11 +110,14 @@ class Module:
         return Stream([])
 
 
-def test_the_stream_is_started_on_the_windows_place_at_the_drivers_scale_or_not_at_all():
+def test_the_stream_captures_the_window_by_itself_at_the_drivers_scale_or_not_at_all():
     module = Module([window()])
     opened = open_window_stream('Window 0: "Board", App: Board', "Board", (600, 500), module=module)
-    assert isinstance(opened, WindowStream)
-    assert module.started == [{"region": (10, 20, 600, 500), "window_id": 1, "scale": 1.0}]
+    assert isinstance(opened, WindowStream) and area_stream.MODE == "window"
+    assert module.started == [{"region": None, "window_id": 1, "scale": 1.0}]  # its own pixels, as the driver's picture
+    module = Module([window()])
+    open_window_stream('Window 0: "Board", App: Board', "Board", (600, 500), module=module, mode="region")
+    assert module.started == [{"region": (10, 20, 600, 500), "window_id": 1, "scale": 1.0}]  # its place on screen
     caption = 'Window 0: "Board", App: Board'
     assert open_window_stream(caption, "Board", (600, 500), module=Module([], offered="not macOS")) == "not macOS"
     assert "no on-screen window" in open_window_stream(caption, "Board", (600, 500), module=Module([]))

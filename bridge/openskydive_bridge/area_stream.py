@@ -6,6 +6,13 @@ ms of every change. This module finds the window the driver read (its app, title
 guess), starts the stream at the driver picture's scale, so a frame's pixels are the window picture's pixels, and
 hands out frames as pictures the area loop can check like the driver's (``frame_source.Shot``).
 
+The stream captures the window by itself (``MODE`` "window"): its own pixels, as the driver's picture is (the driver
+captures the window by itself too, so a window of another app over it shows in neither). ScreenCaptureKit sends such
+a stream's frames at its rate even while the window is still (desktop run: ~58 a second), so a page that waits for
+its first click still has a picture under ``watch_area.MAX_AGE`` without a driver read. A region stream (the window's
+place on screen, "region") sends a frame only when something there changed, so a still page brings none; it is kept
+to compare. Either tracks the window's place: a frame taken after it moved or changed size is not used.
+
 What it is not: the text in the window (no text recognition here) and the window's title. The loop still reads the
 window from the driver for those, in the background (``watch_area.CHECK_EVERY``).
 
@@ -23,6 +30,7 @@ SIZE_SLACK = 2  # px a frame may differ from the window picture's size each way 
 # s taken off a frame's arrival for its time: ScreenCaptureKit's delivery before the helper got it, which it does not
 # report (its capture time is the refresh the frame goes on glass, often after arrival). One refresh at 60 Hz.
 DELIVERY = 1 / 60
+MODE = "window"  # what the stream captures: "window" (the window by itself) or "region" (its place on screen)
 # The driver's own lines (plan_steps): its header ``App: "X".`` alone on a line, or its window line
 # ``Window 0: "Title", App: "X"`` (plain in older drivers), at a line's start: text the window shows (its recognised
 # lines are in the same caption, quoted inside a list) is not read for it.
@@ -107,7 +115,8 @@ class WindowStream:
         self._stream.close()
 
 
-def open_window_stream(caption: str, title: str, content: tuple[int, int], *, module=screen_stream) -> WindowStream | str:
+def open_window_stream(caption: str, title: str, content: tuple[int, int], *, module=screen_stream,
+                       mode: str = MODE) -> WindowStream | str:
     """A stream of the window the driver's picture (``caption``, ``title``, ``content``) is of, started; or why not."""
     why = module.offered()
     if why is not None:
@@ -120,7 +129,7 @@ def open_window_stream(caption: str, title: str, content: tuple[int, int], *, mo
         if isinstance(found, str):
             return found
         window, scale = found
-        region = (window["x"], window["y"], window["width"], window["height"])
+        region = (window["x"], window["y"], window["width"], window["height"]) if mode == "region" else None
         stream = module.ScreenStream(region=region, window_id=window["id"], scale=scale)
         stream.start()
     except (module.ScreenStreamError, OSError, ValueError, subprocess.SubprocessError) as error:  # no permission, no helper, a bad answer

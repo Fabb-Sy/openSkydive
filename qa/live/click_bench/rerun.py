@@ -145,7 +145,7 @@ def page_numbers(result: dict | None) -> dict:
     return {k: result.get(k) for k in keep}
 
 
-async def area_run(call, app, region, backend, seconds: float, desk, stream: bool = False) -> dict:
+async def area_run(call, app, region, backend, seconds: float, desk, stream: str | None = None) -> dict:
     """watch_and_click(region=...) as qa/local-model/click_bench.py's area_scenario runs it, on this page. ``stream``:
     with the frame source as the product wires it (``jiuwen_local_tools.area_frames``)."""
     from click_bench import Clicks, area_speed, outside_points, question_problem, unpictured
@@ -185,7 +185,7 @@ async def area_run(call, app, region, backend, seconds: float, desk, stream: boo
     tool = WatchAndClick(TextFrames(clicks, authorizer), backend, step, authorizer, watch=input_watch(desk.idle),
                          holds=lambda: authorizer.holds, front=desk.foreground.front, revoke=authorizer.revoke,
                          desk=desk.desk, hands_busy=authorizer.hands_busy, hands_free=authorizer.hands_free,
-                         frames=_area_frames() if stream else None)
+                         frames=_area_frames(stream) if stream else None)
     started = time.monotonic()
     done = await tool({"app": app, "target": INSTRUCTION, "region": region, "max_seconds": seconds,
                        "max_clicks": 1000})
@@ -209,13 +209,16 @@ async def area_run(call, app, region, backend, seconds: float, desk, stream: boo
             "cycles": cycles}
 
 
-def _area_frames():
+def _area_frames(kind):
+    """The product's frame source ("on"), or the screen stream in the mode named ("window", "region") to compare."""
+    import functools
+
     from openskydive_bridge.jiuwen_local_tools import area_frames
 
     opener = area_frames()
     if opener is None:
-        raise SystemExit("--area-stream on: no frame source here (macOS: build the screen stream helper, scripts/build-screen-stream.sh)")
-    return opener
+        raise SystemExit("--area-stream: no frame source here (macOS: build the screen stream helper, scripts/build-screen-stream.sh)")
+    return opener if kind == "on" else functools.partial(opener, mode=kind)
 
 
 def _count(items) -> dict:
@@ -518,7 +521,7 @@ async def real(args) -> dict:
             return {**meta, "error": "the canvas was not found in the picture"}
         seconds = DURATION + 5  # the page starts on the first hit and ends itself at 60 s
         if args.mode == "area":
-            out = await area_run(call, app, region, backend, seconds, Desk(), stream=args.area_stream == "on")
+            out = await area_run(call, app, region, backend, seconds, Desk(), stream=None if args.area_stream == "off" else args.area_stream)
         elif args.mode == "sck":
             for _ in range(40):
                 if server.rect:
@@ -572,8 +575,8 @@ def main():
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--read", choices=("plain", "text"), default="plain", help="lower mode's picture read")
-    parser.add_argument("--area-stream", choices=("off", "on"), default="off",
-                        help="area mode: the screen stream frame source (the product's, where its helper is built)")
+    parser.add_argument("--area-stream", choices=("off", "on", "window", "region"), default="off",
+                        help="area mode: the product's frame source (on), or the screen stream in window or region mode")
     parser.add_argument("--self-check", action="store_true")
     parser.add_argument("--label", default="")
     parser.add_argument("--pointer", choices=("default", "on", "off"), default="default",
