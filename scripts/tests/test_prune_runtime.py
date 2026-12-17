@@ -4,12 +4,14 @@ import contextlib
 import io
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+SCRIPT = Path(__file__).resolve().parents[1] / "prune_runtime.py"
+sys.path.insert(0, str(SCRIPT.parent))
 
 from prune_runtime import Layout, PruneError, prune  # noqa: E402
 
@@ -72,7 +74,15 @@ def windows_files() -> dict[str, str]:
         files[f"Lib/{rel}"] = ""
     pywin32 = {
         "pythonwin/pywin/__init__.py": "",
+        "pythoncom.py": "",
         "win32com/__init__.py": "",
+        "win32com/client/__init__.py": "",
+        "win32com/client/dynamic.py": "",
+        "win32com/server/policy.py": "",
+        "win32com/demos/excelAddin.py": "",
+        "win32com/libs/axscript.lib": "",
+        "win32com/test/testall.py": "",
+        "win32com/include/PythonCOM.h": "",
         "win32comext/shell/__init__.py": "",
         "adodbapi/__init__.py": "",
         "isapi/__init__.py": "",
@@ -268,12 +278,22 @@ class SystemPartsWindows(FakeRuntime):
     def test_unused_pywin32_parts_go_and_the_imported_modules_stay(self) -> None:
         self.run_prune()
         self.assert_gone(*(f"{SP_WINDOWS}/{rel}" for rel in (
-            "pythonwin", "win32com", "win32comext", "adodbapi", "isapi", "PyWin32.chm", "win32/Demos",
+            "pythonwin", "win32comext", "adodbapi", "isapi", "PyWin32.chm", "win32/Demos",
             "win32/test", "win32/scripts", "win32/include", "win32/libs",
         )))
         self.assert_kept(*(f"{SP_WINDOWS}/{rel}" for rel in (
             "win32/win32api.pyd", "win32/win32job.pyd", "win32/win32file.pyd", "win32/win32cred.pyd",
             "win32/lib/pywintypes.py", "win32/lib/win32con.py", "pywin32_system32/pywintypes312.dll",
+        )))
+
+    def test_win32com_stays_without_its_demos_tests_headers_and_libs_and_win32comext_goes(self) -> None:
+        self.run_prune()
+        self.assert_kept(*(f"{SP_WINDOWS}/{rel}" for rel in (
+            "pythoncom.py", "win32com/__init__.py", "win32com/client/__init__.py", "win32com/client/dynamic.py",
+            "win32com/server/policy.py",
+        )))
+        self.assert_gone(*(f"{SP_WINDOWS}/{rel}" for rel in (
+            "win32comext", "win32com/demos", "win32com/libs", "win32com/test", "win32com/include",
         )))
 
 
@@ -310,6 +330,45 @@ class GuardsWindows(FakeRuntime):
     def test_an_empty_native_helper_fails_the_run(self) -> None:
         shutil.rmtree(self.sp / "computer_use/_resources")
         self.assert_fails_naming("_resources")
+
+    def test_a_missing_win32com_client_fails_the_run(self) -> None:
+        shutil.rmtree(self.sp / "win32com/client")
+        self.assert_fails_naming("client")
+
+    def test_a_second_run_asks_whether_the_runtime_was_pruned_already(self) -> None:
+        self.run_prune()
+        self.assert_fails_naming("pruned already")
+
+
+class Refusals(unittest.TestCase):
+    """The script itself refuses a root that is not its own runtime and a virtual environment."""
+
+    def setUp(self) -> None:
+        self.base = Path(tempfile.mkdtemp(prefix="prune-refusal-"))
+        self.addCleanup(shutil.rmtree, self.base, True)
+
+    def run_script(self, python: Path, root: Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([str(python), "-B", str(SCRIPT), str(root)], capture_output=True, text=True)
+
+    def test_a_root_that_is_not_its_own_runtime_is_refused_and_left_alone(self) -> None:
+        keep = self.base / "Lib/site-packages/pip/__init__.py"
+        write_tree(self.base, {"Lib/site-packages/pip/__init__.py": "", "include/Python.h": ""})
+        result = self.run_script(Path(sys.executable), self.base)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Run this with the python of", result.stderr)
+        self.assertTrue(keep.exists())
+
+    def test_a_virtual_environment_is_refused_and_left_alone(self) -> None:
+        venv = self.base / "venv"
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
+        scripts = venv / ("Scripts" if os.name == "nt" else "bin")
+        python = scripts / ("python.exe" if os.name == "nt" else "python")
+        # The launchers rule would claim this script, so it shows that nothing was deleted.
+        keep = scripts / "activate"
+        result = self.run_script(python, venv)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is a virtual environment", result.stderr)
+        self.assertTrue(keep.exists())
 
 
 class PosixLayout(FakeRuntime):

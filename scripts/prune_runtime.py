@@ -25,14 +25,18 @@ SOURCE_SUFFIXES = frozenset({".pyi", ".c", ".h", ".pxd", ".pyx", ".cpp", ".hpp"}
 STDLIB_TOOLS = ("tkinter", "idlelib", "turtledemo", "lib2to3", "pydoc_data", "ensurepip", "venv")
 # The agent's native helper (on macOS a signed app bundle): nothing under it is deleted, whatever a rule says.
 NATIVE_HELPER: Parts = ("computer_use", "_resources")
+# win32com stays: model-written Python drives Excel, Word and Outlook through win32com.client.
 PYWIN32_UNUSED: tuple[Parts, ...] = (
-    ("pythonwin",), ("win32com",), ("win32comext",), ("adodbapi",), ("isapi",), ("PyWin32.chm",),
-    ("win32", "Demos"), ("win32", "test"), ("win32", "scripts"), ("win32", "include"), ("win32", "libs"),
+    ("pythonwin",), ("win32comext",), ("adodbapi",), ("isapi",), ("PyWin32.chm",), ("win32com", "demos"),
+    ("win32com", "libs"), ("win32", "Demos"), ("win32", "test"), ("win32", "scripts"), ("win32", "include"),
+    ("win32", "libs"),
 )
-# mcp, keyring and portalocker import these; pywintypes also needs pywin32_system32, which no rule names.
+# Installed packages such as mcp and portalocker import the win32 modules; pywintypes and pythoncom also need
+# pywin32_system32, which no rule names.
 PYWIN32_NEEDED: tuple[Parts, ...] = (
     ("win32", "win32api.pyd"), ("win32", "win32job.pyd"), ("win32", "win32file.pyd"), ("win32", "win32cred.pyd"),
-    ("win32", "lib", "pywintypes.py"),
+    ("win32", "lib", "pywintypes.py"), ("pythoncom.py",), ("win32com", "__init__.py"),
+    ("win32com", "client", "__init__.py"),
 )
 # Tcl/Tk and its bundled extensions under lib/ on POSIX: tcl9.0, tcl9, tk9.0, itcl4.3.9, thread3.0.7.
 POSIX_TCL_DIR = re.compile(r"(tcl|tk|itcl|thread|tdbc)\d[\w.]*")
@@ -188,6 +192,8 @@ def plan(layout: Layout, entries: list[Entry]) -> dict[Rule, list[Entry]]:
         if rule is not None:
             claimed[rule].append(entry)
     unmatched = [rule.name for rule, found in claimed.items() if not found]
+    if len(unmatched) == len(claimed):
+        raise PruneError(f"Nothing in {layout.root} matches a rule: was this runtime pruned already?")
     if unmatched:
         raise PruneError(
             f"No file in {layout.root} matches these rules: {', '.join(unmatched)}. The runtime changed: update or drop "
