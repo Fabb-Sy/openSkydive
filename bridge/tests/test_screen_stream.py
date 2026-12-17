@@ -285,10 +285,13 @@ def test_the_real_helper_follows_an_app_switch_within_the_gap():
             source = WindowStream(s, (64, 32))
             system = MacForeground()
             for app in apps * 3:
+                before = system.front()
                 subprocess.run(["open", "-a", app], check=True)
                 end = time.monotonic() + 5
-                while (truth := system.front()) == source.front()[1] or truth is None:
-                    assert time.monotonic() < end
+                while (truth := system.front()) in (before, None) and time.monotonic() < end:
+                    pass
+                if truth in (before, None):
+                    continue  # already in front: no switch to follow
                 seen = time.monotonic()
                 while source.front() != (True, truth):
                     assert time.monotonic() < seen + FRONT_GAP, f"helper still names another app after {FRONT_GAP}s"
@@ -301,6 +304,7 @@ def test_the_real_helper_follows_an_app_switch_within_the_gap():
     finally:
         for p in load:
             p.kill()
+    assert len(lags) >= 3, "too few app switches seen"
     print(f"lag after lsappinfo: max {max(lags) * 1000:.1f} ms; stamp age p50 "
           f"{statistics.median(ages) * 1000:.1f} max {max(ages) * 1000:.1f} ms ({len(ages)} reads, load={bool(load)})")
     assert max(ages) < FRONT_GAP
