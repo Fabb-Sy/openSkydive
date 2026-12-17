@@ -16,7 +16,8 @@ about 410 MB to about 690 MB); the model's weights are not bundled ([docs/local-
 also includes the screen stream helper, `Contents/Helpers/OpenSkydiveScreenStream.app`, built by
 `scripts/build-screen-stream.sh` and signed on its own with the fixed identifier `dev.thinkflowlab.openskydive.capture`
 (with `APPLE_SIGNING_IDENTITY`: that identity and the hardened runtime), so the user's Screen Recording permission
-for it survives updates. Add `--install` to copy the app into `/Applications` straight away. Without `APPLE_SIGNING_IDENTITY`
+for it survives updates. On first use the app copies it to `~/Library/Application Support/openSkydive/` and runs that
+copy ([docs/local-model.md](local-model.md#the-screen-stream-macos)). Add `--install` to copy the app into `/Applications` straight away. Without `APPLE_SIGNING_IDENTITY`
 the build is ad-hoc signed. The first time, open it, then choose Open Anyway in System Settings → Privacy &
 Security.
 

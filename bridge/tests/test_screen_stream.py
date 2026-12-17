@@ -395,11 +395,71 @@ def test_the_installed_app_runs_its_own_helper(tmp_path, monkeypatch):
     assert ss.bundled_helper(checkout) is None
 
 
-def test_the_setting_comes_first_then_the_app_then_the_checkout(tmp_path, monkeypatch):
+def test_the_setting_comes_first_then_the_apps_copy_then_the_checkout(tmp_path, monkeypatch):
     monkeypatch.setenv(ss.ENV, str(tmp_path / "mine"))
     assert ss.helper_path() == tmp_path / "mine"
     monkeypatch.delenv(ss.ENV)
     monkeypatch.setattr(ss, "bundled_helper", lambda: tmp_path / "app-helper")
-    assert ss.helper_path() == tmp_path / "app-helper"
+    assert ss.helper_path() == ss.support_helper()
+    assert ss.support_helper().parts[-6:-3] == ("Application Support", "openSkydive", ss.APP)
     monkeypatch.setattr(ss, "bundled_helper", lambda: None)
     assert ss.helper_path() == ss.DEFAULT_HELPER
+
+
+def _bundle(root, body=b"v1"):
+    exe = root / ss.APP / "Contents" / "MacOS" / ss.EXE
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    exe.write_bytes(b"#!/bin/sh\n" + body + b"\n")
+    exe.chmod(0o755)
+    (root / ss.APP / "Contents" / "Info.plist").write_bytes(body)
+    return exe
+
+
+needs_ditto = pytest.mark.skipif(sys.platform != "darwin", reason="ditto and the app copy are macOS only")
+
+
+@needs_ditto
+def test_the_app_copies_its_helper_out_once_and_again_when_it_changes(tmp_path):
+    source = _bundle(tmp_path / "app")
+    target = ss.support_helper(tmp_path / "support")
+    checked = []
+    ok = lambda bundle: checked.append(bundle) or None  # noqa: E731
+    assert ss.install_helper(source, target, running=lambda _: False, verify=ok) is None
+    assert target.read_bytes() == source.read_bytes() and os.access(target, os.X_OK) and len(checked) == 1
+    assert ss.install_helper(source, target, running=lambda _: False, verify=ok) is None
+    assert len(checked) == 1  # the same bytes: nothing copied
+    _bundle(tmp_path / "app", b"v2")  # an app update
+    assert ss.install_helper(source, target, running=lambda _: False, verify=ok) is None
+    assert target.read_bytes().endswith(b"v2\n") and len(checked) == 2
+    assert [p.name for p in target.parents[3].iterdir()] == [ss.APP]  # no temporary or old folder left
+
+
+@needs_ditto
+def test_a_running_helper_is_not_replaced(tmp_path):
+    source = _bundle(tmp_path / "app")
+    target = ss.support_helper(tmp_path / "support")
+    ss.install_helper(source, target, running=lambda _: False, verify=lambda _: None)
+    _bundle(tmp_path / "app", b"v2")
+    assert ss.install_helper(source, target, running=lambda _: True, verify=lambda _: None) is None
+    assert target.read_bytes().endswith(b"v1\n")
+
+
+@needs_ditto
+def test_a_copy_that_does_not_verify_is_not_used(tmp_path):
+    source = _bundle(tmp_path / "app")
+    target = ss.support_helper(tmp_path / "support")
+    why = ss.install_helper(source, target, running=lambda _: False, verify=lambda _: "its signature does not verify")
+    assert "cannot be used: its signature does not verify" in why
+    assert not target.exists() and list((tmp_path / "support").iterdir()) == []
+
+
+def test_offered_in_the_app_copies_the_helper_first(tmp_path, monkeypatch):
+    source = tmp_path / "bundled"
+    source.write_text("x")
+    source.chmod(0o755)
+    calls = []
+    monkeypatch.delenv(ss.ENV, raising=False)
+    monkeypatch.setattr(ss, "bundled_helper", lambda: source)
+    monkeypatch.setattr(ss, "install_helper", lambda s, t: calls.append((s, t)) or "could not copy (stand-in)")
+    assert ss.offered("darwin") == "could not copy (stand-in)"
+    assert calls == [(source, ss.support_helper())]

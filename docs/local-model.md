@@ -195,8 +195,11 @@ window's newest frame ready through ScreenCaptureKit, within a few ms of every c
 mode keeps up with a target that moves on each click. The driver is still read now and then for the
 window's text and title.
 
-- **The macOS app** has the helper inside (`openSkydive.app/Contents/Helpers/OpenSkydiveScreenStream.app`).
-  **A checkout** builds it with `scripts/build-screen-stream.sh` (Command Line Tools; it goes to
+- **The macOS app** has the helper inside (`openSkydive.app/Contents/Helpers/OpenSkydiveScreenStream.app`) and,
+  the first time the area mode needs it, copies it to `~/Library/Application Support/openSkydive/` and runs it
+  from there: inside the app, macOS would count it as part of openSkydive for Screen Recording, and openSkydive's
+  own signature changes with every update. The copy is checked (its signature and identifier) and replaced when
+  an update brings a different helper, never while it is streaming. **A checkout** builds it with `scripts/build-screen-stream.sh` (Command Line Tools; it goes to
   `build/native/`). `OPENSKYDIVE_SCREEN_STREAM=<path to its executable>` names another copy.
 - **Screen Recording**: the helper asks for it the first time the area mode starts a stream; macOS then lists
   `OpenSkydiveScreenStream` in System Settings → Privacy & Security → Screen & System Audio Recording, and you
