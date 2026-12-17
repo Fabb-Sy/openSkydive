@@ -18,6 +18,7 @@ from openskydive_bridge.real_agent import OPENJIUWEN_LOGS
 from openskydive_bridge.redact import Redactor
 
 OPENROUTER = {"OPENSKYDIVE_PROVIDER": "openrouter", "OPENSKYDIVE_MODEL": "a/b", "OPENROUTER_API_KEY": "sk-secret"}
+BRIDGE = Path(__file__).parents[1]
 ANSWER = json.dumps({"choices": [{"message": {"content": "OK"}}]}).encode()
 
 
@@ -88,7 +89,7 @@ def test_the_module_that_builds_the_agent_is_named_when_only_its_package_imports
         return cua if name == cua.__name__ else missing("computer_use_agent.agent")(name)
 
     result = probe(False, OPENROUTER, load, never)
-    assert result.runtime == "computer_use_agent.agent does not load: ModuleNotFoundError: No module named 'computer_use_agent.agent'"
+    assert result.runtime == "ModuleNotFoundError: No module named 'computer_use_agent.agent' (in computer_use_agent.agent)"
 
 
 def test_modules_that_fail_alike_share_one_error_and_each_error_is_named_once(tmp_path: Path) -> None:
@@ -105,14 +106,16 @@ def test_modules_that_fail_alike_share_one_error_and_each_error_is_named_once(tm
         return cua if name == cua.__name__ else READY(name)
 
     assert doctor.runtime_problem(load) == (
-        "computer_use_agent.agent, computer_use_agent.toolkit do not load: ModuleNotFoundError: No module named 'tqdm'; "
-        "computer_use_agent.cli does not load: SyntaxError: invalid syntax"
+        "ModuleNotFoundError: No module named 'tqdm' (in 2 modules: computer_use_agent.agent, computer_use_agent.toolkit); "
+        "SyntaxError: invalid syntax (in computer_use_agent.cli)"
     )
 
 
-def test_a_package_openjiuwen_imports_only_when_it_calls_the_model_is_named() -> None:
-    # The walk never loads anthropic: openJiuwen's Anthropic client imports it inside its functions.
-    assert doctor.runtime_problem(missing("anthropic")) == "anthropic does not load: ModuleNotFoundError: No module named 'anthropic'"
+# The walk never loads these: openJiuwen's Anthropic client imports anthropic, and httpx imports httpcore, inside
+# the functions a model call runs.
+@pytest.mark.parametrize("package", ["anthropic", "httpcore"])
+def test_a_package_imported_only_when_the_model_is_called_is_named(package: str) -> None:
+    assert doctor.runtime_problem(missing(package)) == f"ModuleNotFoundError: No module named '{package}' (in {package})"
 
 
 def test_openjiuwen_logs_go_to_the_root_logger_before_the_agent_loads() -> None:
@@ -128,6 +131,24 @@ def test_openjiuwen_logs_go_to_the_root_logger_before_the_agent_loads() -> None:
 
     doctor.runtime_problem(load)
     assert configured == [(OPENJIUWEN_LOGS, ["openjiuwen.core.common.logging.log_config"])]
+
+
+def test_a_log_config_that_fails_in_any_way_is_named_before_the_walk_runs() -> None:
+    loaded: list[str] = []
+
+    def configure(config: object) -> None:
+        raise AttributeError("module has no attribute 'LogConfig'")
+
+    def load(name: str) -> ModuleType:
+        loaded.append(name)
+        module = ModuleType(name)
+        setattr(module, "configure_log_config", configure)
+        return module
+
+    assert doctor.runtime_problem(load) == (
+        "AttributeError: module has no attribute 'LogConfig' (in openjiuwen.core.common.logging.log_config)"
+    )
+    assert loaded == ["openjiuwen.core.common.logging.log_config"]
 
 
 TREE = {
@@ -248,7 +269,8 @@ def test_the_probe_prints_one_json_line_without_the_key(capsys: pytest.CaptureFi
 
 
 def run_module(model: dict[str, str], *arguments: str) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "OPENSKYDIVE_PROVIDER": "custom", "OPENSKYDIVE_MODEL": "m", **model}
+    # PYTHONPATH makes the probe this checkout's, whatever copy of the bridge the environment has installed.
+    env = {**os.environ, "PYTHONPATH": str(BRIDGE), "OPENSKYDIVE_PROVIDER": "custom", "OPENSKYDIVE_MODEL": "m", **model}
     command = [sys.executable, "-m", "openskydive_bridge.doctor", *arguments]
     # The probe runs from a folder of its own, which it must leave empty: openJiuwen writes ./logs unless told not to.
     with tempfile.TemporaryDirectory() as folder:

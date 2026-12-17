@@ -32,9 +32,10 @@ WALKED = (
 )
 # A package's __main__ is its program: importing computer_use_mcp.__main__ starts the MCP server on stdin.
 ENTRY_POINT = "__main__"
-# Packages openJiuwen imports only inside the functions that use them, so the walk never loads them:
+# Packages that code on a model call's path imports only inside a function, so the walk never loads them:
 # - anthropic: openJiuwen's Anthropic client, which provider anthropic uses (model_config.ANTHROPIC_CLIENT).
-CALL_TIME_PACKAGES = ("anthropic",)
+# - httpcore: httpx imports it when it builds a client, for every provider.
+CALL_TIME_PACKAGES = ("anthropic", "httpcore")
 PING_TIMEOUT = 20.0
 PING_MAX_TOKENS = 16
 
@@ -60,8 +61,9 @@ def runtime_problem(load: Importer) -> str | None:
     """Why this Python cannot run the agent, or None; sends openJiuwen's logs to the root logger first."""
     try:
         load(LOG_CONFIG).configure_log_config(OPENJIUWEN_LOGS)
-    except ImportError as error:
-        return f"{LOG_CONFIG} does not load: {type(error).__name__}: {error}"
+    # Without it the walk would make openJiuwen write ./logs files, so the walk does not run.
+    except Exception as error:
+        return _describe({LOG_CONFIG: _error_text(error)})
     failures = import_failures(WALKED, load)
     for package in CALL_TIME_PACKAGES:
         _load(package, load, failures)
@@ -81,7 +83,8 @@ def import_failures(packages: tuple[str, ...], load: Importer) -> dict[str, str]
 
 def _walk(name: str, load: Importer, failures: dict[str, str]) -> None:
     module = _load(name, load, failures)
-    # A plain module has no search locations; a package's modules are walked below it.
+    # A plain module has no search locations; a package's modules are walked below it. A folder without
+    # __init__.py is not listed, so it is not walked.
     folders = module.__spec__.submodule_search_locations if module is not None and module.__spec__ is not None else None
     for found in pkgutil.iter_modules(folders or [], f"{name}."):
         if found.name.rpartition(".")[2] != ENTRY_POINT:
@@ -93,17 +96,21 @@ def _load(name: str, load: Importer, failures: dict[str, str]) -> ModuleType | N
         return load(name)
     # Any error stops the module from loading; it is reported, with its type, not raised.
     except Exception as error:
-        failures[name] = f"{type(error).__name__}: {error}"
+        failures[name] = _error_text(error)
         return None
 
 
+def _error_text(error: Exception) -> str:
+    return f"{type(error).__name__}: {error}"
+
+
 def _describe(failures: dict[str, str]) -> str:
-    # One line for the --doctor report: modules that fail with the same error share it.
+    # One line for the --doctor report, the cause first: modules that fail with the same error share it.
     names_by_error: dict[str, list[str]] = {}
     for name, error in failures.items():
         names_by_error.setdefault(error, []).append(name)
     return "; ".join(
-        f"{names[0]} does not load: {error}" if len(names) == 1 else f"{', '.join(names)} do not load: {error}"
+        f"{error} (in {names[0]})" if len(names) == 1 else f"{error} (in {len(names)} modules: {', '.join(names)})"
         for error, names in names_by_error.items()
     )
 
