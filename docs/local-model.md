@@ -319,6 +319,13 @@ the window and the point from the click's own code:
   "at most one click" bound does not cover them there.
 - **Not verified on a real Windows machine**: the app in front, the input by kind, the overlay stepping
   aside (Tauri's click-through) and Windows text recognition.
+- **Area mode speed on Windows needs the screen stream helper**, built with
+  `scripts/build-screen-stream-win.ps1` (Windows' own C# compiler, nothing to install). It reads the display
+  at the window's place (Windows.Graphics.Capture) into shared memory on this computer; nothing leaves it,
+  and Windows draws its capture border around that display while it runs. Without the helper, or for a
+  window the driver shows scaled down, each click reads the driver's picture (0.2–0.6 s), which mostly
+  stops the area mode as too slow. It gives no "screen unchanged" signal, so a still page is read from the
+  driver too. Built and checked only offline so far.
 - **Linux: off**, both modes. No text recognition in the driver, and the area mode's checks for pop-ups
   over the area are not verified there.
 - **The control mode does not ask the overlay to step aside**; only the area mode does. A click at a
