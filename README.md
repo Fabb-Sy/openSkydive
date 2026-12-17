@@ -1,20 +1,34 @@
 <p align="center">
-  <img src="brand/banner.svg" width="840" alt="openSkydive. Command your desktop as fast as you can say it. Any model. 10x faster than traditional computer-use agents.">
+  <img src="brand/banner.svg" width="840" alt="openSkydive. Command your desktop as fast as you can say it. Any model, on macOS, Windows and Linux.">
 </p>
 
+# openSkydive: the open-source alternative to OpenAI Skydive
+
+**openSkydive is a free desktop agent for macOS, Windows and Linux.** Say or type a task, and an agent clicks
+and types through your apps to do it. Use any model, including one that runs on your own computer with Ollama
+or LM Studio. Claude Code, Codex, Cursor and other MCP clients can drive it too.
+
 <p align="center">
-  An open-source alternative to OpenAI Skydive, for macOS, Windows and Linux (X11).
+  <b><a href="#download">Download</a></b> ·
+  <a href="#what-it-can-do">Demos</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#openskydive-vs-openai-skydive">Compare with OpenAI Skydive</a> ·
+  <a href="#frequently-asked-questions">FAQ</a> ·
+  <a href="#use-it-from-other-agents-mcp">MCP</a> ·
+  <a href="https://thinkflowlab.ai/openskydive/">Website</a>
 </p>
 
 <p align="center">
   <a href="https://github.com/ThinkFlowLab/openSkydive/actions/workflows/build.yml"><img src="https://github.com/ThinkFlowLab/openSkydive/actions/workflows/build.yml/badge.svg" alt="Build installers"></a>
+  <a href="https://github.com/ThinkFlowLab/openSkydive/releases/latest"><img src="https://img.shields.io/github/v/release/ThinkFlowLab/openSkydive?label=alpha&color=orange" alt="Latest alpha release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14 or later">
   <img src="https://img.shields.io/badge/Windows-supported-0078D4?logo=windows" alt="Windows">
   <img src="https://img.shields.io/badge/Linux-X11-FCC624?logo=linux&logoColor=black" alt="Linux, X11 sessions">
-  <img src="https://img.shields.io/badge/status-alpha%200.1.0-orange" alt="Status: alpha, version 0.1.0">
   <img src="https://img.shields.io/badge/MCP-server-6E56CF" alt="MCP server">
 </p>
+
+## Download
 
 <p align="center">
   <a href="https://github.com/ThinkFlowLab/openSkydive/releases/latest/download/openSkydive-macOS.dmg"><img src="brand/download-macos.svg" width="260" alt="Download openSkydive for macOS 14 or later on Apple silicon (DMG)"></a>
@@ -22,8 +36,13 @@
   <a href="https://github.com/ThinkFlowLab/openSkydive/releases/latest/download/openSkydive-Linux.deb"><img src="brand/download-linux.svg" width="260" alt="Download openSkydive for Linux x64 (.deb)"></a>
 </p>
 
-<p align="center"><sub>To build from source, see the quick start below.
-The Linux .deb needs a system whose python3 is 3.12, such as Ubuntu 24.04.</sub></p>
+| System | First launch |
+| --- | --- |
+| macOS 14 or later, Apple silicon | Drag openSkydive to Applications and open it. The app is not signed with an Apple Developer ID yet, so macOS blocks it once: choose **Open Anyway** in System Settings → Privacy & Security. |
+| Windows x64 | SmartScreen warns because the installer is unsigned. Choose **More info → Run anyway**. |
+| Linux x64 | `sudo apt install ./openSkydive-Linux.deb`. It needs an X11 session and a system whose python3 is 3.12, such as Ubuntu 24.04. [More on Linux](docs/linux.md) |
+
+[All releases](https://github.com/ThinkFlowLab/openSkydive/releases) · [Run from source](#run-from-source) · [Build the installers yourself](docs/building.md)
 
 openSkydive is a small glass overlay at the top of your screen. Press **⌥Space** (Windows and Linux: **Ctrl+Shift+Space**),
 say or type a task, and an agent clicks and types through your apps to do it. The pill shows each step as it
@@ -71,7 +90,22 @@ To record the clips again, run `uv run scripts/demo-grid/record.py` (it needs Ch
 
 ## Quick start
 
-### macOS
+1. **Install** openSkydive from the [downloads](#download) and open it.
+2. **Give it what it needs.** A window asks for two things, and skips any you already have:
+   - **Permissions** (macOS only): Accessibility and Screen Recording. The window opens System Settings at the
+     right place; turn on **Jiuwen CUA**, the helper openSkydive sees and clicks through.
+   - **A model key.** The default model, `openrouter/anthropic/claude-haiku-5.5`, needs an OpenRouter key. Paste
+     it there and it goes to the system keychain. Ollama and LM Studio need no key: pick one in Settings →
+     [Models](#models).
+3. **Ask.** Press **⌥Space** (Windows and Linux: **Ctrl+Shift+Space**), then say or type a task. **Esc Esc**
+   stops it at any time.
+
+Open that window again any time from the menu bar: **Permissions and key…** If something does not work,
+[check your setup](#check-your-setup).
+
+### Run from source
+
+#### macOS
 
 ```bash
 git clone https://github.com/ThinkFlowLab/openSkydive && cd openSkydive
@@ -94,7 +128,7 @@ Command Line Tools (`xcode-select --install`). `start.sh` says which one is miss
 
 Without a key, `scripts/start.sh --demo` plays a scripted agent. It needs no key and clicks nothing.
 
-### Windows
+#### Windows
 
 You need Windows x64 with .NET Framework 4.8 (the agent's Windows driver is compiled with its C# compiler),
 [uv](https://docs.astral.sh/uv/), [Rust](https://rustup.rs), [Node.js](https://nodejs.org), Git and the Visual
@@ -110,7 +144,7 @@ scripts\build-exe.ps1 -Install
 `Set-ExecutionPolicy -Scope Process Bypass -Force` lets this PowerShell window run the script. SmartScreen warns
 on first run because the installer is unsigned. Choose More info → Run anyway.
 
-### Linux
+#### Linux
 
 openSkydive needs an X11 session. On Wayland the agent can read apps, but it can't take screenshots, click or
 type. `start.sh` warns when the session is Wayland. Pick an X11 session, such as "GNOME on Xorg" or
@@ -125,43 +159,35 @@ sudo apt install $(cat scripts/linux-packages.txt)
 scripts/start.sh
 ```
 
-The window that opens asks only for a model key. Linux has no permissions for it to request. The key goes to
-the Secret Service keyring (GNOME Keyring or KWallet). The agent reads apps through AT-SPI, the Linux
-accessibility bus. That part runs on the system Python, `/usr/bin/python3`. Set `COMPUTER_USE_PYTHON` to use
-another one. The agent's authors test on Debian 13 and report that listing apps can time out on Debian 12.
+The window that opens asks only for a model key. The overlay, voice and Guide mode differ a little on Linux:
+see [openSkydive on Linux](docs/linux.md).
 
-What differs on Linux:
+## openSkydive vs. OpenAI Skydive
 
-- The overlay can appear in the agent's screenshots. Tauri can't hide a window from screen capture on Linux.
-- Voice works only where WebKitGTK, the Linux webview, has speech recognition. Without it, type the task.
-- The menu bar popover opens at the top of the screen, where the pill is. openSkydive can't tell where the tray
-  icon is, because Tauri reports no tray icon clicks on Linux. The tray menu works.
-- Guide mode places its rings on the whole X screen. With several monitors or display scaling, a ring can land
-  off its target.
+Both let you control your desktop by voice or text. With openSkydive you choose the system, the model and how
+much the agent may do.
 
-## Check your setup
+| | openSkydive | OpenAI Skydive |
+| --- | --- | --- |
+| Systems | macOS 14 or later, Windows x64 and Linux x64 (X11) | The ChatGPT desktop app for Mac, on macOS 26 or later |
+| Access | Free under [Apache-2.0](LICENSE), with no account. You pay your model provider; a model on your own computer costs nothing. | ChatGPT Pro, except in the EEA, the United Kingdom and Switzerland, or a Business Premium seat. Not included in ChatGPT Plus. |
+| Models | Any: OpenRouter, Anthropic, OpenAI, Google, Ollama, LM Studio or an OpenAI-compatible server | OpenAI's models |
+| Source code | Open. You can read it, change it and fork it. | Closed |
+| What the model gets | Your task, and the accessibility text and screenshots of the apps the agent works in, or of one app in [Private mode](#private-mode) | Live video of your screen and audio from your microphone in voice mode |
+| Before risky steps | Tries to ask before sending, deleting or paying. Dry run, Guide and *Ask before every click or keystroke* limit it further. | Asks before it sends a message or shares sensitive information |
 
-`--doctor` prints one line per thing the agent needs, marked `ok`, `missing` or `warn`, then a numbered list
-of fixes. It checks the macOS permissions for the agent's helper (Accessibility and Screen Recording), the
-Linux desktop session (X11 or Wayland), the model chosen in Settings → Models, whether that model's key is in
-the keychain or the environment, and whether the agent runtime loads. It prints the names of keys and where it
-found them, never the keys. It exits with 0 when the agent has everything it needs, and with 1 otherwise.
+What openSkydive does not do yet: listen while it works. In Skydive's voice mode you can redirect a task by
+talking over it. That is in [Coming soon](#coming-soon).
 
-Add `--ping` to send the chosen model one short request as well. The request uses a few tokens on your model
-account, so the check sends it only when asked.
-
-| Installed from | Command |
-| --- | --- |
-| macOS disk image | `/Applications/openSkydive.app/Contents/MacOS/openskydive --doctor` |
-| Windows setup `.exe` | `& "$env:LOCALAPPDATA\openSkydive\openskydive.exe" --doctor \| Out-Host` in PowerShell |
-| Linux `.deb` | `/usr/bin/openskydive --doctor` |
-| A checkout (`scripts/start.sh`) | `cargo run --manifest-path src-tauri/Cargo.toml --quiet -- --doctor` |
-
-On Windows the app has no console window of its own. The `| Out-Host` pipe makes PowerShell wait for the
-check and print what it says.
+Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgpt.com/docs/features/skydive),
+[Mac guide](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac) and
+[announcement](https://openai.com/index/meet-skydive/), as of December 2026.
 
 ## Features
 
+- **Built for long tasks.** The agent, [openJiuwen computer-use](https://github.com/openJiuwen-ai/computer-use),
+  reads each app's accessibility tree as well as screenshots, and its harness is made for long work across
+  several apps ([paper](https://arxiv.org/abs/2611.36988)).
 - **Voice or text.** Speak while the bar is open, or type. A finished sentence starts the task.
 - **Three modes.** Act does the task. Dry run shows each step and clicks nothing. Guide shows you each step to
   do yourself.
@@ -259,38 +285,10 @@ pill and the panel show the app, for example "Sharing: Mail". With Private mode 
 does not start. The bar says to pick an app, and Settings opens at Privacy and safety. A task from another agent
 through MCP is turned down with the same reason.
 
-Before each step runs, openSkydive checks the step's Python code. The check passes a step only if every use of
-the desktop is `computer.app("Mail")`, with the name of the app you picked. It refuses:
-
-- screenshots and reads of the whole screen,
-- other apps, an app chosen by number or window title, and the app list,
-- clicks and keys sent to the whole screen instead of to the app,
-- imports, class statements, class patterns in `match`, and `str.format`,
-- builtins outside a short list of plain ones such as `len` and `print`, for example `type`, `getattr`,
-  `eval` and `exec`,
-- names that start with an underscore, and generator, coroutine, frame and traceback attributes such as
-  `gi_frame` and `f_globals`.
-
-A refused step does not run and is not shown. The model is told which app it may use. In Dry run and Guide,
-steps that click or type never run, and they are shown as before. Steps from another agent through MCP get the same check.
-
-Windows on top of the shared app stay out of its screenshots. openJiuwen captures one window's own pixels:
-ScreenCaptureKit on macOS, Windows.Graphics.Capture or PrintWindow on Windows, XComposite on X11. This is from
-reading openJiuwen's source. It was not tested on each system.
-
-What Private mode does not guarantee:
-
-- **Code written to get past the check could still reach another app.** The check reads the code text before
-  it runs. The code then runs as Python with openSkydive's rights, and openJiuwen has no setting that limits it
-  to one app. The check refuses only the routes listed above. Python may have other routes that the check
-  misses.
-- **Saved methods for the shared app run code the check does not read.** openJiuwen can add methods saved
-  for an app, for example by an earlier task, to `computer.app("Mail")`. From reading openJiuwen's source,
-  those methods act on the shared app, but their code is not checked.
-- **What the shared app shows goes to the model**, including anything from another app that it displays, such
-  as a pasted screenshot or a quoted message.
-- **Guide mode can place a circle off its target**, because Guide circles use whole-screen coordinates and
-  Private mode refuses whole-screen screenshots.
+Before each step runs, openSkydive checks the step's code and refuses any use of the desktop outside the app
+you picked. It is a check on the code's text, not a sandbox: code written to get past it could still reach
+another app, and whatever the shared app shows goes to the model.
+[What the check refuses, and what Private mode does not guarantee](docs/private-mode.md)
 
 ## Shortcuts
 
@@ -332,106 +330,17 @@ or more characters, with a digit, after `Bearer`, after `sk-`, or after a name s
 `x-api-key` or `access_token` followed by `=` or `:`. It also replaces the password in a
 `user:password@` URL. openJiuwen writes no log files of its own; its log lines go to the bridge's log.
 
-### The jiuwen agent (opt-in)
+### The jiuwen agent and the local model (opt-in)
 
 Set `OPENSKYDIVE_AGENT=jiuwen` to run tasks with an agent assembled on openJiuwen's `DeepAgent` instead of
-the default one. Unset, or set to `default`, the default agent runs as before. Any other value stops the
-bridge with an error that names the variable, so a misspelling never runs an agent you did not pick.
+the default one. It uses the same model settings, keys, modes, Private mode and checks, and adds `run_plan`,
+which carries out several steps in one app in one model call, each with its own check.
 
-It uses the same model settings, keys, modes, Private mode and checks as the default agent, and has two tools:
+With a vision model that runs on this computer (GUI-Actor-2B, off by default, about 4.5 GB, not shipped), the
+jiuwen agent can also find a described target such as "the third star" in a window (`locate`), and click the
+same kind of target again and again (`watch_and_click`).
 
-- `computer_use`, the default agent's tool, unchanged;
-- `run_plan`, which carries out several steps in one app in one model call: clicks, typing, keys,
-  scrolls and waits, each by an element of the app's tree. Each step can carry a check, such as a text that
-  must be in the tree afterwards. The plan stops at the first check that fails, at a dialog or sheet that
-  opens, or when you pause, stop or change the instruction. A step the plan counts as risky (one the gate
-  would ask about, a shortcut not known to be harmless, keys it cannot read, typing into whatever has the focus)
-  is asked about first. In a dry run and in Guide mode each step is shown in turn and none runs.
-
-These tools are only on the jiuwen agent; the default agent does not have `run_plan`. Making the jiuwen
-agent the default is a separate step, for later.
-
-What it sends to the model provider is what the default agent sends: your task, and the screenshots and
-accessibility text of the app it works in. `run_plan`'s answer to the model holds the app's accessibility
-text after the plan and, when a check fails, up to three short lines of what the app shows instead, with
-keys held in the bridge's environment replaced.
-
-It keeps a run log on this computer, one JSONL file per run, the latest 20, in `runs` beside the file the app
-writes for the bridge (or in the folder `OPENSKYDIVE_RUN_LOGS` names; `off` turns it off). It holds timings
-and step kinds, not your task, window titles, trees or code; typed text only by its length.
-
-Both agents list the running apps once before a task's first step, and again when an app quit or restarted
-since it was last read, so a read finds the app's new process. The list is not sent to the model.
-
-#### The local model: `locate` (off by default)
-
-The jiuwen agent can also find a described target ("the third star") in an app's window with a vision model
-that runs on this computer, GUI-Actor-2B, and click it there. It is off by default: openSkydive does not ship
-the model or its runtime, and the bridge never downloads anything. It turns on when all three are there:
-
-1. **The jiuwen agent**: `OPENSKYDIVE_AGENT=jiuwen` (above).
-2. **A backend** in the bridge's environment, after `scripts/start.sh` has set it up once. On Apple silicon:
-
-   ```bash
-   uv pip install --python bridge/.venv -e "bridge[local-mlx]"
-   ```
-
-   On Linux or Windows with an NVIDIA card it is PyTorch instead (`bridge[local-torch]`, after the CUDA build of
-   `torch` and `torchvision`): see [docs/local-model.md](docs/local-model.md#1-install-a-backend-into-the-bridges-environment).
-   About 780 MB.
-3. **The model's files**, about 4.5 GB, at the pinned revision, into the Hugging Face cache
-   (`~/.cache/huggingface/hub`):
-
-   ```bash
-   bridge/.venv/bin/hf download microsoft/GUI-Actor-2B-Qwen2-VL "model.safetensors" "config.json" "generation_config.json" "preprocessor_config.json" "chat_template.json" "tokenizer.json" "tokenizer_config.json" "vocab.json" "merges.txt" "added_tokens.json" "special_tokens_map.json" --revision 8f87b366d004425a9823502553e2097c71116ece
-   ```
-
-   The bridge checks each file's SHA-256 before it loads the model; to check the large one by hand, see
-   [docs/local-model.md](docs/local-model.md#3-what-the-bridge-checks).
-
-It needs about 5 GB of memory while loaded (Apple silicon, or an NVIDIA card; a CPU only when you ask for it).
-A call takes about 1 s. To see whether it is on, and why not:
-
-```bash
-cd bridge && .venv/bin/python -c "import os; from openskydive_bridge.locate_model import choose, Unavailable; b = choose(os.environ); print('locate is not offered: ' + b.reason if isinstance(b, Unavailable) else 'locate is offered')"
-```
-
-The bridge's log says the same line when the agent starts. `OPENSKYDIVE_LOCATE=off` turns it off again;
-`OPENSKYDIVE_LOCATE_PRELOAD=1` loads the model when the agent starts instead of at the first call. Settings,
-what `locate` answers and its known limits: [docs/local-model.md](docs/local-model.md). Licences: the model's
-weights are MIT, built on Qwen2-VL-2B-Instruct (Apache 2.0); the code adapted from GUI-Actor is MIT (see
-Acknowledgements).
-
-#### Repeated clicking: `watch_and_click` (off by default)
-
-With `locate` on, the jiuwen agent can also click the same kind of target again and again with the real
-mouse, using the same model and files (nothing more to download). There is no switch of its own: it is
-offered with `locate` on macOS and Windows (the driver's text recognition), where the desktop's idle time
-can be read, and not with `OPENSKYDIVE_LOCATE_DEVICE=cpu`. `OPENSKYDIVE_LOCATE=off` turns it off too. Not on
-Linux. The bridge's log says when it is not offered, and why.
-
-- **Control mode**: one control in one place (a counter's button, a Next button that stays put). Before each
-  click it checks that the control is still the same: place, text, the text beside it, the window's text,
-  its look. It stops when any of them changes.
-- **Area mode** (`region`): a target with no text that shows somewhere new each time (a game's lit cell),
-  inside an area of the window you agree to. Also needs the app in front and the pointer to be readable,
-  and this app's overlay to show the question's picture.
-
-It asks you every time it starts, even with confirmations off (the area mode with a picture of the area).
-Default limits 30 s and 200 clicks, at most 120 s and 1000.
-
-**To stop it**: in the area mode, press **Esc** once or move the mouse (the pill says so; while it clicks,
-the bar lets clicks through and cannot be clicked). In the control mode, Esc Esc, Stop, or using the mouse or
-keyboard. Both stop when another app comes to the front, at their limits, and with a pause, a stop or a new
-instruction.
-
-**Guaranteed**, whatever the model answers, because the bridge checks each click itself: every click lands
-inside the control or the area you agreed to, in that window; it is asked every time it starts; in the area
-mode nothing is clicked until the overlay has said it stepped aside and holds Esc, and at most one click is
-sent after your input begins (with the exceptions in the docs). **Best effort**: whether what it clicks is
-the thing you mean. Details, the known limits (among them: the pointer tolerance is not yet measured on the
-desktop, and nothing is verified on a real Windows machine yet):
-[docs/local-model.md](docs/local-model.md#watch_and_click-repeated-clicking-off-by-default).
+[The jiuwen agent, `locate` and `watch_and_click`](docs/jiuwen-agent.md) · [The local model's settings and limits](docs/local-model.md)
 
 ## Appearance
 
@@ -478,27 +387,11 @@ Turn on Settings → Privacy and safety → *Let other agents use openSkydive (M
 itself, started with `--mcp`. It talks to the running app through a socket on 127.0.0.1 that only clients
 with its token can use. The command depends on how you installed openSkydive:
 
-| Installed from | Command |
-| --- | --- |
-| macOS disk image | `/Applications/openSkydive.app/Contents/MacOS/openskydive --mcp` |
-| Windows setup `.exe` | `%LOCALAPPDATA%\openSkydive\openskydive.exe --mcp` |
-| Linux `.deb` | `/usr/bin/openskydive --mcp` |
-| A checkout (`scripts/start.sh`) | `bridge/.venv/bin/openskydive-mcp`, on Windows `bridge\.venv\Scripts\openskydive-mcp.exe` |
-
 For Claude Code on macOS:
 
 ```bash
 claude mcp add openskydive -- /Applications/openSkydive.app/Contents/MacOS/openskydive --mcp
 ```
-
-In PowerShell on Windows:
-
-```powershell
-claude mcp add openskydive -- "$env:LOCALAPPDATA\openSkydive\openskydive.exe" --mcp
-```
-
-On Linux, put the `.deb` command after `--`. In a checkout, run
-`claude mcp add openskydive -- "$PWD/bridge/.venv/bin/openskydive-mcp"` from its folder.
 
 For Codex, in `~/.codex/config.toml` (allow 10 minutes, because a step waits while you decide on Allow or Skip):
 
@@ -509,9 +402,7 @@ args = ["--mcp"]
 tool_timeout_sec = 600
 ```
 
-On Windows, `command = 'C:\Users\you\AppData\Local\openSkydive\openskydive.exe'`. TOML does not expand
-`%LOCALAPPDATA%`, and single quotes keep the backslashes. On Linux, `command` is `/usr/bin/openskydive`. In a
-checkout, `command` is the full path of `bridge/.venv/bin/openskydive-mcp`, with no `args`.
+[The command for Windows, Linux and a checkout](docs/mcp.md)
 
 The agent can use openSkydive in two ways:
 
@@ -540,7 +431,7 @@ in Settings → Updates → *Check for updates*.
 - **To the model provider you pick:** your task, and the screenshots and accessibility text of the apps the
   agent works in. In [Private mode](#private-mode), only steps that pass the check run. Those steps read
   screenshots and accessibility text from the one app you share. Code written to get past the check is not covered; see
-  [what Private mode does not guarantee](#private-mode). With Ollama or LM Studio, model calls stay on your computer.
+  [what Private mode does not guarantee](docs/private-mode.md#what-private-mode-does-not-guarantee). With Ollama or LM Studio, model calls stay on your computer.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to.
 - **Notes for one app** stay on your computer and go to the model provider only with a request for that app.
   In Private mode only the shared app's notes are sent.
@@ -551,56 +442,79 @@ in Settings → Updates → *Check for updates*.
   service may send your audio to Apple (macOS) or Microsoft (Windows). Type instead to keep it local. On
   Linux, voice works only where WebKitGTK has speech recognition.
 
+## Check your setup
+
+`--doctor` prints one line per thing the agent needs, marked `ok`, `missing` or `warn`, then a numbered list
+of fixes. It prints the names of keys and where it found them, never the keys. Add `--ping` to send the chosen
+model one short request as well.
+
+```bash
+/Applications/openSkydive.app/Contents/MacOS/openskydive --doctor
+```
+
+[The command on Windows, on Linux and in a checkout, and what it checks](docs/setup-check.md)
+
+## Frequently asked questions
+
+### Is openSkydive free?
+
+Yes. The app is open source under Apache-2.0 and needs no account. You pay only the model provider you pick. A
+model that runs on your own computer through Ollama or LM Studio costs nothing.
+
+### Does it work on Windows and Linux?
+
+Yes. There are installers for Windows x64, for Linux x64 and for Macs with Apple silicon on macOS 14 or later.
+Linux needs an X11 session: on Wayland the agent can read apps, but it can't take screenshots, click or type.
+OpenAI Skydive runs only in the ChatGPT desktop app for Mac.
+
+### Do I need a ChatGPT subscription?
+
+No. openSkydive does not use ChatGPT. Use a key from OpenRouter, Anthropic, OpenAI or Google, or a model on
+your own computer with no key. See [Models](#models).
+
+### Can it run with a local model?
+
+Yes. Pick Ollama or LM Studio in Settings → Models, and model calls stay on your computer. Voice is separate:
+the system's speech recognition may send your audio to Apple or Microsoft. Type the task to keep it local. See
+[What leaves your computer](#what-leaves-your-computer).
+
+### Can I try it without a key?
+
+Yes, from a checkout: `scripts/start.sh --demo` plays a scripted agent. It needs no key and clicks nothing.
+
+### Will it click something I did not want?
+
+It can make mistakes. The agent tries to ask before sending, deleting or paying, and that check misses some
+risky steps. For a hard guarantee, turn on *Ask before every click or keystroke*. Dry run shows each step and
+clicks nothing, and **Esc Esc** stops a task at any time. See [How sure is "asks first"?](#how-sure-is-asks-first)
+
+### Can Claude Code, Codex or Cursor use it?
+
+Yes. openSkydive is an MCP server. Another agent can drive each click itself, or hand a whole task to
+openSkydive's agent. Each step shows in the overlay, and risky ones wait for your Allow or Skip. See
+[Use it from other agents](#use-it-from-other-agents-mcp).
+
+### How is it different from other open-source Skydive alternatives?
+
+Several projects answer OpenAI Skydive. openSkydive's agent is
+[openJiuwen computer-use](https://github.com/openJiuwen-ai/computer-use), which reads each app's accessibility
+tree as well as screenshots and is made for long tasks across several apps. Around it are installers for all
+three systems, an MCP server, Private mode for one app, and Dry run and Guide modes.
+
+### Is openSkydive affiliated with OpenAI?
+
+No. openSkydive is an independent project by [ThinkFlowLab](https://thinkflowlab.ai/).
+
 ## Build the installers
 
-### macOS app and DMG
-
 ```bash
-scripts/build-dmg.sh
+scripts/build-dmg.sh        # macOS: openSkydive.app and a disk image
+scripts/build-linux.sh      # Linux: a .deb package
 ```
 
-This builds `openSkydive.app` and a disk image you drag into Applications. The app includes the agent: a
-portable Python 3.12 with computer-use and its helper, built by `scripts/bundle-runtime.sh` (about 4 minutes on an
-Apple silicon Mac). Add `--install` to copy the app into `/Applications` straight away. Without `APPLE_SIGNING_IDENTITY`
-the build is ad-hoc signed. The first time, open it, then choose Open Anyway in System Settings → Privacy &
-Security.
-
-`--universal` builds one app for Apple silicon and Intel. It has no bundled agent, because the agent is built for
-one architecture. Run `scripts/start.sh` in a checkout before opening it.
-
-### Windows setup .exe
-
-```powershell
-scripts\build-exe.ps1
-```
-
-This builds the agent (`scripts\bundle-runtime.ps1`) and a setup `.exe` in `src-tauri\target\release\bundle\nsis\`
-that includes it. Add `-Install` to run it silently for the current user.
-
-### Linux .deb
-
-```bash
-scripts/build-linux.sh
-```
-
-This builds the agent (`scripts/bundle-runtime.sh`) and a `.deb` package in
-`src-tauri/target/release/bundle/deb/` that includes it. Add `--install` to install the `.deb` with apt. The script
-then checks the agent inside the package. That check needs a desktop session. On a server, run the script
-under `xvfb-run -a`.
-
-The agent's AT-SPI driver runs on the system Python. The build prepares the driver for one Python version: the
-system `python3` when it is 3.11 or newer, else the bundled 3.12. The `.deb` depends on that `python3` version
-and on `python3-gi`, `gir1.2-atspi-2.0`, `at-spi2-core`, `libx11-6`, `libxss1` and `libxkbcommon0`. apt installs
-them with it. `libxss1` lets the agent see that the mouse or keyboard was used on X11 and pause; without it, the
-agent does not pause for the user.
-
-`.github/workflows/build.yml` builds the installers for all three systems on GitHub
-every night from `main`, and on demand with `gh workflow run build.yml --ref <branch>`. It attaches them to the
-run as artifacts. Pushing a `v*` tag also publishes them as a GitHub Release, named
-`openSkydive-macOS.dmg`, `openSkydive-Windows-setup.exe` and `openSkydive-Linux.deb`. The download buttons
-above link to these names. The released Linux package needs
-Python 3.12. The build machine, Ubuntu 22.04, has python3 3.10. The build therefore prepares the driver for the
-bundled 3.12.
+On Windows, in PowerShell: `scripts\build-exe.ps1`. Each build includes the agent. GitHub builds all three
+every night from `main`, and a `v*` tag publishes them as a release.
+[Options, signing and what each package needs](docs/building.md)
 
 ## How it is built
 
