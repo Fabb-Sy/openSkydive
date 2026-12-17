@@ -460,6 +460,9 @@ func permissionFailure(_ what: String, _ error: Error) -> Never {
 }
 
 func runCapture(_ o: Options) async {
+    // Window filters need CoreGraphics' connection set up first (else CGS_REQUIRE_INIT aborts); any CG
+    // display call does it, which the region path makes anyway.
+    _ = CGMainDisplayID()
     let content: SCShareableContent
     do {
         content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: o.window == nil)
