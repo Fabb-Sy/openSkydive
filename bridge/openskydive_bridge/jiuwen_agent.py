@@ -166,11 +166,12 @@ class JiuwenAgent(RealAgent):
         log.mark("task_received", query_len=len(query))
         result = "failed"
         try:
-            if self._agent is None or self._building is not None:
+            # Taken from the start: a follow-up during the build is this run's next instruction, not a new task.
+            self._steering.started()
+            if self._agent is None:
                 started = log.now()
                 await self._built()  # off the event loop: a pause or a stop during it is heard (RealAgent._built)
                 log.mark("agent_built", ms=log.ms_since(started))
-            self._steering.started()
             answer = await super().run(query, conversation_id, on_event, authorize)
             # Instructions that came after the last model call: the next turn of the same run.
             while left := self._steering.take():
@@ -254,8 +255,7 @@ class JiuwenAgent(RealAgent):
             "enable_model_anomaly_detection_rail": False,
         }
         apply_deep_agent_parts(deep, resolve_deep_agent_parts(model, **options))
-        self._agent = Assembled(deep, toolkit, lambda: self._run_log)
-        return self._agent
+        return Assembled(deep, toolkit, lambda: self._run_log)
 
     def _rails(self, toolkit) -> list:
         from .jiuwen_rails import HintRail, SteeringRail, TimingRail

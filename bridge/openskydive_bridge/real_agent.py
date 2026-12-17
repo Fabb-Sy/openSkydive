@@ -70,10 +70,11 @@ class RealAgent:
 
         Runs that come during the build wait for that one build, not a second one. A stop cancels only the
         run's wait: the build goes on in its thread (a thread cannot be interrupted) and the next run uses the
-        agent it leaves. That agent is used only once the build has ended, never while it is half made.
-        A build that fails before it leaves an agent is tried again by the next run, as before.
+        agent it leaves. ``_build`` only returns the agent: it is kept here, on the event loop, once the build
+        has ended, so nothing can take it while it is half made. A build that fails is tried again by the
+        next run.
         """
-        if self._building is None and self._agent is not None:
+        if self._agent is not None:
             return self._agent
         if self._building is None:
             self._building = asyncio.ensure_future(asyncio.to_thread(self._build))
@@ -82,8 +83,9 @@ class RealAgent:
 
     def _build_ended(self, building: asyncio.Future) -> None:
         self._building = None
-        if not building.cancelled():
-            building.exception()  # taken here: a run stopped during the build no longer waits for its error
+        # The error is taken here too: a run stopped during the build no longer waits for it.
+        if not building.cancelled() and building.exception() is None:
+            self._agent = building.result()
 
     def _config(self):
         from computer_use_agent import AgentConfig, RoutingConfig
@@ -95,20 +97,26 @@ class RealAgent:
         return AgentConfig(pause_on_user_input=False, routing=RoutingConfig(enabled=False))
 
     async def close(self) -> None:
-        if self._building is not None:  # an agent still being built is closed once it is
-            await asyncio.gather(asyncio.shield(self._building), return_exceptions=True)
+        building = self._building
+        if building is not None:  # an agent still being built is closed once it is
+            try:
+                await asyncio.gather(asyncio.shield(building), return_exceptions=True)
+            except asyncio.CancelledError:  # the close itself was cancelled: close the agent when it is built
+                building.add_done_callback(lambda _: asyncio.ensure_future(self.close()))
+                raise
         agent, self._agent = self._agent, None
         if agent is not None:
             await agent.close()
 
     def _build(self):
+        """The agent, made in a worker thread (``_built``), which keeps it."""
         settings = from_env(self._env)
         try:
             send_openjiuwen_logs_to_root()
             from computer_use_agent import create_agent
         except ModuleNotFoundError as error:
             raise AgentFailed(NOT_INSTALLED) from error
-        self._agent = create_agent(
+        agent = create_agent(
             self._model(settings),
             config=self._config(),
             # openJiuwen adds its own prompt sections in Chinese unless told otherwise.
@@ -117,8 +125,8 @@ class RealAgent:
             rails=[_list_apps_rail(lambda: self._refresher),
                    _authorize_rail(lambda title, code: self._authorize(title, code))],
         )
-        self._refresh_apps(getattr(self._agent, "toolkit", None))
-        return self._agent
+        self._refresh_apps(getattr(agent, "toolkit", None))
+        return agent
 
     def _refresh_apps(self, toolkit, mark=lambda event, **fields: None) -> None:
         """List the apps before a task's first computer_use call (the list-apps rail), and once more after

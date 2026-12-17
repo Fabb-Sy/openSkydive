@@ -5,6 +5,7 @@ On the desktop the first build took 3.2 s, and on the loop it held up everything
 """
 
 import asyncio
+import gc
 import threading
 import time
 
@@ -25,13 +26,16 @@ class Built:
 
     def __init__(self):
         self.invoked = 0
+        self.queries = []
+        self.closed = False
 
     async def invoke(self, inputs):
         self.invoked += 1
+        self.queries.append(inputs["query"])
         return {"output": "Done."}
 
     async def close(self):
-        pass
+        self.closed = True
 
 
 def slow(cls):
@@ -51,8 +55,7 @@ def slow(cls):
             if self.fail_next:
                 self.fail_next = False
                 raise RuntimeError("build failed")
-            self._agent = Built()
-            return self._agent
+            return Built()
 
     return Slow
 
@@ -107,7 +110,7 @@ async def test_a_stop_during_the_build_returns_at_once_and_the_next_run_uses_tha
     with pytest.raises(asyncio.CancelledError):
         await run
     assert time.monotonic() - stopped < BUILD / 4
-    assert agent._agent is None or agent._building is not None  # never taken while half made
+    assert agent._agent is None  # kept only once the build has ended
     assert await _run(agent) == "Done."
     assert agent.builds == 1 and agent._agent.invoked == 1  # the stopped run never reached the agent
 
@@ -129,8 +132,65 @@ async def test_closing_during_the_build_closes_what_it_builds(cls):
     run = _run(agent)
     await asyncio.sleep(BUILD / 4)
     run.cancel()
+    building = agent._building
     await agent.close()
     assert agent._agent is None and agent._building is None
+    assert building.result().closed
+
+
+@pytest.mark.parametrize("cls", AGENTS)
+async def test_a_close_cancelled_during_the_build_still_closes_what_it_builds(cls):
+    agent = cls()
+    run = _run(agent)
+    await asyncio.sleep(BUILD / 4)
+    building = agent._building
+    closing = asyncio.create_task(agent.close())
+    await asyncio.sleep(0)
+    run.cancel()
+    closing.cancel()
+    await asyncio.gather(run, closing, return_exceptions=True)
+    built = await building
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert built.closed and agent._agent is None
+
+
+@pytest.mark.parametrize("cls", AGENTS)
+async def test_the_error_of_a_build_no_run_waits_for_any_more_is_taken(cls):
+    """A run stopped during a build that then fails: its error is not left for asyncio to report as never
+    retrieved, and the next run builds again."""
+    loop = asyncio.get_running_loop()
+    reported = []
+    loop.set_exception_handler(lambda loop, context: reported.append(context))
+    try:
+        agent = cls()
+        agent.fail_next = True
+        run = _run(agent)
+        await asyncio.sleep(BUILD / 4)
+        run.cancel()
+        await asyncio.gather(run, return_exceptions=True)
+        async with asyncio.timeout(BUILD * 3):  # a failed build is not kept: it ends, it does not hang
+            while agent._building is not None:
+                await asyncio.sleep(TICK)
+        gc.collect()
+        await asyncio.sleep(0)
+        assert reported == []
+        assert await _run(agent) == "Done."
+        assert agent.builds == 2
+    finally:
+        loop.set_exception_handler(None)
+
+
+async def test_a_follow_up_during_the_jiuwen_build_carries_on_the_same_task():
+    agent = slow(JiuwenAgent)()
+    overlay = Overlay(agent, confirm=False)
+    await overlay.start()
+    await asyncio.sleep(BUILD / 4)
+    await overlay.send("follow_up", task="t1", text="Now email it")
+    await overlay.until("done")
+    queries = agent._agent.queries
+    assert len(queries) == 2 and "Export this report" in queries[0] and "Now email it" in queries[1]
+    assert overlay.of("stopped") == [] and agent.builds == 1
 
 
 async def test_your_input_during_the_build_pauses_within_a_watch_tick():

@@ -49,7 +49,7 @@ def needs_computer_use():
 
 def _agent(model: ScriptedModel, connection: Connection) -> JiuwenAgent:
     agent = JiuwenAgent(model.env)
-    agent._build()
+    agent._agent = agent._build()
     agent._agent.toolkit.connection = connection
     return agent
 
@@ -129,6 +129,19 @@ async def test_an_agent_built_off_the_event_loop_runs_on_it(needs_computer_use):
         model.close()
     assert answer == "It shows 7."
     assert [inputs["code"] for _, inputs in connection.calls][-1] == "app = computer.app('Calculator'); app.read()"
+
+
+@pytest.mark.parametrize("cls", [RealAgent, JiuwenAgent])
+async def test_a_build_only_returns_the_agent_and_the_event_loop_keeps_it(needs_computer_use, cls):
+    """The build runs in a worker thread: an agent it kept itself could be taken before the build ends."""
+    model = ScriptedModel([])
+    agent = cls(model.env)
+    try:
+        made = agent._build()
+        assert made is not None and agent._agent is None
+        await made.close()
+    finally:
+        model.close()
 
 
 async def test_a_refused_computer_use_call_never_reaches_the_driver(needs_computer_use):

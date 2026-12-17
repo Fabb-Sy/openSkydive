@@ -53,7 +53,7 @@ async def _first_request(env_extra: dict, backend=None, monkeypatch=None) -> dic
         monkeypatch.setattr(jiuwen_local_tools, "choose", lambda env: backend)
     model = ScriptedModel([text_reply("Nothing to do.")])
     agent = JiuwenAgent({**model.env, **env_extra})
-    agent._build()
+    agent._agent = agent._build()
     agent._agent.toolkit.connection = Connection()
     try:
         await agent.run("Say hello", "c1", lambda kind, data: None, _allow)
@@ -150,7 +150,7 @@ async def test_a_locate_call_reads_the_window_through_the_bridge_and_answers_a_p
         text_reply("Found it."),
     ])
     agent = JiuwenAgent({**model.env, "OPENSKYDIVE_LOCATE": ""})
-    agent._build()
+    agent._agent = agent._build()
     connection = PictureConnection()
     agent._agent.toolkit.connection = connection
     asked = []
@@ -184,7 +184,7 @@ async def test_a_refused_read_reaches_neither_the_driver_nor_the_model(monkeypat
     monkeypatch.setattr(jiuwen_local_tools, "choose", lambda env: backend)
     model = ScriptedModel([tool_reply(("locate", {"app": "Mail", "target": "Send"})), text_reply("ok")])
     agent = JiuwenAgent({**model.env, "OPENSKYDIVE_LOCATE": ""})
-    agent._build()
+    agent._agent = agent._build()
     connection = PictureConnection()
     agent._agent.toolkit.connection = connection
 
@@ -243,7 +243,7 @@ async def test_watch_and_click_clicks_through_the_toolkit_so_the_bridge_sees_its
         text_reply("Done."),
     ])
     agent = JiuwenAgent({**model.env, "OPENSKYDIVE_LOCATE": ""})
-    agent._build()
+    agent._agent = agent._build()
     connection = SceneConnection()
     agent._agent.toolkit.connection = connection
     asked, events = [], []
