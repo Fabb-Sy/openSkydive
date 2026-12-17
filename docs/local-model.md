@@ -72,11 +72,10 @@ them; nothing else changes.
   (https://github.com/microsoft/GUI-Actor), Copyright (c) 2025 Microsoft, MIT License. Each file
   says so, and `scripts/adapted-code.json` lists them, so every installer's
   `THIRD_PARTY_LICENSES.txt` carries the notice and the MIT text.
-- **The backends' packages** (mlx-vlm, torch, transformers and the rest) are installed by you
-  and keep their own licences; they are not in the installers, so not in
-  `THIRD_PARTY_LICENSES.txt`. Should an installer ever bundle them, the licence collection
-  covers them as it is: run over both environments above, every package has a licence text or an
-  identifier with a standard text (with `tokenizers` through `scripts/license-overrides.json`).
+- **The backends' packages** (mlx-vlm, torch, transformers and the rest) keep their own licences.
+  The macOS app for Apple silicon bundles the MLX backend's packages, so its `THIRD_PARTY_LICENSES.txt`
+  lists them (the licence collection covered them with no new override). The other installers do not
+  bundle a backend; one you install yourself is not in their `THIRD_PARTY_LICENSES.txt`.
 
 ## 3. What the bridge checks
 
@@ -186,29 +185,6 @@ Its area mode (`region`) also needs:
 
 The bridge's log says which when the agent starts: "watch_and_click is not offered: …" with the
 reason, or "watch_and_click is offered without `region`: …".
-
-### The screen stream (macOS)
-
-On macOS the area mode reads its frames from a screen stream instead of asking the driver for a picture
-before every click (about 300 ms a read): a small helper, `OpenSkydiveScreenStream.app`, keeps the agreed
-window's newest frame ready through ScreenCaptureKit, within a few ms of every change. It is how the area
-mode keeps up with a target that moves on each click. The driver is still read now and then for the
-window's text and title.
-
-- **The macOS app** has the helper inside (`openSkydive.app/Contents/Helpers/OpenSkydiveScreenStream.app`) and,
-  the first time the area mode needs it, copies it to `~/Library/Application Support/openSkydive/` and runs it
-  from there: inside the app, macOS would count it as part of openSkydive for Screen Recording, and openSkydive's
-  own signature changes with every update. The copy is checked (its signature and identifier) and replaced when
-  an update brings a different helper, never while it is streaming. **A checkout** builds it with `scripts/build-screen-stream.sh` (Command Line Tools; it goes to
-  `build/native/`). `OPENSKYDIVE_SCREEN_STREAM=<path to its executable>` names another copy.
-- **Screen Recording**: the helper asks for it the first time the area mode starts a stream; macOS then lists
-  `OpenSkydiveScreenStream` in System Settings → Privacy & Security → Screen & System Audio Recording, and you
-  switch it on there. Until then that run reads from the driver every cycle and says why. The helper keeps the
-  same signature identifier across builds and updates, so the permission is asked for once. (A build signed
-  with a Developer ID, `APPLE_SIGNING_IDENTITY`, has a different signature from an ad-hoc one: moving between
-  the two asks once more.)
-- Without the helper (Windows, Linux, a checkout that has not built it) the area mode reads a picture from the
-  driver every cycle, as before; the bridge's log says why.
 
 Limits for both modes: `max_seconds` (default 30, at most 120) and `max_clicks` (default 200, at most
 1000), and a `target` of at most 80 characters.
@@ -378,16 +354,23 @@ screen stream each look asks the driver for a picture, which takes 0.2–0.6 s, 
 click on and the area mode stops with "the pictures were too old to click on, several in a row" (`too_slow`).
 None of the checks is relaxed with or without it.
 
-It is macOS only and not in the installer yet: build it from source, once.
+It is macOS only. **The macOS app** (`scripts/build-dmg.sh`, the DMG) has it inside
+(`openSkydive.app/Contents/Helpers/OpenSkydiveScreenStream.app`). The first time the area mode needs it, the bridge
+copies it to `~/Library/Application Support/openSkydive/` and runs that copy: inside the app, macOS counts it as
+part of openSkydive for Screen Recording, and the app's own signature changes with every update. The copy is
+checked (its signature and its identifier) before it runs, and replaced when an update brings a different one,
+never while it is streaming. **A checkout** builds it from source, once:
 
 ```sh
 scripts/build-screen-stream.sh     # needs the Command Line Tools (xcode-select --install)
 ```
 
 This writes `build/native/OpenSkydiveScreenStream.app` (`OPENSKYDIVE_SCREEN_STREAM` points the bridge at a
-build elsewhere). Then switch it on in System Settings → Privacy & Security → Screen & System Audio Recording
-(macOS adds it to that list the first time it starts without the permission). It is signed with a fixed
-identifier, so the permission survives rebuilds.
+build elsewhere). Either way, switch it on in System Settings → Privacy & Security → Screen & System Audio
+Recording, where it shows as `OpenSkydiveScreenStream` (macOS adds it to that list the first time it starts
+without the permission). It is signed with a fixed identifier, so the permission survives rebuilds and app
+updates. (A build signed with a Developer ID, `APPLE_SIGNING_IDENTITY`, has a different signature from an ad-hoc
+one: moving between the two asks once more.)
 
 Without it the bridge's log says "the screen stream helper is not built … run scripts/build-screen-stream.sh",
 and the area mode uses the driver for every look as above; the same happens if it cannot start (no
