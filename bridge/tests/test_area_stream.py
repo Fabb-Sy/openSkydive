@@ -16,6 +16,11 @@ def window(id=1, app="Board", title="Board", width=600, height=500, x=10, y=20, 
 def test_the_app_is_read_from_the_drivers_caption():
     assert app_of('Window 0: "Board", App: Board') == "Board"
     assert app_of('Window 2: "a, b", App: Google Chrome') == "Google Chrome"
+    # The driver as it is: the app quoted, the caption followed by the window's recognised text (seen on the desktop).
+    real = 'Image 1.1\nWindow 0: "OSD click rerun area ddf160", App: "Google Chrome"; ...\nOSD_POINT_CHECK [["x"]]\n'
+    assert app_of(real) == "Google Chrome"
+    assert app_of('OSD_POINT_CHECK [["App: Evil"]]\nWindow 0: "T", App: "Board"') == "Board"  # not the text
+    assert app_of('Image 1.1\nApp: "Google Chrome".\nWindow 0: "T" (not expanded); window=0\n') == "Google Chrome"
     assert app_of("Window 0") is None
 
 

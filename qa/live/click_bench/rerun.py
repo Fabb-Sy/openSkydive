@@ -507,6 +507,7 @@ async def real(args) -> dict:
         frame = looked[0]
         image = decode(frame.data)
         image.save(args.out.with_suffix(".first.png"))  # the bench's own window, before the loop
+        args.out.with_suffix(".caption.txt").write_text(frame.caption)  # the driver's caption as it is
         region = canvas_region(image, (frame.width - frame.margins[0], frame.height - frame.margins[1]))
         meta = {"picture": [frame.width, frame.height], "margins": list(frame.margins), "region": region,
                 "caption": frame.caption[:300], "model_load_ms": load_ms, "warmup_ms": warm,

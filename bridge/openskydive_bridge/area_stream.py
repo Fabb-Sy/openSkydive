@@ -23,13 +23,16 @@ SIZE_SLACK = 2  # px a frame may differ from the window picture's size each way 
 # s taken off a frame's arrival for its time: ScreenCaptureKit's delivery before the helper got it, which it does not
 # report (its capture time is the refresh the frame goes on glass, often after arrival). One refresh at 60 Hz.
 DELIVERY = 1 / 60
-_APP = re.compile(r"App: ([^\n,]+)")
+# The driver's own lines (plan_steps): its header ``App: "X".`` alone on a line, or its window line
+# ``Window 0: "Title", App: "X"`` (plain in older drivers), at a line's start: text the window shows (its recognised
+# lines are in the same caption, quoted inside a list) is not read for it.
+_APP = re.compile(r'(?m)^(?:App: "([^"\n]+)"\.?$|Window \d+(?:: ".*")?, App: (?:"([^"\n]+)"|([^\n",]+)))')
 
 
 def app_of(caption: str) -> str | None:
-    """The app a driver picture is of, as its caption names it (``Window 0: "Title", App: X``)."""
+    """The app a driver picture is of, as its caption's window line names it (``Window 0: "Title", App: "X"``)."""
     found = _APP.search(caption or "")
-    return found.group(1).strip() if found else None
+    return next(name for name in found.groups() if name).strip() if found else None
 
 
 def match_window(windows: list[dict], app: str, title: str, content: tuple[int, int]) -> tuple[dict, float] | str:
