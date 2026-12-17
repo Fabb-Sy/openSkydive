@@ -10,6 +10,7 @@ import pytest
 
 from openskydive_bridge import doctor
 from openskydive_bridge.doctor import Ping, Probe, probe
+from openskydive_bridge.real_agent import OPENJIUWEN_LOGS
 from openskydive_bridge.redact import Redactor
 
 OPENROUTER = {"OPENSKYDIVE_PROVIDER": "openrouter", "OPENSKYDIVE_MODEL": "a/b", "OPENROUTER_API_KEY": "sk-secret"}
@@ -19,7 +20,10 @@ ANSWER = json.dumps({"choices": [{"message": {"content": "OK"}}]}).encode()
 def runtime(reason: str | None) -> doctor.Importer:
     paths = ModuleType("computer_use.paths")
     setattr(paths, "installed_backend_unavailable_reason", lambda: reason)
-    return lambda name: paths if name == "computer_use.paths" else ModuleType(name)
+    log_config = ModuleType("openjiuwen.core.common.logging.log_config")
+    setattr(log_config, "configure_log_config", lambda config: None)
+    modules = {"computer_use.paths": paths, log_config.__name__: log_config}
+    return lambda name: modules[name] if name in modules else ModuleType(name)
 
 
 READY = runtime(None)
@@ -60,8 +64,34 @@ def test_everything_in_place_without_ping_reports_no_problem_and_sends_nothing()
 
 
 def test_a_module_that_does_not_import_is_named() -> None:
-    result = probe(False, OPENROUTER, missing("computer_use_agent"), never)
-    assert result.runtime is not None and "computer_use_agent" in result.runtime
+    result = probe(False, OPENROUTER, missing("computer_use_native_tools.native"), never)
+    assert result.runtime is not None and "computer_use_native_tools.native" in result.runtime
+
+
+def test_the_module_that_builds_the_agent_is_named_when_only_its_package_imports() -> None:
+    # computer_use_agent resolves create_agent from .agent only when asked, so its package imports either way.
+    result = probe(False, OPENROUTER, missing("computer_use_agent.agent"), never)
+    assert result.runtime == "computer_use_agent.agent does not load: No module named 'computer_use_agent.agent'"
+
+
+def test_openjiuwen_logs_go_to_the_root_logger_before_the_agent_loads() -> None:
+    loaded: list[str] = []
+    configured: list[object] = []
+
+    def load(name: str) -> ModuleType:
+        loaded.append(name)
+        module = READY(name)
+        if name == "openjiuwen.core.common.logging.log_config":
+            setattr(module, "configure_log_config", lambda config: configured.append((config, list(loaded))))
+        return module
+
+    doctor.runtime_problem(load)
+    assert configured == [(OPENJIUWEN_LOGS, ["openjiuwen.core.common.logging.log_config"])]
+
+
+def test_the_optional_local_model_backends_are_not_needed() -> None:
+    for backend in ("torch", "mlx", "mlx_vlm"):
+        assert doctor.runtime_problem(missing(backend)) is None
 
 
 def test_a_helper_that_cannot_run_gives_its_reason() -> None:

@@ -14,12 +14,28 @@ from urllib.request import Request, urlopen
 
 from openskydive_bridge.failure import reason_for
 from openskydive_bridge.model_config import ANTHROPIC_CLIENT, CUSTOM_BASE_VARIABLE, ConfigError, MissingKey, ModelSettings, from_env
+from openskydive_bridge.real_agent import OPENJIUWEN_LOGS
 from openskydive_bridge.redact import Redactor, scrub_tree
 
 Importer = Callable[[str], ModuleType]
 Sender = Callable[[Request, float], bytes]
 
-RUNTIME_MODULES = ("computer_use_agent", "computer_use_native_tools.native", "openskydive_bridge.mcp_server")
+# Loaded first and configured as real_agent.send_openjiuwen_logs_to_root does: otherwise the modules below
+# make openJiuwen write ./logs files.
+LOG_CONFIG = "openjiuwen.core.common.logging.log_config"
+# The modules holding what the bridge imports when it builds either agent (real_agent.py, jiuwen_agent.py) or
+# the desktop connection (real_desktop.py). The computer_use_agent package alone proves nothing: it resolves
+# create_agent and ComputerUseToolkit from .agent and .toolkit only when they are asked for. The local model
+# backends (torch, mlx) are optional and stay out.
+RUNTIME_MODULES = (
+    "computer_use_agent.agent",
+    "computer_use_agent.resilience",
+    "openskydive_bridge.jiuwen_tools",
+    "openskydive_bridge.jiuwen_local_tools",
+    "openskydive_bridge.jiuwen_rails",
+    "computer_use_native_tools.native",
+    "openskydive_bridge.mcp_server",
+)
 PING_TIMEOUT = 20.0
 PING_MAX_TOKENS = 16
 
@@ -43,6 +59,10 @@ class Probe:
 
 def runtime_problem(load: Importer) -> str | None:
     """Why this Python cannot run the agent, or None when it can."""
+    try:
+        load(LOG_CONFIG).configure_log_config(OPENJIUWEN_LOGS)
+    except ImportError as error:
+        return f"{LOG_CONFIG} does not load: {error}"
     for name in RUNTIME_MODULES:
         try:
             load(name)
