@@ -17,8 +17,12 @@ MAX_TOKENS_VARIABLE = "OPENSKYDIVE_MAX_TOKENS"
 # Each call's output limit. Unset, OpenRouter reserves the model's maximum against the balance,
 # so a small balance fails every call; one step of computer use needs far less.
 MAX_OUTPUT_TOKENS = 8192
-# Most providers are reached through their OpenAI-compatible endpoint, which has no prompt caching.
+# Most providers are reached through their OpenAI-compatible endpoint.
 CLIENT_PROVIDER = "OpenAI"
+# OpenRouter caches an Anthropic model's prompt only where the request marks it with cache_control. openJiuwen's
+# OpenAI client adds the marks (the last tool, the first message, the end of the prefix shared with the previous
+# call and the last message) once told the endpoint is OpenRouter; without it no mark is sent and no call hits.
+OPENROUTER_PROFILE = "openrouter"
 # Provider anthropic is reached through openJiuwen's Anthropic client (the Messages API), which marks the
 # tools, the system prompt and the conversation for prompt caching: each step's call then reads the long
 # unchanged prefix from the cache.
@@ -76,6 +80,7 @@ class ModelSettings:
     model: str
     client_provider: str = CLIENT_PROVIDER
     max_tokens: int = MAX_OUTPUT_TOKENS
+    endpoint_profile: str | None = None
 
 
 def checks_thinking_history(model: str) -> bool:
@@ -106,6 +111,8 @@ def resolve(provider: str, model: str, env: Mapping[str, str]) -> ModelSettings:
         raise MissingKey(key_env, name)
     if name == "anthropic":
         return ModelSettings(api_base=api_base, api_key_env=key_env, model=model, client_provider=ANTHROPIC_CLIENT)
+    if name == "openrouter":
+        return ModelSettings(api_base=api_base, api_key_env=key_env, model=model, endpoint_profile=OPENROUTER_PROFILE)
     return ModelSettings(api_base=api_base, api_key_env=key_env, model=model)
 
 

@@ -116,7 +116,7 @@ class RealAgent:
         model = Model(
             model_client_config=ModelClientConfig(
                 client_provider=settings.client_provider, api_base=settings.api_base, api_key=key,
-                custom_headers=headers,
+                custom_headers=headers, endpoint_profile=settings.endpoint_profile,
             ),
             model_config=ModelRequestConfig(model=settings.model, max_tokens=settings.max_tokens, **thinking),
         )

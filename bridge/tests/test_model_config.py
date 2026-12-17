@@ -13,7 +13,6 @@ KEYS = {
 @pytest.mark.parametrize(
     ("provider", "api_base", "key_env"),
     [
-        ("openrouter", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
         ("openai", "https://api.openai.com/v1", "OPENAI_API_KEY"),
         ("google", "https://generativelanguage.googleapis.com/v1beta/openai/", "GEMINI_API_KEY"),
     ],
@@ -32,10 +31,17 @@ def test_anthropic_goes_through_the_anthropic_client_which_caches_the_prompt():
 
 
 @pytest.mark.parametrize("model", ["anthropic/claude-haiku-5.5", "openai/gpt-5.6", "moonshotai/kimi-k3"])
-def test_openrouter_stays_on_the_openai_compatible_endpoint(model):
+def test_openrouter_stays_on_the_openai_compatible_endpoint_and_names_it_for_prompt_caching(model):
     assert resolve("openrouter", model, KEYS) == ModelSettings(
-        api_base="https://openrouter.ai/api/v1", api_key_env="OPENROUTER_API_KEY", model=model, client_provider="OpenAI"
+        api_base="https://openrouter.ai/api/v1", api_key_env="OPENROUTER_API_KEY", model=model, client_provider="OpenAI",
+        endpoint_profile="openrouter",
     )
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "google", "ollama", "lmstudio"])
+def test_only_openrouter_names_an_endpoint_profile(provider):
+    assert resolve(provider, "m", KEYS).endpoint_profile is None
+    assert resolve("custom", "m", {"OPENSKYDIVE_API_BASE": "https://llm.example/v1"}).endpoint_profile is None
 
 
 def test_custom_stays_openai_compatible_even_for_claude_models():
