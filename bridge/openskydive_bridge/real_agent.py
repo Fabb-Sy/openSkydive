@@ -4,6 +4,7 @@ Nothing here can run without the computer-use library, so it is kept to
 wiring: every decision lives in a module that is tested without it.
 """
 
+import asyncio
 import logging
 from typing import Any, Mapping
 
@@ -46,12 +47,13 @@ class RealAgent:
     def __init__(self, env: Mapping[str, str]):
         self._env = env
         self._agent = None
+        self._building: asyncio.Future | None = None  # the build under way in a worker thread, if any
         self._on_event: OnEvent = _ignore
         self._authorize: Authorize = _refuse
         self._refresher: Refresher | None = None
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
-        agent = self._agent or self._build()
+        agent = await self._built()
         self._on_event, self._authorize = on_event, authorize
         if self._refresher is not None:
             self._refresher.started()
@@ -60,6 +62,28 @@ class RealAgent:
         finally:
             self._on_event, self._authorize = _ignore, _refuse
         return answer_text(result)
+
+    async def _built(self):
+        """The agent, built on first use in a worker thread: the build takes seconds (3.2 s on the desktop),
+        and on the event loop it held up everything else meanwhile, the session's watch for your mouse and
+        keyboard and a pause or a stop included.
+
+        Runs that come during the build wait for that one build, not a second one. A stop cancels only the
+        run's wait: the build goes on in its thread (a thread cannot be interrupted) and the next run uses the
+        agent it leaves. That agent is used only once the build has ended, never while it is half made.
+        A build that fails before it leaves an agent is tried again by the next run, as before.
+        """
+        if self._building is None and self._agent is not None:
+            return self._agent
+        if self._building is None:
+            self._building = asyncio.ensure_future(asyncio.to_thread(self._build))
+            self._building.add_done_callback(self._build_ended)
+        return await asyncio.shield(self._building)
+
+    def _build_ended(self, building: asyncio.Future) -> None:
+        self._building = None
+        if not building.cancelled():
+            building.exception()  # taken here: a run stopped during the build no longer waits for its error
 
     def _config(self):
         from computer_use_agent import AgentConfig, RoutingConfig
@@ -71,6 +95,8 @@ class RealAgent:
         return AgentConfig(pause_on_user_input=False, routing=RoutingConfig(enabled=False))
 
     async def close(self) -> None:
+        if self._building is not None:  # an agent still being built is closed once it is
+            await asyncio.gather(asyncio.shield(self._building), return_exceptions=True)
         agent, self._agent = self._agent, None
         if agent is not None:
             await agent.close()

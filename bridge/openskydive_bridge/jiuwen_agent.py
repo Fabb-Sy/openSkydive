@@ -166,9 +166,9 @@ class JiuwenAgent(RealAgent):
         log.mark("task_received", query_len=len(query))
         result = "failed"
         try:
-            if self._agent is None:
+            if self._agent is None or self._building is not None:
                 started = log.now()
-                self._build()
+                await self._built()  # off the event loop: a pause or a stop during it is heard (RealAgent._built)
                 log.mark("agent_built", ms=log.ms_since(started))
             self._steering.started()
             answer = await super().run(query, conversation_id, on_event, authorize)

@@ -112,6 +112,25 @@ async def test_the_system_prompt_and_tools_are_computer_uses(needs_computer_use)
     assert "## run_plan" in system
 
 
+async def test_an_agent_built_off_the_event_loop_runs_on_it(needs_computer_use):
+    """The openJiuwen parts made in the build's worker thread (RealAgent._built) work on the loop."""
+    model = ScriptedModel([
+        tool_reply(("computer_use", {"title": "Look", "code": "app = computer.app('Calculator'); app.read()"})),
+        text_reply("It shows 7."),
+    ])
+    connection = Connection(lambda name, inputs: "Tree: 7")
+    agent = JiuwenAgent(model.env)
+    await agent._built()
+    agent._agent.toolkit.connection = connection
+    try:
+        answer = await agent.run("What does Calculator show?", "c-thread", lambda kind, data: None, _allow)
+    finally:
+        await agent.close()
+        model.close()
+    assert answer == "It shows 7."
+    assert [inputs["code"] for _, inputs in connection.calls][-1] == "app = computer.app('Calculator'); app.read()"
+
+
 async def test_a_refused_computer_use_call_never_reaches_the_driver(needs_computer_use):
     model = ScriptedModel([
         tool_reply(("computer_use", {"title": "Send the email", "code": "app.element(3).click()"})),
