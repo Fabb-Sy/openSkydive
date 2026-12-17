@@ -119,6 +119,36 @@ def test_new_words_in_the_area_stop_it_and_a_counting_score_does_not():
     assert "Game over" in new_text(area_lines, ["Score 13", "Game over"])
 
 
+def test_lines_with_no_letter_or_digit_are_misreadings_not_new_text():
+    # Seen on a desktop: a plain board with no text stopped after 6 good clicks on a read "||".
+    for noise in ("||", "|", "-", "·", " | | ", "—", ".:"):
+        assert new_text([], [noise]) is None, noise
+        assert new_text(["Score 12"], ["Score 13", noise]) is None, noise
+    assert "'|| ok'" in new_text([], ["|| ok"])  # a letter beside the noise is still new
+
+
+def test_a_misreading_of_a_line_agreed_to_is_not_new_text():
+    # Seen on a desktop: "Buy a life", in the area when the user agreed, read later as "buy a lite".
+    for reading in ("buy a lite", "Buy a Life", "Buy a life.", "Buy  a  life", "Buy a 1ife"):
+        assert new_text(["Buy a life"], [reading]) is None, reading
+    assert new_text(["Collect all the stars"], ["Co11ect all the stars"]) is None  # 2 edits in 21 chars
+    # A one-letter change of an agreed line cannot be told from a misreading ("lite" or "lift"): taken
+    # as the line. A message over the area comes as a line of its own, which the next cases stop.
+    assert new_text(["Buy a life"], ["Buy a lift"]) is None
+
+
+def test_real_new_text_still_stops_short_words_and_a_changed_line_included():
+    assert "'You lost a life'" in new_text(["Buy a life"], ["You lost a life"])
+    assert "'Buy a kite'" in new_text(["Buy a life"], ["Buy a kite"])  # 2 edits in 10 chars: not a misreading
+    assert "'Buy 2 lives'" in new_text(["Buy a life"], ["Buy 2 lives"])
+    assert "'Collect all the coins'" in new_text(["Collect all the stars"], ["Collect all the coins"])
+    assert "'Collect all the cards'" in new_text(["Collect all the stars"], ["Collect all the cards"])  # 3 edits
+    for short, reference in (("OK", []), ("Win", ["Score 12"]), ("x2", []), ("Stars", ["Start"]),
+                             ("ok!", ["OK"]), ("Lives 2", ["Score 12"])):
+        assert new_text(reference, [short]) is not None, short  # under 6 chars a line must match exactly
+    assert new_text(["Lives 3"], ["Lives 2"]) is None  # numbers aside, as before
+
+
 def test_a_block_that_grew_or_shrank_beyond_the_size_limit_has_changed_and_one_within_it_has_not():
     # R7: the colour stays, so only its size tells the click had an effect.
     block = kept()

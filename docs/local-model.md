@@ -272,7 +272,9 @@ the window and the point from the click's own code:
 - **Area mode:** each click's block must look like the first one (colour, size, no text), so something
   else in the area that looks the same may be clicked. It stops when the window around the area changes,
   something large comes over the area, or new words show in it; a small pop-up inside the area may not be
-  noticed.
+  noticed. Text recognition's misreadings are not new words: a line with no letter or digit (`||` off a
+  grid line), or one at most 1 character (2 from 12 characters) off a line that was there when you agreed,
+  so a one-letter change of such a line ("Buy a life" to "Buy a lift") does not stop it.
 - **Control mode, your input:** only the desktop's idle time is read, so input right next to one of its
   own clicks is hidden by it. The desktop check allows at most 2 clicks after the first key; a short key
   tap that falls on one of its clicks can go unnoticed.

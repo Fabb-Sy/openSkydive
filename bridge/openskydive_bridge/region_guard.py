@@ -8,7 +8,10 @@ difference; a block differs above ``DIFFERS``. A changed block's neighbours are 
   wider or taller than ``OUTSIDE_SPAN`` of the window. A score or a timer changing is neither.
 * **Over the area**, against the picture before (cells that stay lit after a click do not add up):
   a patch of more than ``INSIDE_SHARE`` of the area is something that came over it.
-* **Text in the area** that the reference had not (numbers aside): a message over the area.
+* **Text in the area** that the reference had not (numbers aside): a message over the area. Text
+  recognition's misreadings are not new text: a line with no letter or digit (``||`` read off a grid
+  line), or a line within ``_misread_limit`` edits of a line the reference had ("buy a lite" for
+  "Buy a life").
 
 What these cannot see is said to the user when asked: a dimming overlay on a dark page, a small
 pop-up inside the area (the colour check of every click is what holds there), anything under
@@ -128,11 +131,45 @@ def lines_in(lines, area: Box) -> list[str]:
     return found
 
 
+def _edits(a: str, b: str, limit: int) -> int:
+    """The edit distance of ``a`` and ``b`` (one character added, removed or replaced is one), or
+    ``limit + 1`` once it is known to be more than ``limit``."""
+    if abs(len(a) - len(b)) > limit:
+        return limit + 1
+    row = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        prev, row[0] = row[0], i
+        for j, cb in enumerate(b, 1):
+            prev, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, prev + (ca != cb))
+        if min(row) > limit:
+            return limit + 1
+    return row[-1]
+
+
+def _misread_limit(known: str) -> int:
+    """How many characters a reading may differ from a line the reference had and still be that line:
+    none under 6 characters (a short word, "OK", "Win", "x2", changed by one letter is another word),
+    1 up to 11, 2 from 12 (about one in six). Counted on the line as compared: case folded, spaces
+    joined, every run of digits one character."""
+    return 0 if len(known) < 6 else 1 if len(known) < 12 else 2
+
+
 def new_text(reference: list[str], now: list[str]) -> str | None:
-    """A line in the area the reference did not have, numbers aside (a score may count), or None."""
+    """A line in the area the reference did not have, numbers aside (a score may count), or None.
+
+    Not new: a line with no letter or digit (``||``, ``-``, ``·``: grid lines and dots read as text),
+    and a line within ``_misread_limit`` edits of a reference line (a misreading of it). Any other line
+    with a letter is new, so a message over the area still stops: its line is either short (then it must
+    match a reference line exactly) or differs from every reference line by more than a misreading.
+    """
     known = {_words(text) for text in reference}
     for text in now:
+        if not any(ch.isalnum() for ch in text):
+            continue
         words = _words(text)
-        if words.strip("# ") and words not in known:
-            return f"new text appeared in the area ({text[:40]!r})"
+        if not words.strip("# ") or words in known:
+            continue
+        if any(_edits(words, line, _misread_limit(line)) <= _misread_limit(line) for line in known):
+            continue
+        return f"new text appeared in the area ({text[:40]!r})"
     return None
