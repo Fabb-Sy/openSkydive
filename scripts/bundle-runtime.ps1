@@ -52,12 +52,18 @@ Copy-Item -Recurse (Split-Path -Parent $python) $Runtime
 uv pip install -q --python "$Runtime\python.exe" --break-system-packages `
   -r "$Root\bridge\pyproject.toml" --extra mcp "$wheel[agent]" opentelemetry-exporter-otlp-proto-common
 Run "Installing computer-use into the runtime"
+uv pip uninstall -q --python "$Runtime\python.exe" --break-system-packages -r "$PSScriptRoot\left-out-packages.txt"
+Run "Leaving out the packages the app never imports"
 # Hash-checked bytecode stays valid after copies reset file times, so Python never rewrites it in the app.
 & "$Runtime\python.exe" -m compileall -q -f -j 0 --invalidation-mode unchecked-hash "$Runtime\Lib"
 Run "Compiling the runtime's bytecode"
 
 $userPath = $env:PYTHONPATH
 $env:PYTHONPATH = "$Root\bridge"
-try { & "$Runtime\python.exe" -B -s "$Root\scripts\check_runtime.py"; Run "Checking the runtime" }
+try {
+  & "$Runtime\python.exe" -B -s "$PSScriptRoot\check_left_out.py" "$PSScriptRoot\left-out-packages.txt" "$Runtime\Lib\site-packages"
+  Run "Checking the packages left out"
+  & "$Runtime\python.exe" -B -s "$Root\scripts\check_runtime.py"; Run "Checking the runtime"
+}
 finally { $env:PYTHONPATH = $userPath }
 Write-Host "Runtime: $Runtime"
