@@ -90,6 +90,19 @@ def reported(step: Callable[[str, dict], Any]) -> Callable[[str, dict], Any]:
     return call
 
 
+def window_stream():
+    """The area mode's screen stream where its helper is here (``screen_stream.offered``), else None (a driver read
+    per click)."""
+    from . import screen_stream
+    from .area_stream import open_window_stream
+
+    why = screen_stream.offered()
+    if why is not None:
+        log.info("watch_and_click's area mode reads the driver every cycle: %s", why)
+        return None
+    return open_window_stream
+
+
 def local_tools(env: Mapping[str, str], call: Callable[[str, dict], Any], authorize,
                 record: Callable[[str, dict], None], *, step: Callable[[str, dict], Any] | None = None,
                 holds: Callable[[], int] | None = None, system: str | None = None, front=None, revoke=None,
@@ -128,7 +141,8 @@ def local_tools(env: Mapping[str, str], call: Callable[[str, dict], Any], author
     desk = desk_input(system) if front is not None else None
     loop = WatchAndClick(TextFrames(call, authorize), backend, reported(step), authorize, watch=watch, holds=holds,
                          min_score=min_score(env), front=front, revoke=revoke or (lambda agreement: None),
-                         user_moved=user_moved, desk=desk, hands_busy=hands_busy, hands_free=hands_free)
+                         user_moved=user_moved, desk=desk, hands_busy=hands_busy, hands_free=hands_free,
+                         stream=window_stream())
     region = front is not None and desk is not None
     if front is None:
         log.info("watch_and_click is offered without `region`: the app in front cannot be read here")
