@@ -1007,6 +1007,16 @@ describe("a question's picture", () => {
       expect(foot.firstElementChild).toBe(hint());
     });
 
+    it("names the question's own allow button, not Take over", () => {
+      live([...working, ask(PNG, { allow: "Start clicking", screen_text: SCREEN })]);
+      load(images()[0], 480, 600);
+      sight.place({ body: [0, 300], actions: [240, 300], ...PARTS });
+      sight.look();
+      expect(buttons()).toEqual(["Skip"]);
+      expect(hint()?.textContent).toContain("Scroll down to see the whole question; Start clicking appears once you have.");
+      expect(hint()?.textContent).not.toContain("Take over");
+    });
+
     it("says nothing before the parts were first looked for, as right after the picture is drawn", () => {
       live([...working, takeOver()]);
       load(images()[0], 480, 600);

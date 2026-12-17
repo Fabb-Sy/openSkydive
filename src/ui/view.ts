@@ -223,7 +223,8 @@ export const OPEN_TO_REVIEW = "Open the panel to review";
 const BRIDGE_LABEL = "openSkydive";
 const SCREEN_TEXT_LABEL = "Text in the area, as read from your window";
 const TARGET_LABEL = "The assistant describes it as";
-export const SCROLL_HINT = "Scroll down to see the whole question; Take over appears once you have.";
+/** The scroll hint, naming the question's own allow button. */
+export const scrollHint = (allow: string): string => `Scroll down to see the whole question; ${allow} appears once you have.`;
 export const SHOW_REST = "Show the rest";
 /** How much of the last visible page "Show the rest" keeps in view, so the reader does not lose their place. */
 const PAGE_OVERLAP = 24;
@@ -543,6 +544,7 @@ class Panel {
   /** The question's footer, pinned at the bottom of the panel body: the scroll hint over the answer buttons. */
   private readonly askFoot: HTMLElement;
   private readonly scrollHint: HTMLElement;
+  private readonly scrollHintText: HTMLElement;
   private readonly showRest: HTMLButtonElement;
   private readonly body: HTMLElement;
   private readonly seenParts: SeenParts;
@@ -623,8 +625,9 @@ class Panel {
     // end from where Allow appears, and the line goes when Allow comes, so pressing it again never lands on Allow.
     this.showRest = el("button", { type: "button", class: "btn show-rest", "data-part": "show-rest" }, [SHOW_REST]);
     this.showRest.addEventListener("click", () => this.scrollAPage());
+    this.scrollHintText = el("span", { class: "scroll-hint-text" });
     this.scrollHint = el("div", { class: "scroll-hint", "data-part": "scroll-hint", role: "status" }, [
-      el("span", { class: "scroll-hint-text" }, [SCROLL_HINT]),
+      this.scrollHintText,
       this.showRest,
     ]);
     this.askFoot = el("div", { class: "ask-foot", "data-part": "ask-foot" }, [this.askButtons.node]);
@@ -842,6 +845,7 @@ class Panel {
       if (this.scrollHint.parentNode !== null) this.scrollHint.remove();
       return;
     }
+    setText(this.scrollHintText, scrollHint(confirm.allow || "Allow"));
     if (this.scrollHint.parentNode !== this.askFoot) this.askFoot.insertBefore(this.scrollHint, this.askButtons.node);
     const atEnd = this.body.scrollTop + this.body.clientHeight >= this.body.scrollHeight - 1;
     if (this.showRest.disabled !== atEnd) this.showRest.disabled = atEnd;
