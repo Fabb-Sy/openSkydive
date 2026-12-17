@@ -478,6 +478,12 @@ class AreaClicker:
                     break
                 cycle: dict = {}
                 record["cycles"].append(cycle)
+                begun = self._clock()
+
+                def stage(name: str, cycle=cycle, begun=begun) -> None:
+                    """ms from the cycle's start to each stage it reached (the run log's ``at``: timing only)."""
+                    cycle.setdefault("at", {})[name] = round((self._clock() - begun) * 1000, 1)
+
                 if check is not None and check.done():  # the background driver read: title, size, around, words
                     try:
                         got = check.result()
@@ -521,6 +527,7 @@ class AreaClicker:
                     if looked.window[1] != window[1] or looked.content != asked.content:
                         ended, detail = "window_changed", "its title or size is not the one asked about"
                         break
+                stage("looked")
                 if reference is None:  # the first picture after the yes: still the window asked about?
                     why = outside(asked.grid, looked.grid, area)
                     if why is None and find(looked.image, area, block, looked.lines) is None:
@@ -568,7 +575,9 @@ class AreaClicker:
                 if stop is not None:
                     ended, detail = stop
                     break
+                stage("checked")
                 found = await self._point(looked, area, target, cycle)
+                stage("model")
                 hit = miss = None
                 if isinstance(found, tuple) and isinstance(found[0], str):
                     if found[0] != "absent":
@@ -590,6 +599,7 @@ class AreaClicker:
                         break
                     continue
                 misses, last_seen = 0, self._clock()
+                stage("matched")
                 if not (area[0] + EDGE <= x <= area[2] - EDGE and area[1] + EDGE <= y <= area[3] - EDGE):
                     ended, detail = "edge", f"({x}, {y}) is within {EDGE} px of the area's edge"
                     break
@@ -607,9 +617,11 @@ class AreaClicker:
                     ended, detail = "front_unknown", ("after the first click the app in front could not be read, so "
                                                       "another app coming to the front could not be told")
                     break
+                stage("before_front")
                 if front is not None and self._front() != front:
                     ended = "front_changed"
                     break
+                stage("front")
                 if self._clock() - looked.frame.taken_at > MAX_AGE:  # look again rather than ask about an old one
                     stale += 1
                     cycle["late_ms"] = round((self._clock() - looked.frame.taken_at) * 1000, 1)
@@ -623,6 +635,7 @@ class AreaClicker:
                     break
                 code = click_code(app, x, y, window[0])
                 note = await self._authorize(f"Click {quoted(target)}", code, repeat=agreement)
+                stage("authorized")
                 if note is not None:
                     ended, detail = "held", note
                     break
@@ -637,6 +650,7 @@ class AreaClicker:
                     ended, detail = stop
                     break
                 cycle["read_to_click_ms"] = round(age * 1000, 1)  # only clicks that are sent
+                stage("sent")
                 stale = 0
                 watch.acting()
                 last_click = sent
@@ -649,6 +663,7 @@ class AreaClicker:
                 finally:
                     watch.acted()
                 cycle["click_ms"] = round((self._clock() - sent) * 1000, 1)
+                stage("clicked")
                 if getattr(result, "isError", False):
                     ended, detail = "click_failed", _text(result)
                     break

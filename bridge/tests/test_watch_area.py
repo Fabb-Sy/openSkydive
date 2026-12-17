@@ -1012,3 +1012,13 @@ def test_frames_are_pasted_on_the_rulers_when_the_drivers_content_holds_them():
     assert backdrop.crop((SIZE[0], 0, *content)).tobytes() == picture.crop((SIZE[0], 0, *content)).tobytes()
     shot = picture.crop((0, 0, *SIZE))
     assert _pasted(backdrop, shot).tobytes() == picture.convert("RGB").tobytes()  # the driver's picture again
+
+
+def test_every_clicked_cycle_records_when_it_reached_each_stage_in_order():
+    desk = StreamDesk([{"lit": (2, 3)}])
+    stream = Stream(desk, [{"lit": (2, 3)}] + moving(4, start=3))
+    done = go(loop(desk, frames=stream.open), most=3)
+    order = ["looked", "checked", "model", "matched", "before_front", "front", "authorized", "sent", "clicked"]
+    for cycle in done.record["cycles"]:
+        at = cycle["at"]
+        assert list(at) == order and [at[name] for name in order] == sorted(at.values())
