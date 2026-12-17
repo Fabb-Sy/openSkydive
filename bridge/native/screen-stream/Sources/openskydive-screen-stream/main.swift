@@ -430,9 +430,10 @@ final class LaunchServicesFront {
         pidKey = k.assumingMemoryBound(to: CFString.self).pointee
     }
 
-    /// The pid and bundle id in front now (pid 0: none), or nil when the answer cannot be read.
+    /// The pid and bundle id in front now, or nil when there is no answer (no app in front included: then the
+    /// reader asks the system itself rather than take "none" from here).
     func read() -> (pid: UInt64, bundle: String?)? {
-        guard let asn = front(Self.session)?.takeRetainedValue() else { return (0, nil) }
+        guard let asn = front(Self.session)?.takeRetainedValue() else { return nil }
         guard let pid = info(Self.session, asn, pidKey)?.takeRetainedValue() as? NSNumber else { return nil }
         let bundle = info(Self.session, asn, "CFBundleIdentifier" as CFString)?.takeRetainedValue() as? String
         return (UInt64(max(0, pid.int64Value)), bundle)
