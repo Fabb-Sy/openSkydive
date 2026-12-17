@@ -101,20 +101,21 @@ class Server:
 
 
 def canvas_region(image, content) -> list[int] | None:
-    """The canvas in the picture's px: the bounding box of its grid lines' colour (every 1 px, inside ``content``)."""
-    rgb = image.convert("RGB")
+    """The canvas in the picture's px: the outermost rows and columns that are mostly its grid lines' colour."""
+    import numpy as np
+
     width, height = content
-    px = rgb.load()
-    xs, ys = [], []
-    for y in range(0, height, 2):
-        for x in range(0, width, 2):
-            r, g, b = px[x, y]
-            if abs(r - LINE[0]) <= TOL and abs(g - LINE[1]) <= TOL and abs(b - LINE[2]) <= TOL:
-                xs.append(x)
-                ys.append(y)
-    if len(xs) < 200:
+    rgb = np.asarray(image.convert("RGB"), dtype=np.int16)[:height, :width]
+    # The driver's picture is at window points: the 2x canvas's 2 px lines come out blended toward the background
+    # (#262b36 over #0b0d12 reads about (26, 29, 37)), so any grey between the two counts.
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    near = (r >= 16) & (r <= LINE[0] + TOL) & (g >= 18) & (g <= LINE[1] + TOL) & (b >= 24) & (b <= LINE[2] + TOL)
+    cols = np.nonzero(near.sum(axis=0) >= 0.5 * SIZE * width / 1000)[0]  # a grid line spans the canvas
+    rows = np.nonzero(near.sum(axis=1) >= 0.5 * SIZE * width / 1000)[0]
+    if len(cols) < GRID or len(rows) < GRID:
         return None
-    return [min(xs), min(ys), min(width, max(xs) + 2), min(height, max(ys) + 2)]
+    side = int(cols[-1]) + 1 - int(cols[0])  # the canvas is square; its top from its bottom line (the title bar's
+    return [int(cols[0]), int(rows[-1]) + 1 - side, int(cols[-1]) + 1, int(rows[-1]) + 1]  # edge is a long row too
 
 
 async def wait_result(server: Server, timeout: float) -> dict | None:
@@ -197,9 +198,11 @@ def _count(items) -> dict:
     return found
 
 
-async def lower_run(call, app, region, backend, seconds: float) -> dict:
-    """Read, locate in the canvas crop, click; for ``seconds``. Nothing else."""
+async def lower_run(call, app, region, backend, seconds: float, read: str = "plain") -> dict:
+    """Read, locate in the canvas crop, click; for ``seconds``. Nothing else. ``read``: the driver's plain picture
+    read, or ``text``: the product's read with text recognition (point_check.check_code), lines not used."""
     from openskydive_bridge.pixels import decode
+    from openskydive_bridge.point_check import check_code, new_mark
     from openskydive_bridge.watch_click import click_code
     from openskydive_bridge.window_frames import frame_from_result, image_code, window_of
 
@@ -208,7 +211,8 @@ async def lower_run(call, app, region, backend, seconds: float) -> dict:
     while time.monotonic() - started < seconds:
         cycle = {}
         t0 = time.monotonic()
-        result = await call("computer_use", {"title": "Look", "code": image_code(app)})
+        code = image_code(app) if read == "plain" else check_code(app, new_mark())
+        result = await call("computer_use", {"title": "Look", "code": code})
         t1 = time.monotonic()
         frame = frame_from_result(result, t0)
         if isinstance(frame, str):
@@ -286,6 +290,7 @@ async def real(args) -> dict:
             return {"error": looked}
         frame = looked[0]
         image = decode(frame.data)
+        image.save(args.out.with_suffix(".first.png"))  # the bench's own window, before the loop
         region = canvas_region(image, (frame.width - frame.margins[0], frame.height - frame.margins[1]))
         meta = {"picture": [frame.width, frame.height], "margins": list(frame.margins), "region": region,
                 "caption": frame.caption[:300], "model_load_ms": load_ms, "warmup_ms": warm,
@@ -296,7 +301,7 @@ async def real(args) -> dict:
         if args.mode == "area":
             out = await area_run(call, app, region, backend, seconds, Desk())
         else:
-            out = await lower_run(call, app, region, backend, seconds)
+            out = await lower_run(call, app, region, backend, seconds, args.read)
         page = await wait_result(server, 8)
         return {**meta, "page": page_numbers(page), "page_raw": page, "loop": out}
     finally:
@@ -334,6 +339,7 @@ def main():
     parser.add_argument("--mode", choices=("area", "lower"))
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--read", choices=("plain", "text"), default="plain", help="lower mode's picture read")
     parser.add_argument("--self-check", action="store_true")
     args = parser.parse_args()
     if args.self_check:
@@ -341,7 +347,7 @@ def main():
     if not args.mode or not args.out:
         parser.error("--mode and --out are needed for a real run")
     result = asyncio.run(real(args))
-    result = {"mode": args.mode, "seed": args.seed, "when": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+    result = {"mode": args.mode, "seed": args.seed, "read": args.read, "when": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
               "source": common.git_state(), "driver": common.driver_version(),
               "machine": {"system": sys.platform, "machine": platform.machine()}, **result}
     args.out.parent.mkdir(parents=True, exist_ok=True)
