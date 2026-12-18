@@ -22,6 +22,7 @@ from .openjiuwen_shapes import AgentFailed, Call, answer_text, as_sent, read_cal
 from .restart import Refresher
 
 GATED_TOOL = "computer_use"
+RESET_TOOL = "computer_use_reset"  # the driver's own tool: kills the worker running code
 KEYLESS = "not-needed"
 NOT_INSTALLED = "The computer-use agent is not installed"
 # With no outputs of its own, openJiuwen's records reach only the root logger and the scrubbed stderr.
@@ -155,16 +156,19 @@ class RealAgent:
         self._refresher = Refresher(toolkit.call, lambda name, inputs: toolkit.connection.call(name, inputs),
                                     authorize, mark)
         refreshed = self._refresher.call
-        toolkit.call = lambda name, inputs: self._limited_call(refreshed, name, inputs)
+        # The driver kills the worker running a call that was cut or stopped (code_loop.py): read at each reset.
+        reset = lambda: toolkit.connection.call(RESET_TOOL, {})  # noqa: E731
+        toolkit.call = lambda name, inputs: self._limited_call(refreshed, name, inputs, reset)
 
-    async def _limited_call(self, call, name: str, inputs: Any) -> Any:
-        """The model's computer_use call, through ``call``: one that sends input is cancelled at code_loop's limit
-        or when the run is paused, and the model is told so in the tool's own failure shape."""
+    async def _limited_call(self, call, name: str, inputs: Any, reset=None) -> Any:
+        """The model's computer_use call, through ``call``: cancelled at code_loop's limit or when the run is paused
+        or stopped, the driver's worker then reset (``reset``), and the model told so in the tool's own failure
+        shape."""
         if name != GATED_TOOL:
             return await call(name, inputs)
         code = inputs.get("code") if isinstance(inputs, dict) else None
         outcome = await limited(lambda: call(name, inputs), code if isinstance(code, str) else "",
-                                getattr(self._authorize, "held", None), offers_watch=self._offers_watch)
+                                getattr(self._authorize, "held", None), offers_watch=self._offers_watch, reset=reset)
         if not isinstance(outcome, Cut):
             return outcome
         from openjiuwen.core.foundation.tool.schema import ToolOutput

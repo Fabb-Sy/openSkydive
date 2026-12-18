@@ -15,8 +15,8 @@ Rules, as the bridge had them before the arbiter (each has a test in test_sessio
 * Resume applies only to a paused run, and clears holds no stronger than itself.
 * A stop ends the run for good; nothing is admitted after it.
 * A new run starts unpaused.
-* A pause also cancels a computer_use call that is sending input (``held``, code_loop.limited), not
-  only the step after it; a stop cancels the whole run, that call included.
+* A pause also cancels the computer_use call under way (``held``, code_loop.limited), not only the
+  step after it; a stop cancels the whole run, that call included.
 * A new instruction for the running task (steer) goes to the agent if it can take one mid-run;
   it changes no hold. If the agent cannot, the caller starts the task over as before.
 """
@@ -148,7 +148,8 @@ class Arbiter:
         while not self._free.is_set():
             await self._free.wait()
 
-    async def held(self) -> None:
-        """Wait until something holds the run (a pause or a stop): work under way that must not go on then
-        (a computer_use call sending input, code_loop.limited) is cancelled when this returns."""
+    async def held(self) -> str:
+        """Wait until something holds the run: "stop" or "pause". Work under way that must not go on then (a
+        computer_use call, code_loop.limited) is cancelled when this returns."""
         await self._held.wait()
+        return "stop" if self._stopped else "pause"

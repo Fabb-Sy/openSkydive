@@ -104,9 +104,9 @@ class Driver:
             return StepAnswer(step.id, "not_run", note=note)
         on_event("tool_call", {"name": TOOL, "arguments": {"code": step.code, "title": step.title}})
         try:
-            # A step that sends input is cut at code_loop's limit, or when the run is paused.
+            # Cut at code_loop's limit, or when the run is paused or stopped; the desktop's worker is then reset.
             result = await limited(lambda: self.driving.desktop.call(step.title, step.code), step.code,
-                                   getattr(authorize, "held", None))
+                                   getattr(authorize, "held", None), reset=getattr(self.driving.desktop, "reset", None))
         except asyncio.CancelledError:
             on_event("tool_cancelled", {"name": TOOL, "effect": "possible"})
             raise
