@@ -252,6 +252,34 @@ final class OwnOverlays {
     }
 }
 
+/// The system's mouse pointer: a window of the WindowServer process at the cursor level. It takes no clicks (a click
+/// goes to the window under it), and it is over the area whenever the person leaves the pointer there. All three must
+/// hold: the layer was read and is the cursor level, and the owner is WindowServer. A window at that level owned by
+/// any other process, or one whose layer or owner cannot be read, counts as over the area.
+let kCursorLevel = Int(CGWindowLevelForKey(.cursorWindow))
+func isSystemPointer(layer: Int?, ownerIsWindowServer: Bool) -> Bool {
+    guard let layer = layer else { return false }
+    return layer == kCursorLevel && ownerIsWindowServer
+}
+
+/// Whether a pid is the WindowServer process: its executable's path (the system gives the one through
+/// Versions/A), asked again after 1 s (pids are reused).
+final class WindowServerPID {
+    static let path = "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer"
+    static let paths: Set<String> = [path, URL(fileURLWithPath: path).resolvingSymlinksInPath().path]
+    private var known: [pid_t: (yes: Bool, at: UInt64)] = [:]
+    func contains(_ pid: pid_t) -> Bool {
+        guard pid > 0 else { return false }
+        let now = nowNS()
+        if let k = known[pid], now &- k.at < OwnOverlays.keepNS { return k.yes }
+        var buf = [CChar](repeating: 0, count: 4096)  // PROC_PIDPATHINFO_MAXSIZE
+        let n = proc_pidpath(pid, &buf, UInt32(buf.count))
+        let yes = n > 0 && Self.paths.contains(String(cString: buf))
+        known[pid] = (yes, now)
+        return yes
+    }
+}
+
 struct CoverRead {
     var state = kCoverClear
     var count: UInt64 = 0
@@ -266,6 +294,7 @@ struct ListedWindow {
     var pid: pid_t
     var bounds: CGRect?  // nil: could not be read
     var name: String  // empty without Screen Recording
+    var layer: Int?  // nil: could not be read
     var info: [String: Any]
 }
 
@@ -276,12 +305,14 @@ func listed(_ w: [String: Any]) -> ListedWindow {
     info["alpha"] = w[kCGWindowAlpha as String] as? Double ?? -1
     return ListedWindow(id: UInt64(w[kCGWindowNumber as String] as? UInt32 ?? 0),
                         pid: pid_t(truncatingIfNeeded: w[kCGWindowOwnerPID as String] as? Int ?? 0),
-                        bounds: bounds, name: w[kCGWindowName as String] as? String ?? "", info: info)
+                        bounds: bounds, name: w[kCGWindowName as String] as? String ?? "",
+                        layer: w[kCGWindowLayer as String] as? Int, info: info)
 }
 
 /// What is over `area` (global points), given the windows in front of the tracked one (front to back), whether that
 /// window was on screen around the read, and the displays' bounds. Every window that overlaps the area counts,
-/// whatever its alpha or layer, and so does one whose bounds cannot be read; `passes` says which do not.
+/// whatever its alpha or layer, and so does one whose bounds cannot be read; `passes` says which do not (openSkydive's
+/// click-through overlays and the system pointer).
 func coverIn(_ windows: [ListedWindow], area: CGRect, onScreen: Bool, displays: [CGRect],
              passes: (ListedWindow) -> Bool, detail: Bool = false) -> CoverRead {
     var read = CoverRead()
@@ -307,7 +338,8 @@ func coverIn(_ windows: [ListedWindow], area: CGRect, onScreen: Bool, displays: 
 }
 
 /// The windows in front of `id` that overlap `area`, read from the system now; nil when the list cannot be read.
-func coverOf(_ id: CGWindowID, area: CGRect, own: OwnOverlays, detail: Bool = false) -> CoverRead? {
+func coverOf(_ id: CGWindowID, area: CGRect, own: OwnOverlays, server: WindowServerPID,
+             detail: Bool = false) -> CoverRead? {
     let before = windowBounds(id).1
     guard let list = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], id) as? [[String: Any]] else {
         return nil
@@ -315,12 +347,15 @@ func coverOf(_ id: CGWindowID, area: CGRect, own: OwnOverlays, detail: Bool = fa
     let after = windowBounds(id).1
     return coverIn(list.map(listed), area: area, onScreen: before == kWinOnScreen && after == kWinOnScreen,
                    displays: activeDisplays().map { CGDisplayBounds($0) },
-                   passes: { own.contains(pid: $0.pid, name: $0.name) }, detail: detail)
+                   passes: { own.contains(pid: $0.pid, name: $0.name)
+                       || isSystemPointer(layer: $0.layer, ownerIsWindowServer: server.contains($0.pid)) },
+                   detail: detail)
 }
 
 /// --cover-test FILE: coverIn on a made-up desktop (tests). The file holds {"area": [x, y, w, h], "on_screen": bool,
-/// "displays": [[x, y, w, h]], "windows": [{"id", "pid", "bounds": [x, y, w, h] or null, "name", "own": bool}]}; a
-/// window passes when it is "own" and its name is a --cover-pass title.
+/// "displays": [[x, y, w, h]], "windows": [{"id", "pid", "bounds": [x, y, w, h] or null, "name", "own": bool,
+/// "layer": int (absent: unread; "cursor": the cursor level), "window_server": bool}]}; a window passes when it is
+/// "own" and its name is a --cover-pass title, or when it is the system pointer (isSystemPointer).
 func coverTest(_ path: String, passes: [String]) -> Never {
     func rect(_ v: Any?) -> CGRect? {
         guard let a = v as? [Double], a.count == 4 else { return nil }
@@ -330,17 +365,21 @@ func coverTest(_ path: String, passes: [String]) -> Never {
           let doc = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
           let area = rect(doc["area"]), let ws = doc["windows"] as? [[String: Any]]
     else { fail(2, "usage", "--cover-test wants a JSON desktop") }
-    var own: Set<UInt64> = []
+    var own: Set<UInt64> = [], server: Set<UInt64> = []
     let windows = ws.map { w -> ListedWindow in
         let id = UInt64(w["id"] as? Int ?? 0)
         if w["own"] as? Bool ?? false { own.insert(id) }
+        if w["window_server"] as? Bool ?? false { server.insert(id) }
+        let layer = (w["layer"] as? String) == "cursor" ? kCursorLevel : w["layer"] as? Int
         return ListedWindow(id: id, pid: pid_t(w["pid"] as? Int ?? 0), bounds: rect(w["bounds"]),
-                            name: w["name"] as? String ?? "", info: ["id": id])
+                            name: w["name"] as? String ?? "", layer: layer, info: ["id": id])
     }
     let names = Set(passes)
     let c = coverIn(windows, area: area, onScreen: doc["on_screen"] as? Bool ?? true,
                     displays: (doc["displays"] as? [Any] ?? []).compactMap(rect),
-                    passes: { own.contains($0.id) && names.contains($0.name) }, detail: true)
+                    passes: { own.contains($0.id) && names.contains($0.name)
+                        || isSystemPointer(layer: $0.layer, ownerIsWindowServer: server.contains($0.id)) },
+                    detail: true)
     printJSON(["state": c.state, "count": c.count, "window": c.window, "pid": c.pid, "over": c.over])
 }
 
@@ -648,11 +687,11 @@ func trackWindow(_ id: CGWindowID, _ slot: FrameSlots) {
 /// Publish the windows over the area every 10 ms (and once now), each time read anew; a read that fails publishes
 /// nothing, so the stamp ages and the reader asks the system itself.
 func trackCover(_ id: CGWindowID, _ slot: FrameSlots, area: CGRect, own: String?, passes: [String]) {
-    let apps = OwnOverlays(own, passes: passes)
+    let apps = OwnOverlays(own, passes: passes), server = WindowServerPID()
     let q = DispatchQueue(label: "screen-stream.cover", qos: .userInitiated)
     func read() {
         let at = nowNS()  // before the read: the answer is at least this new
-        if let c = coverOf(id, area: area, own: apps) { slot.setCover(c, atNS: at) }
+        if let c = coverOf(id, area: area, own: apps, server: server) { slot.setCover(c, atNS: at) }
     }
     q.sync { read() }
     let t = DispatchSource.makeTimerSource(queue: q)
@@ -882,7 +921,8 @@ if opts.listWindows {
 }
 if let path = opts.coverTest { coverTest(path, passes: opts.coverPass) }
 if let id = opts.listCover, let area = opts.coverArea {
-    guard let c = coverOf(id, area: area, own: OwnOverlays(opts.coverOwn, passes: opts.coverPass), detail: true) else {
+    guard let c = coverOf(id, area: area, own: OwnOverlays(opts.coverOwn, passes: opts.coverPass),
+                          server: WindowServerPID(), detail: true) else {
         fail(5, "system", "the window list could not be read")
     }
     printJSON(["state": c.state, "count": c.count, "window": c.window, "pid": c.pid, "over": c.over])

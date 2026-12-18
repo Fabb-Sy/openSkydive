@@ -535,6 +535,38 @@ def test_the_real_helpers_cover_rules_on_made_up_desktops(tmp_path):
 
 
 @pytest.mark.skipif(ss.offered() is not None, reason="the macOS helper is not built here")
+def test_only_the_window_servers_window_at_the_cursor_level_is_left_out_as_the_pointer(tmp_path):
+    """The mouse pointer is a window of WindowServer at the cursor level; it takes no clicks and sits over the area
+    whenever the person leaves the pointer there (seen on the desktop: the loop stopped before its first click). It is
+    left out only when both hold, as read: the layer is the cursor level and the owner is WindowServer. Not by its
+    name or id: a window named "Cursor" or numbered 4 that is not both still counts, and so does one whose layer
+    could not be read."""
+    area = [100, 100, 200, 200]
+
+    def win(id, layer=None, server=False, name="", bounds=(150, 150, 28, 40)):
+        w = {"id": id, "pid": 167 if server else 900 + id, "bounds": list(bounds), "name": name,
+             "window_server": server}
+        if layer is not None:
+            w["layer"] = layer
+        return w
+
+    def run(*windows):
+        return cover_test(tmp_path, {"area": area, "on_screen": True, "displays": [[0, 0, 1710, 1107]],
+                                     "windows": list(windows)})
+
+    pointer = win(4, layer="cursor", server=True, name="Cursor")
+    assert run(pointer)["state"] == ss.COVER_CLEAR
+    assert run(win(5, layer="cursor", server=True))["state"] == ss.COVER_CLEAR  # no name read: the rule is the same
+    got = run(pointer, win(6, layer="cursor", server=False, name="Cursor"))  # same level, another owner: counts
+    assert (got["state"], got["count"], got["window"]) == (ss.COVER_COVERED, 1, 6)
+    assert run(win(4, layer=25, server=True, name="Cursor"))["state"] == ss.COVER_COVERED  # WindowServer, other level
+    assert run(win(4, layer=None, server=True, name="Cursor"))["state"] == ss.COVER_COVERED  # layer unread
+    assert run(win(4, layer=0, server=False, name="Cursor"))["state"] == ss.COVER_COVERED  # a name is not enough
+    got = run(pointer, win(7, layer=0, bounds=(200, 200, 50, 50)))  # the pointer over a real window: that one counts
+    assert (got["state"], got["window"]) == (ss.COVER_COVERED, 7)
+
+
+@pytest.mark.skipif(ss.offered() is not None, reason="the macOS helper is not built here")
 def test_the_real_helper_refuses_an_area_that_is_not_four_finite_numbers():
     for bad in ("1,2,3", "nan,1,2,3", "1,2,inf,4", "1,,2,3", "1,2,3,4,5", "a,1,2,3", "1,2,0,4"):
         out = subprocess.run([str(ss.helper_path()), "--list-cover", "1", "--cover-area", bad], capture_output=True,
