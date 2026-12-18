@@ -74,7 +74,9 @@ driver on their python3 (`scripts/linux_driver_pythons.py check`), and checks th
 
 `.github/workflows/build.yml` builds the installers for all three systems on GitHub
 every night from `main`, and on demand with `gh workflow run build.yml --ref <branch>`. It attaches them to the
-run as artifacts. Pushing a `v*` tag also publishes them as a GitHub Release, named
-`openSkydive-macOS.dmg`, `openSkydive-Windows-setup.exe` and `openSkydive-Linux.deb`. The download buttons
+run as artifacts. Pushing a `v*` tag also creates a draft GitHub Release with them and `SHA256SUMS`, named
+`openSkydive-macOS.dmg`, `openSkydive-Windows-setup.exe` and `openSkydive-Linux.deb`, and a maintainer
+publishes it from the Releases page after checking it. Until then the download buttons and the app's update
+check still get the previous release, because both read the latest published release. The download buttons
 in the [README](../README.md#download) link to these names. The released Linux package needs
 a system python3 3.11 to 3.14; the build machine, Ubuntu 22.04, has python3 3.10, which it does not need.

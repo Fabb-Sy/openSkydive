@@ -569,7 +569,8 @@ scripts/build-linux.sh      # Linux: a .deb package
 ```
 
 On Windows, in PowerShell: `scripts\build-exe.ps1`. Each build includes the agent. GitHub builds all three
-every night from `main`, and a `v*` tag publishes them as a release.
+every night from `main`. A `v*` tag creates a draft release with the installers and `SHA256SUMS`, and a
+maintainer publishes it from the Releases page.
 [Options, signing and what each package needs](docs/building.md)
 
 ## How it is built
