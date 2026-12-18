@@ -12,6 +12,7 @@ pub mod key_hold;
 pub mod keys;
 pub mod layout;
 pub mod login_env;
+mod login_item;
 pub mod mcp_mode;
 pub mod notes;
 pub mod model_ref;

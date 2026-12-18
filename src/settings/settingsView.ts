@@ -239,26 +239,35 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   const startAtLoginRow = async (where: HTMLElement): Promise<HTMLElement> => {
     const label = "Start at login";
     const row = el("div", { "data-part": "start-at-login" });
-    const fill = async (): Promise<void> => {
+    /** Draws what the system says and returns it, or null when the system cannot be read. */
+    const fill = async (): Promise<boolean | null> => {
       let on: boolean;
       try {
         on = await api.startAtLogin();
       } catch (error) {
         row.replaceChildren(unavailableToggle(label, `Not available: ${messageOf(error)}`));
-        return;
+        return null;
       }
       const input = el("input", { type: "checkbox" });
       input.checked = on;
       input.addEventListener("change", async () => {
         where.querySelector("[role=alert]")?.remove();
+        const asked = input.checked;
         try {
-          await api.setStartAtLogin(input.checked);
+          await api.setStartAtLogin(asked);
         } catch (error) {
           where.append(alert(messageOf(error)));
+          await fill();
+          return;
         }
-        await fill();
+        // The system can accept a change and keep the item as it was, for example one it cannot remove.
+        const now = await fill();
+        if (now !== null && now !== asked) {
+          where.append(alert(`The system did not change Start at login. It is still ${now ? "on" : "off"}.`));
+        }
       });
       row.replaceChildren(field(label, input, "Opens openSkydive when you sign in. The microphone stays off and no task starts."));
+      return on;
     };
     await fill();
     return row;

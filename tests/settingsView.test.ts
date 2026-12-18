@@ -104,15 +104,19 @@ class FakeApi implements SettingsApi {
   /** The login item as the system holds it; an Error when the system cannot be read. */
   loginItem: boolean | Error = false;
   loginItemRefusal: string | null = null;
+  /** The system accepts a change without error and keeps the item as it was. */
+  loginItemKeeps = false;
   loginItemSets: boolean[] = [];
+  loginItemReads = 0;
   async startAtLogin() {
+    this.loginItemReads += 1;
     if (this.loginItem instanceof Error) throw this.loginItem;
     return this.loginItem;
   }
   async setStartAtLogin(on: boolean) {
     this.loginItemSets.push(on);
     if (this.loginItemRefusal !== null) throw new Error(this.loginItemRefusal);
-    this.loginItem = on;
+    if (!this.loginItemKeeps) this.loginItem = on;
   }
 }
 
@@ -382,9 +386,45 @@ describe("start at login", () => {
 
   it("adds the login item when switched on and shows what the system then says", async () => {
     await open("appearance");
+    expect(api.loginItemReads).toBe(1);
     change(box(), true);
     await flush();
     expect(api.loginItemSets).toEqual([true]);
+    expect(api.loginItemReads).toBe(2);
+    expect(box().checked).toBe(true);
+    expect(root.querySelector("[role=alert]")).toBeNull();
+  });
+
+  it("says so when the system accepts switching on but keeps the item off", async () => {
+    api.loginItemKeeps = true;
+    await open("appearance");
+    change(box(), true);
+    await flush();
+    expect(api.loginItemSets).toEqual([true]);
+    expect(box().checked).toBe(false);
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("The system did not change Start at login. It is still off.");
+  });
+
+  it("says so when the system accepts switching off but keeps the item on", async () => {
+    api.loginItem = true;
+    api.loginItemKeeps = true;
+    await open("appearance");
+    change(box(), false);
+    await flush();
+    expect(api.loginItemSets).toEqual([false]);
+    expect(box().checked).toBe(true);
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("The system did not change Start at login. It is still on.");
+  });
+
+  it("clears an earlier refusal once a change works", async () => {
+    api.loginItemRefusal = "Access is denied. (os error 5)";
+    await open("appearance");
+    change(box(), true);
+    await flush();
+    expect(root.querySelector("[role=alert]")).not.toBeNull();
+    api.loginItemRefusal = null;
+    change(box(), true);
+    await flush();
     expect(box().checked).toBe(true);
     expect(root.querySelector("[role=alert]")).toBeNull();
   });

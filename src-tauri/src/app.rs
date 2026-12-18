@@ -14,7 +14,6 @@ use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder, Window,
 };
-use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use crate::agent::{bridge_dir, Agent};
@@ -31,6 +30,7 @@ use crate::layout::{
     Spot,
 };
 use crate::login_env;
+use crate::login_item;
 use crate::notes::{self, AppNotes, NotesFile};
 use crate::permissions::{self, Permissions};
 use crate::remote::{self, RemoteAction, RemoteHub, Reply};
@@ -700,14 +700,16 @@ async fn local_model_status(app: AppHandle) -> serde_json::Value {
 /// Whether the system has openSkydive's login item switched on. The system is the only place that holds it.
 #[tauri::command]
 fn start_at_login(app: AppHandle) -> Result<bool, String> {
-    app.autolaunch().is_enabled().map_err(|error| error.to_string())
+    login_item::for_app(&app)?
+        .is_enabled()
+        .map_err(|error| error.to_string())
 }
 
 /// Adds or removes openSkydive's login item. The item passes no argument: a start at login is an ordinary start.
 #[tauri::command]
 fn set_start_at_login(app: AppHandle, on: bool) -> Result<(), String> {
-    let launcher = app.autolaunch();
-    let done = if on { launcher.enable() } else { launcher.disable() };
+    let item = login_item::for_app(&app)?;
+    let done = if on { item.enable() } else { item.disable() };
     done.map_err(|error| error.to_string())
 }
 
@@ -1387,7 +1389,6 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(shortcut_plugin)
-        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
