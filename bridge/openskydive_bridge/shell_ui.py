@@ -10,9 +10,13 @@ target. Two checks tell it, and a check that cannot answer refuses the click:
   (``x11.Display.pointer_taken``): when another client holds it, the click does not go. A drag another program
   holds, or your own held button, is refused too, on the safe side. For about 0.1 ms the bridge holds the pointer:
   a press in that instant is not delivered.
-* **The overview** (GNOME only, ``XDG_CURRENT_DESKTOP`` names it): GNOME Shell's own ``OverviewActive`` property,
-  read over the session D-Bus with ``gdbus`` (allowed without GNOME's unsafe mode). True, no answer within
-  ``DBUS_WAIT`` or an error: no click. Other desktops have no such property; it is not asked there.
+* **The overview** (GNOME, or a session that does not say which desktop it is): GNOME Shell's own
+  ``OverviewActive`` property, read over the session D-Bus with ``gdbus`` (allowed without GNOME's unsafe mode; a
+  ``gdbus`` process per click). True, no answer within ``DBUS_WAIT``, or any other error: no click. No GNOME Shell
+  on the bus (``ServiceUnknown``, as on GNOME Flashback, which names GNOME too): there is no overview to be open,
+  and the pointer check still runs. A desktop that names itself and not GNOME (KDE, Xfce...) is not asked.
+  This runs inside the cover read, so it counts in that read's age (``COVER_SEND_MAX``): a slow answer makes the
+  read too old, and the click does not go.
 
 Not seen by either: UI the shell shows without a grab (notification banners, volume and brightness pop-ups, an
 extension's own pop-ups), and anything that opens between the check and the click.
@@ -24,21 +28,24 @@ import os
 import subprocess
 from typing import Callable, Mapping
 
-DBUS_WAIT = 0.3  # s for GNOME Shell's answer: the click waits on it (before the cover read: its age is not touched)
+DBUS_WAIT = 0.3  # s at most for GNOME Shell's answer; its time counts in the cover read's age (COVER_SEND_MAX)
 PREFIX = "the desktop's own"  # how every "covered" reason from here begins
 
-TAKEN = (f"{PREFIX} menu, overview, switcher or lock screen is open (another program holds the pointer; a drag "
-         "or a held button does too)")
+TAKEN = (f"{PREFIX} menu, overview, switcher or lock screen may be open: another program holds the pointer (it "
+         "can also be an app's own menu, a drag or a held button)")
 OVERVIEW = f"{PREFIX} Activities overview is open"
 
+NO_SHELL = ("org.freedesktop.DBus.Error.ServiceUnknown", "org.freedesktop.DBus.Error.NameHasNoOwner")
 _GET = ["gdbus", "call", "--session", "--dest", "org.gnome.Shell", "--object-path", "/org/gnome/Shell", "--method",
         "org.freedesktop.DBus.Properties.Get", "org.gnome.Shell", "OverviewActive"]
 
 
-def gnome(env: Mapping[str, str] | None = None) -> bool:
-    """Whether this session's desktop is GNOME (``XDG_CURRENT_DESKTOP``, e.g. ``ubuntu:GNOME``)."""
+def gnome(env: Mapping[str, str] | None = None) -> bool | None:
+    """Whether this session's desktop is GNOME (``XDG_CURRENT_DESKTOP``, e.g. ``ubuntu:GNOME``); None when the
+    session does not say (unset or empty): then GNOME Shell is asked as on GNOME."""
     env = os.environ if env is None else env
-    return "gnome" in [part.strip().casefold() for part in env.get("XDG_CURRENT_DESKTOP", "").split(":")]
+    parts = [part.strip().casefold() for part in env.get("XDG_CURRENT_DESKTOP", "").split(":") if part.strip()]
+    return ("gnome" in parts) if parts else None
 
 
 class ShellCheck:
@@ -46,19 +53,21 @@ class ShellCheck:
     quicker one last, nearest the click). Each: ``None`` nothing open, ``(True, why)`` the shell's UI is open,
     ``(False, why)`` it cannot be told."""
 
-    def __init__(self, display, *, on_gnome: bool, run: Callable = subprocess.run):
+    def __init__(self, display, *, on_gnome: bool | None, run: Callable = subprocess.run):
         self._display = display  # an x11.Display, or None: then the pointer cannot be asked
         self._gnome = on_gnome
         self._run = run
 
     def overview(self) -> tuple[bool, str] | None:
-        if not self._gnome:
+        if self._gnome is False:  # another desktop, by its own word
             return None
         try:
             done = self._run(_GET, capture_output=True, text=True, timeout=DBUS_WAIT)
         except (OSError, subprocess.SubprocessError) as error:
             return False, f"GNOME Shell could not be asked whether its overview is open ({type(error).__name__})"
         said = (done.stdout or "").strip()
+        if done.returncode != 0 and any(name in (done.stderr or "") for name in NO_SHELL):
+            return None  # no GNOME Shell on this bus: no overview (the pointer check still runs)
         if done.returncode != 0 or said not in ("(<true>,)", "(<false>,)"):
             return False, "GNOME Shell did not say whether its overview is open"
         return (True, OVERVIEW) if said == "(<true>,)" else None

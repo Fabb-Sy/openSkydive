@@ -533,11 +533,16 @@ does not see them. Two more checks, in both modes, just before every click (with
 
 - **The pointer grab, on every X11 desktop**: the shell holds the pointer while that UI is open. The bridge asks the
   X server for the pointer and lets it go at once; when another program holds it, the click does not go (`covered`,
-  "the desktop's own menu, overview, switcher or lock screen is open"). A drag another program holds, or your own
-  held button, stops it too. For about 0.1 ms per click the bridge holds the pointer: a press in that instant is
+  "the desktop's own menu, overview, switcher or lock screen may be open"). An app's own menu, a drag another
+  program holds, or your own held button stops it too. For about 0.1 ms per click the bridge holds the pointer: a press in that instant is
   not delivered.
-- **The overview, on GNOME only** (`XDG_CURRENT_DESKTOP` names GNOME): GNOME Shell's `OverviewActive`, read over
-  the session D-Bus with `gdbus` (at most 0.3 s, before the cover read). Other desktops have no such property; it is not asked there.
+- **The overview, on GNOME** (`XDG_CURRENT_DESKTOP` names GNOME, or is not set): GNOME Shell's `OverviewActive`,
+  read over the session D-Bus with a `gdbus` process per click (so `gdbus`, from GLib, must be installed). It
+  waits at most 0.3 s, and its time counts in the cover read's age: an answer slower than about 0.05 s makes the
+  read too old (0.06 s), the read is asked once more, and if it is slow again the click does not go
+  (`cover_unknown`). With no GNOME Shell on the bus (as on GNOME Flashback, which names GNOME too) there is no
+  overview to be open, and only the pointer check runs. A desktop that names itself and not GNOME (KDE, Xfce...)
+  is not asked.
 
 An answer that cannot be had (no X display, an X error, no `gdbus`, no answer from GNOME Shell) ends the run with
 `cover_unknown`: the click does not go. On GNOME 46 on Xorg (a VM), the pointer was held in the overview (opened

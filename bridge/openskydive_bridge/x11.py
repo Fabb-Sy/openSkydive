@@ -252,11 +252,14 @@ class Display:
             if not self._display or lost(self._display):
                 return None
             before = _errors[0]
-            status = self._lib.XGrabPointer(self._display, self.root, 0, 0, GRAB_MODE_ASYNC, GRAB_MODE_ASYNC, 0, 0,
-                                            CURRENT_TIME)
-            if status == GRAB_SUCCESS:
-                self._lib.XUngrabPointer(self._display, CURRENT_TIME)
-            self._lib.XSync(self._display, 0)
+            status = None
+            try:
+                status = self._lib.XGrabPointer(self._display, self.root, 0, 0, GRAB_MODE_ASYNC, GRAB_MODE_ASYNC, 0,
+                                                0, CURRENT_TIME)
+            finally:  # let go whatever happens: a pointer kept would take your clicks
+                if status in (GRAB_SUCCESS, None):  # None: the call did not come back; let go to be sure
+                    self._lib.XUngrabPointer(self._display, CURRENT_TIME)
+                self._lib.XSync(self._display, 0)
             if _errors[0] != before or lost(self._display):
                 return None
         if status in (ALREADY_GRABBED, GRAB_FROZEN):

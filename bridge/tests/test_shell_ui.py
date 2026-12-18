@@ -44,23 +44,32 @@ def test_the_pointer_is_asked_for_on_the_root_and_let_go_at_once():
     closed = x11.Display(GrabLib())
     closed.close()
     assert closed.pointer_taken() is None
+    lib = GrabLib()
+    lib.XGrabPointer = lambda *args: (_ for _ in ()).throw(KeyboardInterrupt())  # it did not come back
+    try:
+        x11.Display(lib).pointer_taken()
+    except KeyboardInterrupt:
+        pass
+    assert ("ungrab",) in lib.calls and ("sync",) in lib.calls  # let go to be sure
 
 
-def test_gnome_is_told_by_xdg_current_desktop():
+def test_gnome_is_told_by_xdg_current_desktop_and_a_session_that_does_not_say_is_not_told_apart():
     assert shell_ui.gnome({"XDG_CURRENT_DESKTOP": "ubuntu:GNOME"}) and shell_ui.gnome({"XDG_CURRENT_DESKTOP": "GNOME"})
-    for desktop in ("KDE", "XFCE", "X-Cinnamon", "GNOME-Flashback-ish", ""):
-        assert not shell_ui.gnome({"XDG_CURRENT_DESKTOP": desktop}), desktop
-    assert not shell_ui.gnome({})
+    assert shell_ui.gnome({"XDG_CURRENT_DESKTOP": "GNOME-Flashback:GNOME"})  # no GNOME Shell there: see below
+    for desktop in ("KDE", "XFCE", "X-Cinnamon", "GNOME-Flashback-ish"):
+        assert shell_ui.gnome({"XDG_CURRENT_DESKTOP": desktop}) is False, desktop
+    for env in ({}, {"XDG_CURRENT_DESKTOP": ""}, {"XDG_CURRENT_DESKTOP": " : "}):
+        assert shell_ui.gnome(env) is None, env
 
 
-def gdbus(said="(<false>,)", code=0, raises=None):
+def gdbus(said="(<false>,)", code=0, raises=None, error=""):
     asked = []
 
     def run(args, **options):
         asked.append((args, options))
         if raises is not None:
             raise raises
-        return SimpleNamespace(returncode=code, stdout=said + "\n")
+        return SimpleNamespace(returncode=code, stdout=said + "\n", stderr=error)
     return run, asked
 
 
@@ -91,9 +100,25 @@ def test_on_gnome_the_overview_is_asked_and_anything_but_a_clear_no_refuses():
         assert not known and "overview" in why
 
 
-def test_off_gnome_the_overview_is_not_asked():
+def test_off_gnome_the_overview_is_not_asked_and_a_session_that_does_not_say_is_asked():
     run, asked = gdbus("(<true>,)")
     assert shell_ui.ShellCheck(Pointer(), on_gnome=False, run=run).overview() is None and asked == []
+    run, asked = gdbus("(<true>,)")
+    assert shell_ui.ShellCheck(Pointer(), on_gnome=None, run=run).overview() == (True, shell_ui.OVERVIEW)
+    for run in (gdbus(raises=FileNotFoundError())[0], gdbus("", code=1, error="Error: Cannot autolaunch D-Bus")[0]):
+        known, why = shell_ui.ShellCheck(Pointer(), on_gnome=None, run=run).overview()  # unknown: no click
+        assert not known and "overview" in why
+
+
+def test_no_gnome_shell_on_the_bus_means_no_overview_and_any_other_error_refuses():
+    # GNOME Flashback names GNOME but runs no GNOME Shell: org.gnome.Shell has no owner, so no overview can be open.
+    for name in shell_ui.NO_SHELL:
+        for on_gnome in (True, None):
+            run, _ = gdbus("", code=1, error=f"Error: GDBus.Error:{name}: The name org.gnome.Shell was not provided")
+            assert shell_ui.ShellCheck(Pointer(), on_gnome=on_gnome, run=run).overview() is None
+    run, _ = gdbus("", code=1, error="Error: GDBus.Error:org.freedesktop.DBus.Error.AccessDenied: no")
+    known, why = shell_ui.ShellCheck(Pointer(), on_gnome=True, run=run).overview()
+    assert not known
 
 
 def test_the_pointer_held_by_another_refuses_and_an_unknown_answer_refuses():
