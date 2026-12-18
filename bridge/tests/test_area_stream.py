@@ -113,8 +113,9 @@ def test_a_stopped_stream_says_why():
 class Module:
     ScreenStreamError = screen_stream.ScreenStreamError
 
-    def __init__(self, windows, offered=None, fail=None):
-        self.windows, self._offered, self.fail, self.started = windows, offered, fail, []
+    def __init__(self, windows, offered=None, fail=None, moved=(0, 0)):
+        self.windows, self._offered, self.fail, self.started, self.moved = windows, offered, fail, [], moved
+        self.streams = []
 
     def offered(self):
         return self._offered
@@ -130,9 +131,15 @@ class Module:
                 if module.fail:
                     raise screen_stream.ScreenRecordingPermission(module.fail)
                 module.started.append(options)
+                if options.get("window_id") is not None:  # where the helper found the window when it started
+                    found = next(w for w in module.windows if w["id"] == options["window_id"])
+                    self.start_window = screen_stream.Window(found["x"] + module.moved[0], found["y"] + module.moved[1],
+                                                             found["width"], found["height"], 0)
                 return self
 
-        return Stream([])
+        stream = Stream([])
+        self.streams.append(stream)
+        return stream
 
 
 def test_the_stream_is_started_on_the_window_at_the_drivers_scale_with_its_area_watched_or_not_at_all(monkeypatch):
@@ -461,6 +468,23 @@ def test_on_linux_the_helper_is_told_the_area_where_windows_over_it_count_and_wi
     module = Module([window()])
     open_window_stream(caption, "Board", (600, 500), module=module, system="linux")
     assert "cover_area" not in module.started[0]  # the helper then counts a window over any of the window
+
+
+@pytest.mark.parametrize("moved", [(30, 0), (0, -1), (0.6, 0)])
+def test_on_linux_a_window_that_moved_while_the_stream_started_gets_no_stream(monkeypatch, moved):
+    # The area went to the helper in root pixels from the window list's place; the helper keeps it from where it found
+    # the window. A move in between would have it watch beside the area, so the stream is not used.
+    monkeypatch.setattr(area_stream, "own_app_pid", lambda: None)
+    monkeypatch.setattr(area_stream.sys, "platform", "linux")
+    caption = 'Window 0: "Board", App: Board'
+    module = Module([window()], moved=moved)
+    why = open_window_stream(caption, "Board", (600, 500), (100, 50, 300, 250), module=module, system="linux")
+    assert why == "the window moved while the screen stream started" and module.streams[0].closed
+    module = Module([window()], moved=(0.4, 0))  # the helper's place in points, the list's in whole pixels
+    assert isinstance(open_window_stream(caption, "Board", (600, 500), (100, 50, 300, 250), module=module,
+                                         system="linux"), WindowStream)
+    module = Module([window()], moved=(30, 0))  # with no area the whole window counts, wherever it is
+    assert isinstance(open_window_stream(caption, "Board", (600, 500), module=module, system="linux"), WindowStream)
 
 
 @pytest.mark.parametrize("own,expected", [(40, {"own_pid": 40}), (None, {})])

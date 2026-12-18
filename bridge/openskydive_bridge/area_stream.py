@@ -356,6 +356,15 @@ def open_window_stream(caption: str, title: str, content: tuple[int, int], area=
         stream.start()
     except (module.ScreenStreamError, OSError, ValueError, subprocess.SubprocessError) as error:  # no permission, no helper, a bad answer
         return f"the screen stream could not start: {error}"
+    if system.startswith("linux") and area is not None:
+        # The area was put in root pixels from where the window list saw the window; the helper keeps it as an
+        # offset from where it found the window when it started. A window that moved in between would have the
+        # helper watch a place beside the area, and the stream's start (window_change's reference) would not show
+        # it: the stream is not used.
+        at = getattr(stream, "start_window", None)
+        if at is None or abs(at.x - window["x"]) > 0.5 or abs(at.y - window["y"]) > 0.5:
+            stream.close()
+            return "the window moved while the screen stream started"
     if system == "darwin":
         window_id = window["id"]
         return CoveredWindowStream(stream, content, ask_cover=lambda: module.read_cover(

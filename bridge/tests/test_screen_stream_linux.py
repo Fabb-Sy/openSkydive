@@ -496,6 +496,55 @@ def test_a_window_over_only_the_areas_edge_counts(target):
     assert _covered_with_area(target, (150.0, 180.0, 99.2, 60.0), (249, 200))
 
 
+def test_a_window_beside_the_area_touching_its_edge_does_not_count(target):
+    assert not _covered_with_area(target, AREA, (250, 190))  # x 250..310: begins where the area ends (150 + 100)
+    assert not _covered_with_area(target, AREA, (170, 140))  # y 140..180: ends where the area begins
+
+
+def test_a_window_that_comes_over_the_area_while_it_streams_is_seen(target):
+    with ss.ScreenStream(window_id=target["id"], cover_area=AREA) as stream:
+        assert stream.window_change() is None
+        beside, _ = _popup(320, 110)  # over the target, outside the area: still streamed
+        try:
+            time.sleep(0.3)
+            assert stream.window_change() is None
+        finally:
+            beside.kill()
+            beside.wait()
+        popup, hide = _popup(170, 190)
+        try:
+            reason = _until(lambda: stream.window_change())
+            assert reason and "another window is over it" in reason
+            assert hide() == "unmapped"
+            assert _until(lambda: stream.window_change() is None)  # gone again: not covered any more
+        finally:
+            popup.kill()
+            popup.wait()
+
+
+def _ours_over_area(target, x, y, w, h, *flags):
+    """Whether the stream of ``target``, given AREA and our pid, counts a window of ours (a strip as the ring's, made
+    as the target is) at x, y, w x h over the area as covering it."""
+    proc, _ = _strip(x, y, w, h, *flags, *target.get("flags", ()))
+    try:
+        time.sleep(0.3)
+        try:
+            ss.ScreenStream(window_id=target["id"], cover_area=AREA, own_pid=proc.pid).start().close()
+        except ss.ScreenStreamError as error:
+            assert "covered" in str(error), error
+            return True
+        return False
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def test_with_an_area_our_thin_click_through_strip_over_it_is_let_through_and_nothing_else_of_ours(target):
+    assert not _ours_over_area(target, 160, 200, 80, 6, "click-through")  # #129's rule, the same over the area
+    assert _ours_over_area(target, 160, 190, 60, 40, "click-through")  # ours, click-through, not thin: counts
+    assert _ours_over_area(target, 160, 200, 80, 6)  # ours, thin, takes clicks: counts
+
+
 @pytest.mark.parametrize("area", [(150.0, 180.0, 0.0, 60.0), (150.0, 180.0, -5.0, 60.0), (float("nan"), 180.0, 100.0,
                                   60.0), (float("inf"), 180.0, 100.0, 60.0), (50.0, 180.0, 100.0, 60.0),
                                   (150.0, 180.0, 400.0, 60.0)])
