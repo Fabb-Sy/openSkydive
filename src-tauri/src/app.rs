@@ -852,8 +852,23 @@ fn show_ring(app: &AppHandle, next: Ring) {
         // Placed once it is up: at this level, showing it moves it off the top of the screen.
         let _ = strip.set_position(PhysicalPosition::new(rect.x, rect.y));
         let _ = strip.set_size(PhysicalSize::new(rect.w, rect.h));
+        opaque_layer(strip);
     }
 }
+
+/// Windows: click-through makes a window layered (WS_EX_LAYERED), and a layered window that was never given its
+/// layer's opacity is not drawn at all: the strips were there, took no clicks, and showed nothing. They are solid.
+#[cfg(windows)]
+fn opaque_layer(win: &Window) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetLayeredWindowAttributes, LWA_ALPHA};
+    if let Ok(hwnd) = win.hwnd() {
+        // SAFETY: the handle is this live window's; the call only sets its layer's opacity.
+        unsafe { SetLayeredWindowAttributes(hwnd.0 as _, 0, 255, LWA_ALPHA) };
+    }
+}
+
+#[cfg(not(windows))]
+fn opaque_layer(_win: &Window) {}
 
 /// Shows a window that never takes the mouse.
 fn show_click_through(win: &Window) -> tauri::Result<()> {
