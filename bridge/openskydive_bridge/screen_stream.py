@@ -1,4 +1,4 @@
-"""A continuous stream of one screen region's or one window's pixels, from a macOS helper: **macOS only**.
+"""A continuous stream of one screen region's or one window's pixels, from a helper: **macOS, Linux on X11, Windows**.
 
 The driver gives a picture only when asked (``window_frames``: one ``read`` per look, 0.2-0.6 s with
 the PNG, the MCP round trip and the text recognition). This stream instead keeps the newest frame
@@ -8,10 +8,32 @@ BGRA, into POSIX shared memory that holds a small ring of slots; a pipe from the
 8-byte sequence number per frame so :meth:`ScreenStream.wait_newer` blocks in ``select`` instead of
 polling. Nothing is copied across the process boundary but the one frame a caller takes.
 
-It is offered on macOS only (:func:`offered` says why not elsewhere, or when the helper is not
-built). The helper needs Screen Recording, granted by the user to its app
+It is offered on macOS, on Linux under X11 and on Windows (:func:`offered` says why not elsewhere, or when
+the helper is not built). On macOS the helper needs Screen Recording, granted by the user to its app
 (``OpenSkydiveScreenStream.app``) in System Settings; without it :meth:`ScreenStream.start` raises
 :class:`ScreenRecordingPermission` and macOS adds the app to that list for the user to switch on.
+
+**Linux** (``bridge/native/screen-stream-linux``, C, built by the same script): the same arguments, shared
+memory and pipe, over X11. It captures a window by itself only (``window_id`` without ``region``), at its own
+pixels (``scale`` 1: X has no points apart from pixels), from the Composite extension's pixmap of the window
+(what the driver's Linux screenshot reads), copied with MIT-SHM when the Damage extension says the window
+changed. Since those pixels do not show a window over it, the helper reads the stacking order before every frame
+and confirmation, and a window above it that overlaps it makes its state ``WINDOW_COVERED`` (:func:`window_change`
+then says why, so the area mode stops using the stream). Its confirmation (:meth:`ScreenStream.confirmed`) is a
+round trip to the X server that brought no Damage event since the newest frame, while not covered; the app in front is the root window's ``_NET_ACTIVE_WINDOW`` and its
+``_NET_WM_PID``. It needs no permission. A Wayland session is not offered (there, an X client sees only
+other X clients' windows). Screen points there are X pixels on the root window, and window numbers X window
+ids.
+
+**Windows** (``bridge/native/screen-stream-win``, built by ``scripts/build-screen-stream-win.ps1``): the same
+arguments, handshake and shared-memory layout (version 1), with three differences the reader handles here. The
+shared memory is a named file mapping in the session's namespace (``Local\\``), made by the helper with the
+user's default security and opened read-only here. ``select`` cannot wait on a pipe there, so a thread reads the
+helper's notifications (:class:`_PipeReader`). Times are ``QueryPerformanceCounter`` nanoseconds
+(``time.perf_counter_ns``), the clock of Windows.Graphics.Capture's frame times. The Windows helper streams a
+region only (with ``window_id`` tracked), at the screen's pixels (``scale`` 1: Windows positions are pixels, so a
+"point" here is a pixel), publishes no app in front and no confirmations, and gives each frame its capture time
+(``info["capture_time"]``).
 
 **Coordinates.** Three spaces:
 
@@ -36,9 +58,9 @@ window's own pixels even where another window covers it, so what is over it is r
 :func:`read_cover` asks the same of the system once, without a stream.
 
 Times are ``CLOCK_UPTIME_RAW`` nanoseconds (:func:`now_ns`), the clock of ScreenCaptureKit's display
-time.
+time; on Linux ``CLOCK_MONOTONIC``, the Linux helper's; on Windows ``QueryPerformanceCounter`` nanoseconds.
 
-**Failures**, all :class:`ScreenStreamError`: no helper or not macOS (:class:`ScreenStreamUnavailable`),
+**Failures**, all :class:`ScreenStreamError`: no helper, or neither macOS nor X11 (:class:`ScreenStreamUnavailable`),
 no Screen Recording (:class:`ScreenRecordingPermission`), a helper that does not start, refuses its
 arguments or exits later (raised by the next read, with its own reason). :meth:`ScreenStream.close`
 ends the helper (stdin EOF, then kill) and is safe to call twice.
@@ -49,11 +71,14 @@ from __future__ import annotations
 import json
 import mmap
 import os
+import queue
 import secrets
 import select
 import struct
 import subprocess
+import shutil
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -77,10 +102,13 @@ _COVER_AT = 248
 _SLOT = struct.Struct("<6Q4dQ")  # gen, seq, display, publish, arrival, pts, window x, y, w, h, state
 
 # Tracked window states.
-WINDOW_NONE, WINDOW_ON_SCREEN, WINDOW_OFF_SCREEN, WINDOW_GONE = 0, 1, 2, 3
+# WINDOW_COVERED (the Linux helper): a window above it overlaps it (a menu or tooltip included), which its own
+# pixels do not show; or the stacking order could not be read.
+WINDOW_NONE, WINDOW_ON_SCREEN, WINDOW_OFF_SCREEN, WINDOW_GONE, WINDOW_COVERED = 0, 1, 2, 3, 4
 _STATE_WORDS = {
     WINDOW_OFF_SCREEN: "the window is not on screen (minimized, hidden or on another desktop space)",
     WINDOW_GONE: "the window was closed",
+    WINDOW_COVERED: "another window is over it (a menu, a tooltip or any window above it)",
 }
 
 # Cover states (``cover_area``): nothing over the area; a window over it; the area not all on one display; the
@@ -91,28 +119,187 @@ _SLICE = 0.25  # the longest wait_newer blocks before it looks whether the strea
 
 APP = "OpenSkydiveScreenStream.app"
 EXE = "openskydive-screen-stream"
+EXE_WINDOWS = "openskydive-screen-stream.exe"
 ENV = "OPENSKYDIVE_SCREEN_STREAM"
+IDENTIFIER = "dev.thinkflowlab.openskydive.capture"  # scripts/build-screen-stream.sh signs the helper with it
 _REPO = Path(__file__).resolve().parents[2]
-DEFAULT_HELPER = _REPO / "build" / "native" / APP / "Contents" / "MacOS" / EXE
+DEFAULT_HELPER = _REPO / "build" / "native" / APP / "Contents" / "MacOS" / EXE  # a checkout's build-screen-stream.sh
+DEFAULT_HELPER_LINUX = _REPO / "build" / "native" / "linux" / EXE
+DEFAULT_HELPER_WINDOWS = _REPO / "build" / "native" / "screen-stream-win" / EXE_WINDOWS
+_BUILD = {"darwin": "scripts/build-screen-stream.sh", "linux": "scripts/build-screen-stream.sh",
+          "win32": "scripts/build-screen-stream-win.ps1"}
+
+# Windows: a thread reads the helper's pipe (``select`` takes sockets only there). A switch so tests run it elsewhere.
+_PIPE_THREAD = sys.platform == "win32"
 
 
 def now_ns() -> int:
     """Now on the clock of the frames' times."""
+    if sys.platform == "win32":  # QueryPerformanceCounter, as the Windows helper's times (no clock_gettime there)
+        return time.perf_counter_ns()
     clock = getattr(time, "CLOCK_UPTIME_RAW", time.CLOCK_MONOTONIC)
     return time.clock_gettime_ns(clock)
 
 
-def helper_path() -> Path:
-    return Path(os.environ.get(ENV) or DEFAULT_HELPER)
+def bundled_helper(module_file: Path | str = __file__) -> Path | None:
+    """Where the installed app keeps the helper: ``openSkydive.app/Contents/Helpers`` (build-dmg.sh puts it there;
+    the bridge is ``Contents/Resources/bridge``). None when this bridge is not inside an app."""
+    contents = Path(module_file).resolve().parents[3]
+    if contents.name != "Contents" or contents.parent.suffix != ".app":
+        return None
+    return contents / "Helpers" / APP / "Contents" / "MacOS" / EXE
 
 
-def offered(system: str | None = None, helper: Path | None = None) -> str | None:
-    """Why the stream cannot be used here, or None when it can (macOS with the helper built)."""
-    if (system or sys.platform) != "darwin":
-        return "the screen stream is offered on macOS only"
-    path = helper or helper_path()
+# Where the installed app runs the helper from. Inside openSkydive.app macOS counts the helper as part of the app for
+# Screen Recording (desktop, 2026-12-17: refused there, the same bundle granted at once outside it), and the app's
+# ad-hoc signature changes with every build; a copy of its own keeps its fixed identifier's grant across updates.
+SUPPORT = Path.home() / "Library" / "Application Support" / "openSkydive"
+
+
+def support_helper(support: Path | None = None) -> Path:
+    return (support or SUPPORT) / APP / "Contents" / "MacOS" / EXE
+
+
+def helper_path(system: str | None = None) -> Path:
+    """The helper to run: ``OPENSKYDIVE_SCREEN_STREAM``, else on Linux and Windows a checkout's build, else (in the
+    macOS app) its copy in Application Support, else a checkout's build."""
+    if os.environ.get(ENV):
+        return Path(os.environ[ENV])
+    system = system or sys.platform
+    if system == "linux":
+        return DEFAULT_HELPER_LINUX
+    if system == "win32":
+        return DEFAULT_HELPER_WINDOWS
+    return support_helper() if bundled_helper() is not None else DEFAULT_HELPER
+
+
+def _bundle_of(executable: Path) -> Path:
+    return executable.parents[2]  # <name>.app/Contents/MacOS/<exe>
+
+
+def _same_tree(a: Path, b: Path) -> bool:
+    """Whether two bundles hold the same files with the same bytes, and the same links to the same targets."""
+    def entries(root: Path) -> dict[str, Path]:
+        return {str(f.relative_to(root)): f for f in root.rglob("*") if f.is_symlink() or f.is_file()}
+
+    def same(x: Path, y: Path) -> bool:
+        if x.is_symlink() or y.is_symlink():
+            return x.is_symlink() and y.is_symlink() and os.readlink(x) == os.readlink(y)
+        return x.read_bytes() == y.read_bytes()
+
+    left, right = entries(a), entries(b)
+    return left.keys() == right.keys() and all(same(left[k], right[k]) for k in left)
+
+
+def _process_paths() -> list[str]:
+    """The executable path of every process this user can see (macOS libproc; empty elsewhere)."""
+    if sys.platform != "darwin":
+        return []
+    import ctypes
+
+    lib = ctypes.CDLL("/usr/lib/libproc.dylib")
+    count = lib.proc_listallpids(None, 0)
+    pids = (ctypes.c_int * (count * 2))()
+    count = lib.proc_listallpids(pids, ctypes.sizeof(pids))
+    path = ctypes.create_string_buffer(4096)
+    found = []
+    for pid in pids[:max(count, 0)]:
+        if lib.proc_pidpath(pid, path, len(path)) > 0:
+            found.append(path.value.decode(errors="replace"))
+    return found
+
+
+def _running(executable: Path, paths=_process_paths) -> bool:
+    """Whether a process runs this very executable (its path, not a command line that mentions it)."""
+    wanted = os.path.realpath(executable)
+    return any(os.path.realpath(found) == wanted for found in paths())
+
+
+def _verify(bundle: Path) -> str | None:
+    """Why the bundle is not the helper (an intact signature with exactly the fixed identifier), or None."""
+    check = subprocess.run(
+        ["codesign", "--verify", "--strict", f"-R=identifier \"{IDENTIFIER}\"", str(bundle)],
+        capture_output=True, text=True, timeout=30,
+    )
+    if check.returncode:
+        return f"its signature does not verify as {IDENTIFIER}: {check.stderr.strip()[:200]}"
+    return None
+
+
+def _ditto(src: Path, dst: Path) -> None:
+    """Copy a bundle without the quarantine attribute (or any other extended attribute)."""
+    subprocess.run(["ditto", "--noqtn", str(src), str(dst)], check=True, capture_output=True, timeout=30)
+    subprocess.run(["xattr", "-cr", str(dst)], capture_output=True, timeout=30)
+
+
+def install_helper(source: Path, target: Path, running=_running, verify=_verify, copy=_ditto) -> str | None:
+    """Make ``target`` (an executable in a bundle) a verified copy of ``source``'s bundle; why not, or None.
+
+    Copied only when the files differ, into a temporary folder first and moved into place. A copy that is
+    running now is not replaced (the next start brings the new one) but is checked like a new one; nothing is
+    used that does not verify, and no temporary or old folder is left behind, whatever fails.
+    """
+    src, dst = _bundle_of(source), _bundle_of(target)
+    if dst.exists() and _same_tree(src, dst):
+        return None
+    if dst.exists() and running(target):
+        why = verify(dst)
+        return f"the screen stream helper at {dst} cannot be used: {why}" if why else None
+    parent = dst.parent
+    tmp = parent / f".{dst.name}.{os.getpid()}.{secrets.token_hex(3)}"
+    old = parent / f".{dst.name}.old.{secrets.token_hex(3)}"
+    try:
+        parent.mkdir(parents=True, exist_ok=True)
+        copy(src, tmp)
+        why = verify(tmp)
+        if why:
+            return f"the screen stream helper copied to {dst} cannot be used: {why}"
+        if dst.exists():
+            os.rename(dst, old)
+        try:
+            os.rename(tmp, dst)
+        except OSError:
+            if old.exists() and not dst.exists():
+                os.rename(old, dst)
+            if not (dst.exists() and _same_tree(src, dst)):  # not another start that copied the same at once
+                raise
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"could not copy the screen stream helper to {dst}: {error}"
+    finally:
+        for leftover in (tmp, old):
+            if leftover.is_symlink() or leftover.is_file():
+                leftover.unlink(missing_ok=True)
+            elif leftover.exists():
+                shutil.rmtree(leftover, ignore_errors=True)
+    return None
+
+
+def offered(system: str | None = None, helper: Path | None = None, env=None) -> str | None:
+    """Why the stream cannot be used here, or None when it can (macOS, Linux under X11 or Windows, with the helper
+    built).
+
+    In the installed macOS app this also brings the helper's copy in Application Support up to date
+    (``install_helper``).
+    """
+    system = system or sys.platform
+    if system not in _BUILD:
+        return "the screen stream is offered on macOS, on Linux under X11 and on Windows only"
+    if system == "linux":
+        from .x11 import session_problem
+
+        problem = session_problem(env)
+        if problem is not None:
+            return f"the screen stream is offered on X11 only, and this is {problem}"
+    path = helper or helper_path(system)
+    bundled = bundled_helper() if system == "darwin" else None
+    if helper is None and not os.environ.get(ENV) and bundled is not None:
+        if not os.access(bundled, os.X_OK):
+            return f"the app's screen stream helper is missing ({bundled})"
+        why = install_helper(bundled, path)
+        if why:
+            return why
     if not os.access(path, os.X_OK):
-        return f"the screen stream helper is not built ({path}); run scripts/build-screen-stream.sh"
+        return f"the screen stream helper is not built ({path}); run {_BUILD[system]}"
     return None
 
 
@@ -377,6 +564,76 @@ def _shm():
     return _posixshmem
 
 
+def _shm_name() -> str:
+    token = f"osss{os.getpid()}_{secrets.token_hex(4)}"  # macOS limit: 31 characters
+    return "Local\\" + token if sys.platform == "win32" else "/" + token
+
+
+def _map_shared(name: str, size: int) -> mmap.mmap:
+    """The helper's shared memory, read-only.
+
+    POSIX: unlinked as soon as it is mapped; the mapping stays valid and nothing is left behind on a crash.
+    Windows: the helper's named file mapping (session namespace, the user's default security), opened by name; it
+    goes when both processes have let go. A name that does not exist (any more) is made here, all zeros, and fails
+    the header's magic check."""
+    if sys.platform == "win32":
+        return mmap.mmap(-1, size, tagname=name, access=mmap.ACCESS_READ)
+    shm = _shm()
+    fd = shm.shm_open(name, os.O_RDONLY, 0)
+    try:
+        return mmap.mmap(fd, size, mmap.MAP_SHARED, mmap.PROT_READ)
+    finally:
+        os.close(fd)
+        shm.shm_unlink(name)
+
+
+class _PipeReader:
+    """The helper's stdout read by a thread (Windows: ``select`` cannot wait on a pipe): its handshake line, then
+    one wake-up per notification. ``ended`` once the pipe closed (the helper exited)."""
+
+    def __init__(self, pipe):
+        # Its own copy of the descriptor, closed by the thread: a close() of the pipe cannot hand this number to
+        # another stream's pipe while the thread still reads it.
+        self._fd = os.dup(pipe.fileno())
+        self._lines: queue.Queue = queue.Queue()
+        self._wake = threading.Event()
+        self.ended = False
+        threading.Thread(target=self._pump, name="screen-stream-pipe", daemon=True).start()
+
+    def _pump(self) -> None:
+        line = b""
+        try:
+            while not line.endswith(b"\n"):
+                byte = os.read(self._fd, 1)  # byte by byte: binary notifications follow the line
+                if not byte:
+                    return
+                line += byte
+            self._lines.put(line)
+            line = b""
+            while os.read(self._fd, 65536):
+                self._wake.set()
+        except OSError:
+            pass
+        finally:
+            os.close(self._fd)
+            self.ended = True
+            self._lines.put(b"")  # the end, for a handshake still waiting
+            self._wake.set()
+
+    def line(self, timeout: float) -> bytes | None:
+        """The handshake line; b"" when the pipe ended first; None on timeout."""
+        try:
+            return self._lines.get(timeout=max(0.0, timeout))
+        except queue.Empty:
+            return None
+
+    def clear(self) -> None:
+        self._wake.clear()
+
+    def wait(self, timeout: float | None) -> None:
+        self._wake.wait(timeout)
+
+
 class ScreenStream:
     """Start the helper and read the newest frame.
 
@@ -396,6 +653,7 @@ class ScreenStream:
                  cover_area: Rect | None = None, cover_own: str | None = None, cover_pass: tuple[str, ...] = ()):
         if region is None and window_id is None and synthetic is None:
             raise ValueError("give a region, a window, or both")
+        self._explicit = helper is not None
         self._helper = Path(helper) if helper is not None else helper_path()
         args = [str(self._helper), "--fps", str(int(fps)), "--slots", str(int(slots))]
         if region is not None:
@@ -425,6 +683,7 @@ class ScreenStream:
         self._mm: mmap.mmap | None = None
         self._closed_reason: str | None = None
         self._failure: ScreenStreamError | None = None  # the helper's own reason, once it has exited
+        self._pipe: _PipeReader | None = None  # Windows: the thread that reads the helper's pipe
         self.info: dict = {}
         self.start_window: Window | None = None
 
@@ -434,27 +693,24 @@ class ScreenStream:
         if self._synthetic:  # the helper's own test source, or a stand-in helper in tests: any POSIX system
             reason = None if os.access(self._helper, os.X_OK) else f"no screen stream helper at {self._helper}"
         else:
-            reason = offered(helper=self._helper)
+            reason = offered(helper=self._helper if self._explicit else None)  # in the app: copies the helper out
         if reason:
             raise ScreenStreamUnavailable(reason)
-        shm = _shm()
-        name = f"/osss{os.getpid()}_{secrets.token_hex(4)}"  # macOS limit: 31 characters
+        name = _shm_name()
         self._proc = subprocess.Popen(self._args + ["--shm", name], stdin=subprocess.PIPE,
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
+            if _PIPE_THREAD:
+                self._pipe = _PipeReader(self._proc.stdout)
             self.info = self._read_handshake()
-            fd = shm.shm_open(name, os.O_RDONLY, 0)
-            try:
-                self._mm = mmap.mmap(fd, int(self.info["size"]), mmap.MAP_SHARED, mmap.PROT_READ)
-            finally:
-                os.close(fd)
-                shm.shm_unlink(name)  # the mapping stays valid; nothing is left behind on a crash
+            self._mm = _map_shared(name, int(self.info["size"]))
             self._map_header()
         except BaseException:
             self.close()
             raise
         self._notify = self._proc.stdout.fileno()
-        os.set_blocking(self._notify, False)
+        if self._pipe is None:
+            os.set_blocking(self._notify, False)
         if self.window_id:
             self.start_window = self.window()
         return self
@@ -463,6 +719,12 @@ class ScreenStream:
         fd = self._proc.stdout.fileno()
         deadline = time.monotonic() + self._start_timeout
         line = b""
+        if self._pipe is not None:
+            line = self._pipe.line(self._start_timeout)
+            if line is None:
+                raise ScreenStreamError(f"the screen stream helper did not start within {self._start_timeout:g} s")
+            if not line:
+                raise self._helper_error()
         while not line.endswith(b"\n"):
             left = deadline - time.monotonic()
             if left <= 0:
@@ -647,7 +909,12 @@ class ScreenStream:
             if self._proc is None:  # closed, perhaps from another thread
                 raise ScreenStreamError(self._closed_reason or "the screen stream is closed")
             try:
-                self._drain()
+                if self._pipe is not None:
+                    self._pipe.clear()  # before looking: a notification after the look wakes the wait below
+                    if self._pipe.ended:
+                        raise self._helper_error()
+                else:
+                    self._drain()
                 if self.latest_seq > seq:
                     frame = self.latest()
                     if frame is not None and frame.seq > seq:
@@ -656,7 +923,10 @@ class ScreenStream:
                 if left is not None and left <= 0:
                     return None
                 # In slices, so a close() from another thread is seen within one.
-                select.select([self._notify], [], [], _SLICE if left is None else min(left, _SLICE))
+                if self._pipe is not None:
+                    self._pipe.wait(_SLICE if left is None else min(left, _SLICE))
+                else:
+                    select.select([self._notify], [], [], _SLICE if left is None else min(left, _SLICE))
             except (OSError, ValueError) as error:  # the pipe or mapping went away under a close()
                 if self._proc is None:
                     raise ScreenStreamError(self._closed_reason or "the screen stream is closed") from None

@@ -177,3 +177,15 @@ async def test_a_read_that_fails_or_does_not_answer_is_a_reason_not_a_frame():
         "could not read the app's window (ConnectionError)")
     answer = await DeliveredFrames(hangs, Bridge(), timeout=0.01).latest("Calculator")
     assert answer == "the driver did not answer with the app's window within 0.01 s"
+
+
+def test_the_window_title_stops_before_the_apps_name_quoted_or_not():
+    from openskydive_bridge.window_frames import window_of
+
+    linux = ('Window 0: "OSD probe", App: "Google Chrome for Testing"; '
+             "computer.app('application:7d2d').read(window=0).")
+    assert window_of(linux) == (0, "OSD probe")
+    assert window_of('Window 0: "Board", App: Board') == (0, "Board")
+    assert window_of('Window 2: "He said "hi", App: X", App: "Y"') == (2, 'He said "hi", App: X')
+    assert window_of('Window 1: "Plain"') == (1, "Plain")
+    assert window_of('Window 3 (minimized)') == (3, "")

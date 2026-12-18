@@ -105,6 +105,41 @@ async def test_where_input_can_be_read_watch_and_click_is_offered_too(monkeypatc
     assert "region" in request["tools"][-1]["function"]["parameters"]["properties"]
 
 
+async def test_on_linux_with_text_recognition_of_its_own_watch_and_click_and_its_area_mode_are_offered(monkeypatch):
+    from openskydive_bridge import foreground, screen_text
+
+    recognize = lambda image: {"source": "linuxRapidOCR", "lines": []}  # noqa: E731
+    monkeypatch.setattr(jiuwen_local_tools, "desktop_idle", lambda: lambda: 5.0)
+    monkeypatch.setattr(jiuwen_local_tools.sys, "platform", "linux")
+    monkeypatch.setattr(screen_text, "recognizer", lambda system=None: recognize)
+    monkeypatch.setattr(foreground, "front_reader", lambda: lambda: 5)
+    monkeypatch.setattr(jiuwen_local_tools, "desk_input", lambda system=None: StillDesk())
+    request = await _first_request({"OPENSKYDIVE_LOCATE": ""}, Model(), monkeypatch)
+    assert [t["function"]["name"] for t in request["tools"]] == [*FAST_PATH_TOOLS, "locate", "watch_and_click"]
+    assert "region" in request["tools"][-1]["function"]["parameters"]["properties"]
+
+
+def test_on_linux_the_loops_looks_and_locates_check_read_the_text_with_it(monkeypatch):
+    from openskydive_bridge import screen_text
+
+    recognize = lambda image: {"source": "linuxRapidOCR", "lines": []}  # noqa: E731
+    monkeypatch.setattr(jiuwen_local_tools, "desktop_idle", lambda: lambda: 5.0)
+    monkeypatch.setattr(screen_text, "recognizer", lambda system=None: recognize)
+    monkeypatch.setattr(jiuwen_local_tools, "desk_input", lambda system=None: StillDesk())
+    monkeypatch.setattr(jiuwen_local_tools, "choose", lambda env: Model())
+    monkeypatch.setattr(jiuwen_local_tools, "area_frames", lambda: None)
+
+    async def authorize(title, code):
+        return None
+
+    tools, _ = jiuwen_local_tools.local_tools({}, lambda name, arguments: None, authorize, lambda kind, data: None,
+                                              step=lambda name, arguments: None, holds=lambda: 0, front=lambda: 5,
+                                              system="linux")
+    loop = next(tool for tool in tools if isinstance(tool, jiuwen_local_tools.WatchAndClickTool))._loop
+    assert loop._read._recognize is recognize  # noqa: SLF001
+    assert recognize in [cell.cell_contents for cell in tools[0]._locate._check.__closure__]  # noqa: SLF001
+
+
 async def test_where_the_pointer_and_input_by_kind_cannot_be_read_region_is_not_offered(monkeypatch):
     from openskydive_bridge import foreground
 
@@ -135,8 +170,11 @@ async def test_where_the_app_in_front_cannot_be_read_region_is_not_offered(monke
 
 @pytest.mark.parametrize("platform, env", [("linux", {}), ("darwin", {"OPENSKYDIVE_LOCATE_DEVICE": "cpu"})])
 async def test_without_text_recognition_or_on_the_cpu_watch_and_click_is_not_offered(monkeypatch, platform, env):
+    from openskydive_bridge import screen_text
+
     monkeypatch.setattr(jiuwen_local_tools, "desktop_idle", lambda: lambda: 5.0)
     monkeypatch.setattr(jiuwen_local_tools.sys, "platform", platform)
+    monkeypatch.setattr(screen_text, "recognizer", lambda system=None: None)  # Linux without RapidOCR
     request = await _first_request({"OPENSKYDIVE_LOCATE": "", **env}, Model(), monkeypatch)
     assert [t["function"]["name"] for t in request["tools"]] == [*FAST_PATH_TOOLS, "locate"]
     assert "## watch_and_click" not in _system(request)
@@ -288,3 +326,49 @@ def test_watch_and_clicks_looks_are_asked_of_the_look_answer_not_the_step_one(mo
                                               look=look)
     loop = next(tool for tool in tools if isinstance(tool, jiuwen_local_tools.WatchAndClickTool))._loop
     assert loop._read._authorize is look  # noqa: SLF001
+
+
+def test_with_region_the_area_way_comes_first_and_not_following_a_moving_target_is_said_of_the_control_way_alone():
+    """A model that read "does not follow a target that moves" first took it for the whole tool and clicked a game's
+    moving cell one computer_use step at a time; without `region` the text is as it was."""
+    from openskydive_bridge import watch_click
+
+    _, description, section = watch_click.offered(True)
+    for text in (" ".join(description.split()), " ".join(section.split())):
+        assert text.index("With `region`") < text.index("Without `region`"), text
+        assert "lit cell" in text[:text.index("Without `region`")]
+        for bare in ("so it does not follow a target that moves", "and not for a target that moves"):
+            assert bare not in text, bare
+    assert "without `region` it does not follow a target that moves" in " ".join(description.split())
+    assert "without `region` not for a target that moves" in " ".join(section.split())
+    assert section.index("## watch_and_click") < section.index("With `region`")
+    _, bare_description, bare_section = watch_click.offered(False)
+    assert (bare_description, bare_section) == (watch_click.CONTROL_DESCRIPTION, watch_click.CONTROL_SECTION)
+    assert "region" not in bare_description + bare_section
+
+
+@pytest.mark.parametrize("region, ended, said", [(True, "changed", True), (False, "changed", False),
+                                                  (True, "limit_seconds", False)])
+async def test_a_control_run_that_ended_on_a_moved_target_says_to_give_region_where_it_is_offered(region, ended, said):
+    from openskydive_bridge import watch_click
+
+    async def loop(inputs):
+        return watch_click.Clicked("Clicked “cell” 1 times in 1.4 s; stopped: the control changed or moved.",
+                                   1, ended, {})
+
+    output = await jiuwen_local_tools.WatchAndClickTool(loop, region=region).invoke({})
+    assert output.success and output.data["content"].startswith("Clicked “cell” 1 times")
+    assert (watch_click.MOVED_HINT in output.data["content"]) is said
+
+
+def test_with_region_the_model_is_told_to_give_the_whole_grid_not_where_the_target_is_now():
+    """On the desktop a region that left out the grid's last column and rows ended the clicking 7 s in, and the cloud
+    model took 10 s to call again; the schema, description and prompt all say to give the whole grid."""
+    from openskydive_bridge import watch_click
+
+    schema, description, section = watch_click.offered(True)
+    for text in (schema["properties"]["region"]["description"], description, section):
+        flat = " ".join(text.split())
+        assert "whole" in flat and "grid" in flat and "not only where" in flat, flat
+    _, bare_description, bare_section = watch_click.offered(False)
+    assert "whole" not in bare_description + bare_section

@@ -38,6 +38,20 @@ def test_exactly_one_window_of_the_app_with_the_title_and_size_is_taken_never_a_
     assert found["id"] == 1 and scale == 0.5
 
 
+
+def test_on_linux_the_window_is_found_by_its_read_title_and_size_on_the_whole_screen_never_by_app_name():
+    """The driver names the app by its desktop entry, the helper by its X11 class: they differ (12-18, Linux)."""
+    chrome = window(app="Chromium-browser", title="OSD click rerun")
+    found = match_window([chrome, window(id=2, app="Xterm", title="Other")], "Google Chrome for Testing",
+                         "OSD click rerun", (600, 500), by_app=False)
+    assert found == (chrome, 1.0)
+    twins = [chrome, window(id=2, app="Xterm", title="OSD click rerun")]
+    assert "2 windows" in match_window(twins, "Google Chrome for Testing", "OSD click rerun", (600, 500), by_app=False)
+    for others in ([window(app="Chromium-browser", title="")], [chrome | {"width": 640}]):
+        assert "no on-screen window" in match_window(others, "X", "OSD click rerun", (600, 500), by_app=False)
+    assert "no on-screen window" in match_window([window(title="")], "Board", "", (600, 500), by_app=False)
+
+
 class Frames:
     def __init__(self, frames, fail=None):
         self.frames, self.fail, self.closed, self.change = list(frames), fail, False, None
@@ -81,6 +95,16 @@ def test_a_frame_taken_while_the_window_was_elsewhere_is_not_handed_out():
     assert source.next(1, 0.1).seq == 2
 
 
+def test_a_frame_taken_while_another_window_was_over_it_is_not_handed_out():
+    # Linux: the window's own pixels do not show a window over it; the helper marks such a frame covered.
+    start = screen_stream.Window(10, 20, 600, 500, screen_stream.WINDOW_ON_SCREEN)
+    covered = screen_stream.Window(10, 20, 600, 500, screen_stream.WINDOW_COVERED)
+    frames = Frames([frame((600, 500), window=covered)])
+    frames.start_window = start
+    source = WindowStream(frames, (600, 500))
+    assert "a frame was taken after this: another window is over it" in source.next(0, 0.1)
+
+
 def test_a_stopped_stream_says_why():
     assert "the screen stream stopped: display gone" == WindowStream(Frames([], fail="display gone"), (1, 1)).next(0, 1)
 
@@ -110,12 +134,13 @@ class Module:
         return Stream([])
 
 
-def test_the_stream_is_started_on_the_window_at_the_drivers_scale_with_its_area_watched_or_not_at_all():
+def test_the_stream_is_started_on_the_window_at_the_drivers_scale_with_its_area_watched_or_not_at_all(monkeypatch):
     own = "dev.thinkflowlab.openskydive"
+    monkeypatch.setattr(area_stream.sys, "platform", "darwin")  # Linux takes the window by itself (``MODES``)
     module = Module([window()])
     caption = 'Window 0: "Board", App: Board'
     opened = open_window_stream(caption, "Board", (600, 500), (100, 50, 300, 250), module=module)
-    assert isinstance(opened, WindowStream) and area_stream.MODE == "window"
+    assert isinstance(opened, area_stream.CoveredWindowStream) and area_stream.MODE == "window"
     # its own pixels; the area in screen points, for the windows over it
     assert module.started == [{"region": None, "window_id": 1, "scale": 1.0, "front_own": own,
                                "cover_area": (110, 70, 200, 200), "cover_own": own,
@@ -180,7 +205,8 @@ def test_what_is_over_the_area_comes_from_the_helper_only_while_its_read_is_curr
         return answer[0]
 
     answer = [cover(screen_stream.COVER_CLEAR, now[0])]
-    source = WindowStream(frames, (600, 500), now_ns=lambda: now[0], monotonic=lambda: 100.0, ask_cover=ask)
+    source = area_stream.CoveredWindowStream(frames, (600, 500), now_ns=lambda: now[0], monotonic=lambda: 100.0,
+                                             ask_cover=ask)
     frames.cover = lambda: frames.latest
     frames.latest = cover(screen_stream.COVER_CLEAR, fresh)
     assert source.cover() == (True, None, 0.02) and not asks
@@ -214,7 +240,7 @@ def test_what_is_over_the_area_comes_from_the_helper_only_while_its_read_is_curr
     answer[0] = cover(screen_stream.COVER_COVERED, now[0], 1, 7, 8)
     asks.clear()
     assert source.cover()[:2] == (True, "another window is over the area (window 7 of process 8)") and asks == [1]
-    assert WindowStream(Frames([]), (600, 500)).cover() == (False, "the windows over the area were not read", 0.0)
+    assert not hasattr(WindowStream(Frames([]), (600, 500)), "cover")  # Linux, Windows: the loop asks nothing
 
 
 def test_only_openSkydives_click_through_overlays_are_left_out_and_they_are_the_apps_own():
@@ -296,3 +322,82 @@ def test_the_app_in_front_comes_from_the_helper_only_while_its_answer_is_current
 
     frames.front = broken
     assert source.front() == (False, None)
+
+
+class Titles:
+    """An X11 display (``x11.Display``) with window properties."""
+
+    def __init__(self, props):
+        self.props, self.closed = props, False
+
+    def text(self, window, name):
+        return self.props.get((window, name))
+
+    def close(self):
+        self.closed = True
+
+
+def test_the_streamed_windows_title_is_read_as_the_helper_lists_it_and_its_connection_closes_with_the_stream():
+    from openskydive_bridge.area_stream import WindowStream, x11_title
+
+    display = Titles({(7, "_NET_WM_NAME"): "OSD click rerun", (8, "WM_NAME"): "Old style"})
+    assert x11_title(7, display)() == "OSD click rerun"
+    assert x11_title(8, display)() == "Old style"
+    assert x11_title(9, display)() is None
+
+    class Inner:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    inner, title = Inner(), x11_title(7, display)
+    stream = WindowStream(inner, (600, 500), title=title)
+    assert stream.title() == "OSD click rerun"
+    stream.close()
+    assert inner.closed and display.closed
+    assert WindowStream(Inner(), (600, 500)).title is None  # macOS, Windows: no title reader
+
+
+# -- Windows --------------------------------------------------------------------------------------
+
+
+def test_a_window_is_matched_by_any_of_its_apps_names():
+    """The Windows helper lists the program's description, product and file name: the driver's app name is one."""
+    edge = window(app="Microsoft Edge", title="Inbox")
+    edge["names"] = ["Microsoft Edge", "Microsoft Edge", "msedge"]
+    assert match_window([edge], "msedge", "Inbox", (600, 500))[0] is edge
+    assert match_window([edge], "MICROSOFT EDGE", "Inbox", (600, 500))[0] is edge
+    assert "no on-screen window" in match_window([edge], "Edge", "Inbox", (600, 500))
+
+
+def test_on_windows_the_display_at_the_windows_place_without_the_app_in_front_and_only_unscaled():
+    caption = 'Window 0: "Board", App: Board'
+    module = Module([window()])
+    opened = open_window_stream(caption, "Board", (600, 500), module=module, mode="window", system="win32")
+    assert isinstance(opened, WindowStream)
+    # always the region (a window that comes over it shows), and no front_own: the loop asks the system
+    assert module.started == [{"region": (10, 20, 600, 500), "window_id": 1}]
+    assert not hasattr(opened, "cover")  # nothing of the macOS window-list read: the loop runs as before
+    module = Module([window(width=601, height=499)])  # a pixel of rounding
+    assert isinstance(open_window_stream(caption, "Board", (600, 500), module=module, system="win32"), WindowStream)
+    module = Module([window(width=3000, height=2000)])  # the driver shrinks it: no stream, the driver every cycle
+    why = open_window_stream(caption, "Board", (1500, 1000), module=module, system="win32")
+    assert "screen's pixels only" in why and module.started == []
+
+
+def test_a_frames_time_is_its_capture_when_the_helper_gives_it_and_that_is_earlier():
+    def capture(at):
+        shot = frame((600, 500), arrival=1_000_000_000)
+        shot.capture_ns = at
+        return shot
+
+    frames = Frames([capture(900_000_000), capture(999_999_000), capture(0)])
+    frames.info = {"capture_time": True}
+    source = WindowStream(frames, (600, 500), now_ns=lambda: 1_250_000_000, monotonic=lambda: 100.0)
+    assert abs(source.next(0, 0.1).got_at - (100.0 - 0.35)) < 1e-9  # captured 0.35 s ago: older than arrival says
+    assert abs(source.next(0, 0.1).got_at - (100.0 - 0.25 - DELIVERY)) < 1e-9  # never later than arrival - DELIVERY
+    assert abs(source.next(0, 0.1).got_at - (100.0 - 0.25 - DELIVERY)) < 1e-9  # none given
+    frames = Frames([capture(900_000_000)])  # a macOS stream: its capture time is when the frame goes on glass
+    source = WindowStream(frames, (600, 500), now_ns=lambda: 1_250_000_000, monotonic=lambda: 100.0)
+    assert abs(source.next(0, 0.1).got_at - (100.0 - 0.25 - DELIVERY)) < 1e-9

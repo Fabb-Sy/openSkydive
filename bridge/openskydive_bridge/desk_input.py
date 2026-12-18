@@ -18,7 +18,9 @@ at once by the loop's own click; and a movement that starts and ends inside one 
 
 The desk is read through ``DeskInput``: macOS (CoreGraphics, the HID system state), Windows (the pointer
 and the left button only: Windows gives no idle time by kind of input, so keys, the wheel and the other
-buttons are left to the third line), and nothing elsewhere (the area mode is not offered on Linux).
+buttons are left to the third line), Linux on X11 (the pointer and the left button from XQueryPointer; keys,
+the wheel and the other buttons from XInput2's raw events, or left to the third line where the X server has
+no XInput2), and nothing elsewhere (a Wayland session included).
 """
 
 import ctypes
@@ -196,10 +198,59 @@ def _windows() -> DeskInput | None:
     return desk if desk.pointer() is not None else None
 
 
+# --- Linux on X11: XQueryPointer and XInput2 ---------------------------------------------------------------------
+
+
+class X11Desk:
+    """The pointer and the left button (XQueryPointer, the X server's own state, whoever moved it), and keys, the
+    wheel and the other buttons by kind (``x11.RawInput``; None without it, left to the third line as on
+    Windows). Pixels on the root window: the X server's points, as the driver's clicks are."""
+
+    def __init__(self, display, raw=None):
+        self._x = display
+        self._raw = raw
+
+    def pointer(self) -> tuple[float, float] | None:
+        found = self._x.pointer()
+        return None if found is None else (float(found[0]), float(found[1]))
+
+    def since(self, kind: str) -> float | None:
+        return None if self._raw is None else self._raw.since(kind)
+
+    def left_down(self) -> bool | None:
+        from .x11 import BUTTON1_MASK
+
+        found = self._x.pointer()
+        return None if found is None else bool(found[2] & BUTTON1_MASK)
+
+
+def _linux() -> DeskInput | None:
+    from . import x11
+
+    display = x11.open_display()
+    if display is None:
+        return None
+    try:
+        raw = x11.RawInput()
+    except (OSError, AttributeError) as error:
+        log.info("Cannot read your keys, wheel and other buttons by kind here (%s): left to the idle time",
+                 type(error).__name__)
+        raw = None
+    desk = X11Desk(display, raw)
+    if desk.pointer() is None:
+        if raw is not None:
+            raw.close()
+        display.close()
+        return None
+    return desk
+
+
 def desk_input(system: str | None = None) -> DeskInput | None:
     """This desktop's input by kind, or None where it cannot be read (and the area mode is then not offered)."""
     system = system or sys.platform
-    reader = {"darwin": _mac, "win32": _windows}.get(system)
+    if system.startswith("linux"):
+        system = "linux"
+    reader = {"darwin": _mac, "win32": _windows, "linux": _linux}.get(system)
     if reader is None:
         return None
     try:

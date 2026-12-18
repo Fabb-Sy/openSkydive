@@ -785,11 +785,17 @@ def test_the_agent_cursor_is_off_only_where_the_area_mode_can_run_and_an_explici
         assert driver_env({"COMPUTER_USE_POINTER": value}, area_possible=True) == {}
 
 
-def test_the_area_mode_is_possible_only_with_a_local_model_off_the_cpu_on_macos_or_windows():
+def test_the_area_mode_is_possible_only_with_a_local_model_off_the_cpu_with_text_recognition(monkeypatch):
+    from openskydive_bridge import screen_text
+
     off = {"OPENSKYDIVE_LOCATE": "off"}
     assert not area_possible(off, system="darwin")
     assert not area_possible({"OPENSKYDIVE_LOCATE_DEVICE": "cpu"}, system="darwin")
+    monkeypatch.setattr(screen_text, "unavailable", lambda system=None: "RapidOCR is not installed")
     assert not area_possible({}, system="linux")
+    monkeypatch.setattr(screen_text, "unavailable", lambda system=None: None)
+    assert not area_possible(off, system="linux")
+    assert not area_possible({"OPENSKYDIVE_LOCATE_DEVICE": "cpu"}, system="linux")
 
 
 def test_the_cursor_setting_goes_into_the_drivers_launch_environment_and_keeps_the_rest():

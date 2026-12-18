@@ -1,9 +1,11 @@
 """The screen stream's reader, against a stand-in helper with synthetic frames (and the real helper when it is built)."""
 
+import os
+import plistlib
+import shutil
 import subprocess
 import sys
 import threading
-import os
 import time
 from pathlib import Path
 
@@ -32,11 +34,55 @@ def stream(helper, *extra, region=(100.0, 200.0, 4.0, 2.0), size=(8, 4), window_
 # -- where it is offered --------------------------------------------------------------
 
 
-def test_offered_on_macos_only(tmp_path):
-    assert ss.offered("linux") == "the screen stream is offered on macOS only"
-    assert ss.offered("win32") == "the screen stream is offered on macOS only"
+def test_offered_on_macos_linux_x11_and_windows_only(tmp_path, helper):
+    assert ss.offered("freebsd") == "the screen stream is offered on macOS, on Linux under X11 and on Windows only"
     missing = tmp_path / "nothing"
     assert "not built" in ss.offered("darwin", missing) and "scripts/build-screen-stream.sh" in ss.offered("darwin", missing)
+    x11 = {"DISPLAY": ":99", "XDG_SESSION_TYPE": "x11"}
+    assert ss.offered("linux", helper, env=x11) is None
+    assert "not built" in ss.offered("linux", missing, env=x11)
+    for env in ({"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"}, {"DISPLAY": ":0", "XDG_SESSION_TYPE": "wayland"},
+                {}):
+        assert "X11 only" in ss.offered("linux", helper, env=env)
+    assert "not built" in ss.offered("win32", missing)
+    assert "scripts/build-screen-stream-win.ps1" in ss.offered("win32", missing)
+    built = tmp_path / "openskydive-screen-stream.exe"
+    built.write_bytes(b"")
+    built.chmod(0o755)
+    assert ss.offered("win32", built) is None
+
+
+def test_the_linux_helper_is_looked_for_in_its_own_place(monkeypatch):
+    monkeypatch.delenv(ss.ENV, raising=False)
+    assert ss.helper_path("linux") == ss.DEFAULT_HELPER_LINUX and ss.DEFAULT_HELPER_LINUX.parts[-3:] == ("native", "linux", ss.EXE)
+    assert ss.helper_path("darwin") == ss.DEFAULT_HELPER
+    monkeypatch.setenv(ss.ENV, "/opt/helper")
+    assert ss.helper_path("linux") == Path("/opt/helper")
+
+
+def test_each_system_has_its_own_helper(monkeypatch):
+    monkeypatch.delenv(ss.ENV, raising=False)
+    assert ss.helper_path("darwin") == ss.DEFAULT_HELPER
+    assert ss.helper_path("win32") == ss.DEFAULT_HELPER_WINDOWS
+    assert ss.DEFAULT_HELPER_WINDOWS.parts[-3:] == ("native", "screen-stream-win", "openskydive-screen-stream.exe")
+    monkeypatch.setenv(ss.ENV, "/elsewhere/helper")
+    assert ss.helper_path("win32") == Path("/elsewhere/helper")
+
+
+def test_on_windows_times_are_query_performance_counter_nanoseconds(monkeypatch):
+    """No clock_gettime there: the clock of the helper's capture times (QueryPerformanceCounter), as perf_counter_ns."""
+    monkeypatch.setattr(ss.sys, "platform", "win32")
+    monkeypatch.setattr(ss.time, "perf_counter_ns", lambda: 123_456_789)
+    assert ss.now_ns() == 123_456_789
+
+
+def test_on_windows_the_shared_memory_is_the_helpers_named_mapping_opened_read_only(monkeypatch):
+    monkeypatch.setattr(ss.sys, "platform", "win32")
+    assert ss._shm_name().startswith("Local\\osss")
+    opened = []
+    monkeypatch.setattr(ss.mmap, "mmap", lambda *args, **kwargs: opened.append((args, kwargs)) or "mapping")
+    assert ss._map_shared("Local\\osss1_ab", 4096) == "mapping"
+    assert opened == [((-1, 4096), {"tagname": "Local\\osss1_ab", "access": ss.mmap.ACCESS_READ})]
 
 
 def test_a_capture_without_a_helper_does_not_start(tmp_path, monkeypatch):
@@ -185,6 +231,7 @@ def test_frames_carry_the_tracked_window_and_map_to_its_picture(helper):
     ("90,180,500,300,1", "the window changed size from 400x300 to 500x300 points"),
     ("90,180,400,300,2", "the window is not on screen"),
     ("0,0,0,0,3", "the window was closed"),
+    ("90,180,400,300,4", "another window is over it"),  # Linux: covered, its own pixels do not show it
 ])
 def test_a_window_that_moves_changes_size_or_goes(helper, later, reason):
     with stream(helper, "--window-script", f"90,180,400,300,1;90,180,400,300,1;{later}", window_id=7) as s:
@@ -324,9 +371,10 @@ def test_the_real_helpers_front_app_is_the_one_launch_services_gives():
         assert helper == MacForeground().front()
 
 
-@pytest.mark.skipif(ss.offered() is not None, reason="the macOS helper is not built here")
+@pytest.mark.skipif(ss.offered() is not None, reason="the helper is not built here")
 def test_the_real_helper_with_synthetic_frames():
-    """The Swift helper's own synthetic source: its layout and pipe as this reader reads them (no Screen Recording)."""
+    """The helper's own synthetic source (Swift on macOS, C on Linux): its layout and pipe as this reader reads them
+    (no Screen Recording)."""
     with ss.ScreenStream(region=(10, 20, 32, 16), synthetic=(64, 32), fps=120) as s:
         assert (s.width, s.height, s.region, s.scale) == (64, 32, (10.0, 20.0, 32.0, 16.0), (2.0, 2.0))
         frame = s.wait_newer(0, timeout=5)
@@ -481,12 +529,12 @@ def test_a_torn_cover_read_is_retried_and_one_that_never_settles_is_an_error():
 
 
 def test_the_stand_in_publishes_a_window_that_is_not_on_screen(helper):
-    from openskydive_bridge.area_stream import WindowStream
+    from openskydive_bridge.area_stream import CoveredWindowStream
 
     with stream(helper, "--cover-script", "4,0", window_id=5, cover_area=(1, 2, 3, 4)) as s:
         s.wait_newer(0, timeout=5)
         assert s.cover().state == ss.COVER_NO_WINDOW
-        assert WindowStream(s, (8, 4)).cover()[0] is False
+        assert CoveredWindowStream(s, (8, 4), ask_cover=lambda: pytest.fail("asked")).cover()[0] is False
 
 
 def cover_test(tmp_path, desktop, *passes):
@@ -579,3 +627,235 @@ def test_the_real_helper_says_a_missing_window_is_not_on_screen():
     """For a window that is not there the system lists every on-screen window as "in front" of it (seen on the
     desktop): the helper says the window is not on screen rather than count them, or worse, none."""
     assert ss.read_cover(4_000_000_000, (100.0, 100.0, 50.0, 50.0)).state == ss.COVER_NO_WINDOW
+
+
+# -- where the helper is found ---------------------------------------------------------------
+
+
+def test_the_installed_app_runs_its_own_helper(tmp_path, monkeypatch):
+    module = tmp_path / "openSkydive.app" / "Contents" / "Resources" / "bridge" / "openskydive_bridge" / "screen_stream.py"
+    module.parent.mkdir(parents=True)
+    module.touch()
+    expected = (tmp_path / "openSkydive.app" / "Contents" / "Helpers" / ss.APP / "Contents" / "MacOS" / ss.EXE).resolve()
+    assert ss.bundled_helper(module) == expected
+    checkout = tmp_path / "checkout" / "bridge" / "openskydive_bridge" / "screen_stream.py"
+    checkout.parent.mkdir(parents=True)
+    checkout.touch()
+    assert ss.bundled_helper(checkout) is None
+
+
+def test_the_setting_comes_first_then_the_apps_copy_then_the_checkout(tmp_path, monkeypatch):
+    monkeypatch.setenv(ss.ENV, str(tmp_path / "mine"))
+    assert ss.helper_path() == tmp_path / "mine"
+    monkeypatch.delenv(ss.ENV)
+    monkeypatch.setattr(ss, "bundled_helper", lambda: tmp_path / "app-helper")
+    assert ss.helper_path("darwin") == ss.support_helper()
+    assert ss.support_helper().parts[-6:-3] == ("Application Support", "openSkydive", ss.APP)
+    assert ss.helper_path("linux") == ss.DEFAULT_HELPER_LINUX  # no app copy there: the checkout's build
+    monkeypatch.setattr(ss, "bundled_helper", lambda: None)
+    assert ss.helper_path("darwin") == ss.DEFAULT_HELPER
+
+
+def _bundle(root, body=b"v1"):
+    exe = root / ss.APP / "Contents" / "MacOS" / ss.EXE
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    exe.write_bytes(b"#!/bin/sh\n" + body + b"\n")
+    exe.chmod(0o755)
+    (root / ss.APP / "Contents" / "Info.plist").write_bytes(body)
+    return exe
+
+
+def _copy(src, dst):
+    shutil.copytree(src, dst, symlinks=True)
+
+
+def _install(source, target, *, running=False, verify=None, copy=_copy):
+    return ss.install_helper(source, target, running=lambda _: running, verify=verify or (lambda _: None), copy=copy)
+
+
+def _left_over(target):
+    return sorted(p.name for p in target.parents[3].iterdir())
+
+
+def test_the_app_copies_its_helper_out_once_and_again_when_it_changes(tmp_path):
+    source = _bundle(tmp_path / "app")
+    target = ss.support_helper(tmp_path / "support")
+    checked = []
+    ok = lambda bundle: checked.append(bundle) or None  # noqa: E731
+    assert _install(source, target, verify=ok) is None
+    assert target.read_bytes() == source.read_bytes() and os.access(target, os.X_OK) and len(checked) == 1
+    assert _install(source, target, verify=ok) is None
+    assert len(checked) == 1  # the same bytes: nothing copied
+    _bundle(tmp_path / "app", b"v2")  # an app update
+    assert _install(source, target, verify=ok) is None
+    assert target.read_bytes().endswith(b"v2\n") and len(checked) == 2
+    assert _left_over(target) == [ss.APP]  # no temporary or old folder left
+
+
+def test_a_link_to_another_target_is_a_difference(tmp_path):
+    source = _bundle(tmp_path / "app")
+    target = ss.support_helper(tmp_path / "support")
+    (source.parents[1] / "Link").symlink_to("MacOS")
+    _install(source, target)
+    assert ss._same_tree(source.parents[2], target.parents[2])
+    (source.parents[1] / "Link").unlink()
+    (source.parents[1] / "Link").symlink_to("Info.plist")
+    assert not ss._same_tree(source.parents[2], target.parents[2])
+    assert _install(source, target) is None
+    assert os.readlink(target.parents[1] / "Link") == "Info.plist"
+
+
+def test_a_running_helper_is_not_replaced_but_still_checked(tmp_path):
+    source = _bundle(tmp_path / "app")
+    target = ss.support_helper(tmp_path / "support")
+    _install(source, target)
+    _bundle(tmp_path / "app", b"v2")
+    assert _install(source, target, running=True) is None
+    assert target.read_bytes().endswith(b"v1\n")
+    why = _install(source, target, running=True, verify=lambda _: "not signed as it should be")
+    assert why.endswith("cannot be used: not signed as it should be")
+
+
+def test_a_copy_that_does_not_verify_is_not_used(tmp_path):
+    source = _bundle(tmp_path / "app")
+    target = ss.support_helper(tmp_path / "support")
+    why = _install(source, target, verify=lambda _: "its signature does not verify")
+    assert "cannot be used: its signature does not verify" in why
+    assert not target.exists() and _left_over(target) == []
+
+
+def test_an_old_copy_stays_when_the_new_one_does_not_verify(tmp_path):
+    source = _bundle(tmp_path / "app")
+    target = ss.support_helper(tmp_path / "support")
+    _install(source, target)
+    _bundle(tmp_path / "app", b"v2")
+    assert "cannot be used" in _install(source, target, verify=lambda _: "bad")
+    assert target.read_bytes().endswith(b"v1\n") and _left_over(target) == [ss.APP]
+
+
+def test_a_failed_copy_leaves_nothing_behind(tmp_path):
+    source = _bundle(tmp_path / "app")
+    target = ss.support_helper(tmp_path / "support")
+
+    def half_copy(src, dst):
+        _copy(src, dst)
+        raise subprocess.TimeoutExpired("ditto", 30)
+
+    assert "could not copy" in _install(source, target, copy=half_copy)
+    assert _left_over(target) == []
+
+
+def test_two_starts_copying_at_once_both_end_with_the_helper(tmp_path):
+    source = _bundle(tmp_path / "app")
+    target = ss.support_helper(tmp_path / "support")
+
+    def other_start_wins(src, dst):
+        _copy(src, dst)
+        _copy(src, target.parents[2])  # another start put the same copy in place meanwhile
+
+    assert _install(source, target, copy=other_start_wins) is None
+    assert target.read_bytes() == source.read_bytes() and _left_over(target) == [ss.APP]
+
+
+def test_running_means_this_executable_not_a_command_line_that_names_it(tmp_path):
+    exe = _bundle(tmp_path / "app")
+    link = tmp_path / "link"
+    link.symlink_to(exe)
+    assert ss._running(exe, paths=lambda: ["/bin/zsh", str(exe)])
+    assert ss._running(exe, paths=lambda: [str(link)])  # the same file by another path
+    assert not ss._running(exe, paths=lambda: ["/usr/bin/tail", str(exe) + "2", str(exe.parent)])
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the process list is read through macOS libproc")
+def test_the_process_list_has_this_python():
+    assert os.path.realpath(sys.executable) in {os.path.realpath(p) for p in ss._process_paths()}
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="codesign and ditto are macOS only")
+def test_only_the_exact_identifier_verifies(tmp_path):
+    def signed(root, identifier):
+        exe = _bundle(root)
+        shutil.copy("/usr/bin/true", exe)  # a Mach-O program, so the signature sits in the executable
+        plistlib.dump({"CFBundleExecutable": ss.EXE, "CFBundleIdentifier": identifier},
+                      (exe.parents[1] / "Info.plist").open("wb"))
+        subprocess.run(["codesign", "--force", "-s", "-", "-i", identifier, str(exe.parents[2])],
+                       check=True, capture_output=True)
+        return exe.parents[2]
+
+    assert ss._verify(signed(tmp_path / "a", ss.IDENTIFIER)) is None
+    assert "does not verify" in ss._verify(signed(tmp_path / "b", ss.IDENTIFIER + "2"))
+    assert "does not verify" in ss._verify(signed(tmp_path / "c", ss.IDENTIFIER[:-1]))
+    source = tmp_path / "a" / ss.APP / "Contents" / "MacOS" / ss.EXE
+    target = ss.support_helper(tmp_path / "support")
+    assert ss.install_helper(source, target, running=lambda _: False) is None  # real ditto and codesign
+    assert ss._verify(target.parents[2]) is None and _left_over(target) == [ss.APP]
+
+
+def test_offered_in_the_app_copies_the_helper_first(tmp_path, monkeypatch):
+    source = tmp_path / "bundled"
+    source.write_text("x")
+    source.chmod(0o755)
+    calls = []
+    monkeypatch.delenv(ss.ENV, raising=False)
+    monkeypatch.setattr(ss, "bundled_helper", lambda: source)
+    monkeypatch.setattr(ss, "install_helper", lambda s, t: calls.append((s, t)) or "could not copy (stand-in)")
+    assert ss.offered("darwin") == "could not copy (stand-in)"
+    assert calls == [(source, ss.support_helper())]
+
+
+# -- the pipe read by a thread (Windows), run here against the stand-in -----------------------------
+
+
+@pytest.fixture
+def threaded(monkeypatch):
+    monkeypatch.setattr(ss, "_PIPE_THREAD", True)
+
+
+def test_through_a_reading_thread_frames_come_and_a_still_screen_brings_none(helper, threaded):
+    with stream(helper, "--frames", "3") as s:
+        assert s._pipe is not None
+        first = s.wait_newer(0, timeout=5)
+        assert first is not None and first.seq >= 1
+        last = first
+        while last.seq < 3:
+            last = s.wait_newer(last.seq, timeout=5)
+        started = time.monotonic()
+        assert s.wait_newer(3, timeout=0.3) is None
+        assert time.monotonic() - started >= 0.29
+
+
+def test_through_a_reading_thread_a_helper_that_exits_says_why(helper, threaded):
+    with stream(helper, "--exit-after", "3") as s:
+        with pytest.raises(ss.ScreenStreamError, match="display was disconnected"):
+            seq = 0
+            for _ in range(50):
+                frame = s.wait_newer(seq, timeout=2)
+                seq = frame.seq if frame else seq
+
+
+def test_through_a_reading_thread_a_helper_that_fails_or_never_starts(helper, threaded):
+    with pytest.raises(ss.ScreenStreamError, match="not inside any display"):
+        stream(helper, "--fail", "usage").start()
+    s = stream(helper, "--silent", start_timeout=0.5)
+    with pytest.raises(ss.ScreenStreamError, match="did not start within 0.5 s"):
+        s.start()
+    assert s.pid is None and not s.alive
+
+
+def test_through_a_reading_thread_close_from_another_thread_ends_a_wait(helper, threaded):
+    s = stream(helper, "--frames", "1").start()
+    s.wait_newer(0, timeout=5)
+    got = []
+
+    def wait():
+        try:
+            s.wait_newer(1, timeout=None)
+        except ss.ScreenStreamError as error:
+            got.append(error)
+
+    waiter = threading.Thread(target=wait)
+    waiter.start()
+    time.sleep(0.1)
+    s.close()
+    waiter.join(timeout=2)
+    assert not waiter.is_alive() and got and "closed" in str(got[0])

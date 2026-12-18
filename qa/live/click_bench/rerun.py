@@ -8,14 +8,16 @@ Two modes, reported apart:
 
 * ``--mode area``: main's product path, ``watch_click.WatchAndClick`` with ``region=`` (watch_area.AreaClicker), under
   the bridge's own ``Authorizer`` (act mode, confirmations off), ``TextFrames`` (one driver read with text recognition
-  per look), the real ``MacForeground`` and ``desk_input``. As qa/local-model/click_bench.py's area scenarios do, this
+  per look; on Linux its text from ``screen_text``), the system's own front-app reader and ``desk_input``. As qa/local-model/click_bench.py's area scenarios do, this
   script answers the take-over question yes (after checking it as the overlay would) and answers the overlay's
   ``hands`` busy itself; no cloud planner, no app. Every stop the product makes is kept (``ended``, detail).
 * ``--mode lower``: the thinnest loop on main's parts: the driver's plain picture read (no text recognition), main's
   backend ``locate`` on the canvas crop, the driver's click. No guards, no agreement, no checks: a floor for model and
   driver, not the product.
 
-Usage (bridge venv with mlx-vlm and computer_use_agent; this checkout's bridge is put first on the path):
+Usage (bridge venv with a model backend and computer_use_agent; this checkout's bridge is put first on the path).
+On Linux (X11 only; ``--mode area``): the local-torch and local-ocr extras, Chrome or Chromium on PATH (or OSD_CHROME),
+the screen stream helper built for ``--area-stream``.
   <venv>/bin/python qa/live/click_bench/rerun.py --mode area --seed 1 --out <file.json>
   <venv>/bin/python qa/live/click_bench/rerun.py --mode area --area-stream on --pointer off --seed 1 --out <file.json>
   <venv>/bin/python qa/live/click_bench/rerun.py --mode lower --seed 1 --out <file.json>
@@ -185,8 +187,8 @@ async def area_run(call, app, region, backend, seconds: float, desk, stream: str
     async def look(title, code):  # the product's looks: may_look, as jiuwen_agent._looked
         return await authorizer.may_look(code)
 
-    tool = WatchAndClick(TextFrames(clicks, look), backend, step, authorizer, watch=input_watch(desk.idle),
-                         holds=lambda: authorizer.holds, front=desk.foreground.front, revoke=authorizer.revoke,
+    tool = WatchAndClick(TextFrames(clicks, look, recognize=_recognizer()), backend, step, authorizer,
+                         watch=input_watch(desk.idle), holds=lambda: authorizer.holds, front=desk.front, revoke=authorizer.revoke,
                          desk=desk.desk, hands_busy=authorizer.hands_busy, hands_free=authorizer.hands_free,
                          frames=_area_frames(stream) if stream else None)
     started = time.monotonic()
@@ -219,6 +221,18 @@ async def area_run(call, app, region, backend, seconds: float, desk, stream: str
             "cycles": cycles}
 
 
+def _recognizer():
+    """Linux: the bridge's own text recognition (RapidOCR), as jiuwen_local_tools wires it; None elsewhere."""
+    from openskydive_bridge import screen_text
+
+    if not sys.platform.startswith("linux"):
+        return None
+    recognize = screen_text.recognizer()
+    if recognize is None:
+        raise SystemExit("--mode area on Linux: " + screen_text.unavailable())
+    return recognize
+
+
 def _area_frames(kind):
     """The product's frame source ("on"), or the screen stream in the mode named ("window", "region") to compare."""
     import functools
@@ -227,7 +241,8 @@ def _area_frames(kind):
 
     opener = area_frames()
     if opener is None:
-        raise SystemExit("--area-stream: no frame source here (macOS: build the screen stream helper, scripts/build-screen-stream.sh)")
+        raise SystemExit("--area-stream: no frame source here (macOS, Linux under X11: build the screen stream helper, "
+                         "scripts/build-screen-stream.sh)")
     return opener if kind == "on" else functools.partial(opener, mode=kind)
 
 
@@ -463,14 +478,21 @@ async def sck_run(call, app, rect: dict, backend, seconds: float, pad: int, pipe
 
 
 class Desk:
+    """This desktop's readers, as the bridge makes them: macOS, or Linux under X11 (nothing brought back there)."""
+
     def __init__(self):
         from openskydive_bridge.desk_input import desk_input
-        from openskydive_bridge.foreground import MacForeground
+        from openskydive_bridge.foreground import desktop_foreground, front_reader
         from openskydive_bridge.hands_off import desktop_idle
 
-        self.foreground = MacForeground()
+        self.foreground = desktop_foreground()  # brings your app back (macOS); None elsewhere
+        self.front = front_reader()
         self.idle = desktop_idle()
         self.desk = desk_input()
+        missing = [name for name, value in (("the app in front", self.front), ("the idle time", self.idle),
+                                            ("the input by kind", self.desk)) if value is None]
+        if missing:
+            raise SystemExit(f"--mode area: cannot read {', '.join(missing)} here")
 
 
 async def real(args) -> dict:
@@ -516,7 +538,7 @@ async def real(args) -> dict:
         async def yes(*a, **k):
             return None
 
-        looked = await TextFrames(call, yes)(app)  # one read before the loop: where the canvas is in the picture
+        looked = await TextFrames(call, yes, recognize=_recognizer() if args.mode == "area" else None)(app)  # where the canvas is
         if isinstance(looked, str):
             return {"error": looked}
         frame = looked[0]
