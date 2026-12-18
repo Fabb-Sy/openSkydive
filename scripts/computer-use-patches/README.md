@@ -19,7 +19,8 @@ in the checkout (`refs/openskydive/patched`), so this holds after the patches he
 1. In a checkout of the pinned commit, make the change and test it on every system it touches.
 2. `git diff > scripts/computer-use-patches/NNNN-short-name.patch` (the next number; LF line ends). For a new
    file, `git add -N` it first.
-3. Above the first `diff --git` line, write the note (git apply skips it):
+3. Above the first `diff --git` line, write the note (git apply skips it), in English and so that it can serve as
+   the upstream pull request's description: what happens, numbers measured, that the default does not change:
 
    ```
    What: what it fixes or adds, and for whom.
@@ -43,4 +44,11 @@ its own.
 2. For each patch: if upstream now has the change, delete the patch. Otherwise apply it to the new commit
    (`git apply -3` helps), make it again from `git diff`, keep its note, and set its `Driver commit:` line to the
    new commit.
-3. Run the tests above; CI's `driver-patches` job checks the result against the new commit.
+   Setup tells the two apart: a patch upstream already has stops it with "already in computer-use …: upstream has
+   this change. Delete the patch"; one that no longer applies names the commit it was made for. Upstream may fix
+   the same thing another way (develop made the Swift property `private(set)`), and then the patch only stops
+   applying: read the change upstream before you make it again.
+3. Check what openSkydive reads from the driver's output against the new commit: the bridge parses read results
+   and captions as text (`point_check.parse`, `window_frames`, `app_selector`), and upstream develop after 8f79c0b
+   changed how read results are shown (upstream #122). Run the live tests (`scripts/test-live.sh`) on each system.
+4. Run the tests above; CI's `driver-patches` job checks the result against the new commit.

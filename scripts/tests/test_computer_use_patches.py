@@ -125,6 +125,25 @@ class Mechanism(unittest.TestCase):
             self.run_apply()
         self.assertEqual(git("status", "--porcelain", cwd=self.repo), "", "nothing is half-applied")
 
+    def test_a_patch_upstream_already_has_says_to_delete_it(self):
+        self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
+        write(self.repo / "a.py", (self.repo / "a.py").read_text().replace("line 1\n", "line one\n"))
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "upstream took it", cwd=self.repo)
+        with self.assertRaisesRegex(cup.PatchError, r"0001-a\.patch is already in computer-use [0-9a-f]{7}: upstream "
+                                                    r"has this change\. Delete the patch"):
+            self.run_apply()
+
+    def test_a_patch_made_for_another_commit_says_so(self):
+        first = git("rev-parse", "HEAD", cwd=self.repo)
+        self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
+        patch = self.patches / "0001-a.patch"
+        write(patch, f"Driver commit: {first}\n" + patch.read_text())
+        write(self.repo / "a.py", (self.repo / "a.py").read_text().replace("line 1\n", "line(1)\n"))
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "upstream changed it", cwd=self.repo)
+        with self.assertRaisesRegex(cup.PatchError, rf"(?s)0001-a\.patch was made for computer-use {first[:7]}, not "
+                                                    r"computer-use [0-9a-f]{7}.*delete the patch; otherwise make it"):
+            self.run_apply()
+
     def test_the_command_line_fails_with_the_patch_name(self):
         write(self.patches / "0001-bad.patch",
             "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-nothing like this\n+x\n")

@@ -72,9 +72,25 @@ class Checkout:
         for patch in patches():
             r = git(self.path, "apply", "--cached", patch=patch, index=index, check=False)
             if r.returncode:
-                head = git(self.path, "rev-parse", "--short", "HEAD").stdout.strip()
-                raise PatchError(f"The patch {patch.name} does not apply to computer-use {head}: {reason(r)}")
+                raise PatchError(self.why_not(patch, index, r))
         return git(self.path, "write-tree", index=index).stdout.strip()
+
+    def why_not(self, patch: Path, index: str, r: subprocess.CompletedProcess) -> str:
+        """Why a patch does not apply to HEAD, and what to do: upstream already has it (delete the patch), the patch
+        was made for another commit (make it again), or neither (git's reason)."""
+        head = git(self.path, "rev-parse", "HEAD").stdout.strip()
+        where = f"computer-use {head[:7]}"
+        if git(self.path, "apply", "--cached", "--reverse", "--check", patch=patch, index=index,
+               check=False).returncode == 0:
+            return (f"The patch {patch.name} is already in {where}: upstream has this change. Delete the patch "
+                    f"(scripts/computer-use-patches/README.md).")
+        made_for = next((line.split(":", 1)[1].split()[0] for line in patch.read_text().splitlines()
+                         if line.startswith("Driver commit:") and line.split(":", 1)[1].split()), None)
+        if made_for is not None and not head.startswith(made_for):
+            return (f"The patch {patch.name} was made for computer-use {made_for[:7]}, not {where}, and does not "
+                    f"apply to it: {reason(r)}. If upstream fixed this another way, delete the patch; otherwise make "
+                    f"it again for {head[:7]} (scripts/computer-use-patches/README.md).")
+        return f"The patch {patch.name} does not apply to {where}: {reason(r)}"
 
     def recorded_tree(self) -> "str | None":
         r = git(self.path, "rev-parse", "-q", "--verify", f"{PATCHED_REF}^{{tree}}", check=False)
