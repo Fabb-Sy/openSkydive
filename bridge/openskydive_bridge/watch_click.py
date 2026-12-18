@@ -625,8 +625,17 @@ class WatchAndClick:
             why = await self._cover_ok(source, cycle)
             if why is not None:
                 return why
-            if self._watch.user_active():  # just before it is sent, as before the question to the bridge
+            # The cover read can take up to COVER_WAIT: what may have come meanwhile, as the area mode's _stop.
+            if self._holds() != holds:
+                return "paused", ""
+            if self._watch.user_active():
                 return "user_input", ""
+            now = self._clock()
+            if now >= until:
+                return "limit_seconds", ""
+            age = now - frame.taken_at
+            if age > MAX_AGE:
+                return "stale", f"the picture was {age:.1f} s old when the click would have gone"
             cover_age = self._clock() - cycle["cover_at"]
             cycle["cover_age_ms"] = round(cover_age * 1000, 1)
             if cover_age > COVER_SEND_MAX:

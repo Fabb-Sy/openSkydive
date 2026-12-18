@@ -674,8 +674,9 @@ def test_the_default_click_count_outlasts_the_longest_run_at_the_area_modes_spee
 class CoverSource:
     """A frame source as the control mode uses it on Linux: a first frame, then ``cover`` and ``window_change``."""
 
-    def __init__(self, covered_after=None, known=True, moved_after=None, first=SimpleNamespace(seq=1)):
+    def __init__(self, covered_after=None, known=True, moved_after=None, first=SimpleNamespace(seq=1), during=None):
         self.covered_after, self.known, self.moved_after, self.first = covered_after, known, moved_after, first
+        self.during = during  # called inside the n-th cover read: what comes while it runs
         self.covers = self.changes = 0
         self.closed = False
 
@@ -684,6 +685,8 @@ class CoverSource:
 
     def cover(self):
         self.covers += 1
+        if self.during is not None:
+            self.during(self.covers)
         if not self.known:
             return False, "the helper's read is 0.300 s old", 0.0
         if self.covered_after is not None and self.covers > self.covered_after:
@@ -768,3 +771,36 @@ async def test_off_linux_the_control_mode_opens_no_stream():
         opener, calls = opening(CoverSource())
         done = await loop(desk, system=system, frames=opener)({"app": "Wizard", "target": "Next", "max_clicks": 2})
         assert done.clicks == 2 and calls == [], system
+
+
+def holds(held, now, late):
+    if late[0]:
+        now[0] += late[0]
+        late[0] = 0
+    return held[0]
+
+
+async def test_on_linux_a_pause_your_input_the_time_limit_or_an_old_picture_during_the_cover_read_sends_no_click():
+    from openskydive_bridge.watch_click import MAX_AGE
+
+    for what in ("pause", "input", "time", "age"):
+        now, held, hands, late = [100.0], [0], Hands(), [0.0]
+
+        def during(n, what=what, now=now, held=held, hands=hands, late=late):
+            if what == "age" and n >= 2:  # time passes just after each read from the second on (in the
+                late[0] = MAX_AGE + 0.1  # first question after it): read again once, then too slow
+            elif what == "time" and n == 2:  # just after the second read the 1 s limit is reached; the picture,
+                late[0] = MAX_AGE  # exactly MAX_AGE old, is not yet too old
+            elif n == 2:  # while the second click's cover read runs
+                if what == "pause":
+                    held[0] = 1
+                elif what == "input":
+                    hands.after = 0
+
+        opener, _ = opening(CoverSource(during=during))
+        desk = Desk()
+        done = await loop(desk, system="linux", frames=opener, clock=lambda now=now: now[0], watch=hands,
+                          holds=lambda held=held, now=now, late=late: holds(held, now, late))(
+            {"app": "Wizard", "target": "Next", "max_clicks": 5, "max_seconds": 1 if what == "time" else 30})
+        ended = {"pause": "paused", "input": "user_input", "time": "limit_seconds", "age": "too_slow"}[what]
+        assert done.ended == ended and done.clicks == 1 == len(clicks(desk)), (what, done.ended, done.clicks)
