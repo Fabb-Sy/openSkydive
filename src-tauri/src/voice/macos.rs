@@ -389,8 +389,8 @@ impl Session {
             }
             if count >= MAX_QUICK_ERRORS {
                 self.end();
-                let why = error.localizedDescription().to_string();
-                (self.events)(VoiceEvent::Ended(format!("Speech recognition stopped: {why}. Type instead.")));
+                let why = super::stopped_reason(&error.domain().to_string(), error.code(), &error.localizedDescription().to_string());
+                (self.events)(VoiceEvent::Ended(why));
                 return;
             }
             self.begin();

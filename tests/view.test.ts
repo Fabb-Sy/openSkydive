@@ -553,6 +553,32 @@ describe("private mode", () => {
   });
 });
 
+describe("when listening stops on its own", () => {
+  const WHY = "Dictation is off on this Mac. Turn it on in System Settings → Keyboard → Dictation, then reopen openSkydive.";
+  const prompt = state([{ type: "ui/open" }]);
+  const note = (): HTMLElement => root.querySelector<HTMLElement>("[data-part=voice-note]") as HTMLElement;
+
+  it("greys out the mic and shows why under the input on the next draw", () => {
+    const voice: { available: boolean; reason: string | null; stopped: string | null } = { available: true, reason: null, stopped: null };
+    show = createView(root, () => {}, () => keyLabels(defaultBindings("mac"), "mac"), voice);
+    show(prompt);
+    expect([button("Microphone").disabled, note().hidden]).toEqual([false, true]);
+    expect(button("Microphone").querySelector("kbd")).not.toBeNull();
+    Object.assign(voice, { available: false, reason: WHY, stopped: WHY });
+    show(prompt);
+    const mic = button("Microphone");
+    expect([mic.disabled, mic.title, mic.getAttribute("aria-pressed"), mic.querySelector("kbd")]).toEqual([true, WHY, "false", null]);
+    expect([note().hidden, note().textContent]).toEqual([false, WHY]);
+    expect((root.querySelector("input") as HTMLInputElement).placeholder).toBe("Type what to do (voice is not available here)");
+  });
+
+  it("shows no note when voice was never there", () => {
+    show = createView(root, () => {}, () => NO_KEY_LABELS, false);
+    show(prompt);
+    expect(note().hidden).toBe(true);
+  });
+});
+
 describe("without voice", () => {
   const NO_VOICE = "Type what to do (voice is not available here)";
   const prompt = state([{ type: "ui/open" }]);

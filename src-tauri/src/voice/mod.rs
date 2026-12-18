@@ -33,6 +33,18 @@ pub enum VoiceEvent {
 
 pub type Events = Arc<dyn Fn(VoiceEvent) + Send + Sync>;
 
+/// The macOS on-device recogniser's error domain, and its code for "Siri and Dictation are disabled".
+const LSR_DOMAIN: &str = "kLSRErrorDomain";
+const LSR_DICTATION_OFF: isize = 201;
+
+/// Why recognition stopped, for the person: what to change when the system says, else the system's own words.
+pub fn stopped_reason(domain: &str, code: isize, description: &str) -> String {
+    if domain == LSR_DOMAIN && code == LSR_DICTATION_OFF {
+        return "Dictation is off on this Mac. Turn it on in System Settings → Keyboard → Dictation, then reopen openSkydive. You can type instead.".into();
+    }
+    format!("Speech recognition stopped: {description}. Type instead.")
+}
+
 /// Whether voice works here, and if not, why.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Status {
@@ -155,6 +167,21 @@ mod tests {
 
     fn heard(text: &str, is_final: bool) -> Option<Heard> {
         Some(Heard { text: text.into(), is_final })
+    }
+
+    #[test]
+    fn dictation_off_says_where_to_turn_it_on() {
+        let why = stopped_reason("kLSRErrorDomain", 201, "Siri and Dictation are disabled");
+        assert!(why.contains("System Settings → Keyboard → Dictation"), "{why}");
+    }
+
+    #[test]
+    fn other_failures_keep_the_system_words() {
+        assert_eq!(
+            stopped_reason("kLSRErrorDomain", 300, "No speech"),
+            "Speech recognition stopped: No speech. Type instead."
+        );
+        assert!(stopped_reason("NSCocoaErrorDomain", 201, "x").starts_with("Speech recognition stopped: x"));
     }
 
     #[test]

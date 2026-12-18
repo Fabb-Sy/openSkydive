@@ -16,7 +16,7 @@ import {
 import type { Intent } from "../core/intent";
 import { isPreviewDataUrl, type Mode } from "../core/protocol";
 import { NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts";
-import { VOICE_UNAVAILABLE } from "./voice";
+import { VOICE_UNAVAILABLE, type VoiceInfo } from "./voice";
 
 export type { Intent };
 
@@ -569,6 +569,7 @@ class Panel {
   private readonly modesRow: HTMLElement;
   private readonly modes = new Map<Mode, HTMLButtonElement>();
   private readonly modeHint: HTMLElement;
+  private readonly voiceNote: HTMLElement;
   private readonly turns: HTMLOListElement;
   private readonly now: HTMLElement;
   private readonly request: HTMLElement;
@@ -607,9 +608,8 @@ class Panel {
 
   constructor(
     emit: Emit,
-    private readonly voice: boolean,
+    private readonly voice: VoiceInfo,
     private readonly seeing: Seeing,
-    voiceWhy?: string,
   ) {
     this.dot = el("span", { class: "dot" });
     this.status = el("span", { class: "status", "data-part": "status" });
@@ -633,11 +633,8 @@ class Panel {
     });
     this.mic = el("button", { type: "button", class: "btn icon mic", "aria-label": "Microphone" }, [icon("mic")]);
     this.mic.addEventListener("click", () => emit({ type: "toggleMic" }));
-    if (voice) this.hinted.push([this.mic, "mic"]);
-    else {
-      this.mic.disabled = true;
-      this.mic.title = voiceWhy ?? VOICE_UNAVAILABLE;
-    }
+    this.hinted.push([this.mic, "mic"]);
+    this.voiceNote = el("p", { class: "voice-note", "data-part": "voice-note", role: "status" });
     this.run = el("button", { type: "button", class: "btn primary" }, ["Run"]);
     this.run.addEventListener("click", () => emit({ type: "submit", text: this.input.value }));
     const segments = MODES.map(({ mode, label, hint, key }) => {
@@ -707,6 +704,7 @@ class Panel {
     this.node = el("div", { class: "glass panel", "data-part": "panel" }, [
       head,
       el("div", { class: "row" }, [this.mic, this.input, this.run]),
+      this.voiceNote,
       this.modesRow,
       body,
     ]);
@@ -715,7 +713,8 @@ class Panel {
   update(state: OverlayState, labels: KeyLabels): void {
     setAttr(this.dot, "data-tone", TONES[state.phase]);
     setText(this.status, STATUS[state.phase]);
-    for (const [button, key] of this.hinted) setHint(button, labels[key]);
+    // A mic that cannot listen carries no key cap.
+    for (const [button, key] of this.hinted) setHint(button, button === this.mic && !this.voice.available ? "" : labels[key]);
     this.last = state;
     this.updateInput(state);
     this.updateTurns(state);
@@ -737,10 +736,17 @@ class Panel {
     const takes = TAKES_REQUEST.includes(state.phase);
     // What was typed went out as the request: clear it once the task runs.
     if (TAKES_REQUEST.includes(this.phase) && !takes) this.input.value = "";
-    setAttr(this.input, "placeholder", placeholder(state, this.voice));
+    const voice = this.voice.available;
+    setAttr(this.input, "placeholder", placeholder(state, voice));
     if (this.input.disabled === takes) this.input.disabled = !takes;
     if (this.run.disabled === takes) this.run.disabled = !takes;
-    setAttr(this.mic, "aria-pressed", String(this.voice && state.micOn));
+    if (this.mic.disabled === voice) this.mic.disabled = !voice;
+    setAttr(this.mic, "title", voice ? null : (this.voice.reason ?? VOICE_UNAVAILABLE));
+    setAttr(this.mic, "aria-pressed", String(voice && state.micOn));
+    // Listening that stopped on its own says why, where the person is looking.
+    const stopped = this.voice.stopped ?? null;
+    setText(this.voiceNote, stopped ?? "");
+    setShown(this.voiceNote, takes && stopped !== null);
     for (const [mode, button] of this.modes) setAttr(button, "aria-pressed", String(mode === state.mode));
     setText(this.modeHint, MODES.find((m) => m.mode === state.mode)?.hint ?? "");
     setShown(this.modesRow, takes);
@@ -957,16 +963,17 @@ class Panel {
 
 /**
  * Draws the overlay for a state. All behaviour lives in the reducer; this only shows it. `keys` is read on every draw;
- * `voice` says whether speech recognition exists here, and without it the mic is greyed out; `voiceWhy` says why.
+ * `voice` says whether speech recognition works here, read on every draw: without it the mic is greyed out, its
+ * tooltip says why, and listening that stopped on its own says so under the input. `true` or `false` is a fixed answer.
  */
 export function createView(
   root: HTMLElement,
   emit: Emit,
   keys: () => KeyLabels,
-  voice: boolean,
+  voice: boolean | VoiceInfo,
   seeing: Seeing = PAGE_SEEING,
-  voiceWhy?: string,
 ): Show {
+  const info: VoiceInfo = typeof voice === "boolean" ? { available: voice } : voice;
   let pill: Pill | null = null;
   let panel: Panel | null = null;
   let focused = false;
@@ -980,7 +987,7 @@ export function createView(
       return;
     }
     if (state.phase === "prompt" || state.view === "panel") {
-      panel ??= new Panel(emit, voice, seeing, voiceWhy);
+      panel ??= new Panel(emit, info, seeing);
       if (root.firstChild !== panel.node) root.replaceChildren(panel.node);
       panel.update(state, keys());
       if (state.focused && !focused) panel.focus();

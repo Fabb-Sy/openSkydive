@@ -304,6 +304,7 @@ body {
 
 .mode-row { gap: 12px; }
 .mode-hint { font-size: 13px; color: var(--meta); }
+.voice-note { margin: 0; font-size: 13px; color: var(--meta); }
 .modes {
   display: flex;
   background: rgba(0, 0, 0, 0.16);
