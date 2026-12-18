@@ -326,6 +326,18 @@ except AttributeError:
 checks["verdict: a click benchmark whose cold run failed is not a PASS (summarize's keys are the ones the verdict reads)"] = (
     click_cfg is not None and overall(summ(click_cfg), base, 3) == "FAIL")
 
+from linux_ring_check import verdict as ring_verdict  # noqa: E402
+_strip = lambda w, h, rects=0, top=0, under=False: dict(title="openSkydive ring", viewable=True, width=w, height=h,
+                                                         rects=rects, top_rects=top, pointer_in=under)
+_ring = [_strip(1920, 6), _strip(1920, 6), _strip(6, 1068), _strip(6, 1068)]
+checks["linux_ring_check: four thin strips with empty input shapes that the pointer goes through pass"] = all(
+    ok for ok, _ in ring_verdict(_ring))
+checks["linux_ring_check: tao's 1 px input shape, a framed strip whose frame takes clicks, a thick strip, a strip "
+       "the pointer lands in, an unreadable shape or a missing strip fail"] = all(
+    not all(ok for ok, _ in ring_verdict(r)) for r in (
+        [_strip(1920, 6, rects=1)] + _ring[1:], [_strip(1920, 6, top=1)] + _ring[1:], [_strip(1920, 600)] + _ring[1:],
+        [_strip(1920, 6, under=True)] + _ring[1:], [_strip(1920, 6, rects=None)] + _ring[1:], _ring[1:]))
+
 for k, v in checks.items():
     print(("PASS " if v else "FAIL ") + k)
 for k, why in skips.items():

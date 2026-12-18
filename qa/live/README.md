@@ -115,6 +115,23 @@ is resumed and makes the case UNTRUSTED. `e2e.py` does not answer the app's ques
 the app until the case times out (`--timeout`, 120 s). Results: `results/e2e-*/e2e.json`, with every window read in
 `<case>.timeline.txt`. Exit 0 pass, 1 fail, 2 untrusted or a precondition missing.
 
+## The edge ring on Linux (manual)
+
+`python3 qa/live/linux_ring_check.py` checks, on a Linux (X11) desktop where the edge ring shows (a task running,
+or the app in demo mode, `OPENSKYDIVE_FAKE=1`), that the ring takes no click and that the screen stream may lie
+under it:
+
+- there are four `openSkydive ring` windows, all mapped;
+- each one's input shape, and its top level's (the window manager's frame), is empty, 0 rectangles. tao's own
+  click-through leaves 1 by 1 px; the stream helper lets a strip over the streamed window only with an empty one;
+- each strip is at most 32 px thick (the helper's limit);
+- the pointer, moved by XTest to each strip's middle and put back after, lands in another window, not the strip.
+  `--no-pointer` leaves the pointer alone.
+
+It prints PASS or FAIL per check; exit 0 all pass, 1 one fails, 2 no ring or no X display. It reads the X server
+only (libX11, libXext, libXtst) and sends no click. Not run in CI: it needs the app's ring on a desktop. Its
+verdict rules are in `selftest.py`.
+
 ## The tasks
 
 | Task | Reset before each run | Input | Success (decided by the suite, not by the agent) | Metrics |

@@ -272,6 +272,8 @@ class JiuwenAgent(RealAgent):
         local, local_prompt = local_tools(
             self._env, call, self._gated, self._record_local, step=step, holds=self.holds, front=front_reader(),
             look=self._looked, **self._agreement_hooks())
+        self._offers_watch = any(getattr(getattr(tool, "card", None), "name", None) == "watch_and_click"
+                                 for tool in local)
         options = {
             "card": card,
             "tools": [*toolkit.tools,
@@ -301,7 +303,7 @@ class JiuwenAgent(RealAgent):
         from .real_agent import _list_apps_rail
 
         return [SteeringRail(self._steering), PlanRail(self._plans), _list_apps_rail(lambda: self._refresher),
-                _authorize_rail(self._gated), HintRail(toolkit),
+                _authorize_rail(self._gated, lambda: self._offers_watch), HintRail(toolkit),
                 TimingRail(lambda: self._run_log)]
 
     def _saw(self, text: str) -> None:
