@@ -224,6 +224,27 @@ class Mechanism(unittest.TestCase):
             c.restore()
         self.assertEqual((self.repo / "new.py").read_text(), "mine\n")
 
+    def test_a_patch_file_as_another_known_tree_has_it_is_still_the_patches(self):
+        # Review of #162: the recorded tree may be older than the checkout. The file is the patch's if any known tree
+        # has it so, and restore goes on rather than stopping at the first tree that differs.
+        def add(text):
+            def edit(repo: Path) -> None:
+                write(repo / "new.py", text)
+            return edit
+        self.add_patch("0001-new.patch", add("old\n"))
+        self.run_apply()
+        old_tree = git("rev-parse", cup.PATCHED_REF, cwd=self.repo)
+        with cup.Checkout(self.repo) as c:
+            c.restore()
+        (self.patches / "0001-new.patch").unlink()
+        self.add_patch("0001-new.patch", add("new\n"))
+        self.run_apply()
+        git("update-ref", cup.PATCHED_REF, old_tree, cwd=self.repo)  # the record says new.py is "old"; it is "new"
+        with cup.Checkout(self.repo) as c:
+            c.restore()
+        self.assertFalse((self.repo / "new.py").exists())
+        self.assertEqual(git("status", "--porcelain", cwd=self.repo), "")
+
     def test_own_changes_that_cannot_be_told_exit_2(self):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
