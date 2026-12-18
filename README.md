@@ -263,9 +263,11 @@ the keychain. The TypeScript, Rust and Python tests all check the same contract,
 
 The screen's edge glows blue while the agent works, and amber when it needs you.
 
-If you touch the mouse or keyboard just before the agent clicks or types, it pauses. The bar says so, and
+If you touch the mouse or keyboard while the agent works, it pauses within a moment. The bar says so, and
 **Resume** (or ⌘P in the panel) continues. What you pressed to start the task or to resume doesn't count, and neither do
-the agent's own clicks. Turn it off in Settings → Privacy and safety.
+the agent's own clicks. While the agent is in the middle of one of its own steps, your input cannot be told apart from
+its clicks and keys: if you keep going, it pauses once that step ends; to stop it at once, press **Esc Esc**. Turn it
+off in Settings → Privacy and safety.
 
 ### Notes for one app
 
