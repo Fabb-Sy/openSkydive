@@ -223,6 +223,9 @@ Read = Callable[..., Awaitable[tuple[Frame, dict] | str]]
 Authorize = Callable[..., Awaitable[str | None]]
 Call = Callable[[str, dict], Awaitable[Any]]
 
+OPEN_AGAIN = ("If it names the helper as missing or older, build it (scripts/build-screen-stream.sh) or reinstall "
+              "openSkydive; else keep the window in front and still, and ask again.")
+
 WHY = {
     "limit_seconds": "the time limit",
     "limit_clicks": "the click limit",
@@ -468,6 +471,10 @@ class AreaClicker:
         if touches(area, buttons_corner(looked.content, looked.scale, self._system)):
             return self._ended(("bad_area", "`region` must leave out the window's own close, minimize and zoom "
                                             "buttons in its corner"), record)
+        if self._linux() and self._frames is None:  # nothing would tell a window over the area (_lost)
+            record.update(clicks=0, ended="unsafe", frames=self._no_stream())
+            return Done(f"Not run: on Linux the area mode clicks only with the screen stream, which tells a window "
+                        f"over the area, and there is none here: {record['frames']}.", ended="unsafe", record=record)
         found = await self._point(looked, area, target, first)
         if isinstance(found, tuple) and isinstance(found[0], str):
             return self._ended(found, record)
@@ -700,6 +707,11 @@ class AreaClicker:
                         opened = await self._open_source(looked, window, area, block, reference, record)
                         if isinstance(opened, Refused):  # not the driver instead: it cannot see what covers
                             ended, detail = "unsafe", str(opened)
+                            break
+                        if opened is None and self._linux():  # the same: the driver's pixels do not show covers
+                            ended, detail = "unsafe", (f"on Linux the area mode clicks only with the screen stream, "
+                                                       f"and it could not be used ({record.get('frames')}). "
+                                                       f"{OPEN_AGAIN}")
                             break
                         if opened is not None:
                             source, seen_seq, backdrop = opened
@@ -1104,6 +1116,16 @@ class AreaClicker:
 
     def _linux(self) -> bool:
         return (self._system or sys.platform).startswith("linux")
+
+    def _no_stream(self) -> str:
+        """Why this Linux machine has no screen stream, with how to get one."""
+        try:
+            from .frame_source import opener
+
+            why = opener("linux")[1] if opener("linux")[0] is None else None
+        except Exception as error:  # noqa: BLE001 - only the words of the answer depend on it
+            why = f"the screen stream could not be checked ({type(error).__name__})"
+        return why or "the area mode was given no screen stream"
 
     def _lost(self, record: dict) -> tuple[str, str] | None:
         """On Linux, why a source that was in use and stopped ends the loop: the driver's picture there is the

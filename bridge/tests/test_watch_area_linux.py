@@ -718,10 +718,50 @@ def test_on_linux_a_stream_refused_for_its_helpers_cover_rules_ends_the_area_mod
         opened.append(args)
         return Refused("the screen stream helper follows cover rules 0, this bridge needs 1: rebuild it")
 
-    done = go(loop(desk, frames=refuse))
+    done = go(loop(desk, frames=refuse, system="linux"))
     assert opened and done.ended == "unsafe" and done.clicks == 0 and clicked(desk) == []
     assert "cover rules 0" in done.text and "over the area" in done.text
-    # A plain "not used" reason still leaves the driver every cycle, as before.
+    # Off Linux, a plain "not used" reason still leaves the driver every cycle.
     desk = LinuxDesk(moving(4))
-    done = go(loop(desk, frames=lambda *args: "the screen stream could not start: no helper"))
+    done = go(loop(desk, frames=lambda *args: "the screen stream could not start: no helper", system="darwin"))
     assert done.ended != "unsafe" and done.clicks > 0
+
+
+# --- On Linux the area mode clicks only with the screen stream: every way of not having it ends it -----------------
+
+def test_on_linux_without_a_frame_source_the_area_mode_does_not_run_and_says_how_to_get_one(monkeypatch):
+    from openskydive_bridge import frame_source
+
+    monkeypatch.setattr(frame_source, "opener", lambda system=None: (
+        None, "the screen stream helper is not built (/x/openskydive-screen-stream); run "
+              "scripts/build-screen-stream.sh"))
+    desk = LinuxDesk(moving(6))
+    done = go(loop(desk, system="linux"), most=3)
+    assert done.ended == "unsafe" and done.clicks == 0 and clicked(desk) == []
+    assert "clicks only with the screen stream" in done.text and "scripts/build-screen-stream.sh" in done.text
+    assert all(keywords.get("probe") for *_, keywords in desk.asked)  # ends before the question to you
+
+
+def test_on_linux_a_stream_that_cannot_be_opened_or_used_ends_it_before_any_click():
+    from openskydive_bridge.watch_area import OPEN_AGAIN
+
+    def raising(*args):
+        raise RuntimeError("no helper process")
+
+    cases = [
+        (lambda *args: "no window in the screen stream's list matches the driver's", "no window"),  # no match
+        (lambda *args: "the screen stream could not start: the helper did not answer in 2 s", "did not answer"),
+        (lambda *args: "the window moved before the helper started", "moved before"),
+        (raising, "could not open (RuntimeError)"),
+    ]
+    for opener, words in cases:
+        desk = LinuxDesk(moving(6))
+        done = go(loop(desk, frames=opener, system="linux"), most=3)
+        assert done.ended == "unsafe" and done.clicks == 0 and clicked(desk) == [], words
+        assert words in done.text and OPEN_AGAIN in done.text, done.text
+    # A first frame that does not agree with the driver's picture: the stream is closed and nothing is clicked.
+    desk = LinuxDesk([{"lit": (2, 3)}] * 2 + moving(4, start=3))
+    stream = Stream(desk, [{"lit": None}])
+    done = go(loop(desk, frames=stream.open, system="linux"), most=3)
+    assert done.ended == "unsafe" and done.clicks == 0 and stream.closed
+    assert "does not show in the source" in done.text

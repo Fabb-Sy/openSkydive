@@ -233,7 +233,8 @@ def area_loop(desk, *, answer=True, timeout=None, step=None, idle=None):
     clicker = WatchAndClick(desk.read, Model(desk), step or desk.step, authorizer, watch=idle or Hands(),
                             holds=lambda: authorizer.holds, sleep=nap, clock=desk.clock, run=inline, front=lambda: 5,
                             revoke=authorizer.revoke, user_moved=authorizer.user_moved, desk=desk,
-                            hands_busy=authorizer.hands_busy, hands_free=authorizer.hands_free)
+                            hands_busy=authorizer.hands_busy, hands_free=authorizer.hands_free,
+                            system="darwin")  # on Linux the area mode also needs a screen stream: not this file's
     return clicker, authorizer, arbiter, said
 
 

@@ -153,7 +153,9 @@ def loop(desk, *, model=Model, front=lambda: 5, holds=lambda: 0, hands=None, rev
                          holds=holds, sleep=nap, clock=desk.clock, run=run, front=front,
                          revoke=(revoked.append if revoked is not None else (lambda agreement: None)),
                          user_moved=moved, desk=StillDesk(), hands_busy=overlay_ready, hands_free=overlay_freed,
-                         frames=frames, on_cycle=on_cycle, system=system)
+                         frames=frames, on_cycle=on_cycle, system=system or "darwin")
+    # macOS unless named: on Linux the area mode clicks only with a screen stream (test_watch_area_linux), and the
+    # loop's own behaviour shown here is the same on every system.
 
 
 def go(clicker, region=REGION, seconds=30, most=20):
@@ -904,8 +906,8 @@ def test_the_time_a_cover_read_takes_to_come_back_counts_toward_its_age():
 
 
 def test_without_a_frame_source_nothing_is_asked_about_windows_over_the_area():
-    """Off macOS (no frame source: Windows, Linux) and where the stream is not used, the loop is as it was: the
-    driver every cycle, no cover read."""
+    """On Windows, and on macOS where the stream is not used, the loop is as it was: the driver every cycle, no
+    cover read. (On Linux it does not run: test_watch_area_linux.)"""
     desk = StreamDesk([{"lit": (2, 3)}] * 2 + moving(4, start=3))
     done = go(loop(desk), most=3)
     assert done.clicks == 3 and done.record.get("frames") is None

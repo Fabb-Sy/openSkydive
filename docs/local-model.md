@@ -406,7 +406,7 @@ requirement names only the identifier); going back asks again. Neither move has 
 
 Without it the bridge's log says "the screen stream helper is not built … run scripts/build-screen-stream.sh",
 and the area mode uses the driver for every look as above; the same happens if it cannot start (no
-permission). The control mode does not use it. Windows and Linux have no screen stream yet.
+permission). The control mode does not use it. On Linux the area mode does not run without the stream (below).
 
 ### The area mode's checks on Linux
 
@@ -436,7 +436,21 @@ the screen stream and RapidOCR, **the checks read the stream instead, and the dr
   `_NET_WM_PID`, which any X client can set, is not used. The app gives its strips (and the ink) an empty input
   shape on Linux; tao's click-through left the top-left pixel taking clicks.
 
-macOS and Windows are unchanged, and so is Linux without the stream or RapidOCR.
+**On Linux the area mode clicks only with the screen stream.** The driver's picture there is the window's own
+pixels, even where another window covers them, and only the stream tells a window over the area. So instead of
+the driver every cycle, the area mode does not run, and nothing is clicked, when:
+
+- no helper is built or offered (the answer names why, for example "the screen stream helper is not built …;
+  run scripts/build-screen-stream.sh"). This is checked before you are asked;
+- the stream cannot be opened or used: no window in the helper's list matches the driver's, the helper does not
+  answer or fails to start, the window moved before the helper started, the first frame does not agree with the
+  driver's picture, or the helper is older than the bridge (other cover rules, another shared memory layout);
+- a stream in use stops during the run (the helper ended, its check came too late, or it could not be read).
+
+Each ends with `unsafe` and says why. A missing or older helper is fixed by building it
+(`scripts/build-screen-stream.sh`) or reinstalling openSkydive; otherwise, keep the window in front and still,
+and ask again. macOS and Windows are unchanged (without the stream, the driver every cycle), and so is Linux
+without RapidOCR, which keeps the driver's own checks beside the stream.
 
 ## Memory
 
