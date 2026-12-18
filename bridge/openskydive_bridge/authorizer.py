@@ -231,7 +231,11 @@ def bridge_only_note(code: str) -> str | None:
     if any(_word(node.func) is None for node in unread):
         return SPELL_OUT_NOTE
     words = {_word(node) for node in nodes}
-    if words & _TAKES_BRIDGE_ONLY and (unread or words & _INDIRECT):
+    # A partial's options are reached as ``.keywords`` or by that name as a string (``getattr``); a variable of the
+    # code's own called ``keywords`` (a list of words to look for) does not reach them (review of #165).
+    indirect = {_word(node) for node in nodes
+                if not (isinstance(node, ast.Name) and node.id == "keywords")} & _INDIRECT
+    if words & _TAKES_BRIDGE_ONLY and (unread or indirect):
         return SPELL_OUT_NOTE
     return None
 

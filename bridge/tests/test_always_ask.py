@@ -499,6 +499,28 @@ async def test_code_from_the_model_may_not_leave_out_the_read_after_a_click():
     assert "write each argument of a call out by name" in SPELL_OUT_NOTE and "observe" not in SPELL_OUT_NOTE
 
 
+async def test_repro_a_variable_named_keywords_in_code_that_reads_is_not_refused():
+    """Review of #165: the word ``keywords`` was refused wherever it appeared in code that clicks or reads, so a list
+    of words to look for (``keywords = [...]``) was refused with a note about ``**`` and ``partial``. Only a partial's
+    ``.keywords`` (an attribute, or the name ``getattr`` is given) reaches the options a partial passes; a variable of
+    the code's own named so does not."""
+    from openskydive_bridge.authorizer import SPELL_OUT_NOTE
+
+    authorizer, _, _ = authorizer_for()
+    for code in ('keywords = ["OK", "Cancel"]\ntext = computer.app("Wizard").read(view="tree")\n'
+                 'print([k for k in keywords if k in str(text)])',
+                 'for keywords in (["OK"], ["Cancel"]):\n    print(keywords)\n' + CLICK):
+        assert await authorizer("Look", code) is None, code
+    for code in (  # what reaches a partial's options stays refused
+            'from functools import partial\nf = partial(computer.click, at=(10, 20))\nf.keywords["obs" + "erve"] = "none"\nf()',
+            'f = computer.click\nkeywords = getattr(f, "keywords")\n' + CLICK,
+            'keywords = f.keywords\nkeywords["obs" + "erve"] = "none"\ncomputer.click(at=(10, 20))'):
+        assert await authorizer("Click", code) == SPELL_OUT_NOTE, code
+    # Not narrowed: a non-literal ** to any call in code that clicks or reads (``dict(**o)``) stays refused, as the
+    # name it calls could have been bound to a click by an earlier call in the same worker.
+    assert await authorizer("Look", 'o = {"a": 1}\nprint(dict(**o))\ncomputer.app("Wizard").read(view="tree")') == SPELL_OUT_NOTE
+
+
 def test_the_loops_click_says_observe_none_only_where_it_is_quick(monkeypatch):
     from openskydive_bridge import driver_options, watch_click
 
