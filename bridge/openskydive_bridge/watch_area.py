@@ -75,7 +75,7 @@ from .desk_input import AreaInput
 from .locate import MIN_REGION, locate_with
 from .locate_model import Backend
 from .pixels import Unreadable, decode
-from .region_guard import Grid, grid, lines_in, new_text, outside, over, placed_lines_in, wordy
+from .region_guard import Grid, differing, grid, lines_in, new_text, outside, over, placed_lines_in, wordy
 from .same_control import _norm, buttons_corner, quoted, seen, touches
 from .window_frames import Frame, app_of, unusable, window_of
 
@@ -125,6 +125,13 @@ CHECK_DEADLINE = 1.0
 # load: BYPASS_EVERY plus more than twice the slowest read. Elsewhere (macOS, Windows) nothing of this applies.
 BYPASS_EVERY = 3.0
 READ_HOLD = 0.1  # s a held cycle waits for the driver's read before it looks again
+# The driver's read beside the stream is also held against the stream itself (``_cross_checked``): the window's
+# title read from X11 then, and a stream frame looked at while the read ran whose picture is the driver's, block for
+# block (no block of the window differing, ``region_guard.differing``), with the same words in the area. No click is
+# sent while the read runs, so what the clicks change is the same in both; a frame from before the read and every
+# frame during it are tried, so a screen that changed once on its own during the read still finds its match.
+# Anything else stops the loop: a stream that keeps vouching for an old picture shows no frame like the driver's.
+READ_FRAMES = 32  # stream frames kept while one driver read runs
 BYPASS_LIMIT = BYPASS_EVERY + 3.0
 WORST_EXTRA_CLICKS = 1  # clicks sent after your input began, at most
 
@@ -211,6 +218,7 @@ WHY = {
     "not_a_block": "the first candidate is not a block that can be held to",
     "bad_area": "the area cannot be used",
     "no_preview": "the question could not show the area",
+    "sources_disagree": "the screen stream and the driver's picture of the window disagree",
 }
 
 
@@ -506,6 +514,7 @@ class AreaClicker:
         streamed = False  # Linux with a source: the checks read its frames, the driver read goes on beside them
         scheck: asyncio.Future | None = None  # the check of a source frame (streamed)
         last_scheck = bypass_done = started
+        read_frames: list[Look] = []  # the stream frames looked at while the driver's read beside them runs
         part = (0, 0)  # the window's part of a source frame (streamed)
         try:
             while True:
@@ -534,6 +543,8 @@ class AreaClicker:
                         got = ("no_picture", f"the background read of the window failed ({type(error).__name__})")
                     check = None
                     found_why = self._checked(got, window, asked.content, reference, words, area)
+                    if found_why is None and streamed and source is not None:
+                        found_why = await self._cross_checked(got, read_frames, source, part, area)
                     if found_why is not None:
                         ended, detail = found_why
                         cycle["by_check"] = True
@@ -636,6 +647,9 @@ class AreaClicker:
                     note: dict = {}
                     record.setdefault("checks", []).append(note)
                     check = asyncio.ensure_future(self._look(app, window[0], note))
+                    read_frames = []
+                if streamed and check is not None and looked.source == "frames":
+                    read_frames = (read_frames + [looked])[-READ_FRAMES:]
                 if (streamed and scheck is None and looked.source == "frames"
                         and self._clock() - last_scheck >= CHECK_EVERY):
                     last_scheck = self._clock()
@@ -694,10 +708,12 @@ class AreaClicker:
                 if source is not None and (self._check_late(scheck, last_scheck) if streamed
                                            else self._check_late(check, last_check)):  # dropped at the next cycle's top
                     continue
-                if streamed and check is not None and not check.done():  # it would wait for the driver's read
+                if streamed and (check is not None or (scheck is not None and scheck.done())):
+                    # The driver's read runs (the click would wait for it), or a read or check finished during the
+                    # model and is not handled yet: handled at the next cycle's top, before any click.
                     cycle["held_for_read"] = True
                     await asyncio.sleep(0)  # the read's turn
-                    if not check.done():
+                    if check is not None and not check.done():
                         await self._sleep(READ_HOLD)
                     continue  # a new look: this one is older now
                 if clicks and front is None:
@@ -799,6 +815,30 @@ class AreaClicker:
             return "new_text", why
         return None
 
+    async def _cross_checked(self, got: Look, frames: list[Look], source, part: tuple[int, int],
+                             area) -> tuple[str, str] | None:
+        """Why the driver's picture ``got`` and the stream disagree (``READ_FRAMES``), or None."""
+        try:
+            title = await self._run(source.title)
+        except Exception as error:  # noqa: BLE001 - a title that cannot be read is no agreement
+            return "sources_disagree", f"the window's title could not be read ({type(error).__name__})"
+        if title != got.window[1]:
+            return "sources_disagree", "the window's title is not the one in the driver's picture"
+        match = next((frame for frame in reversed(frames) if differing(frame.grid, got.grid) == 0), None)
+        if match is None:
+            return "sources_disagree", (f"none of the {len(frames)} stream frames taken while the driver read the "
+                                        "window shows its picture")
+        try:
+            visual = await self._run(self._recognize, match.image.crop((0, 0, *part)))
+        except Exception as error:  # noqa: BLE001 - text that cannot be read is no agreement
+            return "sources_disagree", f"the stream frame's text could not be read ({type(error).__name__})"
+        streamed_lines = placed_lines_in(_visual_lines(visual), area)
+        driver_lines = placed_lines_in(got.lines, area)
+        why = new_text(streamed_lines, driver_lines) or new_text(driver_lines, streamed_lines)
+        if why is not None:
+            return "sources_disagree", f"the words in the area differ: {why}"
+        return None
+
     def _stream_checked(self, got, window, words, area) -> tuple[str, str] | None:
         """Why the check of a source frame ends the loop, or None: the frame no older than ``MAX_AGE``, the window's
         title the one agreed to, no new words in the area."""
@@ -823,13 +863,7 @@ class AreaClicker:
             return "no_picture", f"the check of the stream's frame failed ({type(error).__name__})"
         age = self._clock() - looked.frame.taken_at
         note.update(ms=round((self._clock() - started) * 1000, 1), age_ms=round(age * 1000, 1))
-        lines = []
-        for line in visual.get("lines", []):
-            rect = line["rect"]
-            lines.append((_norm(line["text"]), (int(rect["x"]), int(rect["y"]),
-                                                int(rect["x"] + rect["width"] + 0.999),
-                                                int(rect["y"] + rect["height"] + 0.999))))
-        return StreamCheck(tuple(lines), title, age)
+        return StreamCheck(_visual_lines(visual), title, age)
 
     async def _open_source(self, looked: Look, window, area, block: Block, reference: Grid,
                            record: dict) -> tuple[FrameSource, int, Any] | None:
@@ -975,6 +1009,16 @@ class AreaClicker:
         if not (area[0] <= x < area[2] and area[1] <= y < area[3]):
             return "absent", Why("the model pointed outside the area", "model_outside_area")
         return x, y
+
+
+def _visual_lines(visual: dict) -> tuple:
+    """``screen_text``'s lines as the loop's: (text, box) in the picture's px."""
+    lines = []
+    for line in visual.get("lines", []):
+        rect = line["rect"]
+        lines.append((_norm(line["text"]), (int(rect["x"]), int(rect["y"]), int(rect["x"] + rect["width"] + 0.999),
+                                            int(rect["y"] + rect["height"] + 0.999))))
+    return tuple(lines)
 
 
 def _window_part(looked: Look) -> tuple[tuple[int, int], Any]:

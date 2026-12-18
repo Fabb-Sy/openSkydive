@@ -80,6 +80,12 @@ def _patches(cells: set[tuple[int, int]]) -> list[set[tuple[int, int]]]:
     return found
 
 
+def differing(one: Grid, other: Grid) -> int | None:
+    """How many blocks of two pictures of the same window differ (``DIFFERS``); None when their sizes differ."""
+    changed = _changed(one, other)
+    return None if changed is None else len(changed)
+
+
 def outside(reference: Grid, now: Grid, area: Box) -> str | None:
     """Why the window around the area is no longer the one agreed to, or None."""
     changed = _changed(reference, now)

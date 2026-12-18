@@ -31,6 +31,7 @@ class LinuxDesk(StreamDesk):
     def __init__(self, scenes, ocr_fails_after=None, **kwargs):
         super().__init__(scenes, **kwargs)
         self.recognised, self.ocr_fails_after = 0, ocr_fails_after
+        self.follow = None  # a stream whose last frame's scene the driver's reads show (the same screen)
         self.looks = TextFrames(self.call, self.allow, clock=self.clock, recognize=self.recognize)
 
     async def allow(self, title, code):
@@ -40,6 +41,8 @@ class LinuxDesk(StreamDesk):
         mark = re.search(r"'(OSD_POINT_CHECK_[0-9a-f]+)'", arguments["code"]).group(1)
         self.now += self.read_takes
         scene = self.scenes.pop(0) if len(self.scenes) > 1 else self.scenes[0]
+        if self.follow is not None and not self.follow.closed and getattr(self.follow, "shown", None) is not None:
+            scene = self.follow.shown
         self.last = self.read_scene = scene  # a stream frame may change ``last`` before the text is read
         frame, _ = board(**scene)
         width, height = scene.get("size", SIZE)
@@ -162,7 +165,9 @@ class TitledStream(Stream):
                           for text, x, y in self.shown.get("lines", ())]}
 
 
-def streamed(desk, stream, system="linux", **kwargs):
+def streamed(desk, stream, system="linux", follow=True, **kwargs):
+    """The loop over ``stream``; ``follow``: the driver's reads show the stream's last frame (one screen)."""
+    desk.follow = stream if follow else None
     return loop(desk, frames=stream.open, read=Reader(desk, stream.recognize), system=system, **kwargs)
 
 
@@ -190,7 +195,7 @@ def test_on_linux_a_new_title_of_the_streamed_window_stops_it():
     desk = LinuxDesk([{"lit": (2, 3)}], click_takes=0.3)
     stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(300, start=3), titles=["Board", "Board", "Bank login"])
     done = go(streamed(desk, stream))
-    assert done.ended == "window_changed" and "title" in done.text and stream.closed
+    assert done.ended in ("window_changed", "sources_disagree") and "title" in done.text and stream.closed
 
 
 def test_on_linux_a_title_that_cannot_be_read_stops_it():
@@ -222,7 +227,7 @@ def test_on_linux_a_stream_check_that_fails_is_never_a_pass():
 def test_on_linux_new_words_the_driver_reads_beside_the_stream_stop_it_though_the_stream_shows_none():
     desk = LinuxDesk([{"lit": (2, 3)}] * 2 + [{"lit": (2, 3), "lines": (("Game over", 260, 260),)}], click_takes=0.3)
     stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(300, start=3))
-    done = go(streamed(desk, stream))
+    done = go(streamed(desk, stream, follow=False))
     assert done.ended == "new_text" and "game over" in done.text and done.record["cycles"][-1].get("by_check") is True
 
 
@@ -354,3 +359,171 @@ def test_on_macos_a_frame_taken_after_a_window_change_still_leaves_the_driver_ev
     stream = CoveringFrames(desk, [{"lit": (2, 3)}] + moving(30, start=3), covered_at=4)
     done = go(streamed(desk, stream, system="darwin"), most=6)
     assert done.record["frames_stopped"] == "a frame was taken after this: another window is over it"
+
+
+# --- The driver's read held against the stream (review of #127) -----------------------------------------------------
+
+
+def test_on_linux_a_stream_that_shows_other_pictures_than_the_drivers_stops_it():
+    """A stream stuck on an old run of frames, with fresh times: the driver's picture matches none of them."""
+    desk = LinuxDesk([{"lit": (2, 3)}] * 2 + moving(400, start=20), click_takes=0.3)
+    stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(400, start=3))
+    done = go(streamed(desk, stream, follow=False), most=400, seconds=60)
+    assert done.ended == "sources_disagree" and "stream frames" in done.text and stream.closed
+
+
+def test_on_linux_stream_text_that_comes_back_empty_while_the_driver_reads_the_words_stops_it():
+    words = {"lines": (("Level one", 260, 120),)}
+    desk = LinuxDesk([{"lit": (2, 3), **words}], click_takes=0.3)
+    stream = TitledStream(desk, [{"lit": (2, 3), **words}] + [{**s, **words} for s in moving(300, start=3)])
+    read = stream.recognize
+
+    def empty(image):  # the stream's text recognition sees nothing (the driver's still reads the words)
+        found = read(image)
+        return {**found, "lines": []}
+
+    stream.recognize = empty
+    done = go(streamed(desk, stream), most=300, seconds=60)
+    assert done.ended == "sources_disagree" and "words in the area differ" in done.text
+
+
+def test_on_linux_a_title_read_that_raises_stops_it():
+    from openskydive_bridge.x11 import X11Error
+
+    desk = LinuxDesk([{"lit": (2, 3)}], click_takes=0.3)
+    stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(300, start=3))
+
+    def broken():
+        raise X11Error("the connection to the X server was lost")
+
+    stream.title = broken
+    done = go(streamed(desk, stream))
+    assert done.ended == "no_picture" and "X11Error" in done.text
+
+
+def test_on_linux_a_check_that_finished_during_the_model_is_handled_before_the_click():
+    desk = LinuxDesk([{"lit": (2, 3)}], click_takes=0.3)
+    over = [{**scene, "lines": (("Game over", 260, 120),)} for scene in moving(100, start=8)]
+    stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(5, start=3) + over)
+
+    began = []
+
+    async def run(function, *args):  # the check runs, and finishes, while the model does
+        if function == stream.recognize and stream.shown.get("lines"):
+            began.append(len(desk.log))
+        elif function not in (stream.recognize, stream.title):
+            for _ in range(5):
+                await asyncio.sleep(0)
+        return function(*args)
+
+    done = go(streamed(desk, stream, run=run, follow=False))
+    assert done.ended == "new_text" and began and done.record["cycles"][-1].get("by_check") == "stream"
+    assert len(desk.log) == began[0]  # no click once the check that found the words had begun
+
+
+class TimedHands(Hands):
+    """Your input from ``desk.now`` >= ``at`` on (None: not yet set)."""
+
+    def __init__(self, desk, at=None):
+        super().__init__()
+        self.desk, self.at = desk, at
+
+    def user_active(self):
+        return self.at is not None and self.desk.now >= self.at
+
+
+def test_on_linux_your_input_while_clicks_wait_for_the_drivers_read_stops_it():
+    class Desk(StalledDriverDesk):
+        async def call(self, name, arguments):
+            if self.answers <= 0 and hands.at is None:
+                hands.at = self.now + 0.5  # your move half a second into the held read
+            return await super().call(name, arguments)
+
+    desk = Desk([{"lit": (2, 3)}], answers=2, click_takes=0.3)
+    stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(3000, start=3))
+    hands = TimedHands(desk)
+    done = go(streamed(desk, stream, hands=hands), most=3000, seconds=60)
+    assert done.ended == "user_input" and max(desk.sent_at) <= hands.at
+
+
+class SerialDesk(LinuxDesk):
+    """A driver that takes one call at a time, a read taking 0.8 s (the Linux driver, 12-18)."""
+
+    def __init__(self, scenes, hands, **kwargs):
+        super().__init__(scenes, **kwargs)
+        self.lock, self.reads, self.hands = asyncio.Lock(), 0, hands
+
+    async def call(self, name, arguments):
+        async with self.lock:
+            self.reads += 1
+            if self.reads >= 3 and self.hands.at is None:  # the first read beside the stream
+                self.hands.at = self.now + 0.4
+            for _ in range(20):
+                self.now += 0.04
+                await asyncio.sleep(0)
+            return await super().call(name, arguments)
+
+    async def step(self, name, arguments):
+        async with self.lock:
+            return await super().step(name, arguments)
+
+
+class MoveHands(TimedHands):
+    """A pointer move at ``at``: hidden when it comes while a click is in flight (the click moves the pointer
+    after it, and where the click leaves it is taken as the loop's)."""
+
+    def __init__(self, desk):
+        super().__init__(desk)
+        self.since, self.hidden = None, False
+
+    def acting(self):
+        self.since = self.desk.now
+
+    def acted(self):
+        if self.at is not None and self.since < self.at <= self.desk.now:
+            self.hidden = True
+        self.since = None
+        self.clicks += 1
+
+    def user_active(self):
+        return super().user_active() and not self.hidden and self.since is None
+
+
+def test_on_linux_a_pointer_move_during_the_drivers_read_is_not_hidden_by_a_click_waiting_for_it():
+    """The 12-18 desktop run: 4 of 7 moves were missed while clicks waited for the driver's read."""
+    hands = MoveHands(None)
+    desk = SerialDesk([{"lit": (2, 3)}], hands, click_takes=0.02)
+    hands.desk = desk
+    stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(3000, start=3))
+    done = go(streamed(desk, stream, hands=hands), most=3000, seconds=60)
+    assert done.ended == "user_input" and not hands.hidden
+
+
+def test_on_linux_driver_text_that_comes_back_empty_while_the_stream_reads_the_words_stops_it():
+    words = {"lines": (("Level one", 260, 120),)}
+
+    class Desk(LinuxDesk):
+        def recognize(self, image):  # the driver's picture's text comes back empty after the first two reads
+            found = super().recognize(image)
+            return {**found, "lines": []} if self.recognised > 2 else found
+
+    desk = Desk([{"lit": (2, 3), **words}], click_takes=0.3)
+    stream = TitledStream(desk, [{"lit": (2, 3), **words}] + [{**s, **words} for s in moving(300, start=3)])
+    done = go(streamed(desk, stream), most=300, seconds=60)
+    assert done.ended == "sources_disagree" and "words in the area differ" in done.text
+
+
+def test_on_linux_a_title_that_changed_by_the_time_the_drivers_read_ended_stops_it_at_once():
+    class Desk(LinuxDesk):
+        async def call(self, name, arguments):
+            result = await super().call(name, arguments)
+            if self.reads_done == 2:  # the first read beside the stream: the title changes as it ends
+                stream.titles = ["Bank login"]
+            self.reads_done += 1
+            return result
+
+    desk = Desk([{"lit": (2, 3)}], click_takes=0.3)
+    desk.reads_done = 0
+    stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(300, start=3))
+    done = go(streamed(desk, stream))
+    assert done.ended == "sources_disagree" and "title" in done.text
