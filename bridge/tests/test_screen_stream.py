@@ -69,6 +69,83 @@ def test_each_system_has_its_own_helper(monkeypatch):
     assert ss.helper_path("win32") == Path("/elsewhere/helper")
 
 
+def test_the_installed_windows_app_runs_the_helper_it_ships(monkeypatch, tmp_path):
+    """Measured on Windows Server 2025 with main 8475c21's build-exe.ps1: the installed bridge looked for the helper at
+    ``<app>/build/native/screen-stream-win`` (a checkout's place), which an installed app has not, so the area mode
+    never streamed. The app ships it beside its bridge, ``<app>/bridge/screen-stream-win``, and runs that one."""
+    monkeypatch.delenv(ss.ENV, raising=False)
+    module = tmp_path / "bridge" / "openskydive_bridge" / "screen_stream.py"
+    module.parent.mkdir(parents=True)
+    module.write_text("")
+    shipped = tmp_path / "bridge" / "screen-stream-win" / ss.EXE_WINDOWS
+    assert ss.windows_app_helper(module) == shipped
+    assert ss.helper_path("win32", module_file=module) == ss.DEFAULT_HELPER_WINDOWS  # not shipped: a checkout's build
+    shipped.parent.mkdir()
+    shipped.write_bytes(b"")
+    assert ss.helper_path("win32", module_file=module) == shipped
+    monkeypatch.setenv(ss.ENV, "/elsewhere/helper")
+    assert ss.helper_path("win32", module_file=module) == Path("/elsewhere/helper")
+
+
+def test_the_windows_installer_ships_the_helper_and_checks_the_bridge_runs_it():
+    """build-exe.ps1 builds the helper, puts it where windows_app_helper looks, and fails when the built app's bridge
+    would not run it (check_runtime.py with OPENSKYDIVE_CHECK_SCREEN_STREAM, as build-dmg.sh does)."""
+    import json
+
+    root = Path(__file__).resolve().parents[2]
+    build = (root / "scripts" / "build-exe.ps1").read_text()
+    conf = json.loads((root / "src-tauri" / "tauri.screen-stream-win.conf.json").read_text())
+    assert "build-screen-stream-win.ps1" in build and "tauri.screen-stream-win.conf.json" in build
+    assert "OPENSKYDIVE_CHECK_SCREEN_STREAM" in build
+    resources = conf["bundle"]["resources"]
+    assert resources == {"../build/native/screen-stream-win/" + ss.EXE_WINDOWS: "bridge/screen-stream-win/" + ss.EXE_WINDOWS}
+    check = (root / "scripts" / "check_runtime.py").read_text()
+    assert "windows_app_helper" in check
+
+
+def test_the_installed_linux_app_runs_the_helper_it_ships(monkeypatch, tmp_path):
+    """Read on main a41a7c7: build-linux.sh neither built nor packaged the helper, and the installed bridge
+    (/usr/lib/openskydive/bridge) looked for it at a checkout's place, ``build/native/linux``, so the area mode never
+    streamed from the .deb. The package ships it beside its bridge, ``bridge/screen-stream-linux``, and runs that one."""
+    monkeypatch.delenv(ss.ENV, raising=False)
+    module = tmp_path / "bridge" / "openskydive_bridge" / "screen_stream.py"
+    module.parent.mkdir(parents=True)
+    module.write_text("")
+    shipped = tmp_path / "bridge" / "screen-stream-linux" / ss.EXE
+    assert ss.linux_app_helper(module) == shipped
+    assert ss.helper_path("linux", module_file=module) == ss.DEFAULT_HELPER_LINUX  # not shipped: a checkout's build
+    shipped.parent.mkdir()
+    shipped.write_bytes(b"")
+    assert ss.helper_path("linux", module_file=module) == shipped
+    monkeypatch.setenv(ss.ENV, "/elsewhere/helper")
+    assert ss.helper_path("linux", module_file=module) == Path("/elsewhere/helper")
+
+
+def test_the_linux_package_ships_the_helper_needs_its_libraries_and_checks_the_bridge_runs_it():
+    """build-linux.sh builds the helper, puts it where linux_app_helper looks, makes the .deb depend on the libraries
+    it links, and fails when the package's bridge would not run it (check_runtime.py with
+    OPENSKYDIVE_CHECK_SCREEN_STREAM, on the unpacked .deb)."""
+    import json
+    import re
+
+    root = Path(__file__).resolve().parents[2]
+    build = (root / "scripts" / "build-linux.sh").read_text()
+    conf = json.loads((root / "src-tauri" / "tauri.screen-stream-linux.conf.json").read_text())
+    assert "scripts/build-screen-stream.sh" in build and "tauri.screen-stream-linux.conf.json" in build
+    assert build.index("build-screen-stream.sh") < build.index("npx tauri build")
+    assert re.search(r"OPENSKYDIVE_CHECK_SCREEN_STREAM=1\s*\\?\s*\"\$bridge/runtime/bin/python3\"", build)
+    assert conf["bundle"]["resources"] == {"../build/native/linux/" + ss.EXE: "bridge/screen-stream-linux/" + ss.EXE}
+    helper_build = (root / "scripts" / "build-screen-stream.sh").read_text()
+    libs = re.search(r'LIBS="([^"]+)"', helper_build).group(1).split()
+    runtime = {"x11": "libx11-6", "xext": "libxext6", "xcomposite": "libxcomposite1", "xdamage": "libxdamage1"}
+    dev = {"x11": "libx11-dev", "xext": "libxext-dev", "xcomposite": "libxcomposite-dev", "xdamage": "libxdamage-dev"}
+    packages = (root / "scripts" / "linux-packages.txt").read_text().split()
+    for lib in libs:
+        assert runtime[lib] in build, lib  # the .deb's Depends
+        assert dev[lib] in packages, lib  # what building it needs
+    assert "linux_app_helper" in (root / "scripts" / "check_runtime.py").read_text()
+
+
 def test_on_windows_times_are_query_performance_counter_nanoseconds(monkeypatch):
     """No clock_gettime there: the clock of the helper's capture times (QueryPerformanceCounter), as perf_counter_ns."""
     monkeypatch.setattr(ss.sys, "platform", "win32")

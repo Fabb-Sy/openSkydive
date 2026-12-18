@@ -160,16 +160,32 @@ def support_helper(support: Path | None = None) -> Path:
     return (support or SUPPORT) / APP / "Contents" / "MacOS" / EXE
 
 
-def helper_path(system: str | None = None) -> Path:
-    """The helper to run: ``OPENSKYDIVE_SCREEN_STREAM``, else on Linux and Windows a checkout's build, else (in the
-    macOS app) its copy in Application Support, else a checkout's build."""
+def windows_app_helper(module_file: Path | str = __file__) -> Path:
+    """Where the installed Windows app keeps the helper: beside its bridge, ``<app>/bridge/screen-stream-win``
+    (build-exe.ps1 puts it there; the bridge is ``<app>/bridge/openskydive_bridge``)."""
+    return Path(module_file).resolve().parents[1] / "screen-stream-win" / EXE_WINDOWS
+
+
+def linux_app_helper(module_file: Path | str = __file__) -> Path:
+    """Where the installed Linux app keeps the helper: beside its bridge, ``<app>/bridge/screen-stream-linux``
+    (build-linux.sh puts it there; the bridge is ``<app>/bridge/openskydive_bridge``, /usr/lib/openskydive in the
+    .deb)."""
+    return Path(module_file).resolve().parents[1] / "screen-stream-linux" / EXE
+
+
+def helper_path(system: str | None = None, module_file: Path | str = __file__) -> Path:
+    """The helper to run: ``OPENSKYDIVE_SCREEN_STREAM``, else on Linux and Windows the app's own (when this bridge is
+    in the app) or a checkout's build, else (in the macOS app) its copy in Application Support, else a checkout's
+    build."""
     if os.environ.get(ENV):
         return Path(os.environ[ENV])
     system = system or sys.platform
     if system == "linux":
-        return DEFAULT_HELPER_LINUX
+        shipped = linux_app_helper(module_file)
+        return shipped if shipped.is_file() else DEFAULT_HELPER_LINUX
     if system == "win32":
-        return DEFAULT_HELPER_WINDOWS
+        shipped = windows_app_helper(module_file)
+        return shipped if shipped.is_file() else DEFAULT_HELPER_WINDOWS
     return support_helper() if bundled_helper() is not None else DEFAULT_HELPER
 
 
