@@ -178,6 +178,14 @@ class Mechanism(unittest.TestCase):
         self.assertFalse((self.repo / "new.py").exists())
         self.assertEqual(git("status", "--porcelain", cwd=self.repo), "")
 
+    def test_a_patch_file_with_crlf_line_ends_still_applies(self):
+        # As an openSkydive checkout without .gitattributes' eol=lf would leave it on Windows.
+        self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
+        patch = self.patches / "0001-a.patch"
+        patch.write_bytes(patch.read_bytes().replace(b"\n", b"\r\n"))
+        self.assertEqual(self.run_apply(), ["0001-a.patch: applied"])
+        self.assertEqual(self.run_apply(), ["0001-a.patch: already applied"])
+
     def test_a_crlf_checkout_is_patched_like_any_other(self):
         # Git for Windows checks out with core.autocrlf=true by default.
         self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))

@@ -33,11 +33,18 @@ def patches() -> list[Path]:
     return sorted(PATCHES.glob("*.patch"))
 
 
-def git(checkout: Path, *args: str, index: "str | None" = None, check: bool = True) -> subprocess.CompletedProcess:
+def git(checkout: Path, *args: str, index: "str | None" = None, check: bool = True,
+        patch: "Path | None" = None) -> subprocess.CompletedProcess:
+    """git in the checkout; ``patch`` is given to it on stdin (``git apply`` with no file reads stdin)."""
     env = dict(os.environ)
     if index is not None:
         env["GIT_INDEX_FILE"] = index
-    r = subprocess.run(["git", "-C", str(checkout), *args], env=env, capture_output=True, text=True)
+    # LF line ends whatever the openSkydive checkout did to the file (.gitattributes keeps them LF; a copy made
+    # some other way may not): git compares a patch with the driver's files as git stores them, LF.
+    data = None if patch is None else patch.read_bytes().replace(b"\r\n", b"\n")
+    r = subprocess.run(["git", "-C", str(checkout), *args], env=env, input=data, capture_output=True)
+    r.stdout = r.stdout.decode("utf-8", "replace")
+    r.stderr = r.stderr.decode("utf-8", "replace")
     if check and r.returncode:
         raise PatchError(f"git {' '.join(args)} failed in {checkout}: {r.stderr.strip()}")
     return r
@@ -63,7 +70,7 @@ class Checkout:
         index = os.path.join(self.tmp.name, "patched")
         git(self.path, "read-tree", "HEAD", index=index)
         for patch in patches():
-            r = git(self.path, "apply", "--cached", str(patch), index=index, check=False)
+            r = git(self.path, "apply", "--cached", patch=patch, index=index, check=False)
             if r.returncode:
                 head = git(self.path, "rev-parse", "--short", "HEAD").stdout.strip()
                 raise PatchError(f"The patch {patch.name} does not apply to computer-use {head}: {reason(r)}")
@@ -123,20 +130,20 @@ class Checkout:
             # Unpatched, or patched by an earlier setup with patches that have changed since: start from HEAD.
             self.restore()
             for patch in patches():
-                r = git(self.path, "apply", str(patch), check=False)
+                r = git(self.path, "apply", patch=patch, check=False)
                 if r.returncode:
                     raise PatchError(f"The patch {patch.name} does not apply in {self.path}: {reason(r)}")
                 done.append(f"{patch.name}: applied")
         else:
             # A checkout with edits of its own (one named by hand): apply what is not in it yet, keep the rest.
             for patch in patches():
-                if git(self.path, "apply", "--check", str(patch), check=False).returncode == 0:
-                    git(self.path, "apply", str(patch))
+                if git(self.path, "apply", "--check", patch=patch, check=False).returncode == 0:
+                    git(self.path, "apply", patch=patch)
                     done.append(f"{patch.name}: applied")
-                elif git(self.path, "apply", "--reverse", "--check", str(patch), check=False).returncode == 0:
+                elif git(self.path, "apply", "--reverse", "--check", patch=patch, check=False).returncode == 0:
                     done.append(f"{patch.name}: already applied")
                 else:
-                    r = git(self.path, "apply", "--check", str(patch), check=False)
+                    r = git(self.path, "apply", "--check", patch=patch, check=False)
                     raise PatchError(f"The patch {patch.name} does not apply in {self.path}, which has changes of "
                                      f"its own: {reason(r)}")
         git(self.path, "update-ref", PATCHED_REF, expected)
