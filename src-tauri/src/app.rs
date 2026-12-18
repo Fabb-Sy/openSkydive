@@ -657,11 +657,26 @@ fn store_key(core: tauri::State<'_, Core>, variable: String, key: String) -> Res
     Ok(())
 }
 
+/// How long Settings shows the last answer instead of asking again: opening the Models pane twice in a row does
+/// not start the bridge's Python twice, and a backend installed meanwhile shows within a minute.
+const LOCAL_MODEL_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The last answer and when it came. Held across the check, so calls that arrive meanwhile wait for its answer
+/// instead of starting their own.
+static LOCAL_MODEL_LAST: tauri::async_runtime::Mutex<Option<(std::time::Instant, serde_json::Value)>> =
+    tauri::async_runtime::Mutex::const_new(None);
+
 /// Whether the fast local model is on, or why not, for Settings: the `--doctor` check's line, from the bridge's
 /// own checks. Answered to this window only: MCP clients never get it. The probe starts the bridge's Python and
-/// takes several seconds, so it runs off the async threads.
+/// takes several seconds, so it runs off the async threads, one at a time, and its answer is kept for a minute.
 #[tauri::command]
 async fn local_model_status(app: AppHandle) -> serde_json::Value {
+    let mut last = LOCAL_MODEL_LAST.lock().await;
+    if let Some((when, answer)) = last.as_ref() {
+        if when.elapsed() < LOCAL_MODEL_FRESH {
+            return answer.clone();
+        }
+    }
     let dir = bridge_dir(app.path().resource_dir().ok());
     let model = app.state::<Core>().store.load().model;
     let line = tauri::async_runtime::spawn_blocking(move || {
@@ -670,8 +685,14 @@ async fn local_model_status(app: AppHandle) -> serde_json::Value {
     })
     .await;
     match line {
-        Ok(line) => serde_json::json!({ "status": line.status.name(), "text": line.text, "fix": line.fix }),
-        Err(error) => serde_json::json!({ "status": "warn", "text": format!("Fast local model: not checked ({error})"), "fix": null }),
+        Ok(line) => {
+            let answer = serde_json::json!({ "status": line.status.name(), "text": line.text, "fix": line.fix });
+            *last = Some((std::time::Instant::now(), answer.clone()));
+            answer
+        }
+        Err(error) => {
+            serde_json::json!({ "status": "warn", "text": format!("Fast local model: not checked ({error})"), "fix": null })
+        }
     }
 }
 

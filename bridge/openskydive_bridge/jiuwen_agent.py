@@ -26,6 +26,7 @@ import ast
 import logging
 from typing import Any
 
+from .agent_choice import AGENT_VARIABLE, CHOICE, CLASSIC, DEFAULT_CHOICES, chosen  # noqa: F401 - used by __main__ and tests
 from .model_config import from_env
 from .openjiuwen_shapes import AgentFailed
 from .plan_runner import HELD, Held, PlanState, Reply
@@ -35,10 +36,6 @@ from .run_log import RunLog, folder
 from .steering import Steering
 from .window_frames import DeliveredFrames
 
-AGENT_VARIABLE = "OPENSKYDIVE_AGENT"
-CHOICE = "jiuwen"
-# The agent that was the default until the jiuwen agent became it (real_agent.RealAgent).
-CLASSIC = "classic"
 NAME = "openskydive_agent"
 DESCRIPTION = "Operates desktop applications for the user through their user interfaces."
 # How long a stop waits for the framework to wind its loop down before the cancellation alone ends it.
@@ -80,24 +77,6 @@ def own_tool_in_code(code: str) -> str | None:
 DRIVER_TIMEOUT = 120.0
 
 _LOG = logging.getLogger(__name__)
-
-
-DEFAULT_CHOICES = ("", "default", CHOICE)
-
-
-def chosen(env) -> bool:
-    """Whether the bridge runs this agent, the default, rather than the classic one (``OPENSKYDIVE_AGENT=classic``).
-
-    Any other value is refused, not taken for the default: a misspelt choice would otherwise run the
-    agent the user did not pick without a word (PR #6 coverage review).
-    """
-    value = (env.get(AGENT_VARIABLE) or "").strip().lower()
-    if value in DEFAULT_CHOICES:
-        return True
-    if value == CLASSIC:
-        return False
-    raise ValueError(f"{AGENT_VARIABLE}={value!r} is not an agent: set it to {CLASSIC!r} for the classic agent, "
-                     f"or to {CHOICE!r}, 'default' or nothing for the default one")
 
 
 # What this agent reads off the run's authorize besides calling it. The bridge's Authorizer has every one, read

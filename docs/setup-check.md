@@ -10,8 +10,10 @@ found them, never the keys. It exits with 0 when the agent has everything it nee
 
 It also says whether the fast local model (`locate`, `watch_and_click`) is on, and if not, why not and where
 [docs/local-model.md](local-model.md#with-the-installed-app) says how to turn it on. The model is optional, so
-this line is `ok` or `warn`, never `missing`, and does not change the exit code. The reasons name no folder of
-this machine. Settings → Models shows the same line.
+this line is `ok` or `warn`, never `missing`, and does not change the exit code. `ok` means the agent offers
+the tools; the model loads at their first use, so a broken download or too little memory shows only then. With
+`OPENSKYDIVE_AGENT=classic` the line is `warn`, since that agent does not use them. Your home folder shows as `~`
+and other folders by their last part only. Settings → Models shows the same line.
 
 Add `--ping` to send the chosen model one short request as well. The request uses a few tokens on your model
 account, so the check sends it only when asked.

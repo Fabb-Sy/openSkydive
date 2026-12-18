@@ -93,17 +93,18 @@ pub struct Ping {
     pub reason: String,
 }
 
-/// Whether the jiuwen agent would offer the local model's tools here (the bridge's `local_status`), with no
-/// folder of this machine in the reasons.
+/// Whether the agent would offer the local model's tools here (the bridge's `local_status`), with no user's
+/// folder in the reasons. "Offered" is not "loads": the model loads at its first use.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct LocalModel {
-    /// The jiuwen agent, the one that uses them, is the one chosen (`OPENSKYDIVE_AGENT=jiuwen`).
+    /// The agent that runs uses them: the default one, not `OPENSKYDIVE_AGENT=classic`. When false, `reason`
+    /// says why and the tools say only what this machine could offer.
     pub agent: bool,
     pub locate: bool,
     pub watch_and_click: bool,
     /// Why the first tool missing is not offered.
     pub reason: Option<String>,
-    /// Why the area mode would read the window every cycle instead of the screen stream.
+    /// What the area mode does without the screen stream, and why there is none.
     pub stream: Option<String>,
 }
 
@@ -303,26 +304,35 @@ pub fn local_model_line(probe: &Result<Probe, String>, checkout: bool) -> Line {
             None,
         );
     };
-    let agent = if found.agent { "" } else { " Only the jiuwen agent uses it (OPENSKYDIVE_AGENT=jiuwen)." };
     let reason = found.reason.as_deref().unwrap_or("no reason given");
+    // The bridge's reasons name a checkout's commands (bridge/.venv, scripts/…), which an installed app has not.
+    let checkout_only = !checkout && (reason.contains("bridge/.venv") || reason.contains("scripts/"));
     let guide = if checkout { LOCAL_MODEL_CHECKOUT } else { LOCAL_MODEL_INSTALLED };
-    let fix = Some(format!("To turn on the fast local model, see {guide}"));
+    let fix = Some(if checkout_only {
+        format!("The command above is for a checkout. For the installed app, see {guide}")
+    } else {
+        format!("To turn on the fast local model, see {guide}")
+    });
+    if !found.agent {
+        return line("local_model", Status::Warn, format!("Fast local model: not used: {reason}."), fix);
+    }
     match (found.locate, found.watch_and_click) {
         (true, true) => {
-            let stream = found
-                .stream
-                .as_deref()
-                .map(|why| format!("; the area mode reads the window every cycle: {why}"))
-                .unwrap_or_default();
-            line("local_model", Status::Ok, format!("Fast local model: on (locate and watch_and_click){stream}.{agent}"), None)
+            let stream = found.stream.as_deref().map(|effect| format!("; {effect}")).unwrap_or_default();
+            line(
+                "local_model",
+                Status::Ok,
+                format!("Fast local model: on (locate and watch_and_click; the model loads at its first use){stream}."),
+                None,
+            )
         }
         (true, false) => line(
             "local_model",
             Status::Warn,
-            format!("Fast local model: locate is on; watch_and_click is off: {reason}.{agent}"),
+            format!("Fast local model: locate is on; watch_and_click is off: {reason}."),
             fix,
         ),
-        _ => line("local_model", Status::Warn, format!("Fast local model: off: {reason}.{agent}"), fix),
+        _ => line("local_model", Status::Warn, format!("Fast local model: off: {reason}."), fix),
     }
 }
 

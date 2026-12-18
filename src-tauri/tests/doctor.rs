@@ -523,18 +523,21 @@ fn with_local_model(found: Option<LocalModel>, checkout: bool) -> Line {
 }
 
 #[test]
-fn the_local_model_on_is_ok_and_says_how_the_area_mode_reads_the_window() {
+fn the_local_model_on_is_ok_says_it_loads_at_first_use_and_what_the_area_mode_does() {
     let line = with_local_model(Some(on()), false);
     assert_eq!((line.name, line.status), ("local_model", Status::Ok));
-    assert_eq!(line.text, "Fast local model: on (locate and watch_and_click).");
+    assert_eq!(
+        line.text,
+        "Fast local model: on (locate and watch_and_click; the model loads at its first use)."
+    );
     let without_stream = with_local_model(
         Some(LocalModel {
-            stream: Some("the screen stream helper is not built (…/helper)".into()),
+            stream: Some("the area mode (region) is not offered: no X11".into()),
             ..on()
         }),
         false,
     );
-    assert!(without_stream.text.ends_with("the area mode reads the window every cycle: the screen stream helper is not built (…/helper)."));
+    assert!(without_stream.text.ends_with("first use); the area mode (region) is not offered: no X11."));
 }
 
 #[test]
@@ -554,12 +557,34 @@ fn the_local_model_off_is_a_warning_with_its_reason_and_the_guide_for_this_insta
 }
 
 #[test]
-fn locate_without_watch_and_click_says_why_and_another_agent_is_named() {
+fn a_checkout_command_in_the_reason_is_said_to_be_for_a_checkout_in_an_installed_app() {
+    let no_ocr = LocalModel {
+        watch_and_click: false,
+        reason: Some(
+            "the driver has no text recognition here, and RapidOCR is not installed (ModuleNotFoundError); install \
+             it with uv pip install --python bridge/.venv -e \"bridge[local-ocr]\""
+                .into(),
+        ),
+        ..on()
+    };
+    let installed = with_local_model(Some(no_ocr.clone()), false);
+    assert_eq!(installed.status, Status::Warn);
+    assert!(installed.text.starts_with("Fast local model: locate is on; watch_and_click is off: the driver has no text"));
+    assert!(installed.fix.unwrap().starts_with("The command above is for a checkout. For the installed app, see "));
+    let checkout = with_local_model(Some(no_ocr), true);
+    assert!(checkout.fix.unwrap().starts_with("To turn on the fast local model, see "));
+}
+
+#[test]
+fn the_classic_agent_is_a_warning_first_even_with_both_tools_there() {
     let line = with_local_model(
         Some(LocalModel {
             agent: false,
-            watch_and_click: false,
-            reason: Some("the driver has no text recognition here, and RapidOCR is not installed".into()),
+            reason: Some(
+                "the classic agent is chosen (OPENSKYDIVE_AGENT=classic); only the default agent, jiuwen, uses the \
+                 local model"
+                    .into(),
+            ),
             ..on()
         }),
         false,
@@ -567,9 +592,10 @@ fn locate_without_watch_and_click_says_why_and_another_agent_is_named() {
     assert_eq!(line.status, Status::Warn);
     assert_eq!(
         line.text,
-        "Fast local model: locate is on; watch_and_click is off: the driver has no text recognition here, and \
-         RapidOCR is not installed. Only the jiuwen agent uses it (OPENSKYDIVE_AGENT=jiuwen)."
+        "Fast local model: not used: the classic agent is chosen (OPENSKYDIVE_AGENT=classic); only the default \
+         agent, jiuwen, uses the local model."
     );
+    assert!(line.fix.is_some());
 }
 
 #[test]
