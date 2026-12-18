@@ -5,7 +5,7 @@
 
 It starts the app in demo mode (OPENSKYDIVE_FAKE=1) with its settings and data in a temporary folder, turns on the
 MCP link there, and begins a task through it as another agent would, so the edge ring shows. Then, on the X server:
-- the bar's window is built at start, and shows once the task begins;
+- the bar's window shows once the task begins (it has no X window while the app is idle);
 - four ring strips are mapped, each RING_PX (6) px thin at a scale of 1, with an empty input shape, and the pointer at
   the middle of each lands in the window under it (qa/live/linux_ring_check.py's checks, which this imports);
 - the ring goes away once the task is finished;
@@ -48,6 +48,18 @@ def wait_for(what, seconds: float, every: float = 0.25):
 
 def strips(x: "ring.X", pointer: bool = False) -> list[dict]:
     return [w for w in ring.read(x, pointer) if w["title"] == ring.TITLES[0]]
+
+
+def titled(x: "ring.X") -> list[str]:
+    """Every window title on the X server, to see what is there when a check fails."""
+    found, todo = [], [x.root]
+    while todo:
+        w = todo.pop()
+        todo += x.tree(w)[1]
+        name = x.name(w) if w != x.root else None
+        if name:
+            found.append(f"{name} ({'mapped' if x.attrs(w)[0] else 'unmapped'})")
+    return found
 
 
 def checks(windows: list[dict]) -> list[tuple[bool, str]]:
@@ -108,13 +120,13 @@ def main() -> int:
     with open(log, "wb") as output:
         app = subprocess.Popen([a.app], stdout=output, stderr=subprocess.STDOUT, env=env)
         try:
-            # The bar is built at start and stays hidden until a task begins.
-            built = wait_for(lambda: [w for w in ring.read(x, False) if w["title"] == ring.BAR], 60)
-            results.append((bool(built), "the app built the bar's window within 60 s"))
-            linked = wait_for(mcp_file.exists, 30)
-            results.append((bool(linked), "the app wrote its MCP link file"))
-            if built and linked:
+            # The bar stays hidden, with no X window yet, until a task begins.
+            linked = wait_for(mcp_file.exists, 60)
+            results.append((bool(linked), "the app wrote its MCP link file within 60 s"))
+            if linked:
                 results += asyncio.run(begin_and_check(mcp_file, x))
+            if not all(ok for ok, _ in results):
+                print("windows with a title on the X server:", titled(x))
             results.append((app.poll() is None, "the app is still running"))
         finally:
             app.terminate()
