@@ -48,9 +48,9 @@ namespace OpenSkydive.ScreenStream
     static class H
     {
         internal const uint Magic = 0x5353534F;  // "OSSS"
-        internal const uint Version = 1;
+        internal const uint Version = 2;
         internal const uint FourCCBGRA = 0x42475241;
-        internal const int SlotTable = 256, SlotMeta = 96, Page = 16384;
+        internal const int SlotTable = 512, SlotMeta = 96, Page = 16384;
         internal const int magic = 0, version = 4, width = 8, height = 12, bytesPerRow = 16, pixelFormat = 20;
         internal const int slotCount = 24, displayID = 28, slotOffset = 32, slotStride = 40;
         internal const int regionX = 48, regionY = 56, regionW = 64, regionH = 72, scaleX = 80, scaleY = 88;

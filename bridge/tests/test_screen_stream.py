@@ -859,3 +859,22 @@ def test_through_a_reading_thread_close_from_another_thread_ends_a_wait(helper, 
     s.close()
     waiter.join(timeout=2)
     assert not waiter.is_alive() and got and "closed" in str(got[0])
+
+
+# -- the helpers' layout --------------------------------------------------------------------------------------------
+
+
+def test_every_helper_writes_the_layout_this_bridge_reads():
+    """A helper left at an older layout is refused at start (``_map_header``), so its stream is never used."""
+    import re
+
+    native = Path(__file__).resolve().parents[1] / "native"
+    swift = (native / "screen-stream" / "Sources" / "openskydive-screen-stream" / "main.swift").read_text()
+    linux = (native / "screen-stream-linux" / "screen_stream.c").read_text()
+    windows = (native / "screen-stream-win" / "ScreenStream.cs").read_text()
+    assert int(re.search(r"let kVersion: UInt32 = (\d+)", swift)[1]) == ss.VERSION
+    assert int(re.search(r"let kSlotTable = (\d+)", swift)[1]) == ss.SLOT_TABLE
+    assert int(re.search(r"^#define VERSION (\d+)u$", linux, re.M)[1]) == ss.VERSION
+    assert int(re.search(r"^#define SLOT_TABLE (\d+)$", linux, re.M)[1]) == ss.SLOT_TABLE
+    assert int(re.search(r"const uint Version = (\d+);", windows)[1]) == ss.VERSION
+    assert int(re.search(r"const int SlotTable = (\d+),", windows)[1]) == ss.SLOT_TABLE
