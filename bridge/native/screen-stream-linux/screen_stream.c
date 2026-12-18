@@ -82,9 +82,9 @@
 // --- Layout (must match screen_stream.py) -------------------------------------------------------------------------
 
 #define MAGIC 0x5353534Fu  // "OSSS"
-#define VERSION 1u
+#define VERSION 2u
 #define FOURCC_BGRA 0x42475241u
-#define SLOT_TABLE 256
+#define SLOT_TABLE 512
 #define SLOT_META 96
 #define PAGE 16384
 

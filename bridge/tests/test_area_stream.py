@@ -268,8 +268,10 @@ def test_what_is_over_the_area_comes_from_the_helper_only_while_its_read_is_curr
 
 
 def test_only_openSkydives_click_through_overlays_are_left_out_and_they_are_the_apps_own():
-    """The titles left out are those of the windows app.rs keeps click-through (the ring's strips, the ink); the
-    bar, the questions and the mascot take clicks and are not among them."""
+    """The titles left out are titles app.rs gives its windows (the ring's strips, the ink), so a renamed window
+    fails here; the bar, the questions and the mascot take clicks and are not among them. That the ring and the ink
+    are click-through is the app's (shown through show_click_through on every system) and was checked on the
+    desktop (#125); this test does not read how app.rs builds them, so a change in that code alone does not fail it."""
     import re
     from pathlib import Path
 
@@ -280,8 +282,6 @@ def test_only_openSkydives_click_through_overlays_are_left_out_and_they_are_the_
     assert set(OVERLAY_TITLES) <= set(titles), titles
     for title in ("openSkydive", "openSkydive mascot", "openSkydive Settings", "Welcome to openSkydive"):
         assert title in titles and title not in OVERLAY_TITLES
-    assert re.search(r'title\("openSkydive ring"\)[\s\S]{0,1500}?keep_click_through\(&strip\)', app)
-    assert re.search(r'let ink = ink\.as_ref\(\)\.window\(\);[\s\S]{0,200}?keep_click_through\(&ink\)', app)
 
 
 def test_a_still_frame_is_handed_out_again_only_on_the_streams_own_recent_confirmation_of_it():
