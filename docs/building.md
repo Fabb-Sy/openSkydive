@@ -62,7 +62,7 @@ screen stream helper, the runtime, a first frame from the stream, `openskydive -
 removes it again. It asks for your password twice. It passes when it ends with "Installed, checked and removed".
 
 ```bash
-DISPLAY=:0 scripts/check-linux-install.sh src-tauri/target/release/bundle/deb/openSkydive_0.1.0_arm64.deb
+DISPLAY=:0 scripts/check-linux-install.sh src-tauri/target/release/bundle/deb/openSkydive_0.2.0_arm64.deb
 ```
 
 The nightly build runs it on x86_64, on ubuntu-24.04 (the `linux-deb-install` job). No arm64 machine runs it in

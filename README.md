@@ -623,7 +623,7 @@ from [CITATION.cff](CITATION.cff).
   author  = {Yuan, Kai and Wang, Hongxing},
   title   = {{openSkydive}: An Open-Source Desktop Overlay for Computer-Use Agents},
   year    = {2026},
-  version = {0.1.0},
+  version = {0.2.0},
   url     = {https://github.com/ThinkFlowLab/openSkydive}
 }
 ```
