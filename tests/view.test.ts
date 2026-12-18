@@ -1270,6 +1270,44 @@ describe("a question's picture", () => {
   });
 });
 
+describe("the steps, while a question is open", () => {
+  const steps = Array.from({ length: 5 }, (_, i): OverlayInput => ({ type: "step", task: "t1", n: i + 1, title: `Step ${i + 1}`, dry: false }));
+  const ask: OverlayInput = { type: "confirm", task: "t1", id: "c1", question: "Take over your mouse and keyboard?", allow: "Take over" } as OverlayInput;
+  const shownRows = (): string[] =>
+    [...root.querySelectorAll<HTMLElement>("[data-part=steps] li")].filter((row) => !row.hidden).map((row) => row.textContent ?? "");
+  const more = (): HTMLButtonElement | null => root.querySelector<HTMLButtonElement>("[data-part=steps-more]:not([hidden])");
+
+  it("are folded to the last one, so the question opens near the top; Show all steps unfolds them", () => {
+    // On Linux, Windows and a Mac (12-18) the take-over question opened under the steps, and its picture went below
+    // the panel: Take over came only after scrolling or "Show the rest", and recording scripts missed it.
+    show(state([...started, ...steps, ask, { type: "ui/open" }]));
+    expect(shownRows()).toEqual(["Step 5"]);
+    expect(more()?.textContent).toBe("Show all 5 steps");
+    expect(more()?.getAttribute("aria-expanded")).toBe("false");
+    more()?.click();
+    expect(shownRows()).toEqual(["Step 1", "Step 2", "Step 3", "Step 4", "Step 5"]);
+    expect(more()?.textContent).toBe("Show less");
+    expect(more()?.getAttribute("aria-expanded")).toBe("true");
+    more()?.click();
+    expect(shownRows()).toEqual(["Step 5"]);
+  });
+
+  it("are all shown again once the question is answered, and while none is open", () => {
+    show(state([...started, ...steps, { type: "ui/open" }]));
+    expect(shownRows()).toHaveLength(5);
+    expect(more()).toBeNull();
+    show(state([...started, ...steps, ask, { type: "ui/open" }, { type: "ui/answer", allow: false }, { type: "ui/open" }]));
+    expect(shownRows()).toHaveLength(5);
+    expect(more()).toBeNull();
+  });
+
+  it("offer nothing to unfold when there is only one step", () => {
+    show(state([...started, steps[0] as OverlayInput, ask, { type: "ui/open" }]));
+    expect(shownRows()).toEqual(["Step 1"]);
+    expect(more()).toBeNull();
+  });
+});
+
 describe("an area agreement", () => {
   const busy: OverlayInput = { type: "hands", task: "t1", state: "busy", agreement: "a1" };
 

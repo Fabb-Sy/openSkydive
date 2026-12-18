@@ -238,6 +238,8 @@ body {
   border-right-color: transparent;
   animation: spin 0.9s linear infinite;
 }
+/* While a question is open the steps are folded to the last one; this unfolds them, under the steps' text. */
+.steps-more { display: block; margin: 2px 0 0 24px; }
 .steps li[data-dry="true"]::after { content: " · dry run"; color: var(--blue); font-size: 11px; }
 
 .ask, .result { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }

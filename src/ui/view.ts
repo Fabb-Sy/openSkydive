@@ -597,6 +597,9 @@ class Panel {
   /** Each history row's "Show all", in the page only while its request is cut off or unfolded. */
   private readonly more: HTMLButtonElement[] = [];
   private unfoldedFor = "";
+  /** "Show all steps" under the last step while a question is open, and the question it was unfolded for. */
+  private readonly stepsMore: HTMLButtonElement;
+  private stepsUnfoldedFor = "";
   private last: OverlayState | null = null;
   private readonly result: HTMLElement;
   private readonly answer: HTMLElement;
@@ -656,6 +659,12 @@ class Panel {
     this.sharing = el("span", { class: "tag", "data-part": "sharing" });
     this.nowButtons = new ButtonRow(emit, "actions");
     this.steps = el("ol", { class: "steps", "data-part": "steps" });
+    this.stepsMore = el("button", { type: "button", class: "turn-more steps-more", "data-part": "steps-more", "aria-expanded": "false" });
+    this.stepsMore.addEventListener("click", () => {
+      const id = this.last?.phase === "confirm" ? (this.last.confirm?.id ?? "") : "";
+      this.stepsUnfoldedFor = this.stepsUnfoldedFor === id ? "" : id;
+      if (this.last !== null) this.updateSteps(this.last, isRunning(this.last.phase));
+    });
     this.question = el("p", { class: "question", "data-part": "question" });
     this.questionBlock = new AskBlock("question-block", BRIDGE_LABEL, this.question);
     this.pictureMissing = el("p", { class: "picture-missing", "data-part": "picture-missing", role: "alert" }, [PICTURE_MISSING]);
@@ -687,6 +696,7 @@ class Panel {
     this.now = el("section", { class: "now", "data-part": "now" }, [
       el("div", { class: "now-head" }, [this.request, this.sharing, this.elapsed, this.nowButtons.node]),
       this.steps,
+      this.stepsMore,
       this.ask,
       this.result,
     ]);
@@ -853,6 +863,22 @@ class Panel {
       setAttr(row, "data-dry", step.dry ? "true" : null);
     });
     setShown(this.steps, state.steps.length > 0);
+    this.foldSteps(state);
+  }
+
+  /**
+   * While a question is open, the steps are folded to the last one, so the question opens near the top of the panel
+   * instead of under them; "Show all N steps" unfolds them. Nothing is scrolled, and what counts as seen is unchanged.
+   */
+  private foldSteps(state: OverlayState): void {
+    const id = state.phase === "confirm" ? (state.confirm?.id ?? "") : "";
+    const rows = [...this.steps.children] as HTMLElement[];
+    const foldable = id !== "" && rows.length > 1;
+    const open = foldable && this.stepsUnfoldedFor === id;
+    rows.forEach((row, i) => setShown(row, !foldable || open || i === rows.length - 1));
+    setShown(this.stepsMore, foldable);
+    setText(this.stepsMore, open ? "Show less" : `Show all ${rows.length} steps`);
+    setAttr(this.stepsMore, "aria-expanded", String(open));
   }
 
   private updateAsk(state: OverlayState, labels: KeyLabels): void {
