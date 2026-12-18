@@ -11,7 +11,8 @@ use serde::Deserialize;
 use tauri::menu::{Menu, MenuBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder, Window,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
@@ -32,6 +33,7 @@ use crate::login_env;
 use crate::notes::{self, AppNotes, NotesFile};
 use crate::permissions::{self, Permissions};
 use crate::remote::{self, RemoteAction, RemoteHub, Reply};
+use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
 use crate::settings::{Appearance, FileStore, Settings, SettingsStore};
 use crate::shortcuts::{self, Platform};
@@ -83,6 +85,8 @@ struct Core {
     update: Mutex<Option<Update>>,
     /// Wakes the update watcher early, when its switch in Settings changes.
     update_nudge: mpsc::Sender<()>,
+    /// The edge ring and whether the guide ink is up, as last asked by the overlay. Used on the main thread only.
+    marks: Mutex<Marks>,
 }
 
 fn now_ms() -> u64 {
@@ -105,15 +109,16 @@ fn hidden_from_capture() -> bool {
 }
 
 /// True when the scripted demo agent runs instead of a model (scripts/start.sh --demo).
-fn demo() -> bool {
+fn demo_from_env() -> bool {
     std::env::var("OPENSKYDIVE_FAKE").is_ok_and(|v| v == "1")
 }
 
-fn bridge_invocation(app: &AppHandle) -> Invocation {
-    let settings = app.state::<Core>().store.load();
-    let dir = bridge_dir(app.path().resource_dir().ok());
-    let fake = demo();
-    let mut invocation = Invocation::bridge(&dir, fake, cfg!(windows));
+/// How to start the bridge for `settings`, before any key is added. Choosing the Demo model
+/// starts the scripted agent (`--fake`), as `scripts/start.sh --demo` does: no model, no
+/// network and no clicks, so no key is looked up for it.
+fn invocation_for(settings: &Settings, dir: &std::path::Path, env_fake: bool, windows: bool) -> Invocation {
+    let fake = env_fake || settings.model.is_demo();
+    let mut invocation = Invocation::bridge(dir, fake, windows);
     invocation.env.extend(settings.model.env());
     if !settings.confirm_risky {
         invocation.args.push("--no-confirm".into());
@@ -127,6 +132,13 @@ fn bridge_invocation(app: &AppHandle) -> Invocation {
     let pause = if settings.pause_on_input { "1" } else { "0" };
     invocation.env.push(("OPENSKYDIVE_PAUSE_ON_INPUT".into(), pause.into()));
     invocation.env.push(("PYTHONUNBUFFERED".into(), "1".into()));
+    invocation
+}
+
+fn bridge_invocation(app: &AppHandle) -> Invocation {
+    let settings = app.state::<Core>().store.load();
+    let dir = bridge_dir(app.path().resource_dir().ok());
+    let mut invocation = invocation_for(&settings, &dir, demo_from_env(), cfg!(windows));
     if let Some(name) = key_variable(&settings.model.provider) {
         if let Some(value) = keys::find_key(name, &login_env::lookup, &SystemVault) {
             invocation.env.push((name.into(), value));
@@ -168,7 +180,7 @@ fn work_areas(win: &WebviewWindow) -> Vec<Area> {
         .unwrap_or_default()
 }
 
-fn cover_screen(win: &WebviewWindow) {
+fn cover_screen(win: &Window) {
     if let Some(monitor) = win.primary_monitor().ok().flatten() {
         let _ = win.set_position(*monitor.position());
         let _ = win.set_size(*monitor.size());
@@ -486,6 +498,24 @@ fn forward_state(app: AppHandle, state: serde_json::Value) {
     let _ = app.emit_to(MASCOT, "overlay-state", &state);
 }
 
+/// The overlay's marks: the edge ring while the agent acts, and the full-screen ink only while a guide shows a mark.
+#[tauri::command]
+fn set_marks(app: AppHandle, core: tauri::State<'_, Core>, marks: Marks) {
+    let mut held = core.marks.lock().unwrap();
+    let change = ring::change(*held, marks);
+    *held = marks;
+    drop(held);
+    if let Some(next) = change.ring {
+        show_ring(&app, next);
+    }
+    if let Some(wanted) = change.ink {
+        if let Some(ink) = app.get_webview_window(INK) {
+            let ink = ink.as_ref().window();
+            let _ = if wanted && see_through(&ink) { show_ink(&ink) } else { ink.hide() };
+        }
+    }
+}
+
 #[tauri::command]
 fn mascot_clicked(app: AppHandle) {
     shortcut_fired(&app, "toggle");
@@ -547,12 +577,15 @@ fn platform() -> &'static str {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct NewEntry {
     request: String,
     mode: String,
     outcome: String,
     summary: String,
     steps: u32,
+    #[serde(default)]
+    duration_ms: Option<u64>,
 }
 
 #[tauri::command]
@@ -568,6 +601,7 @@ fn record_history(core: tauri::State<'_, Core>, entry: NewEntry) {
         outcome: entry.outcome,
         summary: entry.summary,
         steps: entry.steps,
+        duration_ms: entry.duration_ms,
     };
     let _ = core.history.append(&entry);
 }
@@ -608,12 +642,12 @@ fn clear_history(core: tauri::State<'_, Core>) -> Result<(), String> {
 /// Async, so a slow login shell never holds up the main thread.
 #[tauri::command]
 async fn key_status(app: AppHandle) -> serde_json::Value {
-    let provider = app.state::<Core>().store.load().model.provider;
-    let variable = key_variable(&provider);
+    let model = app.state::<Core>().store.load().model;
+    let variable = key_variable(&model.provider);
     let found = variable
         .map(|name| keys::find_key(name, &login_env::lookup, &SystemVault).is_some())
         .unwrap_or(true);
-    serde_json::json!({ "variable": variable, "found": found })
+    serde_json::json!({ "variable": variable, "found": found, "demo": model.is_demo() })
 }
 
 #[tauri::command]
@@ -654,8 +688,13 @@ fn close_welcome(app: AppHandle) {
 
 /// Whether the agent is missing a permission or its key, so the welcome window should open.
 fn needs_welcome(app: &AppHandle) -> bool {
+    let model = app.state::<Core>().store.load().model;
+    // Demo clicks nothing and calls no model, so it needs neither permission nor a key.
+    if model.is_demo() {
+        return false;
+    }
     let granted = permissions::check(&bridge_dir(app.path().resource_dir().ok())).is_ok_and(|p| p.all());
-    let provider = app.state::<Core>().store.load().model.provider;
+    let provider = model.provider;
     let key =
         key_variable(&provider).is_none_or(|name| keys::find_key(name, &login_env::lookup, &SystemVault).is_some());
     !(granted && key)
@@ -762,22 +801,69 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
         .inner_size(MASCOT_SIZE.0, MASCOT_SIZE.1)
         .visible(false)
         .build()?;
+    let ink = ink.as_ref().window();
     above_the_dock(&ink);
     keep_click_through(&ink);
     follow_compositor(&ink);
-    if see_through(&ink) {
-        show_ink(&ink)?;
+    for side in ring::SIDES {
+        let strip = tauri::window::WindowBuilder::new(app, side)
+            .title("openSkydive ring")
+            .decorations(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .shadow(false)
+            .focused(false)
+            .focusable(false)
+            .visible_on_all_workspaces(true)
+            // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
+            .content_protected(hidden_from_capture())
+            .visible(false)
+            .build()?;
+        above_the_dock(&strip);
+        keep_click_through(&strip);
     }
     Ok(())
 }
 
-fn show_ink(ink: &WebviewWindow) -> tauri::Result<()> {
+/// Shows the four edge strips in the ring's colour, or hides them. A strip is a plain window with no web view.
+fn show_ring(app: &AppHandle, next: Ring) {
+    let strips: Vec<Window> = ring::SIDES.iter().filter_map(|side| app.get_window(side)).collect();
+    let Some(color) = next.color() else {
+        for strip in &strips {
+            let _ = strip.hide();
+        }
+        return;
+    };
+    let Some(screen) = strips.first().and_then(|strip| strip.primary_monitor().ok().flatten()) else {
+        return;
+    };
+    let (at, size) = (screen.position(), screen.size());
+    let rects = ring::strips(at.x, at.y, size.width, size.height, screen.scale_factor());
+    for (strip, rect) in strips.iter().zip(rects) {
+        let _ = strip.set_background_color(Some(color.into()));
+        if !strip.is_visible().unwrap_or(false) {
+            let _ = show_click_through(strip);
+        }
+        // Placed once it is up: at this level, showing it moves it off the top of the screen.
+        let _ = strip.set_position(PhysicalPosition::new(rect.x, rect.y));
+        let _ = strip.set_size(PhysicalSize::new(rect.w, rect.h));
+    }
+}
+
+/// Shows a window that never takes the mouse.
+fn show_click_through(win: &Window) -> tauri::Result<()> {
     #[cfg(not(target_os = "linux"))]
-    ink.set_ignore_cursor_events(true)?;
-    ink.show()?;
+    win.set_ignore_cursor_events(true)?;
+    win.show()?;
     // Shown first on Linux: tao panics on click-through for a window that is not shown yet (tao#1409).
     #[cfg(target_os = "linux")]
-    ink.set_ignore_cursor_events(true)?;
+    win.set_ignore_cursor_events(true)?;
+    Ok(())
+}
+
+fn show_ink(ink: &Window) -> tauri::Result<()> {
+    show_click_through(ink)?;
     // Placed once it is up: at this level, showing it moves it off the top of the screen.
     cover_screen(ink);
     Ok(())
@@ -786,9 +872,9 @@ fn show_ink(ink: &WebviewWindow) -> tauri::Result<()> {
 /// Openbox reads a click-through shape only when it changes after the window manager takes the window, which is
 /// after `show` returns, so its frame would catch every click: set the shape again on the resize that follows.
 #[cfg(target_os = "linux")]
-fn keep_click_through(ink: &WebviewWindow) {
-    let again = ink.clone();
-    ink.on_window_event(move |event| {
+fn keep_click_through(win: &Window) {
+    let again = win.clone();
+    win.on_window_event(move |event| {
         if let tauri::WindowEvent::Resized(_) = event {
             if again.is_visible().unwrap_or(false) {
                 let _ = again.set_ignore_cursor_events(true);
@@ -798,31 +884,32 @@ fn keep_click_through(ink: &WebviewWindow) {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn keep_click_through(_ink: &WebviewWindow) {}
+fn keep_click_through(_win: &Window) {}
 
 /// Without a compositor, X draws the see-through ink as a black screen over everything, so it stays hidden there.
 #[cfg(target_os = "linux")]
-fn see_through(ink: &WebviewWindow) -> bool {
+fn see_through(ink: &Window) -> bool {
     use gtk::prelude::WidgetExt;
     ink.gtk_window()
         .is_ok_and(|window| window.screen().is_some_and(|screen| screen.is_composited()))
 }
 
 #[cfg(not(target_os = "linux"))]
-fn see_through(_ink: &WebviewWindow) -> bool {
+fn see_through(_ink: &Window) -> bool {
     true
 }
 
-/// The compositor can stop or start while the app runs: the ink hides with it and comes back with it.
+/// The compositor can stop or start while the app runs: the ink hides with it and comes back with it, if a guide
+/// mark still wants it. The edge strips are solid, so they need no compositor.
 #[cfg(target_os = "linux")]
-fn follow_compositor(ink: &WebviewWindow) {
+fn follow_compositor(ink: &Window) {
     use gtk::prelude::WidgetExt;
     let Some(screen) = ink.gtk_window().ok().and_then(|window| window.screen()) else {
         return;
     };
     let ink = ink.clone();
     screen.connect_composited_changed(move |screen| {
-        if screen.is_composited() {
+        if screen.is_composited() && ink.state::<Core>().marks.lock().unwrap().ink {
             let _ = show_ink(&ink);
         } else {
             let _ = ink.hide();
@@ -831,7 +918,7 @@ fn follow_compositor(ink: &WebviewWindow) {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn follow_compositor(_ink: &WebviewWindow) {}
+fn follow_compositor(_ink: &Window) {}
 
 /// macOS window levels: the Dock draws at 20, so the ink must sit higher to mark a Dock icon.
 const DOCK_LEVEL: isize = 20;
@@ -841,9 +928,9 @@ const INK_LEVEL: isize = 25;
 const POP_UP_MENU_LEVEL: isize = 101;
 const _: () = assert!(INK_LEVEL > DOCK_LEVEL && INK_LEVEL < POP_UP_MENU_LEVEL);
 
-/// Raises the ink window above the Dock, so a guide circle around a Dock icon is not hidden under it.
+/// Raises the ink and the edge strips above the Dock, so a guide circle around a Dock icon is not hidden under it.
 #[cfg(target_os = "macos")]
-fn above_the_dock(window: &WebviewWindow) {
+fn above_the_dock(window: &Window) {
     let Ok(ns_window) = window.ns_window() else { return };
     let ns_window = ns_window.cast::<objc2::runtime::AnyObject>();
     if ns_window.is_null() {
@@ -856,7 +943,7 @@ fn above_the_dock(window: &WebviewWindow) {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn above_the_dock(_window: &WebviewWindow) {}
+fn above_the_dock(_window: &Window) {}
 
 /// Matches `--radius` in glass.css, so the window's edge and the CSS border share one curve.
 #[cfg(target_os = "macos")]
@@ -1138,6 +1225,12 @@ fn shortcut_fired(app: &AppHandle, action: &str) {
 fn serve_mcp_if_asked(package: &tauri::PackageInfo) {
     let command_line: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     match crate::mcp_mode::arguments(&command_line) {
+        Some(Ok(arguments)) if crate::mcp_mode::print_config_asked(&arguments) => {
+            std::process::exit(crate::mcp_mode::print_config());
+        }
+        Some(Ok(arguments)) if crate::mcp_mode::print_config_with_other_arguments(&arguments) => {
+            std::process::exit(crate::mcp_mode::print_config_usage_error());
+        }
         Some(Ok(arguments)) => {
             let resources = tauri::utils::platform::resource_dir(package, &tauri::Env::default());
             std::process::exit(crate::mcp_mode::serve(&bridge_dir(resources.ok()), &arguments));
@@ -1153,9 +1246,9 @@ fn serve_mcp_if_asked(package: &tauri::PackageInfo) {
 /// Checks the setup and exits instead of starting the app when the command line starts with `--doctor`.
 fn check_setup_if_asked(context: &tauri::Context) {
     let command_line: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-    let ping = match crate::doctor::ping_asked(&command_line) {
+    let asked = match crate::doctor::options(&command_line) {
         None => return,
-        Some(Ok(ping)) => ping,
+        Some(Ok(asked)) => asked,
         Some(Err(message)) => {
             eprintln!("openSkydive --doctor: {message}");
             std::process::exit(2);
@@ -1167,7 +1260,7 @@ fn check_setup_if_asked(context: &tauri::Context) {
     let (config, _) = crate::dev_home::folders(home.as_deref(), platform.clone(), platform);
     let settings = FileStore::new(config.join("settings.json")).load();
     let resources = tauri::utils::platform::resource_dir(context.package_info(), &tauri::Env::default());
-    std::process::exit(crate::doctor::check(&bridge_dir(resources.ok()), &settings.model, ping));
+    std::process::exit(crate::doctor::check(&bridge_dir(resources.ok()), &settings.model, asked));
 }
 
 pub fn run() {
@@ -1236,6 +1329,7 @@ pub fn run() {
             std::thread::spawn(move || queue.iter().for_each(|line| worker.send(&line)));
             let spot_file = SpotFile::new(config.join("bar-spot.json"));
             let (nudge, nudges) = mpsc::channel::<()>();
+            app.manage(crate::voice::Voice::default());
             app.manage(Core {
                 agent,
                 commands: Mutex::new(commands),
@@ -1265,6 +1359,7 @@ pub fn run() {
                 mcp_file: std::env::var_os("OPENSKYDIVE_MCP_FILE")
                     .map(PathBuf::from)
                     .unwrap_or(data.join("mcp.json")),
+                marks: Mutex::new(Marks::default()),
             });
             build_overlay_windows(&handle)?;
             build_tray(&handle)?;
@@ -1274,7 +1369,7 @@ pub fn run() {
             let watcher = handle.clone();
             std::thread::spawn(move || watch_updates(watcher, nudges));
             show_mascot(&handle, settings.appearance == Appearance::Mascot);
-            if !demo() {
+            if !demo_from_env() {
                 // The check starts the helper and may ask the login shell for the key: off the main thread.
                 let checking = handle.clone();
                 std::thread::spawn(move || {
@@ -1304,6 +1399,7 @@ pub fn run() {
             reset_permission,
             close_welcome,
             forward_state,
+            set_marks,
             mascot_clicked,
             get_settings,
             save_settings,
@@ -1321,6 +1417,9 @@ pub fn run() {
             open_settings,
             update_status,
             open_update,
+            crate::voice::voice_status,
+            crate::voice::voice_start,
+            crate::voice::voice_stop,
         ])
         .run(context)
         .expect("openSkydive failed to start");
@@ -1336,6 +1435,28 @@ mod tests {
         let alpha = |x: usize, y: usize| rgba[(y * w + x) * 4 + 3];
         let corners = [alpha(0, 0), alpha(w - 1, 0), alpha(0, h - 1), alpha(w - 1, h - 1)];
         (corners.into_iter().max().unwrap(), rgba.chunks(4).any(|pixel| pixel[3] == 255))
+    }
+
+    #[test]
+    fn choosing_demo_starts_the_bridge_with_fake_and_no_key_variable() {
+        let settings = Settings {
+            model: crate::model_ref::ModelRef::demo(),
+            ..Settings::default()
+        };
+        let invocation = invocation_for(&settings, std::path::Path::new("/bridge"), false, false);
+        assert!(invocation.args.iter().any(|arg| arg == "--fake"), "{:?}", invocation.args);
+        assert!(invocation
+            .env
+            .contains(&("OPENSKYDIVE_PROVIDER".to_string(), "demo".to_string())));
+        assert_eq!(key_variable(&settings.model.provider), None);
+    }
+
+    #[test]
+    fn a_real_model_does_not_start_the_bridge_with_fake() {
+        let invocation = invocation_for(&Settings::default(), std::path::Path::new("/bridge"), false, false);
+        assert!(!invocation.args.iter().any(|arg| arg == "--fake"), "{:?}", invocation.args);
+        let from_env = invocation_for(&Settings::default(), std::path::Path::new("/bridge"), true, false);
+        assert!(from_env.args.iter().any(|arg| arg == "--fake"));
     }
 
     #[test]
