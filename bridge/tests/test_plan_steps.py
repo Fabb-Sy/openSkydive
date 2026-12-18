@@ -472,3 +472,28 @@ def test_a_type_step_types_at_most_max_type_chars_and_says_to_split_longer_text(
     assert _plan_of(typing("a" * MAX_TYPE_CHARS)).steps[0].text == "a" * MAX_TYPE_CHARS
     with pytest.raises(InvalidStep, match=f"{MAX_TYPE_CHARS + 1} characters.*split it into several type steps"):
         _plan_of(typing("a" * (MAX_TYPE_CHARS + 1)))
+
+
+def test_a_plan_with_a_type_step_too_long_anywhere_runs_none_of_its_steps():
+    """(review of #163, 1) The text's length does not depend on the screen, so a type step too long anywhere in the
+    plan refuses the whole plan: the valid steps before it do not type half of what the model meant."""
+    from openskydive_bridge.plan_steps import MAX_TYPE_CHARS
+
+    hello = {"kind": "type", "title": "a", "text": "Hello ", "expect": {"kind": "none"}}
+    long = {"kind": "type", "title": "b", "text": "x" * (MAX_TYPE_CHARS + 1), "expect": {"kind": "none"}}
+    with pytest.raises(InvalidStep, match=r"^step 2 types 201 characters.*split it.*nothing was run$"):
+        _plan_of(hello, long)
+    with pytest.raises(InvalidStep, match="step 3 types"):
+        _plan_of(_CLICK, hello, long)
+
+
+def test_the_type_limit_counts_utf16_units_so_an_emoji_counts_twice():
+    """(review of #163, 4) A driver that sends one key event per UTF-16 unit types an emoji as two: the limit counts
+    those units, so text of emoji stays as quick to type as the same number of plain characters."""
+    from openskydive_bridge.plan_steps import MAX_TYPE_CHARS, type_length
+
+    assert type_length("a中é") == 3 and type_length("😀") == 2
+    half = "😀" * (MAX_TYPE_CHARS // 2)
+    assert _plan_of({"kind": "type", "title": "a", "text": half, "expect": {"kind": "none"}}).steps[0].text == half
+    with pytest.raises(InvalidStep, match=f"{MAX_TYPE_CHARS + 2} characters"):
+        _plan_of({"kind": "type", "title": "a", "text": half + "😀", "expect": {"kind": "none"}})

@@ -514,10 +514,15 @@ async def test_a_driven_step_is_cut_at_the_limit_and_by_a_pause_and_the_desktop_
 
 async def test_a_cut_run_plan_step_is_told_as_a_step_and_keeps_the_model_on_run_plan(short):
     """(review of #159, N1) The computer_use wording sends the model to separate computer_use calls; a run_plan step's
-    note says the rest of the plan did not run, that typing may be partial, and to send the plan again."""
-    out = await limited(Calls(5), BLIND, None, reset=Resets(), plan_step=True)
+    note says the rest of the plan did not run and to send the plan again, and only a cut type step adds that its
+    typing may be partial."""
+    typing = 'computer.app("TextEdit").type_text("Hello")'
+    out = await limited(Calls(5), typing, None, reset=Resets(), plan_step=True)
     assert isinstance(out, Cut) and "one run_plan step may not run longer" in out.note
     assert "send it again from this step, in a new plan" in out.note and "typed only part of its text" in out.note
+    out = await limited(Calls(5), BLIND, None, reset=Resets(), plan_step=True)
+    assert isinstance(out, Cut) and "one run_plan step may not run longer" in out.note
+    assert "typed only part of its text" not in out.note
     assert STEP_HINT not in out.note and WATCH_HINT not in out.note
     arbiter = Arbiter()
     running = asyncio.ensure_future(limited(Calls(5), BLIND, arbiter.held, reset=Resets(), plan_step=True))

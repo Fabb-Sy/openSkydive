@@ -31,6 +31,17 @@ MAX_WAIT = 10.0
 # a cut step has typed only part of its text; 200 characters leave 75 ms a character. Not measured on a desktop: the
 # driver's typing speed per system is not known here (review of #159, N2).
 MAX_TYPE_CHARS = 200
+
+
+def type_length(text: str) -> int:
+    """How long a type step's text is against MAX_TYPE_CHARS: in UTF-16 units, so an emoji or another character outside
+    the Basic Multilingual Plane counts as two, as a driver that sends one key event per UTF-16 unit types it."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def too_long(number: int, text: str) -> str:
+    return (f"step {number} types {type_length(text)} characters, more than one step may type ({MAX_TYPE_CHARS}): "
+            "split it into several type steps, in order")
 MAX_PAGES = 10.0
 
 STEP_SCHEMA = {
@@ -714,8 +725,8 @@ def read_step(data: object, tree: str | None) -> Step:
         raise InvalidStep(f"{kind} needs text")
     if kind == "type" and any(ord(c) < 32 for c in data["text"]):
         raise InvalidStep("type text must be one line; press Return with a key step")
-    if kind == "type" and len(data["text"]) > MAX_TYPE_CHARS:
-        raise InvalidStep(f"type text is {len(data['text'])} characters, more than one step may type "
+    if kind == "type" and type_length(data["text"]) > MAX_TYPE_CHARS:
+        raise InvalidStep(f"type text is {type_length(data['text'])} characters, more than one step may type "
                           f"({MAX_TYPE_CHARS}): split it into several type steps, in order")
     if kind == "scroll" and direction not in DIRECTIONS:
         raise InvalidStep(f"scroll needs direction, one of {list(DIRECTIONS)}")
@@ -828,7 +839,8 @@ def unchecked_then_focus(before: list[Step], step: Step) -> bool:
 
 
 def read_plan(data: object, tree: str | None) -> Plan:
-    """The plan in a tool input: every step is checked; the valid ones before the first invalid one run."""
+    """The plan in a tool input: every step is checked; the valid ones before the first invalid one run, except that a
+    type step longer than MAX_TYPE_CHARS anywhere in the plan stops all of it."""
     if isinstance(data, str):
         try:
             data = json.loads(data)
@@ -844,6 +856,12 @@ def read_plan(data: object, tree: str | None) -> Plan:
         raise InvalidStep(f"steps must be a list of 1 to {MAX_STEPS} steps")
     done = data.get("done") is True
     summary = data.get("summary") if isinstance(data.get("summary"), str) else ""
+    # The length of a type step's text does not depend on the screen, so it is checked for every step before any runs:
+    # a plan with one step too long types nothing, rather than its first steps and then not the rest.
+    for number, item in enumerate(raw, 1):
+        if isinstance(item, dict) and item.get("kind") == "type" and isinstance(item.get("text"), str) \
+                and type_length(item["text"]) > MAX_TYPE_CHARS:
+            raise InvalidStep(f"{too_long(number, item['text'])}; nothing was run")
     steps, cut = [], ""
     for number, item in enumerate(raw, 1):
         try:

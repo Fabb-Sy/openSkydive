@@ -216,15 +216,24 @@ PLAN_TYPE_HINT = ("A type step cut short may have typed only part of its text: r
                   "and send long text in several type steps.")
 
 
-def plan_limit_note(seconds: float, was_reset: bool = True) -> str:
+def types_text(code: str) -> bool:
+    """Whether a run_plan step's code types text (plan_steps.step_code writes ``.type_text(...)`` for a type step)."""
+    return ".type_text(" in (code or "")
+
+
+def _type_hint(code: str) -> str:
+    return " " + PLAN_TYPE_HINT if types_text(code) else ""
+
+
+def plan_limit_note(seconds: float, was_reset: bool = True, code: str = "") -> str:
     return (f"Stopped after {seconds:g} s: one run_plan step may not run longer ({INPUT_CALL_LIMIT:g} s for a step "
             f"that sends input, {READ_CALL_LIMIT:g} s for the rest). " + (RESET_SAID if was_reset else NOT_RESET_SAID)
-            + " " + PLAN_TYPE_HINT + " The rest of the plan did not run: send it again from this step, in a new plan.")
+            + _type_hint(code) + " The rest of the plan did not run: send it again from this step, in a new plan.")
 
 
-def plan_paused_note(was_reset: bool = True) -> str:
+def plan_paused_note(was_reset: bool = True, code: str = "") -> str:
     return ("Stopped: the user paused the task while this run_plan step ran. " + (RESET_SAID if was_reset else NOT_RESET_SAID)
-            + " " + PLAN_TYPE_HINT + " Once the task goes on, send the rest of the plan again from this step.")
+            + _type_hint(code) + " Once the task goes on, send the rest of the plan again from this step.")
 
 
 def paused_note(was_reset: bool = True) -> str:
@@ -302,5 +311,5 @@ async def limited(start: Callable[[], Awaitable[Any]], code: str, held: Callable
     if hold is not None and hold in done:
         if hold.result() == "stop":
             return Cut(STOPPED_NOTE)
-        return Cut(plan_paused_note(was_reset) if plan_step else paused_note(was_reset))
-    return Cut(plan_limit_note(limit, was_reset) if plan_step else limit_note(limit, offers_watch, was_reset))
+        return Cut(plan_paused_note(was_reset, code) if plan_step else paused_note(was_reset))
+    return Cut(plan_limit_note(limit, was_reset, code) if plan_step else limit_note(limit, offers_watch, was_reset))
