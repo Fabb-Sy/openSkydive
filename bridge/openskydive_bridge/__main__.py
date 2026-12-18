@@ -13,7 +13,7 @@ from .pointer import screen_size
 from .protocol import Event, StepAnswer, encode_event, encode_reply
 from .redact import Redactor, scrub_stderr
 from .scope import EveryApp, OneApp, Scope
-from .server import serve
+from .server import CLOSE_SECONDS, end_within, serve
 from .session import Session
 from .stdio import claim_stdout, stdin_reader
 
@@ -107,7 +107,7 @@ async def _run(args, redactor: Redactor) -> None:
         foreground=None if args.fake else desktop_foreground(),
     )
     try:
-        await serve(stdin_reader(), session)
+        await serve(stdin_reader(), session, on_input_end=lambda: end_within(CLOSE_SECONDS))
     finally:
         await agent.close()
         await desktop.close()

@@ -2,7 +2,9 @@ import asyncio
 import json
 
 from openskydive_bridge.fake_agent import FakeAgent
-from openskydive_bridge.server import serve
+import threading
+
+from openskydive_bridge.server import end_within, serve
 from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.session import Session
 
@@ -86,3 +88,47 @@ async def test_a_command_that_blows_up_does_not_end_the_bridge(caplog):
         pipe.write(line)
     await serve(pipe.read_line, session)
     assert session.handled == 2 and "RuntimeError" in caplog.text
+
+
+class Stuck:
+    """A session whose running task does not let go when the app goes away (seen on Windows: a task killed while
+    it asked for a confirmation kept going and its close never returned, so the bridge outlived the app)."""
+
+    async def handle(self, command):
+        pass
+
+    async def close(self):
+        await asyncio.Event().wait()
+
+
+async def test_the_end_of_input_arranges_the_bridges_end_even_when_the_session_does_not_let_go():
+    pipe, ended = Pipe(), asyncio.Event()
+    server = asyncio.create_task(serve(pipe.read_line, Stuck(), on_input_end=ended.set))
+    pipe.write(START)
+    pipe.write(EOF_LINE)
+    await asyncio.wait_for(ended.wait(), 2)
+    assert not server.done()  # still closing: what on_input_end arranged has to end the process
+    server.cancel()
+
+
+async def test_a_command_line_does_not_arrange_the_bridges_end():
+    pipe, ended = Pipe(), []
+    server = asyncio.create_task(serve(pipe.read_line, Stuck(), on_input_end=lambda: ended.append(1)))
+    pipe.write(START)
+    await asyncio.sleep(0.05)
+    assert ended == []
+    server.cancel()
+
+
+def test_end_within_ends_the_process_when_closing_takes_too_long(caplog):
+    exited = threading.Event()
+    end_within(0.05, exit=lambda code: exited.set())
+    assert exited.wait(2)
+    assert "did not end within" in caplog.text
+
+
+def test_end_within_leaves_a_close_that_finished_alone():
+    exited = threading.Event()
+    timer = end_within(0.05, exit=lambda code: exited.set())
+    timer.cancel()
+    assert not exited.wait(0.2)
