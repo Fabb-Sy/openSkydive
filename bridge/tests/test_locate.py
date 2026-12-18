@@ -420,3 +420,13 @@ def test_the_prompt_says_to_locate_rather_than_estimate_a_point():
 
     text = " ".join(PROMPT_SECTION.split())
     assert "call locate rather than estimating the point from a screenshot yourself" in text
+    assert "a tool of its own (call it directly, never inside computer_use code)" in text
+
+
+def test_every_own_tool_s_section_says_it_is_not_in_computer_use_code():
+    from openskydive_bridge import watch_click
+    from openskydive_bridge.plan_steps import PROMPT_SECTION as PLAN
+
+    words = "call it directly, never inside computer_use code"
+    for section in (PLAN, watch_click.PROMPT_SECTION, watch_click.CONTROL_SECTION):
+        assert words in " ".join(section.split())

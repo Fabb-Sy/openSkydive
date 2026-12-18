@@ -84,7 +84,7 @@ PROMPT_SECTION = f"""
 
 ## run_plan: several checked steps in one call
 
-Besides computer_use you have `run_plan`. Once you have read an app's tree or its screenshot, give every
+Besides computer_use you have `run_plan`, a tool of its own (call it directly, never inside computer_use code). Once you have read an app's tree or its screenshot, give every
 step you can already predict from it (pressing keys of a keypad, filling the fields of a form, ticking a
 row of checkboxes, a sequence of buttons or points) as one `run_plan` call, rather than one computer_use
 call per step or the same steps batched in one computer_use code block: run_plan checks each step without

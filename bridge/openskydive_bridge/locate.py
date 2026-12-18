@@ -106,7 +106,7 @@ PROMPT_SECTION = """
 
 ## locate: a local model points at what you describe
 
-`locate(app, target)` reads a fresh picture of the app's window and returns where the target is, in that
+`locate(app, target)`, a tool of its own (call it directly, never inside computer_use code), reads a fresh picture of the app's window and returns where the target is, in that
 picture's pixels, and a name that keeps that point (`osd_locate_N`): click it as the answer says. When it
 says "not found", it gives no point: do not click anything for it. Its point is a candidate: what looks most
 like the target, given even when it is not there. The answer says what text the picture shows under the point (or that it could not

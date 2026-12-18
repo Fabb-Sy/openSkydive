@@ -699,6 +699,31 @@ async def test_a_computer_use_call_after_a_new_instruction_is_not_run_or_asked_a
     assert asked == ["Press 7"] and "new instruction" in note
 
 
+async def test_computer_use_code_that_calls_an_own_tool_is_not_run_or_asked_about():
+    """(desktop 12-18) The model wrote computer.app("Google Chrome").watch_and_click(...) in computer_use code;
+    the driver failed it in 5 ms with no word on what to do. Now it is not run, and the model is told to call the
+    tool itself."""
+    agent = JiuwenAgent({})
+    asked = []
+
+    async def authorize(title, code, risky=False):
+        asked.append(title)
+        return None
+
+    agent._authorize = authorize
+    for code, name in (('computer.app("Google Chrome").watch_and_click(target="the blue square")', "watch_and_click"),
+                       ('app = computer.app("Board")\nawait app.locate("the red swatch")', "locate"),
+                       ("run_plan(app='Calculator', steps=[])", "run_plan")):
+        note = await agent._gated("Click", code)
+        assert note is not None and f"`{name}` is a tool of its own" in note and f"Call the `{name}` tool directly" in note
+    assert asked == []
+    # Names in text, comments or other methods are not calls of the tools.
+    for code in ('app.type("run_plan(")', "# watch_and_click later\napp.read()", "app.locate_point(1)",
+                 "app.element(9).click()"):
+        assert await agent._gated("Click", code) is None
+    assert len(asked) == 4
+
+
 async def test_run_plan_keeps_nothing_of_a_plan_after_returning_it(needs_computer_use):
     """(review 1, item 13) The result, tree included, goes to the model and the run log, not into the tool."""
     from openskydive_bridge.jiuwen_tools import RunPlanTool
