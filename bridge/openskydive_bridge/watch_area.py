@@ -69,7 +69,7 @@ from typing import Any, Awaitable, Callable
 from PIL import Image, ImageDraw
 
 from .authorizer import MORE_TEXT, PREVIEW_LIMIT, Agreement, fit_screen_text, fit_target, sent_scrub
-from .frame_source import FrameSource, Opener
+from .frame_source import FrameSource, Opener, WindowChanged
 from .color_block import Block, Why, agreed, changed, find, matches
 from .desk_input import AreaInput
 from .locate import MIN_REGION, locate_with
@@ -117,11 +117,15 @@ CHECK_DEADLINE = 1.0
 # Linux with a screen stream (``AreaClicker._streamed``): the title and text checks read the stream's newest frame
 # (text recognition) and the streamed window's X11 title, on the same CHECK_EVERY and CHECK_DEADLINE, and a frame they
 # read must be at most MAX_AGE old when they finish. The driver's read goes on beside them as a slow second source,
-# never holding a cycle: its title, size, surroundings and words are held to the same agreement, and one read that
-# fails ends the loop. BYPASS_LIMIT: s without a finished driver read before the loop stops (it would run on the
-# stream alone). The Linux driver read a still window in 0.8 s, and in up to 1.3 s under the loop's load (GB10,
-# 12-18): CHECK_EVERY plus more than twice the slowest read. Elsewhere (macOS, Windows) nothing of this applies.
-BYPASS_LIMIT = 4.0
+# every BYPASS_EVERY s: its title, size, surroundings and words are held to the same agreement, and one read that
+# fails ends the loop. No click is sent while it runs: the driver takes one call at a time, so a click sent then
+# waited for the read, landed up to 0.73 s after it was sent (past MAX_AGE), and a pointer move of yours meanwhile
+# was hidden by the click's own move (50 of 157 clicks, GB10, 12-18). BYPASS_LIMIT: s without a finished driver
+# read before the loop stops. The Linux driver read a still window in 0.8 s, and in up to 1.3 s under the loop's
+# load: BYPASS_EVERY plus more than twice the slowest read. Elsewhere (macOS, Windows) nothing of this applies.
+BYPASS_EVERY = 3.0
+READ_HOLD = 0.1  # s a held cycle waits for the driver's read before it looks again
+BYPASS_LIMIT = BYPASS_EVERY + 3.0
 WORST_EXTRA_CLICKS = 1  # clicks sent after your input began, at most
 
 
@@ -572,6 +576,9 @@ class AreaClicker:
                         break
                 if source is not None:
                     looked = await self._source_look(source, seen_seq, clicked_block, asked, lines, cycle, backdrop)
+                    if isinstance(looked, WindowChanged) and streamed:  # covered, moved, gone: never the driver
+                        ended, detail = "window_changed", looked
+                        break
                     if isinstance(looked, str):  # the source stopped: the driver every cycle from here on
                         record["frames_stopped"] = looked
                         source = self._close_source(source)
@@ -623,7 +630,8 @@ class AreaClicker:
                         ended, detail = "new_text", why
                         break
                     lines = looked.lines
-                if source is not None and check is None and self._clock() - last_check >= CHECK_EVERY:
+                if (source is not None and check is None
+                        and self._clock() - last_check >= (BYPASS_EVERY if streamed else CHECK_EVERY)):
                     last_check = self._clock()
                     note: dict = {}
                     record.setdefault("checks", []).append(note)
@@ -686,6 +694,12 @@ class AreaClicker:
                 if source is not None and (self._check_late(scheck, last_scheck) if streamed
                                            else self._check_late(check, last_check)):  # dropped at the next cycle's top
                     continue
+                if streamed and check is not None and not check.done():  # it would wait for the driver's read
+                    cycle["held_for_read"] = True
+                    await asyncio.sleep(0)  # the read's turn
+                    if not check.done():
+                        await self._sleep(READ_HOLD)
+                    continue  # a new look: this one is older now
                 if clicks and front is None:
                     ended, detail = "front_unknown", ("after the first click the app in front could not be read, so "
                                                       "another app coming to the front could not be told")

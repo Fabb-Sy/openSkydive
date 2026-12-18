@@ -18,6 +18,12 @@ from dataclasses import dataclass
 from typing import Any, Callable, Protocol
 
 
+class WindowChanged(str):
+    """A source's word that its window moved, changed size, went, or had another window over it, from a frame's
+    own record. On Linux with the stream checks (``watch_area``) the loop ends on it: the driver's picture there is
+    the window's own pixels even where another window covers them, so reading it instead would not see the cover."""
+
+
 @dataclass(frozen=True)
 class Shot:
     """One frame, mapped to the driver picture: ``image`` (RGB) is the window's part of the picture at the driver

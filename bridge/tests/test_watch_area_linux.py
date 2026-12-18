@@ -11,6 +11,7 @@ import base64
 import re
 from types import SimpleNamespace
 
+from openskydive_bridge.frame_source import WindowChanged
 from openskydive_bridge.watch_area import BYPASS_LIMIT, CHECK_DEADLINE, MAX_AGE
 from openskydive_bridge.watch_click import TextFrames
 
@@ -187,7 +188,7 @@ def test_on_linux_new_words_in_a_stream_frame_stop_it():
 
 def test_on_linux_a_new_title_of_the_streamed_window_stops_it():
     desk = LinuxDesk([{"lit": (2, 3)}], click_takes=0.3)
-    stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(30, start=3), titles=["Board", "Board", "Bank login"])
+    stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(300, start=3), titles=["Board", "Board", "Bank login"])
     done = go(streamed(desk, stream))
     assert done.ended == "window_changed" and "title" in done.text and stream.closed
 
@@ -220,7 +221,7 @@ def test_on_linux_a_stream_check_that_fails_is_never_a_pass():
 
 def test_on_linux_new_words_the_driver_reads_beside_the_stream_stop_it_though_the_stream_shows_none():
     desk = LinuxDesk([{"lit": (2, 3)}] * 2 + [{"lit": (2, 3), "lines": (("Game over", 260, 260),)}], click_takes=0.3)
-    stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(40, start=3))
+    stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(300, start=3))
     done = go(streamed(desk, stream))
     assert done.ended == "new_text" and "game over" in done.text and done.record["cycles"][-1].get("by_check") is True
 
@@ -239,19 +240,28 @@ class StalledDriverDesk(LinuxDesk):
         super().__init__(scenes, **kwargs)
         self.answers = answers
 
+    stalled_at = None
+
     async def call(self, name, arguments):
         self.answers -= 1
         if self.answers < 0:
+            self.stalled_at = self.now
             await asyncio.Event().wait()
         return await super().call(name, arguments)
+
+    async def step(self, name, arguments):
+        self.sent_at = [*getattr(self, "sent_at", []), self.now]
+        return await super().step(name, arguments)
 
 
 def test_on_linux_a_driver_that_stops_answering_beside_the_stream_stops_it_within_the_bypass_limit():
     desk = StalledDriverDesk([{"lit": (2, 3)}], answers=2, click_takes=0.3)
-    stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(200, start=3))
-    done = go(streamed(desk, stream), most=200, seconds=60)
+    stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(3000, start=3))
+    done = go(streamed(desk, stream), most=3000, seconds=60)
     assert done.ended == "driver_timeout" and f"{BYPASS_LIMIT:g} s" in done.text
     assert done.record["seconds"] <= BYPASS_LIMIT + 1.5  # from the last read that finished, one cycle and a click
+    # no click while the driver's read was in flight: the driver takes one call at a time, so it would wait
+    assert desk.sent_at and max(desk.sent_at) <= desk.stalled_at
 
 
 def test_on_linux_a_stream_that_stops_leaves_the_driver_every_cycle_with_its_own_checks():
@@ -315,3 +325,32 @@ def test_without_text_recognition_a_linux_stream_keeps_the_driver_checks():
     stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(30, start=3), titles=["Bank login"])
     done = go(loop(desk, frames=stream.open, system="linux"), most=10)
     assert done.clicks == 10 and "checks_from" not in done.record and stream.read_titles == 0
+
+
+class CoveringFrames(TitledStream):
+    """A stream whose frame records that another window came over the window (``area_stream.WindowStream.next``)."""
+
+    def __init__(self, desk, frames, covered_at, **kwargs):
+        super().__init__(desk, frames, **kwargs)
+        self.covered_at = covered_at
+
+    def next(self, after, wait):
+        if self.calls >= self.covered_at:
+            self.calls += 1
+            return WindowChanged("a frame was taken after this: another window is over it")
+        return super().next(after, wait)
+
+
+def test_on_linux_a_frame_taken_with_a_window_over_it_ends_it_and_the_driver_is_never_read_instead():
+    desk = LinuxDesk([{"lit": (2, 3)}] + moving(10, start=3), click_takes=0.3)
+    stream = CoveringFrames(desk, [{"lit": (2, 3)}] + moving(30, start=3), covered_at=4)
+    done = go(streamed(desk, stream))
+    assert done.ended == "window_changed" and "another window is over it" in done.text and stream.closed
+    assert all(c.get("source") == "frames" for c in done.record["cycles"][1:] if "read_to_click_ms" in c)
+
+
+def test_on_macos_a_frame_taken_after_a_window_change_still_leaves_the_driver_every_cycle_as_before():
+    desk = LinuxDesk([{"lit": (2, 3)}] + moving(10, start=3), click_takes=0.3)
+    stream = CoveringFrames(desk, [{"lit": (2, 3)}] + moving(30, start=3), covered_at=4)
+    done = go(streamed(desk, stream, system="darwin"), most=6)
+    assert done.record["frames_stopped"] == "a frame was taken after this: another window is over it"

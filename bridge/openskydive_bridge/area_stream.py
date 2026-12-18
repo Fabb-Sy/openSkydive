@@ -30,7 +30,7 @@ import sys
 import time
 
 from . import screen_stream
-from .frame_source import Shot
+from .frame_source import WindowChanged, Shot
 from .window_frames import app_of
 
 SIZE_SLACK = 2  # px a frame may differ from the window picture's size each way (rounding); more: not the window
@@ -116,7 +116,7 @@ class WindowStream:
             return None
         moved = screen_stream.window_change(self._start, getattr(frame, "window", None))
         if moved is not None:  # its pixels are not where the window picture's are
-            return f"a frame was taken after this: {moved}"
+            return WindowChanged(f"a frame was taken after this: {moved}")
         image = frame.image()
         width, height = self._content
         if image.size != (width, height):
