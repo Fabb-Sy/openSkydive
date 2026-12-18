@@ -818,8 +818,12 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
             .visible_on_all_workspaces(true)
             // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
             .content_protected(hidden_from_capture())
-            .visible(false)
-            .build()?;
+            .visible(false);
+        // On Linux a strip that is not resizable stays at least 200 pixels thick (GTK), and one built at the default
+        // 800 by 600 is pushed inside the screen's edge when placed (ring::BUILT_PX).
+        #[cfg(target_os = "linux")]
+        let strip = strip.inner_size(ring::BUILT_PX, ring::BUILT_PX).resizable(true);
+        let strip = strip.build()?;
         above_the_dock(&strip);
         keep_click_through(&strip);
     }

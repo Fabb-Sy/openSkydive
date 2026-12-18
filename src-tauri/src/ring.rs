@@ -7,6 +7,12 @@ use serde::Deserialize;
 /// How thick each strip is, in logical pixels.
 pub const RING_PX: f64 = 6.0;
 
+/// The size, in logical pixels, each strip's window is built at on Linux. Built at GTK's default of 800 by 600 and
+/// placed before it shrinks, the window manager keeps it on screen, so the right and bottom strips land inside the
+/// screen's edge; built smaller than any strip, a strip only grows to its place. (It must also be resizable there:
+/// GTK never shrinks a window that is not below its own minimum, 200 pixels for an empty one.)
+pub const BUILT_PX: f64 = 1.0;
+
 /// The four strips, in the order their windows are made.
 pub const SIDES: [&str; 4] = ["ring-top", "ring-bottom", "ring-left", "ring-right"];
 
@@ -114,6 +120,16 @@ mod tests {
         let [top, _, left, _] = strips(0, 0, 8, 8, 2.0);
         assert_eq!(top.h, 4);
         assert_eq!(left.h, 0);
+    }
+
+    #[test]
+    fn strips_are_built_no_bigger_than_they_are_shown() {
+        for (w, h, scale) in [(1920, 1080, 1.0), (1440, 900, 1.0), (2880, 1800, 2.0), (1280, 720, 1.25)] {
+            for rect in strips(0, 0, w, h, scale) {
+                let (lw, lh) = (f64::from(rect.w) / scale, f64::from(rect.h) / scale);
+                assert!(lw >= BUILT_PX && lh >= BUILT_PX, "{rect:?} at {scale}x is smaller than it is built");
+            }
+        }
     }
 
     #[test]
