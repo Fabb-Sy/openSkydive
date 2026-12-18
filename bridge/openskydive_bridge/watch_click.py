@@ -44,6 +44,7 @@ you agree to is "this control, here, in this window", and that is all it clicks:
 
 import asyncio
 import json
+import sys
 import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Protocol
@@ -221,10 +222,20 @@ def input_watch(idle) -> LoopInput:
     return LoopInput(idle, own_slack=OWN_SLACK)
 
 
+# On Windows the driver reads the window after every click, as a picture, and first waits until 500 ms have passed
+# since the input (computer-use 8f79c0b, Native.SettleRecentInput): about 0.8 s of each click (A100, 12-18), which
+# the loop never looks at, as it reads the window itself. observe="none" (scripts/computer-use-patches/0002-*) leaves
+# out that read only; every check before the click stays. On macOS and Linux the read after a click is the
+# accessibility tree and the click takes about 0.1 s in all: nothing measured to gain, so it is not passed there.
+QUICK_CLICK = sys.platform == "win32"
+
+
 def click_code(app: str | int, x: float, y: float, window: int | None = None) -> str:
-    """The one click the agreement covers: at (x, y) of the picture of ``window`` (none: only for the probe)."""
+    """The one click the agreement covers: at (x, y) of the picture of ``window`` (none: only for the probe).
+    Where ``QUICK_CLICK``, with ``observe="none"``: the Authorizer lets that through only for this loop's clicks."""
     which = "" if window is None else f", window={int(window)}"
-    return f"computer.click(target={app_handle(app)}.point(({x:g}, {y:g}){which}))"
+    quick = ', observe="none"' if QUICK_CLICK else ""
+    return f"computer.click(target={app_handle(app)}.point(({x:g}, {y:g}){which}){quick})"
 
 
 Read = Callable[..., Awaitable[tuple[Frame, dict] | str]]
@@ -251,10 +262,12 @@ class TextFrames:
         """The text recognition these looks add to the driver's pictures, if any (the area mode's stream checks)."""
         return self._recognize
 
-    async def __call__(self, app: str | int, window: int | None = None) -> tuple[Frame, dict] | str:
-        """The look, its time being when it was asked for (what is clicked is at most that old plus the wait)."""
+    async def __call__(self, app: str | int, window: int | None = None,
+                       settle: bool = True) -> tuple[Frame, dict] | str:
+        """The look, its time being when it was asked for (what is clicked is at most that old plus the wait).
+        ``settle=False``: watch_area's background check (``watch_area.QUICK_CHECK_SYSTEMS``), see ``check_code``."""
         mark = new_mark()
-        code = check_code(app, mark, window)
+        code = check_code(app, mark, window, settle)
         asked = self._clock()
         note = await self._authorize(self.TITLE, code)
         if note is not None:

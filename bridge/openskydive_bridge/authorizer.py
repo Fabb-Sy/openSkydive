@@ -62,6 +62,15 @@ NOT_RUN = {
 REPEAT_ENDED = ("Not run: the repeated clicking the user agreed to has ended (a pause, a stop, a new "
                 "instruction, its limits, or a click it does not cover); it is not asked about again here.")
 
+# Driver options openSkydive's own loops pass, through the driver patches (scripts/computer-use-patches): a click
+# with no read after it (observe="none"), a read that does not wait for the last input to paint (settle="none").
+# Code from the model may not use them: it would not see what its click did. The loop's clicks reach the
+# Authorizer with their agreement (``agreed_click`` allows observe="none" there); its background check's read is
+# the bridge's own look (``may_look``), which does not come here.
+BRIDGE_ONLY = ("observe", "settle")
+BRIDGE_ONLY_NOTE = ("Not run: observe= and settle= are for openSkydive's own watch_and_click loop. Leave them out: "
+                    "click, then read the result.")
+
 
 PREVIEW_PREFIXES = ("data:image/jpeg;base64,", "data:image/png;base64,")
 PREVIEW_LIMIT = 98304  # characters of the whole data URL
@@ -170,9 +179,30 @@ def _number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def uses_bridge_only(code: str) -> bool:
+    """Whether the code names a ``BRIDGE_ONLY`` option: as a keyword, or as a string (``**{"observe": ...}``,
+    ``getattr``). Best effort, as code_loop's checks are; what it misses only leaves out a read after a click."""
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError):
+        return False  # the driver does not run it either
+    return any((isinstance(node, ast.keyword) and node.arg in BRIDGE_ONLY)
+               or (isinstance(node, ast.Constant) and node.value in BRIDGE_ONLY)
+               for node in ast.walk(tree))
+
+
+def _no_read_after(keywords: list) -> bool:
+    """No more keywords, or only ``observe="none"``."""
+    match keywords:
+        case [] | [ast.keyword(arg="observe", value=ast.Constant(value="none"))]:
+            return True
+    return False
+
+
 def agreed_click(code: str) -> tuple[str | int, float, float, int] | None:
     """(app, x, y, window) of code that is exactly
     ``computer.click(target=computer.app(<app>).point((x, y), window=<window>))``, else None.
+    The click may also say ``observe="none"`` (watch_click.QUICK_CLICK), and nothing else.
 
     ``window`` is a whole number; a click without it, with other arguments, or with anything else in the
     code is not this shape."""
@@ -188,7 +218,8 @@ def agreed_click(code: str) -> tuple[str | int, float, float, int] | None:
                         func=ast.Attribute(value=ast.Name(id="computer"), attr="app"),
                         args=[ast.Constant(value=app)], keywords=[]), attr="point"),
                     args=[ast.Tuple(elts=[ast.Constant(value=x), ast.Constant(value=y)])],
-                    keywords=[ast.keyword(arg="window", value=ast.Constant(value=window))]))]))]:
+                    keywords=[ast.keyword(arg="window", value=ast.Constant(value=window))])),
+                *quick]))] if _no_read_after(quick):
             if (isinstance(app, (str, int)) and not isinstance(app, bool) and _number(x) and _number(y)
                     and isinstance(window, int) and not isinstance(window, bool)):
                 return app, float(x), float(y), window
@@ -308,6 +339,8 @@ class Authorizer:
                 case Decision.REFUSE:
                     return NOT_RUN[self._gate.mode]
             return None
+        if repeat is None and uses_bridge_only(code):
+            return BRIDGE_ONLY_NOTE  # only the repeated clicking's own clicks (``agreed_click``) may say observe=
         await self._noted()  # where the last step left the front app is in before anything this call decides
         await self._arbiter.admit()
         agreed = repeat is not None and not always_ask

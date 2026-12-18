@@ -147,6 +147,17 @@ READ_HOLD = 0.1  # s a held cycle waits for the driver's read before it looks ag
 # frame during it are tried, so a screen that changed once on its own during the read still finds its match.
 # Anything else stops the loop: a stream that keeps vouching for an old picture shows no frame like the driver's.
 READ_FRAMES = 32  # stream frames kept while one driver read runs
+# Windows: the background driver read (every CHECK_EVERY, beside a frame source) does not wait until 500 ms after
+# the driver's last input before its picture (settle="none", driver patch 0002; the driver's own wait, the
+# "rendering grace" of Native.SettleRecentInput). That wait held the driver, which takes one call at a time, for
+# 0.6-0.75 s a read, and the clicks queued behind it (A100, 12-18: read p50 359 ms without it). What the read
+# checks is unchanged: the window's title and size, the window around the area against the picture agreed to, the
+# words in the area, each from the driver's own picture, beside the frame source's checks of every frame. What
+# changes is only when the picture is taken: it may be taken before the loop's last click has painted, so what that
+# click changed in the title or the area's words is seen by the next read, at most CHECK_EVERY later. What anything
+# else changed is not waited for in either case. The driver's per-cycle reads (no frame source) still wait. On macOS
+# and Linux the driver has no such wait (it ignores settle), so it is not passed there.
+QUICK_CHECK_SYSTEMS = ("win32",)
 BYPASS_LIMIT = BYPASS_EVERY + 3.0
 WORST_EXTRA_CLICKS = 1  # clicks sent after your input began, at most
 
@@ -407,6 +418,11 @@ class AreaClicker:
         self._hands_free = hands_free
         self._frames = frames
         self._recognize = getattr(read, "recognize", None)  # Linux: what reads a stream frame's text
+
+    def _quick_check(self) -> bool:
+        """Whether the background driver read leaves out the driver's wait for the last input to paint
+        (``QUICK_CHECK_SYSTEMS``)."""
+        return (self._system or sys.platform) in QUICK_CHECK_SYSTEMS
 
     def _streamed(self, source) -> bool:
         """Whether the title and text checks come from ``source``'s frames (``BYPASS_LIMIT``): Linux, a source that
@@ -697,7 +713,7 @@ class AreaClicker:
                     last_check = self._clock()
                     note: dict = {}
                     record.setdefault("checks", []).append(note)
-                    check = asyncio.ensure_future(self._look(app, window[0], note))
+                    check = asyncio.ensure_future(self._look(app, window[0], note, settle=not self._quick_check()))
                     read_frames = []
                 if streamed and check is not None and looked.source == "frames":
                     read_frames = (read_frames + [looked])[-READ_FRAMES:]
@@ -1081,9 +1097,9 @@ class AreaClicker:
         record.update(clicks=0, ended=ended)
         return Done(f"Not run: {WHY[ended]} ({detail}).", ended=ended, record=record)
 
-    async def _look(self, app, window: int | None, cycle: dict) -> Look | tuple[str, str]:
+    async def _look(self, app, window: int | None, cycle: dict, settle: bool = True) -> Look | tuple[str, str]:
         started = self._clock()
-        got = await self._read(app, window=window)
+        got = await self._read(app, window=window, **({} if settle else {"settle": False}))
         cycle["frame_ms"] = round((self._clock() - started) * 1000, 1)
         if isinstance(got, str):
             return "no_picture", got
