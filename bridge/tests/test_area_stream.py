@@ -157,6 +157,27 @@ def test_the_stream_is_started_on_the_window_at_the_drivers_scale_with_its_area_
     assert refused.startswith("the screen stream could not start") and "Screen Recording" in refused
 
 
+def test_only_macos_gets_a_stream_that_says_what_is_over_the_area(monkeypatch):
+    """darwin: always a CoveredWindowStream (``cover``), its helper asked to read the windows over the area. Linux and
+    Windows: a plain WindowStream with no ``cover`` and no cover option to their helpers, so ``watch_area`` asks them
+    nothing, as before this change."""
+    caption = 'Window 0: "Board", App: Board'
+    monkeypatch.setattr(area_stream, "x11_title", lambda window_id: None)  # no X server here
+    for system in ("darwin", "linux", "win32"):
+        monkeypatch.setattr(area_stream.sys, "platform", system)
+        for area in ((100, 50, 300, 250), None):
+            module = Module([window()])
+            opened = open_window_stream(caption, "Board", (600, 500), area, module=module, system=system)
+            assert isinstance(opened, WindowStream), (system, opened)
+            options = module.started[-1]
+            if system == "darwin":
+                assert type(opened) is area_stream.CoveredWindowStream and callable(opened.cover)
+                assert {"cover_area", "cover_own", "cover_pass"} <= set(options)
+            else:
+                assert type(opened) is WindowStream and not hasattr(opened, "cover"), system
+                assert not any(key.startswith("cover") for key in options), (system, options)
+
+
 def test_the_area_is_watched_in_screen_points_at_the_drivers_scale():
     from openskydive_bridge.area_stream import cover_area
 
