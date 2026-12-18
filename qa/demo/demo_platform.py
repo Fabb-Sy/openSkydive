@@ -355,7 +355,10 @@ def install_calc(bt) -> None:
     bt.calc_tree = calc_tree
     bt.calc_display = calc_display
     bt.windows = lambda *owners: {"skipped": f"windows.swift is macOS only ({sys.platform})"}
-    bt.CHROME = browser()[0]
+    bt.CHROME, name = browser()
+    # The form opens in this platform's browser (Edge on Windows): the task must name that window, or the agent
+    # looks for a "Google Chrome" window, opens one from the Start menu and finds an empty new tab.
+    bt.TASKS = {task: text.replace("Google Chrome", name) for task, text in bt.TASKS.items()}
 
 
 # ---------------------------------------------------------------- install

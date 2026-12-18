@@ -85,6 +85,7 @@ def install_on_copy() -> None:
           env["OPENROUTER_API_KEY"] == "token-for-the-test")
     import bridge_task
     check("calc control replaced", bridge_task.calc_display is dp.calc_display and bridge_task.windows("x").get("skipped"))
+    check("form task names the browser used", f"the {name} window" in bridge_task.TASKS["form"])
     del os.environ["DEMO_BROWSER"], os.environ["OPENROUTER_API_KEY"]
 
 
