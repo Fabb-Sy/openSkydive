@@ -75,13 +75,42 @@ def checks(windows: list[dict]) -> list[tuple[bool, str]]:
     return out
 
 
-async def begin_and_check(mcp_file: Path, x: "ring.X") -> list[tuple[bool, str]]:
-    # The overlay's page may still be loading under Xvfb when the link opens: wait a minute for its answer.
-    remote = RemoteControl(lambda: AppLink.open(read_endpoint(mcp_file)), accept_timeout=60)
-    results = []
+async def begin(mcp_file: Path, x: "ring.X", results: list) -> RemoteControl | None:
+    """Begin a task through the MCP link. On an idle app first; with no answer, once more after calling the bar up
+    with its shortcut (Ctrl+Shift+Space), to tell whether the idle bar could not take a task at all."""
+    from openskydive_bridge.remote_control import Busy, NoAnswer
+
+    remote = RemoteControl(lambda: AppLink.open(read_endpoint(mcp_file)), accept_timeout=20)
     try:
         started = await remote.begin("Linux smoke test: show the ring", "act")
-        results.append((bool(started.get("task")), f"a task began through the MCP link: {started}"))
+        results.append((True, f"a task began through the MCP link on the idle app: {started}"))
+        return remote
+    except NoAnswer:
+        results.append((False, "a task begun through the MCP link on the idle app got no answer within 20 s"))
+    await remote.close()
+    subprocess.run(["xdotool", "key", "ctrl+shift+space"], check=False)
+    bar = await asyncio.to_thread(
+        wait_for, lambda: [w for w in ring.read(x, False) if w["title"] == ring.BAR and w["viewable"]], 20)
+    results.append((bool(bar), "[diagnosis] the shortcut called the bar up"))
+    remote = RemoteControl(lambda: AppLink.open(read_endpoint(mcp_file)), accept_timeout=60)
+    try:
+        started = await remote.begin("Linux smoke test: show the ring", "act")
+        results.append((True, f"[diagnosis] after the bar was called up, a task began: {started}"))
+        return remote
+    except Busy:
+        results.append((False, "[diagnosis] after the bar was called up the app was busy: it took the first start late"))
+    except NoAnswer:
+        results.append((False, "[diagnosis] after the bar was called up, still no answer within 60 s"))
+    await remote.close()
+    return None
+
+
+async def begin_and_check(mcp_file: Path, x: "ring.X") -> list[tuple[bool, str]]:
+    results: list[tuple[bool, str]] = []
+    remote = await begin(mcp_file, x, results)
+    if remote is None:
+        return results
+    try:
         bar = await asyncio.to_thread(
             wait_for, lambda: [w for w in ring.read(x, False) if w["title"] == ring.BAR and w["viewable"]], 20)
         results.append((bool(bar), "the bar's window showed within 20 s of the task's start"
