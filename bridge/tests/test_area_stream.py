@@ -187,8 +187,10 @@ def test_the_area_is_watched_in_screen_points_at_the_drivers_scale():
     assert cover_area(big, 0.5, None) == (10.0, 20.0, 3000.0, 2000.0)
 
 
-def test_with_a_stale_cover_read_the_system_is_asked_with_cover_wait():
+def test_with_a_stale_cover_read_the_system_is_asked_with_cover_wait(monkeypatch):
     from openskydive_bridge.area_stream import COVER_WAIT
+
+    monkeypatch.setattr(area_stream.sys, "platform", "darwin")  # the cover read is macOS's only
 
     asked = []
     module = Module([window()])
@@ -199,7 +201,7 @@ def test_with_a_stale_cover_read_the_system_is_asked_with_cover_wait():
 
     module.read_cover = read_cover
     opened = open_window_stream('Window 0: "Board", App: Board', "Board", (600, 500), (100, 50, 300, 250),
-                                module=module)
+                                module=module, system="darwin")
     assert opened.cover()[:2] == (True, None)  # the stand-in stream publishes nothing: the system is asked
     assert asked == [(1, (110, 70, 200, 200), "dev.thinkflowlab.openskydive", COVER_WAIT,
                       ("openSkydive ring", "openSkydive ink"))]
