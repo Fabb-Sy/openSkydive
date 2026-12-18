@@ -91,3 +91,40 @@ async def test_a_pause_during_a_plan_step_cuts_it_and_resets_the_driver(needs_co
     finally:
         await agent.close()
         model.close()
+
+
+async def test_a_pause_between_plan_steps_through_the_real_session_holds_the_plan_and_resume_goes_on(needs_computer_use):
+    """The bridge's own Session, Arbiter and Authorizer (not stand-ins): a pause that lands between two steps holds
+    the plan before its next step; after the resume the plan reads the app again, finds it as it was, and goes on."""
+    from .test_session import Overlay
+
+    model = ScriptedModel([_plan_reply(), text_reply("Calculator shows 78.")])
+    overlay = None
+    paused = asyncio.Event()
+
+    class PauseAfterTheFirstClick(Connection):
+        async def call(self, name, inputs):
+            reply = await super().call(name, inputs)
+            if ".element(9).click()" in inputs.get("code", "") and not paused.is_set():
+                paused.set()
+                await overlay.send("pause", task="t1")  # the click has ended; the plan has not asked about step 2
+            return reply
+
+    connection = PauseAfterTheFirstClick(CalculatorDriver())
+    agent = _agent(model, connection)
+    overlay = Overlay(agent, confirm=False)
+    try:
+        await overlay.start()
+        await asyncio.wait_for(paused.wait(), 5)
+        await asyncio.sleep(0.3)
+        clicks = lambda: [i["code"] for n, i in connection.calls if n != RESET and ".click()" in i["code"]]  # noqa: E731
+        assert clicks() == ['computer.app("Calculator").element(9).click()']  # held while paused
+        await overlay.send("resume", task="t1")
+        await overlay.until("done")
+        assert clicks() == ['computer.app("Calculator").element(9).click()',
+                            'computer.app("Calculator").element(10).click()']
+        assert sum(1 for n, _ in connection.calls if n == RESET) == 0  # nothing was in flight to cut
+    finally:
+        await overlay.session.close()
+        await agent.close()
+        model.close()

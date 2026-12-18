@@ -27,6 +27,10 @@ EXPECT_KINDS = ("tree_text", "screen_change", "region_change", "none")
 DIRECTIONS = ("up", "down", "left", "right")
 MAX_STEPS = 12
 MAX_WAIT = 10.0
+# The most characters one type step may type. A step that sends input is cut at code_loop.INPUT_CALL_LIMIT (15 s), and
+# a cut step has typed only part of its text; 200 characters leave 75 ms a character. Not measured on a desktop: the
+# driver's typing speed per system is not known here (review of #159, N2).
+MAX_TYPE_CHARS = 200
 MAX_PAGES = 10.0
 
 STEP_SCHEMA = {
@@ -42,7 +46,8 @@ STEP_SCHEMA = {
             "type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
             "description": "Instead of `element`: a point in the app's latest screenshot, in its pixels.",
         },
-        "text": {"type": "string", "description": "type: one line of text. key: a key or chord such as 'cmd+a'."},
+        "text": {"type": "string", "description": f"type: one line of text, at most {MAX_TYPE_CHARS} characters (more "
+                                                   "in several type steps). key: a key or chord such as 'cmd+a'."},
         "direction": {"type": "string", "enum": list(DIRECTIONS)},
         "pages": {"type": "number", "description": f"scroll: pages, at most {MAX_PAGES:g}; default 1."},
         "seconds": {"type": "number", "description": f"wait: seconds, at most {MAX_WAIT:g}."},
@@ -709,6 +714,9 @@ def read_step(data: object, tree: str | None) -> Step:
         raise InvalidStep(f"{kind} needs text")
     if kind == "type" and any(ord(c) < 32 for c in data["text"]):
         raise InvalidStep("type text must be one line; press Return with a key step")
+    if kind == "type" and len(data["text"]) > MAX_TYPE_CHARS:
+        raise InvalidStep(f"type text is {len(data['text'])} characters, more than one step may type "
+                          f"({MAX_TYPE_CHARS}): split it into several type steps, in order")
     if kind == "scroll" and direction not in DIRECTIONS:
         raise InvalidStep(f"scroll needs direction, one of {list(DIRECTIONS)}")
     pages = _number(data, "pages") or 1.0

@@ -459,3 +459,16 @@ def test_the_prompt_offers_run_plan_from_a_screenshot_too():
     assert "place the steps with `at` and check them with `region_change`" in text
     assert TOOL_DESCRIPTION.startswith("Use this instead of a computer_use code block")
     assert "latest screenshot (`at` points)" in TOOL_DESCRIPTION
+
+
+def test_a_type_step_types_at_most_max_type_chars_and_says_to_split_longer_text():
+    """(review of #159, N2) A step that sends input is cut at 15 s, and a cut type step has typed only part of its
+    text: longer text is refused before anything runs, with how to send it."""
+    from openskydive_bridge.plan_steps import MAX_TYPE_CHARS
+
+    def typing(text):
+        return {"kind": "type", "title": "Notes", "element": 5, "label": "Name", "text": text, "expect": {"kind": "none"}}
+
+    assert _plan_of(typing("a" * MAX_TYPE_CHARS)).steps[0].text == "a" * MAX_TYPE_CHARS
+    with pytest.raises(InvalidStep, match=f"{MAX_TYPE_CHARS + 1} characters.*split it into several type steps"):
+        _plan_of(typing("a" * (MAX_TYPE_CHARS + 1)))

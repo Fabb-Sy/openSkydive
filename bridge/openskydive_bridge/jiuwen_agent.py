@@ -256,7 +256,7 @@ class JiuwenAgent(RealAgent):
         # Not the app-list refresh, but the same bound as a computer_use call (code_loop.limited): a pause or a
         # stop during a step cuts it and has the driver reset its worker, which is what ends the step's input.
         reset = lambda: toolkit.connection.call(RESET_TOOL, {})  # noqa: E731
-        bounded_call = lambda name, inputs: self._limited_call(plain_call, name, inputs, reset)  # noqa: E731
+        bounded_call = lambda name, inputs: self._limited_call(plain_call, name, inputs, reset, plan_step=True)  # noqa: E731
         card = AgentCard(name=NAME, description=DESCRIPTION)
         deep = DeepAgent(card)
         from .jiuwen_local_tools import local_tools

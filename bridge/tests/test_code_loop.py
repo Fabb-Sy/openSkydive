@@ -14,7 +14,9 @@ from openskydive_bridge import code_loop
 from openskydive_bridge.arbiter import Arbiter, pause_button, resume_button, stop
 from openskydive_bridge.code_loop import (
     PAUSED_NOTE,
+    STEP_HINT,
     STOPPED_NOTE,
+    WATCH_HINT,
     Cut,
     limited,
     loop_note,
@@ -508,3 +510,19 @@ async def test_a_driven_step_is_cut_at_the_limit_and_by_a_pause_and_the_desktop_
     await driven.send("pause", task="t1")
     answer = await driven.answered(2)
     assert answer.is_error and answer.content[0]["text"] == PAUSED_NOTE and Resettable.resets == 2
+
+
+async def test_a_cut_run_plan_step_is_told_as_a_step_and_keeps_the_model_on_run_plan(short):
+    """(review of #159, N1) The computer_use wording sends the model to separate computer_use calls; a run_plan step's
+    note says the rest of the plan did not run, that typing may be partial, and to send the plan again."""
+    out = await limited(Calls(5), BLIND, None, reset=Resets(), plan_step=True)
+    assert isinstance(out, Cut) and "one run_plan step may not run longer" in out.note
+    assert "send it again from this step, in a new plan" in out.note and "typed only part of its text" in out.note
+    assert STEP_HINT not in out.note and WATCH_HINT not in out.note
+    arbiter = Arbiter()
+    running = asyncio.ensure_future(limited(Calls(5), BLIND, arbiter.held, reset=Resets(), plan_step=True))
+    await asyncio.sleep(0.02)
+    arbiter.signal(pause_button("Paused"))
+    out = await running
+    assert out.note.startswith("Stopped: the user paused the task while this run_plan step ran.")
+    assert "send the rest of the plan again from this step" in out.note
