@@ -7,7 +7,7 @@ import pytest
 
 from openskydive_bridge import __main__ as bridge_main
 from openskydive_bridge.jiuwen_agent import JiuwenAgent, area_possible, chosen, driver_env, with_driver_env
-from openskydive_bridge.real_agent import RealAgent
+from openskydive_bridge.real_agent import RealAgent, screen
 
 from .jiuwen_stand_ins import Connection, ScriptedModel, text_reply, tool_reply
 from .driver_delivery import Delivery
@@ -250,8 +250,8 @@ def _press(number: int, label: str, shows: str | None = None, **extra) -> dict:
 
 
 def _acts(connection: Connection) -> list[str]:
-    return [inputs["code"] for _, inputs in connection.calls
-            if ".read(" not in inputs["code"] and "computer.list_windows(" not in inputs["code"]]
+    return [inputs["code"] for name, inputs in connection.calls if name == "computer_use"
+            and ".read(" not in inputs["code"] and "computer.list_windows(" not in inputs["code"]]
 
 
 async def test_a_plan_that_proves_the_task_done_ends_it_without_another_model_call(needs_computer_use):
@@ -711,16 +711,19 @@ async def test_computer_use_code_that_calls_an_own_tool_is_not_run_or_asked_abou
         return None
 
     agent._authorize = authorize
+    # The check is code_check's, before the call is asked about: the authorize rail's screen, with this agent's
+    # _gated as what asks.
     for code, name in (('computer.app("Google Chrome").watch_and_click(target="the blue square")', "watch_and_click"),
                        ('app = computer.app("Board")\nawait app.locate("the red swatch")', "locate"),
                        ("run_plan(app='Calculator', steps=[])", "run_plan")):
-        note = await agent._gated("Click", code)
-        assert note is not None and f"`{name}` is a tool of its own" in note and f"Call the `{name}` tool directly" in note
+        note = await screen({"title": "Click", "code": code}, agent._gated)
+        assert isinstance(note, str) and f"`{name}` is a tool of its own" in note
+        assert f"Call the `{name}` tool directly" in note
     assert asked == []
     # Names in text, comments or other methods are not calls of the tools.
     for code in ('app.type("run_plan(")', "# watch_and_click later\napp.read()", "app.locate_point(1)",
                  "app.element(9).click()"):
-        assert await agent._gated("Click", code) is None
+        assert not isinstance(await screen({"title": "Click", "code": code}, agent._gated), str)
     assert len(asked) == 4
 
 

@@ -9,7 +9,8 @@ import logging
 from typing import Any, Callable, Mapping
 
 from .agent_port import Authorize, OnEvent
-from .code_loop import Cut, limited, loop_note
+from .code_check import check
+from .code_loop import Cut, Worker, limited, reset_when_held
 from .model_config import (
     ANTHROPIC_CLIENT,
     DROP_OUTDATED_THINKING,
@@ -55,6 +56,7 @@ class RealAgent:
         self._refresher: Refresher | None = None
         self._runs = 0  # runs going on, waiting for the build included: a close put off to the build's end skips
         self._offers_watch = False  # whether the model has watch_and_click (code_loop's notes point to it)
+        self._worker = Worker()  # the driver's worker: reset on a pause or a stop between calls (code_loop.py)
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         self._runs += 1
@@ -63,9 +65,15 @@ class RealAgent:
             self._on_event, self._authorize = on_event, authorize
             if self._refresher is not None:
                 self._refresher.started()
+            # Code a call left running (a thread, another program) ends at a pause or a stop between calls too.
+            watching = asyncio.ensure_future(reset_when_held(authorize, self._worker))
             try:
                 result = await agent.invoke({"query": query, "conversation_id": conversation_id})
+            except asyncio.CancelledError:  # a stop, which may have come before the watch above saw it
+                self._worker.clear_soon()
+                raise
             finally:
+                watching.cancel()
                 self._on_event, self._authorize = _ignore, _refuse
         finally:
             self._runs -= 1
@@ -157,18 +165,19 @@ class RealAgent:
                                     authorize, mark)
         refreshed = self._refresher.call
         # The driver kills the worker running a call that was cut or stopped (code_loop.py): read at each reset.
-        reset = lambda: toolkit.connection.call(RESET_TOOL, {})  # noqa: E731
-        toolkit.call = lambda name, inputs: self._limited_call(refreshed, name, inputs, reset)
+        self._worker.set_reset(lambda: toolkit.connection.call(RESET_TOOL, {}))
+        toolkit.call = lambda name, inputs: self._limited_call(refreshed, name, inputs)
 
-    async def _limited_call(self, call, name: str, inputs: Any, reset=None) -> Any:
+    async def _limited_call(self, call, name: str, inputs: Any) -> Any:
         """The model's computer_use call, through ``call``: cancelled at code_loop's limit or when the run is paused
         or stopped, the driver's worker then reset (``reset``), and the model told so in the tool's own failure
         shape."""
         if name != GATED_TOOL:
             return await call(name, inputs)
         code = inputs.get("code") if isinstance(inputs, dict) else None
-        outcome = await limited(lambda: call(name, inputs), code if isinstance(code, str) else "",
-                                getattr(self._authorize, "held", None), offers_watch=self._offers_watch, reset=reset)
+        outcome = await limited(lambda: self._worker.running(lambda: call(name, inputs)),
+                                code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
+                                offers_watch=self._offers_watch, reset=self._worker.resets)
         if not isinstance(outcome, Cut):
             return outcome
         from openjiuwen.core.foundation.tool.schema import ToolOutput
@@ -212,12 +221,13 @@ def send_openjiuwen_logs_to_root() -> None:
 async def screen(arguments: object, authorize: Authorize, offers_watch: bool = False) -> Call | str:
     """The call to run, as it was checked, or the note the model is told in its place.
 
-    Code that clicks in a loop that reads the screen is refused before it is asked about (code_loop.py)."""
+    Code that code_check.py refuses (an own tool called in the code, what computer_use code may not use, clicks in a
+    loop that reads the screen) is not asked about."""
     try:
         call = read_call(arguments)
         if call is None:
             return UNREADABLE
-        note = loop_note(call.code, offers_watch)
+        note = check(call.code, offers_watch)
         if note is not None:
             return note
         note = await authorize(call.title, call.code)

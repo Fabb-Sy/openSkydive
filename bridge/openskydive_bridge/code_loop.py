@@ -20,11 +20,14 @@ Two things here, for every path that runs the model's computer_use code:
   ``may_send_input`` can tell, ``READ_CALL_LIMIT`` for the rest. That sorting is best effort (review 12-18
   found code it takes for reading that clicks: names built through ``string.Formatter``, ``match`` patterns,
   ``timeit``/``pickle`` strings, other programs started through ``asyncio`` or ``pty``), so the worst case is
-  ``READ_CALL_LIMIT`` seconds of input nobody checks, which Pause and Stop can end at any time. Code that
-  leaves threads or processes running after its call returns is not bounded here (see the pull request). The driver does not hear that a call was cancelled (the MCP client sends no cancellation, and
+  ``READ_CALL_LIMIT`` seconds of input nobody checks, which Pause and Stop can end at any time. The driver does
+  not hear that a call was cancelled (the MCP client sends no cancellation, and
   ending the activity scope waits for the call), so after cancelling it ``limited`` asks the driver to reset
   (``computer_use_reset``), which kills the worker running the code: its input stops there, not at the next
   call.
+
+What a call leaves running after it returns (a thread, another program) is code_check.py's to refuse before the
+call, and ``Worker``'s to end at the next pause or stop: a pause or a stop between calls resets the worker too.
 """
 
 import ast
@@ -154,14 +157,22 @@ def watches_and_clicks(code: str) -> bool:
         tree = ast.parse(code or "")
     except (SyntaxError, ValueError):
         return False  # the driver answers unreadable code itself
+    return tree_watches_and_clicks(tree)
+
+
+def tree_watches_and_clicks(tree: ast.AST) -> bool:
+    """``watches_and_clicks`` of code already parsed (code_check.py parses a call's code once)."""
     kinds = _Kinds(tree)
     return any(all(kinds.of(_repeated(node))) for node in ast.walk(tree) if _is_loop(node))
 
 
 def loop_note(code: str, offers_watch: bool) -> str | None:
     """The note for code that clicks in a loop that watches the screen, else None."""
-    if not watches_and_clicks(code):
-        return None
+    return loop_refusal(offers_watch) if watches_and_clicks(code) else None
+
+
+def loop_refusal(offers_watch: bool) -> str:
+    """What the model is told in place of running code that clicks in a loop that reads the screen."""
     return ("Not run: this code clicks or presses Enter inside a loop that reads the screen. Such a loop acts with "
             "none of the checks the user relies on before each click (a picture too old, something covering the "
             "window, new text, the user moving the mouse). " + (WATCH_HINT if offers_watch else STEP_HINT))
@@ -284,3 +295,78 @@ async def limited(start: Callable[[], Awaitable[Any]], code: str, held: Callable
     if hold is not None and hold in done:
         return Cut(STOPPED_NOTE if hold.result() == "stop" else paused_note(was_reset))
     return Cut(limit_note(limit, offers_watch, was_reset))
+
+
+class Worker:
+    """The driver's worker as the bridge sees it: the computer_use calls under way in it, and its reset.
+
+    Between calls nothing of the bridge's runs in the worker, but code of an earlier call may: the driver's SDK
+    refuses its commands once its call has ended, but a thread or another program it started is not the SDK's.
+    ``clear`` resets the worker when the run is paused or stopped while no call of the model's is under way
+    (``reset_when_held``) and when a run is cancelled; a call of the model's under way is cut and reset by
+    ``limited``. The bridge's own calls (a run_plan step, a read for a check) are not counted, so one under way
+    at a pause or a stop is cut by the reset, as a call of the model's is by ``limited``. The cost is the model's
+    Python variables, which a reset ends: only after a pause or a stop, never after a call that ended as usual.
+    """
+
+    def __init__(self, reset: Callable[[], Awaitable[Any]] | None = None):
+        self._reset = reset
+        self.calls = 0
+        self.fresh = False  # nothing has run in the worker since it was last reset; unknown at first
+        self._clearing: asyncio.Future | None = None
+        self._soon: asyncio.Future | None = None
+
+    def set_reset(self, reset: Callable[[], Awaitable[Any]] | None) -> None:
+        self._reset = reset
+
+    async def reset(self) -> Any:
+        """The driver's reset, as ``limited`` asks for it: a worker it reset is fresh."""
+        result = await self._reset()
+        if getattr(result, "isError", None) is not True:
+            self.fresh = True
+        return result
+
+    @property
+    def resets(self) -> Callable[[], Awaitable[Any]] | None:
+        """What ``limited`` is given as its ``reset``: None when this worker has no way to reset."""
+        return self.reset if self._reset is not None else None
+
+    async def running(self, start: Callable[[], Awaitable[Any]]) -> Any:
+        """Run one call in the worker, counted as under way until it ends."""
+        self.calls += 1
+        self.fresh = False
+        try:
+            return await start()
+        finally:
+            self.calls -= 1
+
+    async def clear(self) -> None:
+        """Reset the worker unless a call is under way in it or nothing ran since its last reset; one reset at a
+        time, which a cancelled caller does not end."""
+        if self.calls or self.fresh or self._reset is None:
+            return
+        if self._clearing is None or self._clearing.done():
+            self._clearing = asyncio.ensure_future(_reset(self.reset))
+        await asyncio.shield(self._clearing)
+
+    def clear_soon(self) -> None:
+        """``clear`` without waiting for it, for a stop: the stop does not wait on the driver (it is logged if it
+        fails, as any reset). The task is kept: the event loop keeps only weak references to tasks."""
+        self._soon = asyncio.ensure_future(self.clear())
+
+
+async def reset_when_held(authorize: Any, worker: Worker) -> None:
+    """Clear the worker each time the run is paused or stopped (``Authorizer.held``), until it is stopped; run beside
+    a run and cancelled with it. An authorize that cannot say (a stand-in) clears nothing."""
+    held = getattr(authorize, "held", None)
+    admitted = getattr(authorize, "admitted", None)
+    if held is None:
+        return
+    while True:
+        if await held() == "stop":
+            worker.clear_soon()
+            return
+        await worker.clear()
+        if admitted is None:
+            return
+        await admitted()

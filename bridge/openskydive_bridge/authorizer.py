@@ -414,6 +414,10 @@ class Authorizer:
         """Wait until the run is paused or stopped ("pause" or "stop"): code_loop.limited cancels the call then."""
         return await self._arbiter.held()
 
+    async def admitted(self) -> None:
+        """Wait until nothing holds the run (code_loop.reset_when_held waits for the next pause after a resume)."""
+        await self._arbiter.admit()
+
     @property
     def holds(self) -> int:
         """How many times this run has been held so far (paused, or stopped): work can tell it was."""
