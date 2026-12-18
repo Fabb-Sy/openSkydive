@@ -326,6 +326,7 @@ provider through its OpenAI-compatible endpoint.
 | Ollama, on this computer | none |
 | LM Studio, on this computer | none |
 | Custom OpenAI-compatible URL | `OPENSKYDIVE_API_BASE`, and `OPENSKYDIVE_API_KEY` if it needs one |
+| Demo (`demo/scripted`), a scripted task | none; no model runs, nothing is sent over the network, and nothing is clicked |
 
 Error text in the overlay, in History and in the bridge's log shows `[redacted]` in place of a key. The bridge
 replaces the value of each variable above (8 characters or longer), and anything shaped like a key: a value of 16
@@ -454,9 +455,10 @@ in Settings → Updates → *Check for updates*.
   that window's pixels and the app in front, and needs no permission.
 - **The update check** is one GET request to `api.github.com` for the latest release, at launch and once a
   day, with a generic user agent and nothing else about you. Turn it off in Settings → Updates.
-- **Voice** is turned into text by the system webview's speech recognition, where the webview has it. That
-  service may send your audio to Apple (macOS) or Microsoft (Windows). Type instead to keep it local. On
-  Linux, voice works only where WebKitGTK has speech recognition.
+- **Voice** on macOS is turned into text by the system speech recogniser on your Mac only. If your language
+  cannot be recognised on the Mac, voice is off and nothing is sent. On Windows it uses the webview's speech
+  recognition, which may send your audio to Microsoft; type instead to keep it local. On Linux, voice works
+  only where WebKitGTK has speech recognition.
 
 ## Check your setup
 
@@ -491,12 +493,13 @@ your own computer with no key. See [Models](#models).
 ### Can it run with a local model?
 
 Yes. Pick Ollama or LM Studio in Settings → Models, and model calls stay on your computer. Voice is separate:
-the system's speech recognition may send your audio to Apple or Microsoft. Type the task to keep it local. See
+on macOS it stays on your Mac; on Windows the speech recognition may send your audio to Microsoft. Type the task
+to keep it local. See
 [What leaves your computer](#what-leaves-your-computer).
 
 ### Can I try it without a key?
 
-Yes, from a checkout: `scripts/start.sh --demo` plays a scripted agent. It needs no key and clicks nothing.
+Yes. Pick **Demo** in Settings → Models, or in the Permissions and key window when no key is found. It plays a scripted task: no model runs, nothing is sent over the network, and nothing is clicked. From a checkout, `scripts/start.sh --demo` does the same.
 
 ### Will it click something I did not want?
 

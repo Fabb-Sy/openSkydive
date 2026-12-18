@@ -1,4 +1,5 @@
-import { formatModelRef, parseModelRef } from "../core/modelRef";
+import { historyMeta } from "../core/format";
+import { DEMO_MODEL, formatModelRef, isDemoModel, parseModelRef } from "../core/modelRef";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, type Action, type Bindings, type Platform } from "../core/shortcuts";
 import { el } from "../ui/dom";
 import { VOICE_UNAVAILABLE } from "../ui/voice";
@@ -169,9 +170,10 @@ function sharedAppField(
 
 /**
  * The Settings window. It reads and writes through the api and holds no rules of its own beyond checking input.
- * `voice` says whether speech recognition exists here; without it the mic switch is greyed out and the mic shortcut says why.
+ * `voice` says whether speech recognition exists here; without it the mic switch is greyed out and the mic shortcut says why
+ * (`voiceWhy`, when known).
  */
-export async function createSettingsView(root: HTMLElement, api: SettingsApi, initial: string, voice: boolean): Promise<SettingsView> {
+export async function createSettingsView(root: HTMLElement, api: SettingsApi, initial: string, voice: boolean, voiceWhy?: string): Promise<SettingsView> {
   let settings = await api.load();
   let pane: Pane = isPane(initial) ? initial : "models";
   const body = el("section", { class: "pane" });
@@ -204,7 +206,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     input.disabled = true;
     return field(label, input, why);
   };
-  const voiceUnavailable = `${VOICE_UNAVAILABLE}.`;
+  const voiceUnavailable = voiceWhy ?? `${VOICE_UNAVAILABLE}.`;
 
   const keyEntry = (variable: string, statusLine: HTMLElement): HTMLElement[] => {
     const key = el("input", { type: "password", autocomplete: "off", spellcheck: "false" });
@@ -232,11 +234,22 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       });
       const status = await api.keyStatus();
       const statusLine = el("div", {}, [keyLine(status)]);
+      const demoOn = isDemoModel(settings.model);
+      const demo = el("button", { type: "button", class: "btn" }, [demoOn ? "Demo is on" : "Use Demo"]);
+      demo.disabled = demoOn;
+      demo.addEventListener("click", async () => {
+        if (await save({ ...settings, model: DEMO_MODEL }, into)) await show("models");
+      });
       into.append(
         field("Model", input, "provider/model, for example openrouter/anthropic/claude-haiku-5.5 or ollama/qwen3-vl"),
-        el("p", { class: "hint" }, ["Providers: openrouter, anthropic, openai, google, ollama, lmstudio, custom."]),
+        el("p", { class: "hint" }, ["Providers: openrouter, anthropic, openai, google, ollama, lmstudio, custom, demo."]),
         submit,
         statusLine,
+        el("h3", {}, ["Demo"]),
+        el("p", { class: "hint" }, [
+          "Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
+        ]),
+        demo,
       );
       if (status.variable !== null) into.append(...keyEntry(status.variable, statusLine));
     },
@@ -328,6 +341,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
             el("li", { "data-outcome": entry.outcome }, [
               el("span", { class: "request" }, [entry.request]),
               el("span", { class: "summary" }, [entry.summary || entry.outcome]),
+              el("span", { class: "meta" }, [historyMeta(entry.steps, entry.durationMs)]),
               el("span", { class: "when" }, [new Date(entry.atMs).toLocaleString()]),
             ]),
           ),
