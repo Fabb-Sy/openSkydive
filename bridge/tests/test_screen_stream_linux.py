@@ -5,6 +5,7 @@ need ``xterm`` and ``xdotool`` and a window manager that sets ``_NET_ACTIVE_WIND
 ``Xvfb :99 & openbox & DISPLAY=:99 pytest tests/test_screen_stream_linux.py``.
 """
 
+import os
 import shutil
 import subprocess
 import sys
@@ -276,3 +277,181 @@ def test_a_window_over_it_inside_its_frame_is_seen(xterm):
         finally:
             inside.kill()
             inside.wait()
+
+
+# -- openSkydive's own click-through strips (the edge ring) with --own-pid ----------------------------------------------
+
+STRIP = r"""
+import ctypes, sys
+X = ctypes.CDLL("libX11.so.6")
+Xext = ctypes.CDLL("libXext.so.6")
+X.XOpenDisplay.restype = ctypes.c_void_p
+X.XDefaultRootWindow.restype = ctypes.c_ulong
+X.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+X.XCreateSimpleWindow.restype = ctypes.c_ulong
+X.XCreateSimpleWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong] + [ctypes.c_int] * 2 + [ctypes.c_uint] * 3 + [
+    ctypes.c_ulong] * 2
+
+
+class Attributes(ctypes.Structure):  # XSetWindowAttributes
+    _fields_ = [("background_pixmap", ctypes.c_ulong), ("background_pixel", ctypes.c_ulong),
+                ("border_pixmap", ctypes.c_ulong), ("border_pixel", ctypes.c_ulong), ("bit_gravity", ctypes.c_int),
+                ("win_gravity", ctypes.c_int), ("backing_store", ctypes.c_int), ("backing_planes", ctypes.c_ulong),
+                ("backing_pixel", ctypes.c_ulong), ("save_under", ctypes.c_int), ("event_mask", ctypes.c_long),
+                ("do_not_propagate_mask", ctypes.c_long), ("override_redirect", ctypes.c_int),
+                ("colormap", ctypes.c_ulong), ("cursor", ctypes.c_ulong)]
+
+
+class SizeHints(ctypes.Structure):  # XSizeHints
+    _fields_ = [("flags", ctypes.c_long), ("x", ctypes.c_int), ("y", ctypes.c_int), ("width", ctypes.c_int),
+                ("height", ctypes.c_int)] + [(n, ctypes.c_int) for n in (
+                    "min_width", "min_height", "max_width", "max_height", "width_inc", "height_inc",
+                    "min_aspect_x", "min_aspect_y", "max_aspect_x", "max_aspect_y", "base_width", "base_height",
+                    "win_gravity")]
+
+
+X.XChangeWindowAttributes.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.POINTER(Attributes)]
+X.XSetWMNormalHints.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(SizeHints)]
+X.XStoreName.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_char_p]
+X.XMapRaised.argtypes = X.XUnmapWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+X.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+Xext.XShapeCombineRectangles.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                         ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+x, y, w, h = (int(v) for v in sys.argv[1:5])
+flags = set(sys.argv[5:])
+dpy = X.XOpenDisplay(None)
+win = X.XCreateSimpleWindow(dpy, X.XDefaultRootWindow(dpy), x, y, w, h, 0, 0, 0x50AAFF)
+X.XStoreName(dpy, win, b"osss-target" if "target" in flags else b"openSkydive ring")
+if "framed" in flags:  # managed by the window manager, which puts it in a frame of its own, where it asks
+    X.XSetWMNormalHints(dpy, win, ctypes.byref(SizeHints(flags=1 | 2, x=x, y=y, width=w, height=h)))  # USPosition|USSize
+    if "target" not in flags:  # no title bar, as GTK asks for an undecorated window (the ring's strips)
+        X.XInternAtom.restype = ctypes.c_ulong
+        X.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+        X.XChangeProperty.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_int,
+                                      ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+        motif = X.XInternAtom(dpy, b"_MOTIF_WM_HINTS", 0)
+        hints = (ctypes.c_long * 5)(2, 0, 0, 0, 0)  # flags: decorations; decorations: none
+        X.XChangeProperty(dpy, win, motif, motif, 32, 0, hints, 5)  # PropModeReplace
+else:  # override-redirect: where it is, with no frame
+    X.XChangeWindowAttributes(dpy, win, 1 << 9, ctypes.byref(Attributes(override_redirect=1)))
+if "click-through" in flags:  # an empty input shape: the X server sends it no pointer event
+    Xext.XShapeCombineRectangles(dpy, win, 2, 0, 0, None, 0, 0, 0)  # ShapeInput, ShapeSet, Unsorted
+X.XMapRaised(dpy, win)
+X.XSync(dpy, 0)
+if "click-through" in flags and "framed" in flags:
+    # Openbox gives its frame the window's input shape only when that changes after it took the window (as the
+    # app does on the resize that follows: src-tauri/src/app.rs, keep_click_through).
+    import time
+    time.sleep(0.2)
+    Xext.XShapeCombineRectangles(dpy, win, 2, 0, 0, None, 0, 0, 0)
+    X.XSync(dpy, 0)
+print("mapped", win, flush=True)
+sys.stdin.readline()
+"""
+
+
+def _strip(x, y, w, h, *flags):
+    """A window titled as the edge ring's strips are, of this process's own client: (process, its window id)."""
+    proc = subprocess.Popen([sys.executable, "-c", STRIP, str(x), str(y), str(w), str(h), *flags],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    line = proc.stdout.readline().split()
+    assert line[:1] == ["mapped"], line
+    return proc, int(line[1])
+
+
+@pytest.fixture(params=["bare", "framed"])
+def target(request):
+    """A plain window of another client to stream, at about 100,100, 300x200: override-redirect (no frame), or one
+    the window manager frames. Each strip is made the same way, so it is stacked above it."""
+    flags = ("target", "framed") if request.param == "framed" else ("target",)
+    proc, window_id = _strip(100, 100, 300, 200, *flags)
+    time.sleep(0.3)  # framed and mapped by the window manager
+    yield {"id": window_id, "x": 100, "y": 100, "flags": flags[1:]}
+    proc.kill()
+    proc.wait()
+
+
+def _over(window, *flags, width=200, height=6, own=True, other_pid=None, without=None, inside=False):
+    """Whether the stream counts a strip over the top of ``window`` as covering it: True when it will not start.
+    The strip is made as the window is (framed or not); ``without``: the helper acts as if the X server lacked it."""
+    flags = (*flags, *window.get("flags", ()))
+    # 40 px down: below a framed target's title bar, on its own pixels
+    proc, strip_id = _strip(int(window["x"]) + 10, int(window["y"]) + 40, width, height, *flags)
+    guest = _popup(0, 0, parent=strip_id)[0] if inside else None  # another client's window inside the strip
+    try:
+        time.sleep(0.3)  # the window manager frames a managed one
+        own_pid = other_pid or (proc.pid if own else None)
+        try:
+            extra = ["--without", without] if without else None
+            ss.ScreenStream(window_id=window["id"], own_pid=own_pid, extra_args=extra).start().close()
+        except ss.ScreenStreamError as error:
+            assert "covered" in str(error), error
+            return True
+        return False
+    finally:
+        for p in (guest, proc):
+            if p is not None:
+                p.kill()
+                p.wait()
+
+
+def test_our_own_thin_click_through_strip_over_it_is_not_counted(target):
+    window = target
+    assert not _over(window, "click-through")
+
+
+def test_without_our_pid_every_strip_counts(target):
+    window = target
+    assert _over(window, "click-through", own=False)
+
+
+def test_a_strip_that_takes_clicks_counts_though_it_is_ours_and_named_as_the_ring(target):
+    window = target
+    assert _over(window)
+
+
+def test_a_click_through_strip_of_another_process_counts(target):
+    window = target
+    assert _over(window, "click-through", other_pid=os.getpid())
+
+
+def test_our_strip_with_another_clients_window_inside_it_counts(target):
+    assert _over(target, "click-through", inside=True)
+
+
+def test_a_click_through_window_of_ours_that_is_not_thin_counts(target):
+    window = target
+    assert _over(window, "click-through", width=60, height=40)
+
+
+@pytest.mark.parametrize("missing,counts", [(None, False), ("X-Resource", True)])
+def test_a_strip_whose_input_shape_or_owner_cannot_be_read_counts(missing, counts, monkeypatch):
+    """On an X server without X-Resource our own thin click-through strip counts as over it (with it there, on the
+    same kind of server, it does not). Xvfb cannot turn SHAPE off: see the next test."""
+    xvfb = shutil.which("Xvfb")
+    if not xvfb:
+        pytest.skip("needs Xvfb")
+    read, write = os.pipe()
+    without = ["-extension", missing] if missing else []
+    server = subprocess.Popen([xvfb, "-displayfd", str(write), "-screen", "0", "800x600x24", "-nolisten", "tcp",
+                               *without], pass_fds=(write,), stderr=subprocess.DEVNULL)
+    os.close(write)
+    try:
+        number = os.read(read, 16).decode().strip()
+        assert number, "Xvfb did not start"
+        monkeypatch.setenv("DISPLAY", f":{number}")
+        proc, target_id = _strip(100, 100, 300, 200, "target")  # a plain window to stream, on that server
+        try:
+            assert _over({"id": target_id, "x": 100, "y": 100}, "click-through") is counts
+        finally:
+            proc.kill()
+            proc.wait()
+    finally:
+        os.close(read)
+        server.kill()
+        server.wait()
+
+
+@pytest.mark.parametrize("without", ["SHAPE", "X-Resource"])
+def test_a_strip_counts_when_the_helper_cannot_read_its_input_shape_or_owner(target, without):
+    assert _over(target, "click-through", without=without)

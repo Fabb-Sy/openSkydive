@@ -420,6 +420,16 @@ the screen stream and RapidOCR, **the checks read the stream instead, and the dr
   words in the area. A stream that keeps vouching for an old picture finds no such frame, and the loop stops.
 - A stream frame that records another window over the target ends the loop: the driver's picture there shows
   the window's own pixels under the cover, so the loop never goes on with the driver instead.
+- **openSkydive's edge ring** is not counted as over the window, so a maximized window, or one against the
+  screen's edge, can be streamed with the ring up. The helper lets a window above the target through only when
+  the X server itself says that all of these hold: its input shape is empty (SHAPE 1.1: a click there goes
+  through); its thinner side is at most 32 px; and every window in it is the app's (X-Resource 1.2: the process
+  of the client that made it) or the window manager's (its frame), with at least one the app's. Any of these it
+  cannot read, a window of another client, or one that takes clicks (the bar, a question) counts as over the
+  window, as before. The app's process is the bridge's parent (`OPENSKYDIVE_APP_PID` names it for a bridge
+  started beside the app), and only if its program is `openskydive`; with none, every window counts. A title or
+  `_NET_WM_PID`, which any X client can set, is not used. The app gives its strips (and the ink) an empty input
+  shape on Linux; tao's click-through left the top-left pixel taking clicks.
 
 macOS and Windows are unchanged, and so is Linux without the stream or RapidOCR.
 

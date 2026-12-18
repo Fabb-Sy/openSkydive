@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+import pytest
 from PIL import Image
 
 from openskydive_bridge import area_stream, screen_stream
@@ -279,7 +280,7 @@ def test_only_openSkydives_click_through_overlays_are_left_out_and_they_are_the_
     assert set(OVERLAY_TITLES) <= set(titles), titles
     for title in ("openSkydive", "openSkydive mascot", "openSkydive Settings", "Welcome to openSkydive"):
         assert title in titles and title not in OVERLAY_TITLES
-    assert re.search(r'title\("openSkydive ring"\)[\s\S]{0,800}?keep_click_through\(&strip\)', app)
+    assert re.search(r'title\("openSkydive ring"\)[\s\S]{0,1500}?keep_click_through\(&strip\)', app)
     assert re.search(r'let ink = ink\.as_ref\(\)\.window\(\);[\s\S]{0,200}?keep_click_through\(&ink\)', app)
 
 
@@ -424,3 +425,37 @@ def test_a_frames_time_is_its_capture_when_the_helper_gives_it_and_that_is_earli
     frames = Frames([capture(900_000_000)])  # a macOS stream: its capture time is when the frame goes on glass
     source = WindowStream(frames, (600, 500), now_ns=lambda: 1_250_000_000, monotonic=lambda: 100.0)
     assert abs(source.next(0, 0.1).got_at - (100.0 - 0.25 - DELIVERY)) < 1e-9
+
+
+def test_our_own_process_is_the_bridges_parent_or_the_one_named_and_only_if_it_is_the_app():
+    from openskydive_bridge.area_stream import own_app_pid
+
+    programs = {40: "/usr/bin/openskydive", 41: "/usr/bin/python3", 42: "/opt/x/openskydive (deleted)"}
+
+    def program(pid):
+        if pid not in programs:
+            raise FileNotFoundError(pid)
+        return programs[pid]
+
+    assert own_app_pid({}, parent=lambda: 40, program=program) == 40  # the app started the bridge
+    assert own_app_pid({}, parent=lambda: 41, program=program) is None  # a shell or an MCP client did
+    assert own_app_pid({"OPENSKYDIVE_APP_PID": "40"}, parent=lambda: 41, program=program) == 40  # beside the app
+    assert own_app_pid({"OPENSKYDIVE_APP_PID": "41"}, parent=lambda: 40, program=program) is None  # not the app
+    assert own_app_pid({"OPENSKYDIVE_APP_PID": "42"}, parent=lambda: 40, program=program) is None  # replaced since
+    assert own_app_pid({"OPENSKYDIVE_APP_PID": "43"}, parent=lambda: 40, program=program) is None  # gone
+    assert own_app_pid({"OPENSKYDIVE_APP_PID": "x"}, parent=lambda: 40, program=program) is None
+    assert own_app_pid({}, parent=lambda: 1, program=program) is None  # orphaned
+
+
+@pytest.mark.parametrize("own,expected", [(40, {"own_pid": 40}), (None, {})])
+def test_on_linux_the_helper_is_told_our_own_process_and_elsewhere_never(monkeypatch, own, expected):
+    monkeypatch.setattr(area_stream, "own_app_pid", lambda: own)
+    caption = 'Window 0: "Board", App: Board'
+    module = Module([window()])
+    monkeypatch.setattr(area_stream.sys, "platform", "linux")
+    assert isinstance(open_window_stream(caption, "Board", (600, 500), module=module, system="linux"), WindowStream)
+    assert {k: v for k, v in module.started[0].items() if k == "own_pid"} == expected
+    module = Module([window()])
+    monkeypatch.setattr(area_stream.sys, "platform", "darwin")
+    open_window_stream(caption, "Board", (600, 500), module=module, system="darwin")
+    assert "own_pid" not in module.started[0]

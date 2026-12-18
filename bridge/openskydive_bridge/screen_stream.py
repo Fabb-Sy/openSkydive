@@ -650,7 +650,8 @@ class ScreenStream:
                  scale: float | None = None, cursor: bool = False, slots: int = 3,
                  helper: Path | str | None = None, synthetic: tuple[int, int] | None = None,
                  start_timeout: float = 10.0, extra_args: list[str] | None = None, front_own: str | None = None,
-                 cover_area: Rect | None = None, cover_own: str | None = None, cover_pass: tuple[str, ...] = ()):
+                 cover_area: Rect | None = None, cover_own: str | None = None, cover_pass: tuple[str, ...] = (),
+                 own_pid: int | None = None):
         if region is None and window_id is None and synthetic is None:
             raise ValueError("give a region, a window, or both")
         self._explicit = helper is not None
@@ -674,6 +675,8 @@ class ScreenStream:
                 args += ["--cover-own", cover_own]
             for title in cover_pass:  # openSkydive's click-through overlays: a click goes through them
                 args += ["--cover-pass", title]
+        if own_pid:  # Linux: this process's click-through strips (the edge ring) are not over the window
+            args += ["--own-pid", str(int(own_pid))]
         if synthetic is not None:
             args += ["--synthetic", f"{synthetic[0]}x{synthetic[1]}"]
         self._args = args + list(extra_args or [])

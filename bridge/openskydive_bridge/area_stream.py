@@ -39,6 +39,7 @@ there: the helper captures at the screen's pixels only.
 Everything here blocks (a subprocess, a wait on shared memory): the loop calls it through its ``run``.
 """
 
+import os
 import re
 import subprocess
 import sys
@@ -283,6 +284,30 @@ def cover_area(window: dict, scale: float, area: tuple[int, int, int, int] | Non
     return (window["x"] + x0 / scale, window["y"] + y0 / scale, (x1 - x0) / scale, (y1 - y0) / scale)
 
 
+APP_PROGRAM = "openskydive"  # the app's program on Linux (src-tauri's binary)
+APP_PID_VARIABLE = "OPENSKYDIVE_APP_PID"
+
+
+def own_app_pid(environ=os.environ, parent=os.getppid, program=lambda pid: os.readlink(f"/proc/{pid}/exe")):
+    """openSkydive's own process on Linux, whose click-through edge strips the stream helper does not count as over
+    the window (``--own-pid``); None when there is none to name.
+
+    The app starts the bridge, so it is the bridge's parent; a bridge started beside the app (a benchmark) names it
+    with ``OPENSKYDIVE_APP_PID``. Either way only a process whose program is the app's is named."""
+    raw = environ.get(APP_PID_VARIABLE, "").strip()
+    try:
+        pid = int(raw) if raw else parent()
+    except ValueError:
+        return None
+    if pid <= 1:
+        return None
+    try:
+        name = os.path.basename(program(pid))
+    except OSError:
+        return None
+    return pid if name == APP_PROGRAM else None
+
+
 def open_window_stream(caption: str, title: str, content: tuple[int, int], area=None, *, module=screen_stream,
                        mode: str | None = None, system: str | None = None) -> WindowStream | str:
     """A stream of the window the driver's picture (``caption``, ``title``, ``content``) is of, started; or why not.
@@ -320,8 +345,11 @@ def open_window_stream(caption: str, title: str, content: tuple[int, int], area=
                                              front_own=OWN_BUNDLE_ID, cover_area=over, cover_own=OWN_BUNDLE_ID,
                                              cover_pass=OVERLAY_TITLES)
             else:
+                options = {}
+                if system.startswith("linux") and (own := own_app_pid()) is not None:
+                    options["own_pid"] = own  # the edge ring's strips are not over the window
                 stream = module.ScreenStream(region=region, window_id=window["id"], scale=scale,
-                                             front_own=OWN_BUNDLE_ID)
+                                             front_own=OWN_BUNDLE_ID, **options)
         stream.start()
     except (module.ScreenStreamError, OSError, ValueError, subprocess.SubprocessError) as error:  # no permission, no helper, a bad answer
         return f"the screen stream could not start: {error}"

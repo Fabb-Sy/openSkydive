@@ -29,6 +29,14 @@
 //     (override-redirect menus and tooltips included; the compositor's overlay excluded) makes the state
 //     WIN_COVERED, in the header and in the frame's slot. Nothing is confirmed while covered. A stacking order
 //     that cannot be read counts as covered.
+//   * With --own-pid, openSkydive's own click-through strips (the edge ring) are not over the target, and nothing
+//     else is let through: a window above counts as over it unless all of these are read and hold. Its input shape
+//     is empty (SHAPE 1.1: the X server sends it no pointer event, nor any window inside it); its thinner side is at
+//     most THIN_MOST px; and every window in it, itself included, is owned by the client whose process is --own-pid,
+//     or by the window manager's (its frame), with at least one of --own-pid's. The owner is the X server's own
+//     answer (X-Resource 1.2: the pid of the client's connection), not a property any client can set.
+//     --without SHAPE or --without X-Resource (tests) has the helper act as if the X server lacked that extension:
+//     then every window above counts. It can only make the check stricter.
 //   * On failure it prints one JSON line {"error": kind, "message": ...} on stderr and exits:
 //     2 usage, 4 stream stopped, 5 system.
 //   * It exits (and unlinks the shared memory) on stdin EOF (the parent closed it or died), SIGTERM/SIGINT/SIGHUP,
@@ -58,7 +66,11 @@
 
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
+#include <X11/Xlibint.h>
 #include <X11/Xutil.h>
+#include <X11/extensions/XResproto.h>
+#include <X11/extensions/shape.h>
+#include <X11/extensions/shapeproto.h>
 #include <X11/extensions/XShm.h>
 #include <X11/extensions/Xcomposite.h>
 #include <X11/extensions/Xdamage.h>
@@ -176,6 +188,8 @@ typedef struct {
     int synth_w, synth_h;
     int list_displays, list_windows;
     const char *front_own;
+    unsigned long own_pid;  // openSkydive's process: its click-through strips are not over the target (0: none are)
+    int without_shape, without_res;  // tests: act as if the X server lacked SHAPE or X-Resource
 } Options;
 
 static Options opts = {.fps = 60, .slots = 3};
@@ -211,6 +225,19 @@ static void parse_args(int argc, char **argv) {
         } else if (!strcmp(a, "--list-displays")) opts.list_displays = 1;
         else if (!strcmp(a, "--list-windows")) opts.list_windows = 1;
         else if (!strcmp(a, "--front-own")) opts.front_own = NEXT();
+        else if (!strcmp(a, "--without")) {
+            const char *v = NEXT();
+            if (!strcmp(v, "SHAPE")) opts.without_shape = 1;
+            else if (!strcmp(v, "X-Resource")) opts.without_res = 1;
+            else fail(2, "usage", "--without takes SHAPE or X-Resource");
+        } else if (!strcmp(a, "--own-pid")) {
+            char *end;
+            const char *v = NEXT();
+            errno = 0;
+            opts.own_pid = strtoul(v, &end, 10);
+            if (errno || *end || opts.own_pid == 0 || opts.own_pid >= 0x80000000ul)
+                fail(2, "usage", "--own-pid wants a process id");
+        }
         else fail(2, "usage", "unknown argument %s", a);
 #undef NEXT
     }
@@ -226,6 +253,7 @@ static void parse_args(int argc, char **argv) {
     if (!opts.synth_w && !opts.window) fail(2, "usage", "give --window (or --synthetic)");
     if (opts.synth_w && opts.window) fail(2, "usage", "--synthetic takes --track-window, not --window");
     if (opts.window && opts.track_window) fail(2, "usage", "--window captures the window alone; no --track-window");
+    if (opts.own_pid && !opts.window) fail(2, "usage", "--own-pid goes with --window");
 }
 
 // --- X11: errors, properties, windows -----------------------------------------------------------------------------
@@ -341,6 +369,118 @@ static int overlaps(int x, int y, int w, int h, const Bounds *b) {
     return x < b->x + b->w && b->x < x + w && y < b->y + b->h && b->y < y + h;
 }
 
+// --- openSkydive's own click-through strips -----------------------------------------------------------------------
+
+#define THIN_MOST 32    // px: the edge ring is 6 logical px a side, 24 at a scale of 4
+#define OWN_MOST 256    // windows in one top-level's tree, at most (openbox's frame has ~80), else it counts
+static int shape_major, res_major;  // the extensions' request codes; 0: not there (or too old), so none is let through
+
+// The extensions the check reads, once: SHAPE 1.1 (input shapes) and X-Resource 1.2 (a client's pid).
+static void open_own_check(void) {
+    int event, error, major = 0, minor = 0;
+    shape_major = res_major = 0;
+    if (!opts.without_shape && XQueryExtension(dpy, SHAPENAME, &major, &event, &error)) {
+        shape_major = major;
+        if (!XShapeQueryVersion(dpy, &major, &minor) || !(major > 1 || (major == 1 && minor >= 1))) shape_major = 0;
+    }
+    if (opts.without_res || !XQueryExtension(dpy, XRES_NAME, &res_major, &event, &error)) {
+        res_major = 0;
+        return;
+    }
+    xXResQueryVersionReq *req;
+    xXResQueryVersionReply rep;
+    LockDisplay(dpy);
+    GetReq(XResQueryVersion, req);
+    req->reqType = res_major;
+    req->XResReqType = X_XResQueryVersion;
+    req->client_major = 1;
+    req->client_minor = 2;
+    int ok = _XReply(dpy, (xReply *)&rep, 0, xTrue);
+    UnlockDisplay(dpy);
+    SyncHandle();
+    if (!ok || !(rep.server_major > 1 || (rep.server_major == 1 && rep.server_minor >= 2))) res_major = 0;
+}
+
+// How many rectangles make `w`'s input shape; -1 when that cannot be read. Asked directly, so that no failure in the
+// library (it gives a count of 0 when it cannot hold the list) reads as an empty shape.
+static long input_rects(Window w) {
+    if (!shape_major) return -1;
+    unsigned long before = x_errors;
+    xShapeGetRectanglesReq *req;
+    xShapeGetRectanglesReply rep;
+    LockDisplay(dpy);
+    GetReq(ShapeGetRectangles, req);
+    req->reqType = shape_major;
+    req->shapeReqType = X_ShapeGetRectangles;
+    req->window = w;
+    req->kind = ShapeInput;
+    int ok = _XReply(dpy, (xReply *)&rep, 0, xFalse);
+    if (ok) _XEatDataWords(dpy, rep.length);
+    UnlockDisplay(dpy);
+    SyncHandle();
+    return ok && x_errors == before ? (long)rep.nrects : -1;
+}
+
+// The pid of the client that owns `w`, as the X server knows it (its local connection); -1 when not told.
+static long owner_pid(Window w) {
+    if (!res_major) return -1;
+    unsigned long before = x_errors;
+    xXResQueryClientIdsReq *req;
+    xXResQueryClientIdsReply rep;
+    long spec[2] = {(long)w, X_XResLocalClientPIDMask};  // an xXResClientIdSpec; Data32 packs longs to CARD32s
+    LockDisplay(dpy);
+    GetReq(XResQueryClientIds, req);
+    req->reqType = res_major;
+    req->XResReqType = X_XResQueryClientIds;
+    req->length += sz_xXResClientIdSpec >> 2;
+    req->numSpecs = 1;
+    Data32(dpy, spec, sz_xXResClientIdSpec);
+    int ok = _XReply(dpy, (xReply *)&rep, 0, xFalse);
+    CARD32 data[4] = {0};
+    // One answer: the spec (client, mask), the value's length, the pid. Anything else is not read as a pid.
+    int one = ok && rep.numIds == 1 && rep.length == 4;
+    if (one) _XRead(dpy, (char *)data, sizeof data);
+    else if (ok) _XEatDataWords(dpy, rep.length);
+    UnlockDisplay(dpy);
+    SyncHandle();
+    if (!one || x_errors != before || data[1] != X_XResLocalClientPIDMask || (data[2] != 4 && data[2] != 1) ||
+        data[3] == 0 || data[3] >= 0x80000000u)
+        return -1;
+    return (long)data[3];
+}
+
+// Whether `top`, a window above the target `w` x `h` px, is one of openSkydive's own click-through strips (see the
+// header); 0 whenever any part of that cannot be read.
+static int own_click_through(Window top, int w, int h) {
+    if (!opts.own_pid || (w > THIN_MOST && h > THIN_MOST)) return 0;
+    if (input_rects(top) != 0) return 0;  // takes clicks somewhere, or cannot be told
+    unsigned long wm[1];
+    long wm_pid = -1;  // the window manager's: its frame around the strip
+    if (cardinals(root, atom("_NET_SUPPORTING_WM_CHECK"), wm, 1) == 1 && wm[0]) wm_pid = owner_pid(wm[0]);
+    Window todo[OWN_MOST];
+    int n = 0, seen = 0, own = 0;
+    todo[n++] = top;
+    while (n) {
+        Window cur = todo[--n];
+        if (++seen > OWN_MOST) return 0;
+        long pid = owner_pid(cur);
+        if (pid < 0) return 0;
+        if ((unsigned long)pid == opts.own_pid) own = 1;
+        else if (pid != wm_pid) return 0;
+        Window root_return, parent, *children = NULL;
+        unsigned int count = 0;
+        unsigned long before = x_errors;
+        int ok = XQueryTree(dpy, cur, &root_return, &parent, &children, &count);
+        if (!ok || x_errors != before || n + (int)count > OWN_MOST) {
+            if (children) XFree(children);
+            return 0;
+        }
+        for (unsigned int i = 0; i < count; i++) todo[n++] = children[i];
+        if (children) XFree(children);
+    }
+    return own;
+}
+
 // Whether a window above `w`, or above any of its ancestors, overlaps `b` (`w`'s bounds, root coordinates); 1 as
 // well when the order cannot be read. Every level is read, up to the root: under a window manager's frame, a
 // virtual root or any other container, a sibling stacked above is over it as much as a top-level is.
@@ -375,7 +515,8 @@ static int covered(Window w, const Bounds *b) {
                 continue;
             }
             if (a.map_state != IsViewable || a.class == InputOnly) continue;
-            hit = overlaps(px + a.x, py + a.y, a.width + 2 * a.border_width, a.height + 2 * a.border_width, b);
+            int aw = a.width + 2 * a.border_width, ah = a.height + 2 * a.border_width;
+            hit = overlaps(px + a.x, py + a.y, aw, ah, b) && !own_click_through(children[i], aw, ah);
         }
         if (children) XFree(children);
         if (hit || !above) return 1;  // not in its parent's list: the tree changed under us
@@ -681,6 +822,7 @@ static void run_window(void) {
         attr.visual->red_mask != 0xFF0000 || attr.visual->green_mask != 0xFF00 || attr.visual->blue_mask != 0xFF)
         fail(2, "window", "window %lu's pixels are not 24-bit BGR (depth %d)", opts.window, attr.depth);
 
+    if (opts.own_pid) open_own_check();
     XCompositeRedirectWindow(dpy, win, CompositeRedirectAutomatic);  // counted per client: undone when we exit
     XSelectInput(dpy, win, StructureNotifyMask | PropertyChangeMask);
     XSelectInput(dpy, root, SubstructureNotifyMask);  // any top-level mapped, moved, restacked or gone

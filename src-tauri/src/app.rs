@@ -860,10 +860,25 @@ fn show_click_through(win: &Window) -> tauri::Result<()> {
     #[cfg(not(target_os = "linux"))]
     win.set_ignore_cursor_events(true)?;
     win.show()?;
-    // Shown first on Linux: tao panics on click-through for a window that is not shown yet (tao#1409).
+    // Shown first on Linux: there is no X window to shape before (tao#1409).
     #[cfg(target_os = "linux")]
-    win.set_ignore_cursor_events(true)?;
+    pass_every_click(win);
     Ok(())
+}
+
+/// Gives the window an empty input shape, so the X server sends it no click at all. tao's click-through on Linux
+/// leaves its top-left pixel taking clicks (its "empty" shape is 1 by 1 px); an empty one is also what the screen
+/// stream's helper looks for before it lets an edge strip lie over the window it streams (`--own-pid` in
+/// bridge/native/screen-stream-linux).
+#[cfg(target_os = "linux")]
+fn pass_every_click(win: &Window) {
+    let again = win.clone();
+    let _ = win.run_on_main_thread(move || {
+        use gtk::prelude::WidgetExt;
+        if let Some(window) = again.gtk_window().ok().and_then(|gtk| gtk.window()) {
+            window.input_shape_combine_region(&gtk::cairo::Region::create(), 0, 0);
+        }
+    });
 }
 
 fn show_ink(ink: &Window) -> tauri::Result<()> {
@@ -881,7 +896,7 @@ fn keep_click_through(win: &Window) {
     win.on_window_event(move |event| {
         if let tauri::WindowEvent::Resized(_) = event {
             if again.is_visible().unwrap_or(false) {
-                let _ = again.set_ignore_cursor_events(true);
+                pass_every_click(&again);
             }
         }
     });
