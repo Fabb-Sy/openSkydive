@@ -584,3 +584,142 @@ def test_the_cover_before_a_click_is_the_helpers_fresh_read_and_sees_a_window_co
         finally:
             popup.kill()
             popup.wait()
+
+
+# -- InputOnly windows: they draw nothing but take the clicks sent where they lie -------------------------------------
+
+INPUT_ONLY = r"""
+import ctypes, sys
+X = ctypes.CDLL("libX11.so.6")
+X.XOpenDisplay.restype = ctypes.c_void_p
+X.XDefaultRootWindow.restype = ctypes.c_ulong
+X.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+X.XCreateWindow.restype = X.XCreateSimpleWindow.restype = ctypes.c_ulong
+X.XCreateSimpleWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong] + [ctypes.c_int] * 2 + [ctypes.c_uint] * 3 + [
+    ctypes.c_ulong] * 2
+
+
+class Attributes(ctypes.Structure):  # XSetWindowAttributes
+    _fields_ = [("background_pixmap", ctypes.c_ulong), ("background_pixel", ctypes.c_ulong),
+                ("border_pixmap", ctypes.c_ulong), ("border_pixel", ctypes.c_ulong), ("bit_gravity", ctypes.c_int),
+                ("win_gravity", ctypes.c_int), ("backing_store", ctypes.c_int), ("backing_planes", ctypes.c_ulong),
+                ("backing_pixel", ctypes.c_ulong), ("save_under", ctypes.c_int), ("event_mask", ctypes.c_long),
+                ("do_not_propagate_mask", ctypes.c_long), ("override_redirect", ctypes.c_int),
+                ("colormap", ctypes.c_ulong), ("cursor", ctypes.c_ulong)]
+
+
+X.XCreateWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int, ctypes.c_uint, ctypes.c_uint,
+                            ctypes.c_uint, ctypes.c_int, ctypes.c_uint, ctypes.c_void_p, ctypes.c_ulong,
+                            ctypes.POINTER(Attributes)]
+X.XChangeWindowAttributes.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.POINTER(Attributes)]
+X.XInternAtom.restype = ctypes.c_ulong
+X.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+X.XChangeProperty.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_int,
+                              ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+X.XMapRaised.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+X.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+x, y, w, h = (int(v) for v in sys.argv[1:5])
+flags = set(sys.argv[5:])
+dpy = X.XOpenDisplay(None)
+root = X.XDefaultRootWindow(dpy)
+over = Attributes(override_redirect=1)  # where it is, with no frame
+if "wm" in flags:  # this client claims to be the window manager, as one does: root's _NET_SUPPORTING_WM_CHECK
+    check = X.XCreateSimpleWindow(dpy, root, -10, -10, 1, 1, 0, 0, 0)
+    prop, kind = X.XInternAtom(dpy, b"_NET_SUPPORTING_WM_CHECK", 0), X.XInternAtom(dpy, b"WINDOW", 0)
+    for on in (root, check):
+        X.XChangeProperty(dpy, on, prop, kind, 32, 0, ctypes.byref(ctypes.c_ulong(check)), 1)
+parent = root
+if "focus" in flags:  # as GTK's focus window: 1x1 InputOnly at -1,-1 inside a top level of its own (60x40 at x, y)
+    parent = X.XCreateSimpleWindow(dpy, root, x, y, 60, 40, 0, 0, 0xFFFFFF)
+    X.XChangeWindowAttributes(dpy, parent, 1 << 9, ctypes.byref(over))
+    x, y, w, h = -1, -1, 1, 1
+win = X.XCreateWindow(dpy, parent, x, y, w, h, 0, 0, 2, None, 1 << 9, ctypes.byref(over))  # InputOnly
+X.XMapRaised(dpy, win)
+if parent != root:
+    X.XMapRaised(dpy, parent)
+X.XSync(dpy, 0)
+print("mapped", win, flush=True)
+sys.stdin.readline()
+"""
+
+
+def _input_only(x, y, w, h, *flags):
+    """An override-redirect InputOnly window of this process's own client at x, y, w x h: (process, its id)."""
+    proc = subprocess.Popen([sys.executable, "-c", INPUT_ONLY, str(x), str(y), str(w), str(h), *flags],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    line = proc.stdout.readline().split()
+    assert line[:1] == ["mapped"], line
+    return proc, int(line[1])
+
+
+def _covered_by(target, area, *windows, without=None):
+    """Whether the stream of ``target`` will not start, given ``area``, with ``windows`` ((x, y, w, h, *flags)) made
+    first, in order, each by a process of its own."""
+    procs = [_input_only(*spec)[0] for spec in windows]
+    try:
+        time.sleep(0.2)
+        try:
+            extra = ["--without", without] if without else None
+            ss.ScreenStream(window_id=target["id"], cover_area=area, extra_args=extra).start().close()
+        except ss.ScreenStreamError as error:
+            assert "covered" in str(error), error
+            return True
+        return False
+    finally:
+        for proc in procs:
+            proc.kill()
+            proc.wait()
+
+
+def test_another_clients_input_only_window_over_the_area_counts_and_beside_it_does_not(target):
+    assert _covered_by(target, AREA, (170, 190, 40, 30))  # over the area: it would take the click
+    assert not _covered_by(target, AREA, (320, 110, 40, 30))  # over the target, outside the area
+    assert _covered_by(target, None, (320, 110, 40, 30))  # without an area: anywhere over the window
+
+
+def test_an_input_only_window_inside_another_top_level_is_not_looked_at(target):
+    # GTK's 1x1 focus window at its top level's -1,-1: the top level (60x40 at 250,200) lies beside the area, its
+    # focus window at 249,199 over the area's last column. Only the top level is a window over the target.
+    assert not _covered_by(target, AREA, (250, 200, 0, 0, "focus"))
+
+
+@pytest.fixture
+def bare_server(monkeypatch):
+    """An X server of its own with no window manager, DISPLAY set to it: a client of a test can claim to be one."""
+    xvfb = shutil.which("Xvfb")
+    if not xvfb:
+        pytest.skip("needs Xvfb")
+    read, write = os.pipe()
+    server = subprocess.Popen([xvfb, "-displayfd", str(write), "-screen", "0", "800x600x24", "-nolisten", "tcp"],
+                              pass_fds=(write,), stderr=subprocess.DEVNULL)
+    os.close(write)
+    try:
+        number = os.read(read, 16).decode().strip()
+        assert number, "Xvfb did not start"
+        monkeypatch.setenv("DISPLAY", f":{number}")
+        proc, target_id = _strip(100, 100, 300, 200, "target")
+        try:
+            yield {"id": target_id, "x": 100, "y": 100}
+        finally:
+            proc.kill()
+            proc.wait()
+    finally:
+        os.close(read)
+        server.kill()
+        server.wait()
+
+
+def test_the_window_managers_own_input_only_window_over_the_area_does_not_count(bare_server):
+    # One client is the window manager (root's _NET_SUPPORTING_WM_CHECK) and maps an InputOnly window over the area,
+    # as KWin's screen edges and Xfwm4's resize handles are: the X server says its owner is the window manager's.
+    assert not _covered_by(bare_server, AREA, (170, 190, 40, 30, "wm"))
+    # The window manager claimed, by one client; the InputOnly window another's: it counts.
+    assert _covered_by(bare_server, AREA, (700, 500, 1, 1, "wm"), (170, 190, 40, 30))
+
+
+def test_an_input_only_window_whose_owner_cannot_be_read_counts(bare_server):
+    assert _covered_by(bare_server, AREA, (170, 190, 40, 30, "wm"), without="X-Resource")
+
+
+def test_with_no_window_manager_every_input_only_window_over_the_area_counts(bare_server):
+    assert _covered_by(bare_server, AREA, (170, 190, 40, 30))

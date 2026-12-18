@@ -27,8 +27,11 @@
 //     and on every change of any top-level window (SubstructureNotify on the root), the stacking order is read
 //     (XQueryTree, bottom to top): any viewable InputOutput window above the target's top-level that overlaps it
 //     (override-redirect menus and tooltips included; the compositor's overlay excluded) makes the state
-//     WIN_COVERED, in the header and in the frame's slot. Nothing is confirmed while covered. A stacking order
-//     that cannot be read counts as covered.
+//     WIN_COVERED, in the header and in the frame's slot. So does a viewable InputOnly window there (it draws nothing
+//     but takes the clicks sent where it lies), unless the X server says it is owned by the window manager's process
+//     (X-Resource; the window manager's client is the one root's _NET_SUPPORTING_WM_CHECK names): its screen edges,
+//     hot corners and resize handles. An InputOnly window whose owner cannot be read counts. Nothing is confirmed
+//     while covered. A stacking order that cannot be read counts as covered.
 //     With --cover-area x,y,w,h (root coordinates, X pixels: the area the loop clicks in, as on macOS) only a
 //     window over that part of the target counts, every window as above, openSkydive's own included; the area
 //     moves with the window. It is rounded outwards to whole pixels. An area that is not four finite numbers with
@@ -391,7 +394,7 @@ static int overlaps(int x, int y, int w, int h, const Bounds *b) {
 #define OWN_MOST 256    // windows in one top-level's tree, at most (openbox's frame has ~80), else it counts
 static int shape_major, res_major;  // the extensions' request codes; 0: not there (or too old), so none is let through
 
-// The extensions the check reads, once: SHAPE 1.1 (input shapes) and X-Resource 1.2 (a client's pid).
+// The extensions the checks read, once: SHAPE 1.1 (input shapes) and X-Resource 1.2 (a client's pid).
 static void open_own_check(void) {
     int event, error, major = 0, minor = 0;
     shape_major = res_major = 0;
@@ -497,6 +500,16 @@ static int own_click_through(Window top, int w, int h) {
     return own;
 }
 
+// Whether `w`, an InputOnly window (it draws nothing, but can take the pointer's clicks), is the window manager's: its
+// owner, as the X server tells it (X-Resource), is the process of the client root's _NET_SUPPORTING_WM_CHECK names.
+// 0 when either owner cannot be read, or there is no window manager: then it counts as over the area.
+static int wm_input_only(Window w) {
+    unsigned long wm[1];
+    if (cardinals(root, atom("_NET_SUPPORTING_WM_CHECK"), wm, 1) != 1 || !wm[0]) return 0;
+    long wm_pid = owner_pid(wm[0]), pid = owner_pid(w);
+    return wm_pid >= 0 && pid == wm_pid;
+}
+
 // Whether a window above `w`, or above any of its ancestors, overlaps `b` (`w`'s bounds, root coordinates); 1 as
 // well when the order cannot be read. Every level is read, up to the root: under a window manager's frame, a
 // virtual root or any other container, a sibling stacked above is over it as much as a top-level is.
@@ -530,9 +543,12 @@ static int covered(Window w, const Bounds *b) {
                 x_errors = was;  // destroyed since the list: gone, so not over it
                 continue;
             }
-            if (a.map_state != IsViewable || a.class == InputOnly) continue;
+            if (a.map_state != IsViewable) continue;
             int aw = a.width + 2 * a.border_width, ah = a.height + 2 * a.border_width;
-            hit = overlaps(px + a.x, py + a.y, aw, ah, b) && !own_click_through(children[i], aw, ah);
+            if (!overlaps(px + a.x, py + a.y, aw, ah, b)) continue;
+            // An InputOnly window shows nothing, but takes the clicks sent where it lies: over the area it counts,
+            // unless it is the window manager's (screen edges, hot corners, its frame's resize handles).
+            hit = a.class == InputOnly ? !wm_input_only(children[i]) : !own_click_through(children[i], aw, ah);
         }
         if (children) XFree(children);
         if (hit || !above) return 1;  // not in its parent's list: the tree changed under us
@@ -867,7 +883,7 @@ static void run_window(void) {
         attr.visual->red_mask != 0xFF0000 || attr.visual->green_mask != 0xFF00 || attr.visual->blue_mask != 0xFF)
         fail(2, "window", "window %lu's pixels are not 24-bit BGR (depth %d)", opts.window, attr.depth);
 
-    if (opts.own_pid) open_own_check();
+    open_own_check();  // with or without --own-pid: an InputOnly window's owner is read for the cover too
     XCompositeRedirectWindow(dpy, win, CompositeRedirectAutomatic);  // counted per client: undone when we exit
     XSelectInput(dpy, win, StructureNotifyMask | PropertyChangeMask);
     XSelectInput(dpy, root, SubstructureNotifyMask);  // any top-level mapped, moved, restacked or gone
