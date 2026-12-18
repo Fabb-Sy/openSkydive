@@ -261,6 +261,25 @@ jobs:
           name: linux-remote-start
           path: ${{ runner.temp }}/linux-remote-start
 
+  # qa/demo's offline self-tests (qa/demo/README.md): every page under scripted right and wrong agents in a headless
+  # Chrome (the runner's /usr/bin/google-chrome), the runner's units and configuration switches with a full fake run,
+  # and the Windows/Linux layer. No desktop, no model, no key. Not in the required set yet.
+  qa-demo:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: node qa/demo/selftest.mjs
+      - run: python3 qa/demo/selftest_runner.py
+      - run: python3 qa/demo/selftest_platform.py
+
   # The bridge reads the app's commands from a stdin pipe; on Windows a blocking read there once stalled the
   # first numpy import (bridge/tests/test_stdin_reader.py). The area loop and the Authorizer run here too: on Windows
   # they pass the driver options of patch 0002 (test_watch_area.py, test_always_ask.py, test_driver_options.py).
