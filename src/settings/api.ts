@@ -93,4 +93,8 @@ export interface SettingsApi extends NotesApi {
   runningApps(): Promise<string[]>;
   /** Takes several seconds: the check starts the agent's runtime. */
   localModelStatus(): Promise<LocalModelStatus>;
+  /** Whether the system has openSkydive's login item switched on. Rejects with a message a person can read. */
+  startAtLogin(): Promise<boolean>;
+  /** Adds or removes the login item. Rejects with a message a person can read. */
+  setStartAtLogin(on: boolean): Promise<void>;
 }

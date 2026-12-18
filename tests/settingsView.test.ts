@@ -101,6 +101,19 @@ class FakeApi implements SettingsApi {
     if (this.localModel instanceof Error) throw this.localModel;
     return this.localModel;
   }
+  /** The login item as the system holds it; an Error when the system cannot be read. */
+  loginItem: boolean | Error = false;
+  loginItemRefusal: string | null = null;
+  loginItemSets: boolean[] = [];
+  async startAtLogin() {
+    if (this.loginItem instanceof Error) throw this.loginItem;
+    return this.loginItem;
+  }
+  async setStartAtLogin(on: boolean) {
+    this.loginItemSets.push(on);
+    if (this.loginItemRefusal !== null) throw new Error(this.loginItemRefusal);
+    this.loginItem = on;
+  }
 }
 
 let root: HTMLElement;
@@ -346,6 +359,80 @@ describe("appearance", () => {
     expect(box.checked).toBe(false);
     expect(text()).toContain("Voice is not available here.");
     expect(text()).not.toContain("You can always type instead.");
+    expect(api.saved).toEqual([]);
+  });
+});
+
+describe("start at login", () => {
+  const LABEL = "Start at login";
+  const box = () => byLabel<HTMLInputElement>(LABEL);
+
+  it("is off when the system has no login item", async () => {
+    await open("appearance");
+    expect(box().checked).toBe(false);
+    expect(box().disabled).toBe(false);
+    expect(text()).toContain("Opens openSkydive when you sign in. The microphone stays off and no task starts.");
+  });
+
+  it("is on when the system has the login item", async () => {
+    api.loginItem = true;
+    await open("appearance");
+    expect(box().checked).toBe(true);
+  });
+
+  it("adds the login item when switched on and shows what the system then says", async () => {
+    await open("appearance");
+    change(box(), true);
+    await flush();
+    expect(api.loginItemSets).toEqual([true]);
+    expect(box().checked).toBe(true);
+    expect(root.querySelector("[role=alert]")).toBeNull();
+  });
+
+  it("removes the login item when switched off", async () => {
+    api.loginItem = true;
+    await open("appearance");
+    change(box(), false);
+    await flush();
+    expect(api.loginItemSets).toEqual([false]);
+    expect(box().checked).toBe(false);
+  });
+
+  it("shows the system's refusal and what the system still says", async () => {
+    api.loginItemRefusal = "Access is denied. (os error 5)";
+    await open("appearance");
+    change(box(), true);
+    await flush();
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("Access is denied. (os error 5)");
+    expect(box().checked).toBe(false);
+  });
+
+  it("is greyed out with the reason when the system cannot be read, and the rest of the pane is there", async () => {
+    api.loginItem = new Error("The system cannot find the path specified. (os error 3)");
+    await open("appearance");
+    expect(box().disabled).toBe(true);
+    expect(box().checked).toBe(false);
+    expect(text()).toContain("The system cannot find the path specified. (os error 3)");
+    expect(byLabel<HTMLInputElement>("Top pill").checked).toBe(true);
+    expect(byLabel<HTMLInputElement>("Microphone on when the bar opens").checked).toBe(true);
+  });
+
+  it("shows off once the item is switched off outside the app and the pane is shown again", async () => {
+    api.loginItem = true;
+    await open("appearance");
+    expect(box().checked).toBe(true);
+    api.loginItem = false;
+    await view.show("appearance");
+    expect(box().checked).toBe(false);
+  });
+
+  it("saves no settings", async () => {
+    await open("appearance");
+    change(box(), true);
+    await flush();
+    change(box(), false);
+    await flush();
+    expect(api.loginItemSets).toEqual([true, false]);
     expect(api.saved).toEqual([]);
   });
 });

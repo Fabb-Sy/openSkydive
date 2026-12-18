@@ -39,5 +39,7 @@ export function tauriSettingsApi(platform: Platform): SettingsApi {
     setNeverSendNotes: (on) => notesCall("set_never_send_notes", { on }),
     runningApps: () => readable(invoke<string[]>("list_running_apps")),
     localModelStatus: () => invoke<LocalModelStatus>("local_model_status"),
+    startAtLogin: () => readable(invoke<boolean>("start_at_login")),
+    setStartAtLogin: (on) => readable(invoke<void>("set_start_at_login", { on })),
   };
 }

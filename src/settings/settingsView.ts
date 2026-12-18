@@ -235,6 +235,35 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     return line;
   };
 
+  /** The Start at login switch. The system's login item is its only state, so it asks the system each time it is drawn. */
+  const startAtLoginRow = async (where: HTMLElement): Promise<HTMLElement> => {
+    const label = "Start at login";
+    const row = el("div", { "data-part": "start-at-login" });
+    const fill = async (): Promise<void> => {
+      let on: boolean;
+      try {
+        on = await api.startAtLogin();
+      } catch (error) {
+        row.replaceChildren(unavailableToggle(label, `Not available: ${messageOf(error)}`));
+        return;
+      }
+      const input = el("input", { type: "checkbox" });
+      input.checked = on;
+      input.addEventListener("change", async () => {
+        where.querySelector("[role=alert]")?.remove();
+        try {
+          await api.setStartAtLogin(input.checked);
+        } catch (error) {
+          where.append(alert(messageOf(error)));
+        }
+        await fill();
+      });
+      row.replaceChildren(field(label, input, "Opens openSkydive when you sign in. The microphone stays off and no task starts."));
+    };
+    await fill();
+    return row;
+  };
+
   const panes: Record<Pane, (into: HTMLElement) => Promise<void>> = {
     async models(into) {
       const input = el("input", { type: "text", spellcheck: "false" });
@@ -284,6 +313,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       }
       const micLabel = "Microphone on when the bar opens";
       into.append(voice ? toggle(micLabel, "micOn", "You can always type instead.", into) : unavailableToggle(micLabel, voiceUnavailable));
+      into.append(await startAtLoginRow(into));
     },
     async shortcuts(into) {
       const bindings = (await api.bindings()) as Bindings;

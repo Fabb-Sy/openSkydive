@@ -474,6 +474,13 @@ in Settings → Updates → *Check for updates*.
   while it runs.
 - **The update check** is one GET request to `api.github.com` for the latest release, at launch and once a
   day, with a generic user agent and nothing else about you. Turn it off in Settings → Updates.
+- **Start at login** is in Settings → Appearance and is off by default. Turning it on adds a login item on this
+  computer, and turning it off removes it. On Windows the item is the value `openSkydive` under
+  `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run` (under `HKEY_LOCAL_MACHINE` when openSkydive
+  runs as administrator), with a value of the same name under `...\Explorer\StartupApproved\Run` that Task
+  Manager's "Startup apps" reads; turning it off removes the `Run` value. On macOS it is the file
+  `~/Library/LaunchAgents/openSkydive.plist`, on Linux the file `~/.config/autostart/openSkydive.desktop`.
+  Nothing about it is stored in openSkydive's own files or sent anywhere.
 - **Voice** on macOS is turned into text by the system speech recogniser on your Mac only. If your language
   cannot be recognised on the Mac, voice is off and nothing is sent. On Windows it uses the webview's speech
   recognition, which may send your audio to Microsoft; type instead to keep it local. On Linux, voice works
