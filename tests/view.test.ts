@@ -1320,6 +1320,24 @@ describe("a question's picture", () => {
       expect(seen(view)).toEqual(["question"]);
     });
 
+    it("starts again when the part leaves the area and comes back", () => {
+      const view = live([...working, takeOver()]);
+      load(images()[0], 480, 600);
+      const lay = area(560);
+      lay(PARTS);
+      sight.look();
+      sight.wait(300);
+      body().scrollTop = 200;
+      lay(PARTS);
+      sight.wait(50);
+      body().scrollTop = 0;
+      lay(PARTS);
+      sight.wait(400);
+      expect(seen(view)).toEqual([]);
+      sight.wait(100);
+      expect(seen(view)).toEqual(["question"]);
+    });
+
     it("starts again when the page is hidden while it waits", () => {
       const view = live([...working, takeOver()]);
       load(images()[0], 480, 600);
