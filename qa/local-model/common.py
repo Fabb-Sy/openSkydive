@@ -230,9 +230,10 @@ IDS_MARK = "OSD-WINDOW-IDS"
 def titled_code(title: str) -> str:
     """The app ids of the Chrome windows on screen whose title is exactly this one; only those are printed.
 
-    Linux: the driver lists windows by app on macOS only; there an app's entry names its one window
+    Linux and Windows: the driver lists windows by app on macOS only (elsewhere ``list_windows`` answers "this
+    backend does not provide a metadata-only visible window catalogue"); there an app's entry names its one window
     ("1 window 'TITLE'"), and the check's throwaway profile has exactly the page's window."""
-    if LINUX:
+    if LINUX or sys.platform == "win32":
         return (f"print({IDS_MARK!r}, [a.id for a in computer.list_apps() "
                 f"if {('1 window ' + repr(title))!r} in repr(a)])")
     return (f"print({IDS_MARK!r}, [w.app_id for w in computer.list_windows(app_name={json.dumps(CHROME_APP)}).windows "
