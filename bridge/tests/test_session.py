@@ -1880,3 +1880,72 @@ async def test_a_task_from_an_overlay_that_shows_pictures_lets_its_questions_car
     await overlay.send("start", task="t2", text="Click", mode="act", ui=["something_else"])
     await overlay.until("done", 4)
     assert seen == [True, True, False, False]
+
+
+class GoesOn:
+    """Like the jiuwen agent: a check that fails refuses that call (the model is told), and the run goes on to the
+    next call. Records each call it makes."""
+
+    def __init__(self, *script):
+        self.script, self.made = script, []
+
+    async def run(self, query, conversation_id, on_event, authorize):
+        for title, code in self.script:
+            try:
+                note = await authorize(title, code)
+            except Exception:  # noqa: BLE001 - as real_agent.screen: the call is refused, the run goes on
+                note = "The check before this call failed"
+            if note is None:
+                self.made.append(title)
+                on_event("tool_call", {"name": "computer_use", "arguments": {"code": code, "title": title}})
+                on_event("tool_result", {"name": "computer_use", "result": {}})
+        return "done"
+
+    async def close(self):
+        pass
+
+
+async def test_when_the_app_is_gone_mid_question_closing_ends_the_run_and_nothing_more_is_done():
+    # Seen on Windows: the app was ended by force while a confirmation was open. Every event the bridge wrote then
+    # failed (the pipe was gone), the stopped event among them, and the run was never cancelled: the agent went on
+    # to its next model call and its next input.
+    agent, gone = GoesOn(SEND, CLICK, SEND), False
+    events = []
+
+    def write(event):
+        if gone:
+            raise OSError(22, "Invalid argument")
+        events.append(event)
+
+    session = Session(agent, write, scope=EveryApp(), confirm_all=True)
+    await session.handle(command("start", task="t1", text="Export this report", mode="act"))
+    async with asyncio.timeout(2):
+        while not any(e.type == "confirm" for e in events):
+            await asyncio.sleep(0.001)
+    gone = True
+    await asyncio.wait_for(session.close(), 2)
+    await asyncio.sleep(0.05)
+    assert agent.made == []
+
+
+async def test_a_write_the_app_does_not_read_stops_the_run_before_its_input_ends():
+    agent, gone = GoesOn(READ, SEND, CLICK), False
+    events = []
+
+    def write(event):
+        if gone:
+            raise OSError(32, "Broken pipe")
+        events.append(event)
+
+    session = Session(agent, write, scope=EveryApp(), confirm_all=True)
+    await session.handle(command("start", task="t1", text="Export this report", mode="act"))
+    async with asyncio.timeout(2):
+        while not any(e.type == "confirm" for e in events):
+            await asyncio.sleep(0.001)
+    gone = True
+    # The person allowed the send just before the app went: the send is made; telling the app of it fails, and the
+    # run stops there, before the click that would come next.
+    await session.handle(command("answer", task="t1", id="c1", allow=True))
+    await asyncio.sleep(0.1)
+    assert agent.made == [READ[0], SEND[0]]
+    await asyncio.wait_for(session.close(), 2)
