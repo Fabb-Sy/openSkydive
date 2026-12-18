@@ -29,13 +29,13 @@ from openskydive_bridge.real_agent import RealAgent, screen
 from .test_session import Overlay
 
 # The shape the default agent wrote on the desktop (12-18): read the window, find blue pixels, click them.
-BLUE_BOX = """import time
+BLUE_BOX = """import io, time
 from PIL import Image
 app = computer.app("Google Chrome")
 end = time.time() + 75
 while time.time() < end:
     shot = app.read(view="image")
-    img = Image.open(shot.images[0])
+    img = Image.open(io.BytesIO(bytes(shot.screenshot)), formats=['PNG'])
     for x, y in [(i, j) for i in range(0, img.width, 8) for j in range(0, img.height, 8)]:
         if img.getpixel((x, y))[:3] == (0, 0, 255):
             app.click(at=(x, y))
@@ -94,6 +94,36 @@ def test_a_loop_that_reads_the_screen_and_clicks_is_found(code):
     "while (",  # does not parse: the driver says so
 ])
 def test_other_loops_and_code_are_not_found(code):
+    assert not watches_and_clicks(code)
+
+
+@pytest.mark.parametrize("code", [
+    # (review 12-18) a named function handed to map was not followed; a lambda was
+    'def step(p):\n    app.read(view="image")\n    app.click(at=p)\nlist(map(step, points))',
+    'def step(p):\n    app.read(view="image")\n    app.click(at=p)\nlist(filter(step, points))',
+    'def step(p):\n    app.read(view="image")\n    return app.click(at=p)\nsorted(points, key=step)',
+    'def step(p):\n    app.read(view="image")\n    return app.click(at=p)\nmax(points, key=step)',
+    'class Bot:\n    def step(self, p):\n        app.read(view="image")\n        app.click(at=p)\n'
+    '    def go(self):\n        list(map(self.step, points))\nBot().go()',
+    'def look():\n    return app.read()\ndef press(p):\n    app.click(at=p)\nfns = [look, press]\n'
+    'for p in points:\n    for f in fns:\n        f(p)',
+    'def step(p):\n    app.read()\n    app.click(at=p)\ns = step\nfor p in points:\n    s(p)',
+    'class Clicker:\n    def __call__(self, p):\n        app.read()\n        app.click(at=p)\nc = Clicker()\n'
+    'for p in points:\n    c(p)',
+    'class Step:\n    def __init__(self, p):\n        app.read()\n        app.click(at=p)\nfor p in points:\n    Step(p)',
+])
+def test_a_function_handed_on_and_called_in_a_loop_is_followed(code):
+    assert watches_and_clicks(code)
+
+
+@pytest.mark.parametrize("code", [
+    # (review 12-18) a loop's else runs once, after the loop: reading in the loop and clicking once there is fine
+    'for i in range(5):\n    if "Done" in app.read().text:\n        break\nelse:\n    app.element(4).click()',
+    'n = 0\nwhile n < 3:\n    n += 1\n    app.read()\nelse:\n    app.click(at=(1, 1))',
+    # a function handed on but never called in the loop
+    'def step(p):\n    app.click(at=p)\nfor i in range(3):\n    print(app.read().text)\nstep((1, 1))',
+])
+def test_a_click_that_runs_once_after_a_reading_loop_is_not_found(code):
     assert not watches_and_clicks(code)
 
 
@@ -510,6 +540,32 @@ async def test_a_driven_step_is_cut_at_the_limit_and_by_a_pause_and_the_desktop_
     await driven.send("pause", task="t1")
     answer = await driven.answered(2)
     assert answer.is_error and answer.content[0]["text"] == PAUSED_NOTE and Resettable.resets == 2
+
+
+# Review 12-18 (second pass): ways to repeat a read and a click with no loop statement.
+@pytest.mark.parametrize("code", [
+    "def go(n):\n    s = app.read()\n    if 'x' in s.text:\n        app.click(at=(1, 1))\n    go(n - 1)\ngo(5)",
+    "def a(n):\n    s = app.read()\n    app.click(at=(1, 1))\n    b(n)\ndef b(n):\n    a(n - 1)\na(3)",
+    "import itertools\ndef step(x, y):\n    s = app.read()\n    app.click(at=(x, y))\n"
+    "list(itertools.starmap(step, [(1, 2), (3, 4)]))",
+    "import itertools\nlist(itertools.takewhile(lambda p: app.read() and app.click(at=p), points))",
+    "def step():\n    s = app.read()\n    app.click(at=(1, 1))\n    return s.text\nfor t in iter(step, 'done'):\n    pass",
+    "for t in iter(lambda: (app.read(), app.click(at=(1, 1))), None):\n    pass",
+    "def rep(f):\n    def w():\n        for i in range(5):\n            f()\n    return w\n@rep\ndef step():\n"
+    "    s = app.read()\n    app.click(at=(1, 1))\nstep()",
+])
+def test_a_read_and_a_click_repeated_without_a_loop_statement_are_found(code):
+    assert watches_and_clicks(code)
+
+
+@pytest.mark.parametrize("code", [
+    "def go():\n    s = app.read()\n    app.click(at=(1, 1))\ngo()",
+    "for t in iter([1, 2]):\n    app.click(at=(1, 1))\nprint(app.read().text)",
+    "def go(n):\n    print(app.read().text)\n    if n:\n        go(n - 1)\ngo(2)\napp.click(at=(1, 1))",
+    "from dataclasses import dataclass\n@dataclass\nclass P:\n    x: int\np = P(1)\napp.click(at=(p.x, 1))\nprint(app.read().text)",
+])
+def test_a_read_and_a_click_that_run_once_are_not_found(code):
+    assert not watches_and_clicks(code)
 
 
 async def test_a_cut_run_plan_step_is_told_as_a_step_and_keeps_the_model_on_run_plan(short):

@@ -21,7 +21,8 @@ function Patches {
 # Exit code 2: it cannot be told, which is no answer: setup stops rather than move or keep the checkout on a guess.
 function OwnChanges {
   Patches own-changes $CuDir | Out-Null
-  if ($LASTEXITCODE -gt 1) { throw "Setup stops: $CuDir is neither moved nor patched." }
+  # Anything but 0 or 1, a crash's negative code included.
+  if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 1) { throw "Setup stops: $CuDir is neither moved nor patched." }
   $LASTEXITCODE -eq 0
 }
 # Setup marks the commit it checked out, so commits made on top of it are known as the user's own.

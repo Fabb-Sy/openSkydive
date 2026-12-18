@@ -132,20 +132,22 @@ class Checkout:
         if self.own_changes():
             raise PatchError(f"{self.path} has changes of its own; not restoring it.")
         head = self.head_tree()
+        # Files a patch added are not tracked by HEAD, so a reset leaves them: remove them first. A file is a patch's
+        # if it is as any known tree has it (the recorded tree may be older than the checkout); else it is the
+        # user's own, and nothing is undone.
+        made: dict[str, set[str]] = {}
         for tree in self.known_trees()[1:]:
-            # Files a patch added are not tracked by HEAD, so a reset leaves them: remove them first.
             added = git(self.path, "diff", "--name-only", "--no-renames", "--diff-filter=A", head, tree).stdout
             for name in added.splitlines():
-                path = self.path / name
-                if not path.exists():
-                    continue
-                # Only as the patch made it: a file of the user's own at that path is kept, and nothing is undone.
-                made = git(self.path, "rev-parse", f"{tree}:{name}").stdout.strip()
-                there = git(self.path, "hash-object", f"--path={name}", "--", name).stdout.strip()
-                if there != made:
-                    raise PatchError(f"{path} is not the file a patch added, so it is the user's own; not restoring "
-                                     f"{self.path}.")
-                path.unlink()
+                made.setdefault(name, set()).add(git(self.path, "rev-parse", f"{tree}:{name}").stdout.strip())
+        present = [name for name in made if (self.path / name).exists()]
+        for name in present:
+            there = git(self.path, "hash-object", f"--path={name}", "--", name).stdout.strip()
+            if there not in made[name]:
+                raise PatchError(f"{self.path / name} is not a file a patch added, so it is the user's own; not "
+                                 f"restoring {self.path}.")
+        for name in present:
+            (self.path / name).unlink()
         git(self.path, "reset", "-q", "--hard", "HEAD")
 
     def apply(self) -> list[str]:

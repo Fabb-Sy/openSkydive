@@ -32,3 +32,5 @@ class AgentPort(Protocol):
 
 # An agent may also have ``steer(text) -> bool``: take a new instruction while ``run`` is going,
 # without ending it. False (or no such method) means it cannot, and the session starts over.
+# It may also have ``clear()``: awaited at a stop, with or without a task going, to reset what runs the agent's
+# code (the default agent: the driver's worker, code_loop.Worker).

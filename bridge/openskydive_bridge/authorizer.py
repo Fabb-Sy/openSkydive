@@ -179,8 +179,13 @@ def _number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-# The driver methods that take a BRIDGE_ONLY option (Computer.click, App.read).
+# The driver methods that take a BRIDGE_ONLY option (Computer.click, App.read), and the ways to call one with
+# arguments the code does not write at the call: a partial, a methodcaller, __call__, a partial's keywords.
 _TAKES_BRIDGE_ONLY = frozenset({"click", "read"})
+_INDIRECT = frozenset({"partial", "partialmethod", "methodcaller", "__call__", "keywords"})
+SPELL_OUT_NOTE = ("Not run: in code that clicks or reads, write each argument of a call out by name, as "
+                  "computer.click(target=...) or app.read(view=...): not through **, partial, methodcaller or "
+                  "__call__. openSkydive checks which options a click or a read is given.")
 
 
 def _literal_keys(value: ast.AST) -> bool:
@@ -189,27 +194,46 @@ def _literal_keys(value: ast.AST) -> bool:
                                                for key in value.keys)
 
 
-def uses_bridge_only(code: str) -> bool:
-    """Whether the code may pass a ``BRIDGE_ONLY`` option: it names one (a keyword, or a string such as
-    ``**{"observe": ...}`` or ``getattr``'s), or it calls ``click`` or ``read``, or something not named, with
-    ``**`` keys that are not written out (``**{k: ...}``, ``**{"obs" + "erve": ...}``, ``**options``). Best
-    effort, as code_loop's checks are (an alias of ``click`` called with built keys is not found); what it misses
-    leaves out the read after a click, or the wait before a picture, and every check before the click stays."""
+def _word(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
+
+
+def bridge_only_note(code: str) -> str | None:
+    """Why the model's code may not run as it may pass a ``BRIDGE_ONLY`` option, or None.
+
+    ``BRIDGE_ONLY_NOTE``: it names one (a keyword, or a string such as ``**{"observe": ...}`` or ``getattr``'s).
+    ``SPELL_OUT_NOTE``: it passes ``**`` keys that are not written out (``**{k: ...}``, ``**options``) to a call of
+    something with no name (``getattr(...)(...)``); or it names ``click`` or ``read`` (an attribute, a name, a
+    string) and passes such keys to any call, or uses a partial, a methodcaller or ``__call__``: such a call's
+    options cannot be read here, whichever call it is. Best effort, as code_loop's
+    checks are: code built and run as a string (exec, eval) or methods reached through modules imported for it are
+    #148's import and name rules'. What gets past both leaves out the read after the model's own click, or the
+    wait before its own picture, in that call only (the driver's runtime runs each call in a copy of its
+    context); every check before a click stays."""
     try:
         tree = ast.parse(code)
     except (SyntaxError, ValueError):
-        return False  # the driver does not run it either
-    for node in ast.walk(tree):
+        return None  # the driver does not run it either
+    nodes = list(ast.walk(tree))
+    for node in nodes:
         if (isinstance(node, ast.keyword) and node.arg in BRIDGE_ONLY) or (
                 isinstance(node, ast.Constant) and node.value in BRIDGE_ONLY):
-            return True
-        if isinstance(node, ast.Call):
-            func = node.func
-            name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else None
-            if (name is None or name in _TAKES_BRIDGE_ONLY) and any(
-                    k.arg is None and not _literal_keys(k.value) for k in node.keywords):
-                return True
-    return False
+            return BRIDGE_ONLY_NOTE
+    unread = [node for node in nodes if isinstance(node, ast.Call)
+              and any(k.arg is None and not _literal_keys(k.value) for k in node.keywords)]
+    # A call of something with no name (``getattr(...)(...)``) with such keys could be any method.
+    if any(_word(node.func) is None for node in unread):
+        return SPELL_OUT_NOTE
+    words = {_word(node) for node in nodes}
+    if words & _TAKES_BRIDGE_ONLY and (unread or words & _INDIRECT):
+        return SPELL_OUT_NOTE
+    return None
 
 
 def _no_read_after(keywords: list) -> bool:
@@ -360,8 +384,9 @@ class Authorizer:
                 case Decision.REFUSE:
                     return NOT_RUN[self._gate.mode]
             return None
-        if repeat is None and uses_bridge_only(code):
-            return BRIDGE_ONLY_NOTE  # only the repeated clicking's own clicks (``agreed_click``) may say observe=
+        bridge_only = bridge_only_note(code) if repeat is None else None
+        if bridge_only is not None:
+            return bridge_only  # only the repeated clicking's own clicks (``agreed_click``) may say observe=
         await self._noted()  # where the last step left the front app is in before anything this call decides
         await self._arbiter.admit()
         agreed = repeat is not None and not always_ask
@@ -467,6 +492,10 @@ class Authorizer:
     async def held(self) -> str:
         """Wait until the run is paused or stopped ("pause" or "stop"): code_loop.limited cancels the call then."""
         return await self._arbiter.held()
+
+    async def admitted(self) -> None:
+        """Wait until nothing holds the run (code_loop.reset_when_held waits for the next pause after a resume)."""
+        await self._arbiter.admit()
 
     @property
     def holds(self) -> int:

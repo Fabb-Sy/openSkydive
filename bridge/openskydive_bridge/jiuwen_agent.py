@@ -22,16 +22,16 @@ are in rails that are tested with stand-ins.
 """
 
 import asyncio
-import ast
 import logging
 from typing import Any
 
 from .agent_choice import AGENT_VARIABLE, CHOICE, CLASSIC, DEFAULT_CHOICES, chosen  # noqa: F401 - used by __main__ and tests
 from .model_config import from_env
+from . import driver_patches
 from .openjiuwen_shapes import AgentFailed
 from .plan_runner import HELD, Held, PlanState, Reply
 from .plan_steps import PROMPT_SECTION
-from .real_agent import NOT_INSTALLED, RESET_TOOL, RealAgent, _authorize_rail, send_openjiuwen_logs_to_root
+from .real_agent import NOT_INSTALLED, RealAgent, _authorize_rail, send_openjiuwen_logs_to_root
 from .run_log import RunLog, folder
 from .steering import Steering
 from .window_frames import DeliveredFrames
@@ -42,37 +42,6 @@ DESCRIPTION = "Operates desktop applications for the user through their user int
 ABORT_WAIT = 0.5
 # What a computer_use call of a reply gets in place of running once the user gave a new instruction.
 STEERED_NOTE = "Not run: the user gave a new instruction, which comes next. Read it before acting again."
-# Tools of their own that a model wrote as methods inside computer_use code (desktop 12-18:
-# computer.app("Google Chrome").watch_and_click(...) failed in the driver in 5 ms and cost a model call).
-OWN_TOOLS = ("watch_and_click", "locate", "run_plan")
-
-
-def _own_tool_called(code: str) -> str | None:
-    """The first of OWN_TOOLS that the code calls, by name or as a method; text in strings does not count."""
-    try:
-        tree = ast.parse(code or "")
-    except (SyntaxError, ValueError):
-        return None  # the driver answers unreadable code itself
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            func = node.func
-            name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else None
-            if name in OWN_TOOLS:
-                return name
-    return None
-
-
-def own_tool_in_code(code: str) -> str | None:
-    """The note for computer_use code that calls one of this agent's own tools as if it were in the SDK, else None."""
-    name = _own_tool_called(code)
-    if name is None:
-        return None
-    return (f"Not run: `{name}` is a tool of its own, not part of the computer_use SDK (no computer or App object "
-            f"has it). Call the `{name}` tool directly, as its own tool call with its own arguments, not inside "
-            f"computer_use code. If `{name}` is not among your tools, it is not offered here: do the step with "
-            f"computer_use instead.")
-
-
 # How long one driver call of a plan may take; the bridge's question before it is not counted.
 DRIVER_TIMEOUT = 120.0
 
@@ -184,6 +153,7 @@ class JiuwenAgent(RealAgent):
         log.mark("task_received", query_len=len(query))
         result = "failed"
         self._runs += 1  # from the start, waiting for the build included (RealAgent._close_when_built)
+        self._task_going = True  # the worker is cleared at the end of the task, not between its follow-ups
         try:
             # Taken from the start: a follow-up during the build is this run's next instruction, not a new task.
             self._steering.started()
@@ -196,7 +166,9 @@ class JiuwenAgent(RealAgent):
             while left := self._steering.take():
                 answer = await super().run("\n\n".join(left), conversation_id, on_event, authorize)
             result = "answered"
-            return answer
+            self._task_going = False
+            await self._worker.clear()  # the task ended: what its code left running ends with it
+            return self._worker.told(answer)
         except asyncio.CancelledError:
             result = "stopped"
             raise
@@ -205,6 +177,11 @@ class JiuwenAgent(RealAgent):
             raise
         finally:
             self._runs -= 1
+            self._task_going = False
+            if result == "stopped":
+                self._worker.clear_soon()
+            elif result != "answered":
+                await self._worker.clear()
             self._steering.ended()
             log.mark("run_ended", result=result)
             self._run_log = RunLog.off()
@@ -230,15 +207,16 @@ class JiuwenAgent(RealAgent):
             from openjiuwen.harness.factory import apply_deep_agent_parts, resolve_deep_agent_parts
         except ModuleNotFoundError as error:
             raise AgentFailed(NOT_INSTALLED) from error
+        driver_patches.require()
         model = self._model(settings)
         config = self._config()
         toolkit = ComputerUseToolkit(config, on_event=lambda kind, data: self._on_event(kind, data))
         plain_call = toolkit.call  # run_plan's steps: its own reads already handle an app that restarted
         self._refresh_apps(toolkit, lambda event, **fields: self._run_log.mark(event, **fields))
-        # Not the app-list refresh, but the same bound as a computer_use call (code_loop.limited): a pause or a
-        # stop during a step cuts it and has the driver reset its worker, which is what ends the step's input.
-        reset = lambda: toolkit.connection.call(RESET_TOOL, {})  # noqa: E731
-        bounded_call = lambda name, inputs: self._limited_call(plain_call, name, inputs, reset, plan_step=True)  # noqa: E731
+        # Not the app-list refresh, but the same bound as a computer_use call (code_loop.limited) and the same
+        # worker (code_loop.Worker): a pause or a stop during a step cuts it and has the driver reset its worker,
+        # which is what ends the step's input.
+        bounded_call = lambda name, inputs: self._limited_call(plain_call, name, inputs, plan_step=True)  # noqa: E731
         card = AgentCard(name=NAME, description=DESCRIPTION)
         deep = DeepAgent(card)
         from .jiuwen_local_tools import local_tools
@@ -314,9 +292,6 @@ class JiuwenAgent(RealAgent):
             return blocked
         if self.steered():
             return STEERED_NOTE
-        misused = own_tool_in_code(code)
-        if misused is not None:
-            return misused
         options: dict = {name: True for name, value in
                          (("risky", risky), ("always_ask", always_ask), ("probe", probe)) if value}
         options |= {name: value for name, value in

@@ -30,4 +30,5 @@ packages = ["openskydive_bridge"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-markers = ["live: runs the real agent and model; skipped unless OPENSKYDIVE_LIVE=1 (scripts/test-live.sh)"]
+markers = ["live: runs the real agent and model; skipped unless OPENSKYDIVE_LIVE=1 (scripts/test-live.sh)",
+           "driver_patches: checks the installed driver's patches (other tests stand in for a patched one)"]

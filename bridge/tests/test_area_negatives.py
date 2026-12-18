@@ -102,11 +102,11 @@ class Pointer:
 
     name = "stand-in"
 
-    def __init__(self, game, aim=None, think=THINK_S):
-        self.game, self.aim, self.think = game, aim or lit_cell, think
+    def __init__(self, game, aim=None, think=THINK_S, area=AREA):
+        self.game, self.aim, self.think, self.area = game, aim or lit_cell, think, area
 
     def locate(self, image, description):
-        view = model_view(AREA, SIZE)
+        view = model_view(self.area, SIZE)
         assert image.size == (view[2] - view[0], view[3] - view[1])  # the area and its band, no more
         self.game.clock.advance(self.think)
         point = self.aim(self.game.reads - 1, self.game.shown)
@@ -162,7 +162,7 @@ class Played:
 
 async def play(game, aim=None, *, think=THINK_S, max_clicks=200, max_seconds=30, slow_bridge=0.0,
                preview=area_preview,
-               during=None):
+               during=None, region=AREA):
     """One watch_and_click(region=AREA) on the game, with the bridge's own Authorizer answering the question yes."""
     authorizer, _, questions = authorizer_for()
     agreements, seen_during, confirms = [], [], []
@@ -194,12 +194,12 @@ async def play(game, aim=None, *, think=THINK_S, max_clicks=200, max_seconds=30,
             seen_during.append(await during(authorizer, agreements[0]))
         return SimpleNamespace(isError=False, content=[])
 
-    tool = WatchAndClick(game.read, Pointer(game, aim, think), step, authorize, watch=Hands(),
+    tool = WatchAndClick(game.read, Pointer(game, aim, think, region), step, authorize, watch=Hands(),
                          holds=lambda: authorizer.holds, run=inline, clock=game.clock, sleep=game.clock.sleep,
                          front=lambda: 1, revoke=authorizer.revoke, preview=preview, desk=StillDesk(),
                          hands_busy=authorizer.hands_busy, hands_free=authorizer.hands_free,
                          system="darwin")  # the scene's window has its buttons top left, away from the area
-    done = await tool({"app": APP, "target": "the lit cell", "region": list(AREA), "max_clicks": max_clicks,
+    done = await tool({"app": APP, "target": "the lit cell", "region": list(region), "max_clicks": max_clicks,
                        "max_seconds": max_seconds})
     return Played(done, game, questions, agreements, authorizer, seen_during, confirms)
 
@@ -405,3 +405,62 @@ async def test_reaching_the_time_limit_mid_cycle_ends_it_as_the_time_limit():
     done = (await play(game, max_seconds=1.0)).done  # a cycle is 0.13 s: the 8th starts at 0.91 s, its click at 1.04 s
     assert done.clicks == 7
     assert done.ended == "limit_seconds", done.text
+
+
+# --- a region that cuts off part of the grid: told, never clicked past --------------------------------------------
+
+ONE_COLUMN_SHORT = (AREA[0], AREA[1], cell_box(3)[0] - 4, AREA[3])  # the grid's last column left out
+THROUGH_LAST_COLUMN = (AREA[0], AREA[1], cell_centre(3)[0], AREA[3])  # the area's edge cuts the last column's cells
+
+
+async def test_a_region_a_column_short_ends_saying_the_region_may_cut_off_the_grid():
+    """Blue-square runs (12-18) gave a region a column short; the loop ended with only "did not show"."""
+    clock = Clock()
+    game = Game(clock, [0, 3, 5])
+    done = (await play(game, region=ONE_COLUMN_SHORT)).done
+    assert clicked_cells(game) == [0] and game.wrong == []  # nothing past the region's edge
+    assert done.ended == "absent" and "the model pointed outside the area, at (314, 62)" in done.text
+    region = ", ".join(str(v) for v in ONE_COLUMN_SHORT)
+    assert f"The region [{region}] may cut off part of the grid" in done.text
+    assert f"window's {SIZE[0]}x{SIZE[1]} px picture" in done.text and "last row and column included" in done.text
+    assert {c["miss"] for c in done.record["cycles"] if "miss" in c} == {"model_outside_area"}
+
+
+async def test_a_region_through_a_cell_ends_saying_the_block_runs_past_its_edge():
+    clock = Clock()
+    game = Game(clock, [0, 3, 5])
+    inside_cut = (cell_box(3)[0] + 6, cell_centre(3)[1])  # on the lit cell's part inside the region
+
+    def aim(read, board):
+        return inside_cut if board.lit == 3 else lit_cell(read, board)
+
+    done = (await play(game, aim, region=THROUGH_LAST_COLUMN)).done
+    assert clicked_cells(game) == [0] and game.wrong == []
+    assert done.ended == "absent" and "runs past the area's edge" in done.text and "may cut off" in done.text
+    assert {c["miss"] for c in done.record["cycles"] if "miss" in c} == {"past_edge"}
+
+
+async def test_a_first_candidate_cut_by_the_region_is_not_asked_about_and_the_answer_says_why():
+    clock = Clock()
+    game = Game(clock, [3, 5])
+    played = await play(game, lambda read, board: (cell_box(3)[0] + 6, cell_centre(3)[1]),
+                        region=THROUGH_LAST_COLUMN)
+    assert played.questions == [] and game.clicks == []
+    assert played.done.ended == "not_a_block" and "runs past the area's edge" in played.done.text
+    assert "may cut off part of the grid" in played.done.text
+
+
+async def test_a_lit_cell_of_another_kind_is_not_taken_for_a_cut_region():
+    """Too large for reasons of its own (the wide button), the reason stays "too_large", with no region hint."""
+    negative = buy_a_life(True)
+    game, aim = _negative_run(negative)
+    done = (await play(game, aim)).done
+    assert "may cut off" not in done.text
+
+
+async def test_a_click_limit_the_model_gave_is_told_back_when_the_run_ends_there():
+    clock = Clock()
+    game = Game(clock, [0, 5, 10, 15, 1])
+    done = (await play(game, max_clicks=3)).done
+    assert done.ended == "limit_clicks" and done.clicks == 3
+    assert "It stopped at the max_clicks=3 you gave; give one only when the user asked for a limit" in done.text

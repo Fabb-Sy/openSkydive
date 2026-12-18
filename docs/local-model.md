@@ -26,7 +26,7 @@ is missing to the runtime that came with the app, not to a checkout's `bridge/.v
 | --- | --- | --- |
 | macOS, Apple silicon (the DMG) | inside the app, with the MLX backend | only [step 2](#2-download-the-files-about-45-gb-at-the-pinned-revision) |
 | Windows (`build-exe.ps1`'s installer, installed for the current user) | `%LOCALAPPDATA%\openSkydive\bridge\runtime\python.exe` | PyTorch as below, then step 2 |
-| Linux (`build-linux.sh`'s `.deb`) | `/usr/lib/openSkydive/bridge/runtime/bin/python3` | PyTorch as below (not verified), then step 2 |
+| Linux (`build-linux.sh`'s `.deb`) | `/usr/lib/openSkydive/bridge/runtime/bin/python3` | PyTorch as below (installed and found without a GPU; not run with an NVIDIA card), then step 2 |
 
 **Windows, with an NVIDIA card.** In PowerShell, with [uv](https://docs.astral.sh/uv/) installed:
 
@@ -42,16 +42,24 @@ CUDA 12.8 build. For another card or driver, take the index URL from pytorch.org
 `torchvision` from the same one. Uninstalling the app removes its folder, and these packages with it. Whether an
 update of the app keeps them has not been checked.
 
-**Linux, with an NVIDIA card (not verified).** Nobody has yet installed PyTorch into an installed `.deb` and run
-the model from it. By analogy with Windows, it would be:
+**Linux, with an NVIDIA card.** By analogy with Windows:
 
 ```bash
 sudo uv pip install --python /usr/lib/openSkydive/bridge/runtime/bin/python3 --break-system-packages --extra-index-url https://download.pytorch.org/whl/cu128 --index-strategy unsafe-best-match "torch==2.11.0+cu128" "torchvision==0.26.0+cu128" "transformers==5.27.1" "safetensors==0.8.0"
 ```
 
-The runtime is under `/usr`, so this writes files that the package manager does not know about. Removing or
-upgrading the package may leave them behind or remove them. Until this is checked, a checkout with
-`bridge/.venv` (step 1) is the tested way on Linux.
+This command, with an NVIDIA card, has not been run. What was checked, on 2026-12-18, is the same install without
+a GPU: an arm64 Ubuntu 24.04.5 virtual machine, the `.deb` built from main `7c8f066`, and the CPU index
+(`--index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple`, with the same
+versions). It installed `torch 2.11.0+cpu` into the app's runtime in about a minute, and `/usr/lib/openSkydive`
+grew from 701 MB to 1.4 GB. The bridge then found PyTorch and said why it does not offer `locate` (no GPU; on the
+CPU only with `OPENSKYDIVE_LOCATE_DEVICE=cpu`). The model was not downloaded or run there.
+
+The runtime is under `/usr`, so this writes files that the package manager does not know about. In that check,
+`sudo apt install --reinstall` of the same `.deb` kept them, and `sudo apt remove open-skydive` left them behind:
+689 MB in `/usr/lib/openSkydive/bridge`. Delete that folder by hand after removing the package
+(`sudo rm -rf /usr/lib/openSkydive`). An upgrade to a newer version has not been checked. A checkout with
+`bridge/.venv` (step 1) is still the tested way to run the model on Linux.
 
 The PyTorch backend on Linux and Windows still needs the model's files from step 2; step 3 says what the bridge
 checks. The rest of this page applies to the installed app too.
@@ -503,14 +511,34 @@ Instead of clicking without that check, `watch_and_click` does not run, and noth
   openSkydive started, "restart openSkydive to use it" (the bridge looks for it once, when it starts);
 - the stream cannot be opened or used: no window in the helper's list matches the driver's, the helper does not
   answer or fails to start, the window moved before the helper started, no first frame came (in the area mode, also
-  a first frame that does not agree with the driver's picture), or the helper is older than the bridge (other cover
+  a first frame that does not agree with the driver's picture: in both modes, as the helper finds the window by
+  its title and size), or the helper is older than the bridge (other cover
   rules, another shared memory layout). A failed open is tried once more, with the same checks, before it ends:
   a compositor's fade or the question's own window can make the first try fail. The control mode opens the
   stream before it asks you, the area mode after your yes;
 - a stream in use stops during the run (the helper ended, its check came too late, or it could not be read).
 
-Each ends with `unsafe` and says why. macOS and Windows are unchanged (without the stream, the driver every
-cycle). Without RapidOCR (the `local-ocr` extra), Linux does not offer `watch_and_click` at all.
+Each ends with `unsafe` and says why, except a stream that stops in the control mode: its next cover read finds no
+answer, and the run ends with `cover_unknown`. The reasons name no path of this computer. macOS and Windows are
+unchanged (without the stream, the driver every cycle). Without RapidOCR (the `local-ocr` extra), Linux does not
+offer `watch_and_click` at all.
+
+In the control mode openSkydive's own bar, question and mascot count as over the control (the area mode asks the
+bar to step aside; the control mode does not): the run then ends with `covered`, and says to move it or use the
+area mode.
+
+What the cover check does not see, on Linux:
+
+- **What the desktop shell draws itself**: GNOME's Activities overview and its top-bar menus, the Alt-Tab
+  switcher, notification banners, on-screen displays (volume, brightness) and the lock screen's shield are drawn
+  by the compositor, not as windows over the target, so no check tells them. Opened with your keyboard or mouse,
+  your input stops the run first; opened another way (a timer, a notification, a program), a click can go
+  into them. On GNOME 46 in a VM, with the overview opened without input, the area mode was stopped by its
+  check of the app in front in 2 runs of 4, and the control mode in none; each time one click went into the
+  overview, closing it.
+- **The time between the last check and the click**: the click leaves after the last check, and the X server
+  delivers it to whatever is there then; a window that appears in that time (a few ms, more on a busy machine)
+  gets it.
 
 ## Memory
 

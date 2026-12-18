@@ -2,11 +2,12 @@
 
 import asyncio
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Mapping, Protocol
 
 from .agent_port import Authorize, OnEvent
-from .code_loop import Cut, limited, loop_note
+from .code_check import KNOWN, check
+from .code_loop import Cut, Worker, limited, reset_when_held
 from .protocol import Outcome, StepAnswer
 
 TOOL = "computer_use"
@@ -62,6 +63,7 @@ class Driver:
     driving: Driving
     _queue: asyncio.Queue = field(default_factory=asyncio.Queue)
     _current: _Step | None = None
+    _worker: Worker = field(default_factory=Worker)  # the desktop's worker: reset on a pause or a stop between steps
 
     def step(self, step_id: str, title: str, code: str) -> None:
         self._queue.put_nowait(_Step(step_id, title, code))
@@ -70,17 +72,25 @@ class Driver:
         self._queue.put_nowait(_Finish(summary))
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
+        self._worker.set_reset(getattr(self.driving.desktop, "reset", None))
+        # Code a step left running (a thread, another program) ends at a pause or a stop between steps too.
+        watching = asyncio.ensure_future(reset_when_held(authorize, self._worker))
         try:
             async with self.driving.desktop.turn():
                 summary = await self._follow(on_event, authorize)
         except asyncio.CancelledError:
             self._answer_rest("stopped", STOPPED)
+            self._worker.clear_soon()  # a stop, which may have come before the watch above saw it
             raise
         except Exception:
             self._answer_rest("failed", FAILED)
+            await self._worker.clear()
             raise
+        finally:
+            watching.cancel()
         self._answer_rest("no_task", NO_TASK)
-        return summary
+        await self._worker.clear()  # the task ended: what its steps left running ends with it
+        return self._worker.told(summary)
 
     async def close(self) -> None:
         """The desktop belongs to the session, which closes it."""
@@ -97,7 +107,7 @@ class Driver:
                     self.driving.answer(answer)
 
     async def _carry_out(self, step: _Step, on_event: OnEvent, authorize: Authorize) -> StepAnswer:
-        note = loop_note(step.code, offers_watch=False)
+        note = check(step.code, known=KNOWN)
         if note is None:
             note = await authorize(step.title, step.code)
         if note is not None:
@@ -105,8 +115,8 @@ class Driver:
         on_event("tool_call", {"name": TOOL, "arguments": {"code": step.code, "title": step.title}})
         try:
             # Cut at code_loop's limit, or when the run is paused or stopped; the desktop's worker is then reset.
-            result = await limited(lambda: self.driving.desktop.call(step.title, step.code), step.code,
-                                   getattr(authorize, "held", None), reset=getattr(self.driving.desktop, "reset", None))
+            result = await limited(lambda: self._worker.running(lambda: self.driving.desktop.call(step.title, step.code)),
+                                   step.code, getattr(authorize, "held", None), reset=self._worker.resets)
         except asyncio.CancelledError:
             on_event("tool_cancelled", {"name": TOOL, "effect": "possible"})
             raise
@@ -120,7 +130,11 @@ class Driver:
             on_event("tool_cancelled", {"name": TOOL, "effect": "possible"})
             return StepAnswer(step.id, "ran", ({"type": "text", "text": result.note},), is_error=True)
         on_event("tool_result", {"name": TOOL, "result": dict(result)})
-        return _ran(step.id, result)
+        answer = _ran(step.id, result)
+        note = self._worker.cleared_note()
+        if note is not None:
+            answer = replace(answer, content=({"type": "text", "text": note}, *answer.content))
+        return answer
 
     def _answer_rest(self, outcome: Outcome, note: str) -> None:
         """Every step not yet answered, the one under way first, gets this outcome."""

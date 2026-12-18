@@ -28,10 +28,7 @@ class SlowClicks(Connection):
             self.calls.append((name, dict(inputs)))
             await asyncio.sleep(self.click_delay)
             return await super().call(name, inputs)  # recorded twice: only resets and codes are counted here
-        return await super().call(name, inputs)
-
-    def resets(self) -> int:
-        return sum(1 for name, _ in self.calls if name == RESET)
+        return await super().call(name, inputs)  # a reset is counted in ``resets`` (jiuwen_stand_ins.Connection)
 
 
 def _authorize(arbiter: Arbiter):
@@ -69,7 +66,7 @@ async def test_a_stop_during_a_step_resets_the_driver(needs_computer_use, tool):
         arbiter.signal(stop())
         run.cancel()
         await asyncio.wait_for(asyncio.gather(run, return_exceptions=True), 5)
-        assert connection.resets() == 1
+        assert connection.resets == 1
     finally:
         await agent.close()
         model.close()
@@ -83,7 +80,7 @@ async def test_a_pause_during_a_plan_step_cuts_it_and_resets_the_driver(needs_co
         run = await _run_until_clicking(agent, connection, arbiter)
         arbiter.signal(pause_button("Paused"))
         await asyncio.sleep(0.2)
-        assert connection.resets() == 1  # the click's input ends at the pause, not after the step's 120 s
+        assert connection.resets == 1  # the click's input ends at the pause, not after the step's 120 s
         arbiter.signal(resume_button())
         assert await asyncio.wait_for(run, 5) == "Paused, over to you."
         clicks = [inputs["code"] for name, inputs in connection.calls if name != RESET and ".click()" in inputs["code"]]
