@@ -31,7 +31,9 @@ in the checkout (`refs/openskydive/patched`), so this holds after the patches he
    Remove when: the pinned commit has it upstream (or what else makes it unneeded).
    ```
 
-4. Raise `SETUP_VERSION` in `scripts/start.sh`, so that development setups apply it.
+4. Raise `SETUP_VERSION` in `scripts/start.sh`, so that development setups apply it. Each one then runs
+   `scripts/setup-agent.sh` again, which also rebuilds the native helper: say so in the pull request, since on macOS
+   the rebuilt helper may need Accessibility and Screen Recording granted again.
 5. `python3 -m unittest discover -s scripts/tests -p 'test_computer_use_*.py'`. CI's `driver-patches` job fetches
    the pinned commit and checks that every patch applies to it, on Ubuntu and Windows.
 
