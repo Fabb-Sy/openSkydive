@@ -875,25 +875,33 @@ fn show_click_through(win: &Window) -> tauri::Result<()> {
     #[cfg(not(target_os = "linux"))]
     win.set_ignore_cursor_events(true)?;
     win.show()?;
-    // Shown first on Linux: there is no X window to shape before (tao#1409).
+    // Shown first on Linux: tao panics on click-through for a window that is not shown yet (tao#1409).
     #[cfg(target_os = "linux")]
-    pass_every_click(win);
+    {
+        win.set_ignore_cursor_events(true)?;
+        pass_every_click(win);
+    }
     Ok(())
 }
 
-/// Gives the window an empty input shape, so the X server sends it no click at all. tao's click-through on Linux
-/// leaves its top-left pixel taking clicks (its "empty" shape is 1 by 1 px); an empty one is also what the screen
-/// stream's helper looks for before it lets an edge strip lie over the window it streams (`--own-pid` in
-/// bridge/native/screen-stream-linux).
+/// On top of tao's click-through, which is set first and stays if this fails: an empty input shape, so the X server
+/// sends the window no click at all. tao's leaves the top-left pixel taking clicks (its "empty" shape is 1 by 1 px);
+/// an empty one is also what the screen stream's helper looks for before it lets an edge strip lie over the window
+/// it streams (`--own-pid` in bridge/native/screen-stream-linux). Should this not apply, the helper counts the strip
+/// as over the window, as before.
 #[cfg(target_os = "linux")]
 fn pass_every_click(win: &Window) {
     let again = win.clone();
-    let _ = win.run_on_main_thread(move || {
+    let queued = win.run_on_main_thread(move || {
         use gtk::prelude::WidgetExt;
-        if let Some(window) = again.gtk_window().ok().and_then(|gtk| gtk.window()) {
-            window.input_shape_combine_region(&gtk::cairo::Region::create(), 0, 0);
+        match again.gtk_window().ok().and_then(|gtk| gtk.window()) {
+            Some(window) => window.input_shape_combine_region(&gtk::cairo::Region::create(), 0, 0),
+            None => eprintln!("openSkydive: {} has no X window to give an empty input shape", again.label()),
         }
     });
+    if let Err(error) = queued {
+        eprintln!("openSkydive: could not give {} an empty input shape: {error}", win.label());
+    }
 }
 
 fn show_ink(ink: &Window) -> tauri::Result<()> {
@@ -911,6 +919,7 @@ fn keep_click_through(win: &Window) {
     win.on_window_event(move |event| {
         if let tauri::WindowEvent::Resized(_) = event {
             if again.is_visible().unwrap_or(false) {
+                let _ = again.set_ignore_cursor_events(true);
                 pass_every_click(&again);
             }
         }

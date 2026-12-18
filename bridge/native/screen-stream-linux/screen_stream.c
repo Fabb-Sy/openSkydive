@@ -34,7 +34,11 @@
 //     is empty (SHAPE 1.1: the X server sends it no pointer event, nor any window inside it); its thinner side is at
 //     most THIN_MOST px; and every window in it, itself included, is owned by the client whose process is --own-pid,
 //     or by the window manager's (its frame), with at least one of --own-pid's. The owner is the X server's own
-//     answer (X-Resource 1.2: the pid of the client's connection), not a property any client can set.
+//     answer (X-Resource 1.2: the pid of the client's connection), not a property any client can set. The window
+//     manager's client, though, is the one root's _NET_SUPPORTING_WM_CHECK names, which any client can set: the
+//     owner check is one more safeguard, not the guarantee. What holds is that the whole top-level's input shape
+//     is empty, so a click there goes through to the target, and that the stream is the target's own pixels
+//     (Composite), not what lies over it.
 //     --without SHAPE or --without X-Resource (tests) has the helper act as if the X server lacked that extension:
 //     then every window above counts. It can only make the check stricter.
 //   * On failure it prints one JSON line {"error": kind, "message": ...} on stderr and exits:
@@ -443,7 +447,7 @@ static long owner_pid(Window w) {
     else if (ok) _XEatDataWords(dpy, rep.length);
     UnlockDisplay(dpy);
     SyncHandle();
-    if (!one || x_errors != before || data[1] != X_XResLocalClientPIDMask || (data[2] != 4 && data[2] != 1) ||
+    if (!one || x_errors != before || data[1] != X_XResLocalClientPIDMask || data[2] != 4 ||
         data[3] == 0 || data[3] >= 0x80000000u)
         return -1;
     return (long)data[3];
