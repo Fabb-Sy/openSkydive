@@ -446,8 +446,12 @@ class SeenParts {
     /** Whether an edge not yet seen has now stayed inside long enough; starts or ends its wait. */
     const stayed = (edge: number, from: number | null, set: (at: number | null) => void): boolean => {
       if (!inside(edge)) {
+        // It was inside from `from` until this look found it gone: every look since found it inside, and nothing
+        // cleared its wait (a look outside, the page hidden, another question). If that was long enough, it counts,
+        // though the look due at the end of the wait has not run yet (timers can run late).
+        const done = from !== null && now - from >= SEEN_AFTER_MS;
         set(null);
-        return false;
+        return done;
       }
       const start = from ?? now;
       set(start);

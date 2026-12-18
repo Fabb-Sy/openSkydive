@@ -706,6 +706,10 @@ describe("a question's picture", () => {
         }
         clock = end;
       },
+      /** Lets `ms` pass without running any timer, as a page whose timers run late (WebKit offscreen, a busy page). */
+      late(ms: number): void {
+        clock += ms;
+      },
       /** Lets a part that is in view stay there long enough to count as seen. */
       dwell(): void {
         this.wait(SEEN_AFTER_MS);
@@ -1336,6 +1340,52 @@ describe("a question's picture", () => {
       expect(seen(view)).toEqual([]);
       sight.wait(100);
       expect(seen(view)).toEqual(["question"]);
+    });
+
+    it("counts a part that stayed its time when it leaves, even if the look due at the end of its wait came late", () => {
+      // Seen in WebKit offscreen (qa/overlay-webkit, step 5b): the timer for the end of the wait had not run when
+      // Show the rest scrolled on, and the wait was thrown away.
+      const view = live([...working, takeOver()]);
+      load(images()[0], 480, 600);
+      const lay = area(560);
+      lay(PARTS);
+      sight.look();
+      sight.late(SEEN_AFTER_MS + 100);
+      body().scrollTop = 200;
+      lay(PARTS);
+      expect(seen(view)).toEqual(["question"]);
+    });
+
+    it("does not count a part that leaves before its time, when no timer ran meanwhile", () => {
+      const view = live([...working, takeOver()]);
+      load(images()[0], 480, 600);
+      const lay = area(560);
+      lay(PARTS);
+      sight.look();
+      sight.late(300);
+      body().scrollTop = 200;
+      lay(PARTS);
+      expect(seen(view)).toEqual([]);
+      sight.wait(2000);
+      expect(seen(view)).not.toContain("question");
+    });
+
+    it("does not count time the page was hidden, when it leaves after the page is shown again", () => {
+      const view = live([...working, takeOver()]);
+      load(images()[0], 480, 600);
+      const lay = area(560);
+      lay(PARTS);
+      sight.look();
+      sight.late(300);
+      sight.setHidden(true);
+      sight.late(1000);
+      sight.setHidden(false);
+      sight.late(100);
+      body().scrollTop = 200;
+      lay(PARTS);
+      expect(seen(view)).toEqual([]);
+      sight.wait(2000);
+      expect(seen(view)).not.toContain("question");
     });
 
     it("starts again when the page is hidden while it waits", () => {
