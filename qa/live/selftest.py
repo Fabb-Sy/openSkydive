@@ -337,6 +337,11 @@ checks["linux_ring_check: tao's 1 px input shape, a framed strip whose frame tak
     not all(ok for ok, _ in ring_verdict(r)) for r in (
         [_strip(1920, 6, rects=1)] + _ring[1:], [_strip(1920, 6, top=1)] + _ring[1:], [_strip(1920, 600)] + _ring[1:],
         [_strip(1920, 6, under=True)] + _ring[1:], [_strip(1920, 6, rects=None)] + _ring[1:], _ring[1:]))
+_bar = lambda h: dict(title="openSkydive", viewable=True, width=640, height=h, rects=None, top_rects=None,
+                     pointer_in=None)
+checks["linux_ring_check: a bar the pill's height (48 px, 96 at 2x) passes; one GTK kept 200 px tall fails"] = (
+    all(ok for ok, _ in ring_verdict(_ring + [_bar(48)])) and all(ok for ok, _ in ring_verdict(_ring + [_bar(96)]))
+    and not all(ok for ok, _ in ring_verdict(_ring + [_bar(200)])))
 
 for k, v in checks.items():
     print(("PASS " if v else "FAIL ") + k)

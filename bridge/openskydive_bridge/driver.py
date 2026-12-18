@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Protocol
 
 from .agent_port import Authorize, OnEvent
+from .code_loop import Cut, limited, loop_note
 from .protocol import Outcome, StepAnswer
 
 TOOL = "computer_use"
@@ -96,12 +97,16 @@ class Driver:
                     self.driving.answer(answer)
 
     async def _carry_out(self, step: _Step, on_event: OnEvent, authorize: Authorize) -> StepAnswer:
-        note = await authorize(step.title, step.code)
+        note = loop_note(step.code, offers_watch=False)
+        if note is None:
+            note = await authorize(step.title, step.code)
         if note is not None:
             return StepAnswer(step.id, "not_run", note=note)
         on_event("tool_call", {"name": TOOL, "arguments": {"code": step.code, "title": step.title}})
         try:
-            result = await self.driving.desktop.call(step.title, step.code)
+            # Cut at code_loop's limit, or when the run is paused or stopped; the desktop's worker is then reset.
+            result = await limited(lambda: self.driving.desktop.call(step.title, step.code), step.code,
+                                   getattr(authorize, "held", None), reset=getattr(self.driving.desktop, "reset", None))
         except asyncio.CancelledError:
             on_event("tool_cancelled", {"name": TOOL, "effect": "possible"})
             raise
@@ -111,6 +116,9 @@ class Driver:
             self.driving.answer(StepAnswer(step.id, "failed", note=FAILED))
             on_event("tool_error", {"name": TOOL, "error": str(error) or type(error).__name__})
             raise
+        if isinstance(result, Cut):
+            on_event("tool_cancelled", {"name": TOOL, "effect": "possible"})
+            return StepAnswer(step.id, "ran", ({"type": "text", "text": result.note},), is_error=True)
         on_event("tool_result", {"name": TOOL, "result": dict(result)})
         return _ran(step.id, result)
 
