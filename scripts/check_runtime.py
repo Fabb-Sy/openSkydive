@@ -29,7 +29,20 @@ if sys.platform == "darwin" and platform.machine() == "arm64":
         sys.exit(f"the local model's MLX backend does not load: {error}")
     print("The local model's MLX backend loads (its weights are downloaded by the user).")
 
-if os.environ.get("OPENSKYDIVE_CHECK_SCREEN_STREAM"):
+if os.environ.get("OPENSKYDIVE_CHECK_SCREEN_STREAM") and sys.platform == "win32":
+    # In the built Windows app: the bridge runs the helper the app ships beside it, and it runs.
+    from openskydive_bridge import screen_stream
+
+    helper = screen_stream.windows_app_helper()
+    if not helper.is_file():
+        sys.exit(f"the app does not ship the screen stream helper ({helper})")
+    if screen_stream.helper_path() != helper:
+        sys.exit(f"in the app the bridge would run {screen_stream.helper_path()}, not the app's own helper")
+    if screen_stream.offered() is not None:
+        sys.exit(f"the bridge does not offer the screen stream: {screen_stream.offered()}")
+    subprocess.run([str(helper), "--list-displays"], check=True, capture_output=True, timeout=20)
+    print(f"The screen stream helper runs: {helper}")
+elif os.environ.get("OPENSKYDIVE_CHECK_SCREEN_STREAM"):
     # In the built app: the bridge sees the app's own helper, and it runs. (Not copied to Application Support here:
     # that happens on the user's machine, on first use.)
     from openskydive_bridge import screen_stream

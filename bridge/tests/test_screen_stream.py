@@ -69,6 +69,40 @@ def test_each_system_has_its_own_helper(monkeypatch):
     assert ss.helper_path("win32") == Path("/elsewhere/helper")
 
 
+def test_the_installed_windows_app_runs_the_helper_it_ships(monkeypatch, tmp_path):
+    """Measured on Windows Server 2025 with main 8475c21's build-exe.ps1: the installed bridge looked for the helper at
+    ``<app>/build/native/screen-stream-win`` (a checkout's place), which an installed app has not, so the area mode
+    never streamed. The app ships it beside its bridge, ``<app>/bridge/screen-stream-win``, and runs that one."""
+    monkeypatch.delenv(ss.ENV, raising=False)
+    module = tmp_path / "bridge" / "openskydive_bridge" / "screen_stream.py"
+    module.parent.mkdir(parents=True)
+    module.write_text("")
+    shipped = tmp_path / "bridge" / "screen-stream-win" / ss.EXE_WINDOWS
+    assert ss.windows_app_helper(module) == shipped
+    assert ss.helper_path("win32", module_file=module) == ss.DEFAULT_HELPER_WINDOWS  # not shipped: a checkout's build
+    shipped.parent.mkdir()
+    shipped.write_bytes(b"")
+    assert ss.helper_path("win32", module_file=module) == shipped
+    monkeypatch.setenv(ss.ENV, "/elsewhere/helper")
+    assert ss.helper_path("win32", module_file=module) == Path("/elsewhere/helper")
+
+
+def test_the_windows_installer_ships_the_helper_and_checks_the_bridge_runs_it():
+    """build-exe.ps1 builds the helper, puts it where windows_app_helper looks, and fails when the built app's bridge
+    would not run it (check_runtime.py with OPENSKYDIVE_CHECK_SCREEN_STREAM, as build-dmg.sh does)."""
+    import json
+
+    root = Path(__file__).resolve().parents[2]
+    build = (root / "scripts" / "build-exe.ps1").read_text()
+    conf = json.loads((root / "src-tauri" / "tauri.screen-stream-win.conf.json").read_text())
+    assert "build-screen-stream-win.ps1" in build and "tauri.screen-stream-win.conf.json" in build
+    assert "OPENSKYDIVE_CHECK_SCREEN_STREAM" in build
+    resources = conf["bundle"]["resources"]
+    assert resources == {"../build/native/screen-stream-win/" + ss.EXE_WINDOWS: "bridge/screen-stream-win/" + ss.EXE_WINDOWS}
+    check = (root / "scripts" / "check_runtime.py").read_text()
+    assert "windows_app_helper" in check
+
+
 def test_on_windows_times_are_query_performance_counter_nanoseconds(monkeypatch):
     """No clock_gettime there: the clock of the helper's capture times (QueryPerformanceCounter), as perf_counter_ns."""
     monkeypatch.setattr(ss.sys, "platform", "win32")
