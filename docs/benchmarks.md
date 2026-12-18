@@ -67,8 +67,8 @@ cost is the cloud model only):
 | macOS | `817a06f` | classic | 15, 15, 11 | 19, 19, 26 | 3.6–4.9 s | $0.059–0.075 (median $0.068) |
 | macOS | `817a06f` | classic, task says not to write a script | 10, 12, 11 | 25, 27, 26 | 4.8–5.3 s | $0.073–0.079 (median $0.074) |
 | macOS | `817a06f` | jiuwen + local model | 140, 138, 139 | 3, 2, 2 | 417–418 ms | $0.0045–0.0070 (median $0.0045) |
-| Linux | `817a06f` | classic | 13 (1 run) | 25 | 4.3 s | $0.073 |
-| Linux | `6152c85` (#143–#146 before they were merged) | jiuwen + local model | 228, 231, 224 | 5, 6, 5 | 142–144 ms | $0.0125–0.0158 |
+| Linux | `41b9dda` | classic | 12, 11, 13 | 18, 18, 17 | 4.3–4.4 s | $0.056–0.058 |
+| Linux | `41b9dda` | jiuwen + local model | 199, 201, 221 | 6, 6, 5 | 144–161 ms | $0.013–0.016 |
 | Windows | `9ad77b2` | classic | 16 (1 run) | 20 | not recorded | about $0.05 (estimated) |
 | Windows | `a9370b0` (#156) + #147, both now on main | jiuwen + local model | 139, 138, 139 | 6, 8, 5 | 314 ms | $0.012–0.022 |
 
@@ -76,7 +76,7 @@ Machines and models:
 
 - macOS: MacBook Air, Apple M5, 32 GB, macOS 26.6; debug build of the app and screen stream helper; local model
   GUI-Actor-2B on MLX.
-- Linux: NVIDIA DGX Spark (GB10), Ubuntu 24.04 aarch64, Xvfb and openbox; release build; GUI-Actor-2B on torch.
+- Linux: NVIDIA DGX Spark (GB10), Ubuntu 24.04.4 aarch64, Xvfb and openbox; GUI-Actor-2B on torch.
 - Windows: a cloud server with an NVIDIA A100 80 GB, Windows Server 2025; GUI-Actor-2B on torch with CUDA.
 - Cloud model on every platform: `anthropic/claude-haiku-5.5` through OpenRouter.
 
@@ -92,7 +92,9 @@ Per hit, the jiuwen loop costs about $0.00003 of cloud model on macOS, against a
 
 **Limits of these numbers.**
 
-- The platforms ran a different number of times: the classic loop once on Linux and Windows, three times on macOS.
+- The platforms ran a different number of times: the classic loop once on Windows, three times on macOS and Linux.
+- On Linux, a build from before #143–#146 were merged (`6152c85`) gave the jiuwen loop 228, 231 and 224 a
+  minute; why main `41b9dda` is lower is being looked into.
 - On Windows, some jiuwen runs ended at 55–57 s because the newest frame was too old (`too_slow`); why is being
   looked into. Two more Windows jiuwen runs reached only 2 a minute because the cloud model gave `watch_and_click`
   a wrong area or window; they are not in the table.
