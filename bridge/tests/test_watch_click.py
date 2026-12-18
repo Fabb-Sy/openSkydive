@@ -1001,6 +1001,8 @@ async def test_without_a_stream_what_comes_while_the_bridge_answers_about_a_clic
     if ended is None:  # one picture too old is looked at again: no click on it, the next look goes on
         second = [i for i, entry in enumerate(desk.log) if entry == "let"][1]
         assert desk.log[second + 1] == "look", desk.log
+        # the looks after it go on: the limit ends it, one click short of what would have gone with that answer
+        assert done.ended == "limit_clicks" and done.clicks == 5 == len(clicks(desk)) == desk.log.count("let") - 1
         return
     assert done.ended == ended and done.clicks == 1 == len(clicks(desk)), (what, done.ended, done.clicks)
 
