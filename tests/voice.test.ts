@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
-import { VoiceLink, type SpeechSource } from "../src/ui/voice";
+import { tooShortToRun, VoiceLink, type SpeechSource } from "../src/ui/voice";
 
 class FakeSpeech implements SpeechSource {
   listening = false;
@@ -31,11 +31,13 @@ const promptMicOff = state([{ type: "ui/open" }, { type: "ui/toggleMic" }]);
 function link(source = new FakeSpeech()) {
   const heard: string[] = [];
   const submitted: string[] = [];
+  const held: string[] = [];
   const voice = new VoiceLink(source, {
     heard: (text) => heard.push(text),
     submit: (text) => submitted.push(text),
+    held: (text) => held.push(text),
   });
-  return { source, voice, heard, submitted };
+  return { source, voice, heard, submitted, held };
 }
 
 describe("VoiceLink", () => {
@@ -86,11 +88,47 @@ describe("VoiceLink", () => {
     expect(submitted).toEqual([]);
   });
 
+  it("does not run a new task that is a single word: it stays in the entry, with a note, to run or change", () => {
+    // Seen on a Mac whose recognizer was Chinese: an English task sentence came out as "英语" and ran as the task.
+    const { source, voice, submitted, heard, held } = link();
+    voice.update(prompt);
+    source.say("英语。", true);
+    expect(submitted).toEqual([]);
+    expect(heard).toEqual(["英语。"]);
+    expect(held).toEqual(["英语。"]);
+    expect(voice.held).toContain("\u201c英语。\u201d");
+    // The next sentence is taken as usual, and the note goes.
+    source.say("export this report", true);
+    expect(submitted).toEqual(["export this report"]);
+    expect(voice.held).toBeNull();
+  });
+
+  it("lets the note go when the prompt closes", () => {
+    const { source, voice } = link();
+    voice.update(prompt);
+    source.say("Stop", true);
+    expect(voice.held).not.toBeNull();
+    voice.update(initialState());
+    expect(voice.held).toBeNull();
+  });
+
   it("does nothing when speech is not available", () => {
     const { source, voice } = link(new FakeSpeech(false));
     voice.update(prompt);
     expect(source.listening).toBe(false);
     expect(voice.available).toBe(false);
+  });
+});
+
+describe("tooShortToRun", () => {
+  it("holds one word, or two characters or fewer of Chinese, Japanese or Korean", () => {
+    for (const text of ["英语", "英语。", "Stop", "  export. ", "关机", "はい", "네"]) expect([text, tooShortToRun(text)]).toEqual([text, true]);
+  });
+
+  it("runs two words or more, or three characters or more", () => {
+    for (const text of ["Open Safari", "下一步", "打开QQ", "打开备忘录。", "open notes", "メールを開く"]) {
+      expect([text, tooShortToRun(text)]).toEqual([text, false]);
+    }
   });
 });
 

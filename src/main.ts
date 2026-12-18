@@ -46,18 +46,34 @@ async function startBar(): Promise<void> {
   const sync = tauri ? createShellSync(tauriShell, () => ({ quiet: appearance === "mascot" })) : () => {};
   let controller: Controller | null = null;
   const speech = await speechSourceFor(tauri ? ((await tauriShell.invoke("platform")) as string) : "", tauri ? tauriShell : null, navigator.language);
+  let voice: VoiceLink | null = null;
   const show = createView(
     root,
     (intent) => controller?.handle(intent),
     () => keys.labels(),
-    speech,
+    {
+      get available() {
+        return speech.available;
+      },
+      get reason() {
+        return speech.reason ?? null;
+      },
+      get stopped() {
+        return speech.stopped ?? null;
+      },
+      get held() {
+        return voice?.held ?? null;
+      },
+    },
   );
-  const voice = new VoiceLink(speech, {
+  const redraw = (): void => {
+    if (controller !== null) show(controller.current);
+  };
+  voice = new VoiceLink(speech, {
     heard: (text) => controller?.hear(text),
     submit: (text) => controller?.handle({ type: "submit", text }),
-    ended: () => {
-      if (controller !== null) show(controller.current);
-    },
+    held: redraw,
+    ended: redraw,
   });
   const render = (state: OverlayState): void => {
     show(state);

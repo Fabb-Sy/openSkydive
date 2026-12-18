@@ -743,10 +743,11 @@ class Panel {
     if (this.mic.disabled === voice) this.mic.disabled = !voice;
     setAttr(this.mic, "title", voice ? null : (this.voice.reason ?? VOICE_UNAVAILABLE));
     setAttr(this.mic, "aria-pressed", String(voice && state.micOn));
-    // Listening that stopped on its own says why, where the person is looking.
-    const stopped = this.voice.stopped ?? null;
-    setText(this.voiceNote, stopped ?? "");
-    setShown(this.voiceNote, takes && stopped !== null);
+    // Listening that stopped on its own says why, where the person is looking; so does a spoken task held back
+    // because it is short.
+    const note = this.voice.stopped ?? this.voice.held ?? null;
+    setText(this.voiceNote, note ?? "");
+    setShown(this.voiceNote, takes && note !== null);
     for (const [mode, button] of this.modes) setAttr(button, "aria-pressed", String(mode === state.mode));
     setText(this.modeHint, MODES.find((m) => m.mode === state.mode)?.hint ?? "");
     setShown(this.modesRow, takes);

@@ -22,6 +22,8 @@ export interface VoiceInfo {
   readonly available: boolean;
   readonly reason?: string | null;
   readonly stopped?: string | null;
+  /** A spoken task too short to run on its own, kept in the entry: what to do with it. */
+  readonly held?: string | null;
 }
 
 export const VOICE_UNAVAILABLE = "Voice is not available here";
@@ -29,13 +31,36 @@ export const VOICE_UNAVAILABLE = "Voice is not available here";
 export interface VoiceSink {
   heard(text: string): void;
   submit(text: string): void;
+  /** A finished sentence too short to run as a task was put in the entry instead: draw the bar again. */
+  held?(text: string): void;
   /** Listening stopped on its own: draw the bar again so it shows why. */
   ended?(reason: string): void;
 }
 
-/** Listens exactly while the prompt is open with the mic on; a finished sentence runs. */
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+
+/**
+ * True for a spoken task too short to run without a look: one word, or two characters or fewer of Chinese, Japanese
+ * or Korean (a character counts as half a word). A task names something to do and what to do it to. A recognizer
+ * listening in the wrong language turned a whole English sentence into "英语" (2 characters), which then ran.
+ */
+export function tooShortToRun(text: string): boolean {
+  const plain = text.replace(/[\p{P}\p{S}]/gu, " ");
+  const characters = plain.match(CJK)?.length ?? 0;
+  const words = plain.replace(CJK, " ").split(/\s+/).filter((word) => word !== "").length;
+  return words + characters / 2 < 1.5;
+}
+
+export const heldNote = (text: string): string =>
+  `Heard \u201c${text}\u201d. That is short for a task: press Run to run it, or say or type more.`;
+
+/**
+ * Listens exactly while the prompt is open with the mic on; a finished sentence runs, unless it is too short to be a
+ * task: then it stays in the entry, with a note, for the person to run or change.
+ */
 export class VoiceLink {
   private listening = false;
+  private heldText: string | null = null;
 
   constructor(
     private readonly source: SpeechSource,
@@ -46,10 +71,16 @@ export class VoiceLink {
     return this.source.available;
   }
 
+  /** The note for a spoken task kept in the entry, or null. */
+  get held(): string | null {
+    return this.heldText === null ? null : heldNote(this.heldText);
+  }
+
   update(state: OverlayState): void {
     const wanted = this.source.available && state.phase === "prompt" && state.micOn;
     if (wanted === this.listening) return;
     this.listening = wanted;
+    this.heldText = null;
     if (wanted) {
       this.source.start(
         (text, final) => this.onText(text, final),
@@ -61,8 +92,14 @@ export class VoiceLink {
   }
 
   private onText(text: string, final: boolean): void {
+    this.heldText = null;
     if (!final) return this.sink.heard(text);
-    if (text.trim() !== "") this.sink.submit(text.trim());
+    const said = text.trim();
+    if (said === "") return;
+    if (!tooShortToRun(said)) return this.sink.submit(said);
+    this.heldText = said;
+    this.sink.heard(said);
+    this.sink.held?.(said);
   }
 }
 

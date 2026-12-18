@@ -580,6 +580,13 @@ describe("when listening stops on its own", () => {
     expect([note().hidden, note().textContent]).toEqual([false, why]);
   });
 
+  it("shows the note for a spoken task kept in the entry because it is short", () => {
+    const held = "Heard \u201c英语\u201d. That is short for a task: press Run to run it, or say or type more.";
+    show = createView(root, () => {}, () => NO_KEY_LABELS, { available: true, reason: null, stopped: null, held });
+    show(prompt);
+    expect([button("Microphone").disabled, note().hidden, note().textContent]).toEqual([false, false, held]);
+  });
+
   it("shows no note when voice was never there", () => {
     show = createView(root, () => {}, () => NO_KEY_LABELS, false);
     show(prompt);
