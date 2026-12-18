@@ -1,4 +1,5 @@
-"""A frame source for the area mode (``frame_source``) on macOS and Linux (X11): the agreed window as it shows.
+"""A frame source for the area mode (``frame_source``) on macOS, Linux (X11) and Windows: the agreed window as it
+shows.
 
 One driver read per click costs about 300 ms, which leaves no room in ``watch_area.MAX_AGE`` for the model and the
 click. A stream of the window's place on screen (``screen_stream``, ScreenCaptureKit) has a new frame within a few
@@ -20,6 +21,13 @@ older). A window the driver shows shrunk (``picture_scale`` below 1) is not offe
 
 What it is not: the text in the window (no text recognition here) and the window's title. The loop still reads the
 window from the driver for those, in the background (``watch_area.CHECK_EVERY``).
+
+On Windows (Windows.Graphics.Capture) the stream is always "region": the display's pixels at the window's place, so a
+window of another app that comes over it shows, as on macOS. There a frame's time is its capture time, which the
+helper reports (``info["capture_time"]``), when that is earlier than arrival less ``DELIVERY``. That helper gives no
+confirmations (``again``: None, the loop reads the driver on a still screen) and no app in front (``front``: the loop
+asks the system, ``foreground.WindowsFront``). A window the driver shrinks (picture scale below 1) gets no stream
+there: the helper captures at the screen's pixels only.
 
 Everything here blocks (a subprocess, a wait on shared memory): the loop calls it through its ``run``.
 """
@@ -55,6 +63,9 @@ def match_window(windows: list[dict], app: str, title: str, content: tuple[int, 
     runs it, as on the desktop run) is matched by app and size alone, still exactly one. A wrong one would not get
     past the loop's check of the first frame against the driver's picture.
 
+    A window may list other names of its app (``names``: the Windows helper gives the program's description, product
+    and file name, since the driver names an app by its Start menu entry); any of them matches.
+
     ``by_app=False`` (Linux): the driver's app name ("Google Chrome for Testing", from the app's desktop entry) is
     not the X11 class the helper lists ("Chromium-browser"), so the window is found by its title, which must be
     read and the same, and its size alone, still exactly one on the whole screen."""
@@ -62,8 +73,7 @@ def match_window(windows: list[dict], app: str, title: str, content: tuple[int, 
     for window in windows:
         if window.get("layer", 0) != 0 or not window.get("on_screen", True):
             continue
-        if by_app and (str(window.get("app", "")).casefold() != app.casefold()
-                       or window.get("title") not in (title, "")):
+        if by_app and (not _names(window, app) or window.get("title") not in (title, "")):
             continue
         if not by_app and (not title or window.get("title") != title):
             continue
@@ -83,11 +93,17 @@ def match_window(windows: list[dict], app: str, title: str, content: tuple[int, 
                  f"{content[0]}x{content[1]})")
 
 
+def _names(window: dict, app: str) -> bool:
+    """Whether the window's app is ``app`` (case ignored), by its name or one of its other names."""
+    names = [window.get("app", ""), *(window.get("names") or [])]
+    return any(str(name).casefold() == app.casefold() for name in names if name)
+
+
 def _sizes(windows: list[dict], app: str) -> str:
     """The app's windows' sizes and layers, for why none matched (no titles: the window's own text)."""
     sizes = [f"{w.get('width', 0):g}x{w.get('height', 0):g}" + ("" if w.get("layer", 0) == 0 else f" layer {w['layer']}")
              + ("" if w.get("on_screen", True) else " off screen")
-             for w in windows if str(w.get("app", "")).casefold() == app.casefold()]
+             for w in windows if _names(w, app)]
     return ", ".join(sizes) or "none of its windows listed"
 
 
@@ -123,9 +139,13 @@ class WindowStream:
             if abs(image.width - width) > SIZE_SLACK or abs(image.height - height) > SIZE_SLACK:
                 return f"the screen stream's frame is {image.width}x{image.height} px, not the window's {width}x{height}"
             image = image.resize((width, height))
-        since = max(0.0, (self._now_ns() - frame.arrival_ns) / 1e9)
+        since = max(0.0, (self._now_ns() - frame.arrival_ns) / 1e9) + DELIVERY
+        if getattr(self._stream, "info", {}).get("capture_time") and frame.capture_ns > 0:
+            # The helper's capture time (Windows): the frame's time when it is earlier; never later than arrival less
+            # DELIVERY, so a capture time on another clock can only make the frame older.
+            since = max(since, (self._now_ns() - frame.capture_ns) / 1e9)
         self._last = (frame.seq, image)
-        return Shot(image, self._monotonic() - since - DELIVERY, frame.seq)
+        return Shot(image, self._monotonic() - since, frame.seq)
 
     def again(self, seq: int) -> Shot | None:
         """Frame ``seq`` (the newest handed out) once more, timed at the stream's latest confirmation that the screen
@@ -203,10 +223,14 @@ def x11_title(window_id: int, display=None):
 
 
 def open_window_stream(caption: str, title: str, content: tuple[int, int], *, module=screen_stream,
-                       mode: str | None = None) -> WindowStream | str:
+                       mode: str | None = None, system: str | None = None) -> WindowStream | str:
     """A stream of the window the driver's picture (``caption``, ``title``, ``content``) is of, started; or why not.
     ``mode``: this system's (``MODES``, else ``MODE``) when not given."""
-    mode = mode or MODES.get(sys.platform, MODE)
+    system = system or sys.platform
+    mode = mode or MODES.get(system, MODE)
+    windows = system == "win32"
+    if windows:
+        mode = "region"  # the Windows helper streams the display at the window's place only
     why = module.offered()
     if why is not None:
         return why
@@ -219,9 +243,15 @@ def open_window_stream(caption: str, title: str, content: tuple[int, int], *, mo
             return found
         window, scale = found
         region = (window["x"], window["y"], window["width"], window["height"]) if mode == "region" else None
-        from .foreground import OWN_BUNDLE_ID
+        if windows:  # no app in front from that helper: the loop asks the system (foreground.WindowsFront)
+            if abs(window["width"] - content[0]) > SIZE_SLACK or abs(window["height"] - content[1]) > SIZE_SLACK:
+                return (f"the driver's picture of this window is scaled ({scale:.3f}); the Windows screen stream "
+                        "captures at the screen's pixels only")
+            stream = module.ScreenStream(region=region, window_id=window["id"])
+        else:
+            from .foreground import OWN_BUNDLE_ID
 
-        stream = module.ScreenStream(region=region, window_id=window["id"], scale=scale, front_own=OWN_BUNDLE_ID)
+            stream = module.ScreenStream(region=region, window_id=window["id"], scale=scale, front_own=OWN_BUNDLE_ID)
         stream.start()
     except (module.ScreenStreamError, OSError, ValueError, subprocess.SubprocessError) as error:  # no permission, no helper, a bad answer
         return f"the screen stream could not start: {error}"

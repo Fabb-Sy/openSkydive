@@ -248,3 +248,46 @@ def test_the_streamed_windows_title_is_read_as_the_helper_lists_it_and_its_conne
     stream.close()
     assert inner.closed and display.closed
     assert WindowStream(Inner(), (600, 500)).title is None  # macOS, Windows: no title reader
+
+
+# -- Windows --------------------------------------------------------------------------------------
+
+
+def test_a_window_is_matched_by_any_of_its_apps_names():
+    """The Windows helper lists the program's description, product and file name: the driver's app name is one."""
+    edge = window(app="Microsoft Edge", title="Inbox")
+    edge["names"] = ["Microsoft Edge", "Microsoft Edge", "msedge"]
+    assert match_window([edge], "msedge", "Inbox", (600, 500))[0] is edge
+    assert match_window([edge], "MICROSOFT EDGE", "Inbox", (600, 500))[0] is edge
+    assert "no on-screen window" in match_window([edge], "Edge", "Inbox", (600, 500))
+
+
+def test_on_windows_the_display_at_the_windows_place_without_the_app_in_front_and_only_unscaled():
+    caption = 'Window 0: "Board", App: Board'
+    module = Module([window()])
+    opened = open_window_stream(caption, "Board", (600, 500), module=module, mode="window", system="win32")
+    assert isinstance(opened, WindowStream)
+    # always the region (a window that comes over it shows), and no front_own: the loop asks the system
+    assert module.started == [{"region": (10, 20, 600, 500), "window_id": 1}]
+    module = Module([window(width=601, height=499)])  # a pixel of rounding
+    assert isinstance(open_window_stream(caption, "Board", (600, 500), module=module, system="win32"), WindowStream)
+    module = Module([window(width=3000, height=2000)])  # the driver shrinks it: no stream, the driver every cycle
+    why = open_window_stream(caption, "Board", (1500, 1000), module=module, system="win32")
+    assert "screen's pixels only" in why and module.started == []
+
+
+def test_a_frames_time_is_its_capture_when_the_helper_gives_it_and_that_is_earlier():
+    def capture(at):
+        shot = frame((600, 500), arrival=1_000_000_000)
+        shot.capture_ns = at
+        return shot
+
+    frames = Frames([capture(900_000_000), capture(999_999_000), capture(0)])
+    frames.info = {"capture_time": True}
+    source = WindowStream(frames, (600, 500), now_ns=lambda: 1_250_000_000, monotonic=lambda: 100.0)
+    assert abs(source.next(0, 0.1).got_at - (100.0 - 0.35)) < 1e-9  # captured 0.35 s ago: older than arrival says
+    assert abs(source.next(0, 0.1).got_at - (100.0 - 0.25 - DELIVERY)) < 1e-9  # never later than arrival - DELIVERY
+    assert abs(source.next(0, 0.1).got_at - (100.0 - 0.25 - DELIVERY)) < 1e-9  # none given
+    frames = Frames([capture(900_000_000)])  # a macOS stream: its capture time is when the frame goes on glass
+    source = WindowStream(frames, (600, 500), now_ns=lambda: 1_250_000_000, monotonic=lambda: 100.0)
+    assert abs(source.next(0, 0.1).got_at - (100.0 - 0.25 - DELIVERY)) < 1e-9

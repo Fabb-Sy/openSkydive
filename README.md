@@ -449,10 +449,13 @@ in Settings → Updates → *Check for updates*.
 - **Text recognition on Linux** (`watch_and_click` and `locate`'s check, with the `local-ocr` extra) runs on your
   computer (RapidOCR); the window pictures it reads are not sent anywhere by it. The text it finds is used as the
   driver's own recognition is on macOS and Windows: in the answers the agent's model gets.
-- **The screen stream** (the area mode of `watch_and_click`, where its helper is built: macOS, and Linux under
-  X11) keeps the pixels of the one window it clicks in shared memory on your computer while it runs. The
-  memory is removed when the stream stops. Nothing of it is sent anywhere. On Linux it asks the X server for
-  that window's pixels and the app in front, and needs no permission.
+- **The screen stream** (the area mode of `watch_and_click`, where its helper is built: macOS, Linux under
+  X11, and Windows) keeps the pixels of the one window it clicks in shared memory on your computer while it
+  runs. The memory is removed when the stream stops. Nothing of it is sent anywhere. On Linux it asks the X
+  server for that window's pixels and the app in front, and needs no permission. On Windows it captures the
+  screen at that window's place with Windows.Graphics.Capture, into a named mapping of your login session that
+  other users cannot open, and needs no permission; Windows draws a yellow border around the captured screen
+  while it runs.
 - **The update check** is one GET request to `api.github.com` for the latest release, at launch and once a
   day, with a generic user agent and nothing else about you. Turn it off in Settings → Updates.
 - **Voice** on macOS is turned into text by the system speech recogniser on your Mac only. If your language
