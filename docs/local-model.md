@@ -327,11 +327,10 @@ the window and the point from the click's own code:
   "at most one click" bound does not cover them there.
 - **Not verified on a real Windows machine**: the app in front, the input by kind, the overlay stepping
   aside (Tauri's click-through) and Windows text recognition.
-- **Linux: only with RapidOCR, and not yet run on a Linux desktop with a GPU.** Under X11 only (no Wayland).
-  The checks are the same code as on macOS and are tested offline with Linux's driver answers
-  (`test_watch_area_linux.py`); the screen stream's covered-window check is tested under Xvfb. RapidOCR reads
-  a scaled picture, so small text may be missed where macOS Vision reads it, and it adds its time (on the CPU)
-  to each look of the control mode.
+- **Linux: only with RapidOCR**, under X11 only (no Wayland). Run on one Linux desktop with a GPU (an NVIDIA
+  GB10 under Xvfb and openbox, not a desktop someone sits at): see "The area mode's checks on Linux" below.
+  RapidOCR reads a scaled picture, so small text may be missed where macOS Vision reads it, and it adds its
+  time (on the CPU) to each look of the control mode.
 - **The control mode does not ask the overlay to step aside**; only the area mode does. A click at a
   point the bar covers would land on the bar, so keep the bar off the control.
 - **The driver's pointer overlay** can cover the area while it clicks, and may slow closely spaced clicks;
@@ -349,7 +348,7 @@ the window and the point from the click's own code:
 | --- | --- | --- |
 | macOS | On | On |
 | Windows | On where the idle time can be read; not yet checked on a Windows machine | Offered where the app in front and the pointer can be read; not yet checked on a Windows machine |
-| Linux (X11) | On with the `local-ocr` extra; not yet checked on a Linux desktop | Offered with the `local-ocr` extra, the app in front and the input by kind; not yet checked on a Linux desktop |
+| Linux (X11) | On with the `local-ocr` extra | Offered with the `local-ocr` extra, the app in front and the input by kind; run on one GPU machine under Xvfb, with the screen stream |
 
 ### The screen stream (macOS)
 
@@ -393,6 +392,24 @@ requirement names only the identifier); going back asks again. Neither move has 
 Without it the bridge's log says "the screen stream helper is not built … run scripts/build-screen-stream.sh",
 and the area mode uses the driver for every look as above; the same happens if it cannot start (no
 permission). The control mode does not use it. Windows and Linux have no screen stream yet.
+
+### The area mode's checks on Linux
+
+The Linux driver reads a window in at least 0.8 s (it waits for an update on every read), too slow for the
+area mode's background check of the window's title and text, which must finish within 1 s. So on Linux, with
+the screen stream and RapidOCR, **the checks read the stream instead, and the driver is read beside them**:
+
+- Every second the newest stream frame's text is read (RapidOCR) and the streamed window's title (X11's
+  `_NET_WM_NAME`). The frame must be at most 0.6 s old when the check finishes; new words in the area, another
+  title, or a check that fails or cannot be made ends the loop; a check later than 1 s drops the stream.
+- Every 3 s the driver's own picture is read as well, a second source: its title, size, surroundings and
+  words are held to the same agreement. One read that fails ends the loop, and so do 6 s without a finished
+  read. No click is sent while it runs: the driver takes one call at a time, so a click sent then waited for
+  the read, landed late, and hid a pointer move of yours.
+- A stream frame that records another window over the target ends the loop: the driver's picture there shows
+  the window's own pixels under the cover, so the loop never goes on with the driver instead.
+
+macOS and Windows are unchanged, and so is Linux without the stream or RapidOCR.
 
 ## Memory
 
