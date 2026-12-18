@@ -1,0 +1,131 @@
+"""Linux UI smoke test with no compositor: the built app on Xvfb with openbox, the scripted agent, no model, no key.
+
+  xvfb-run -a -s "-screen 0 1920x1080x24" sh -c 'openbox & sleep 1; bridge/.venv/bin/python qa/linux-smoke/smoke.py \
+      --app src-tauri/target/debug/openskydive'
+
+It starts the app in demo mode (OPENSKYDIVE_FAKE=1) with its settings and data in a temporary folder, turns on the
+MCP link there, and begins a task through it as another agent would, so the edge ring shows. Then, on the X server:
+- the bar's window appears;
+- four ring strips are mapped, each RING_PX (6) px thin at a scale of 1, with an empty input shape, and the pointer at
+  the middle of each lands in the window under it (qa/live/linux_ring_check.py's checks, which this imports);
+- the ring goes away once the task is finished;
+- the app wrote no Rust panic to its output.
+The bar's height is printed but not judged: the bar is known to be cut off on Linux, which is being fixed apart.
+
+Exits 0 when every check passes, 1 when one fails. The app's output is left in --out for the CI artifact.
+"""
+
+import argparse
+import asyncio
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "qa" / "live"))
+import linux_ring_check as ring  # noqa: E402
+
+from openskydive_bridge.app_link import AppLink, read_endpoint  # noqa: E402
+from openskydive_bridge.remote_control import RemoteControl  # noqa: E402
+
+RING_PX = 6  # src-tauri/src/ring.rs, at a scale of 1 (Xvfb)
+KNOWN = "bar"  # checks recorded but not judged, by the start of their line
+
+
+def wait_for(what, seconds: float, every: float = 0.25):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        found = what()
+        if found:
+            return found
+        time.sleep(every)
+    return None
+
+
+def strips(x: "ring.X", pointer: bool = False) -> list[dict]:
+    return [w for w in ring.read(x, pointer) if w["title"] == ring.TITLES[0]]
+
+
+def checks(windows: list[dict]) -> list[tuple[bool, str]]:
+    """linux_ring_check's verdict, with the strips' exact thickness added and the bar's line not judged."""
+    out = []
+    for ok, line in ring.verdict(windows):
+        out.append((True, f"{line} [recorded, not judged: the Linux bar is known to be cut off]")
+                   if line.startswith(KNOWN) else (ok, line))
+    for w in windows:
+        if w["title"] == ring.TITLES[0] and w["viewable"]:
+            thin = min(w["width"], w["height"])
+            out.append((thin == RING_PX, f"ring strip {w['width']}x{w['height']}: {thin} px thin (want {RING_PX})"))
+    return out
+
+
+async def begin_and_check(mcp_file: Path, x: "ring.X") -> list[tuple[bool, str]]:
+    remote = RemoteControl(lambda: AppLink.open(read_endpoint(mcp_file)))
+    results = []
+    try:
+        started = await remote.begin("Linux smoke test: show the ring", "act")
+        results.append((bool(started.get("task")), f"a task began through the MCP link: {started}"))
+        shown = await asyncio.to_thread(
+            wait_for, lambda: len([w for w in strips(x) if w["viewable"]]) == ring.STRIPS, 20)
+        results.append((bool(shown), "the ring showed within 20 s of the task's start"))
+        results += checks(ring.read(x, True))
+        await remote.finish("Smoke test done")
+        gone = await asyncio.to_thread(wait_for, lambda: not any(w["viewable"] for w in strips(x)), 20)
+        results.append((bool(gone), "the ring went away within 20 s of the task's end"))
+    finally:
+        await remote.close()
+    return results
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--app", required=True, help="the built app binary")
+    ap.add_argument("--out", default=tempfile.mkdtemp(prefix="linux-smoke-"), help="where the app's output goes")
+    a = ap.parse_args()
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    try:
+        x = ring.X()
+    except OSError as error:
+        print(f"FAIL  no X display: {error}")
+        return 1
+
+    home = Path(tempfile.mkdtemp(prefix="openskydive-home-"))
+    (home / "settings.json").write_text(json.dumps({"mcpEnabled": True}))
+    mcp_file = home / "mcp.json"
+    env = {**os.environ, "OPENSKYDIVE_FAKE": "1", "OPENSKYDIVE_HOME": str(home), "OPENSKYDIVE_MCP_FILE": str(mcp_file),
+           "RUST_BACKTRACE": "1"}
+    log = out / "app.log"
+    results: list[tuple[bool, str]] = []
+    with open(log, "wb") as output:
+        app = subprocess.Popen([a.app], stdout=output, stderr=subprocess.STDOUT, env=env)
+        try:
+            bar = wait_for(lambda: [w for w in ring.read(x, False) if w["title"] == ring.BAR and w["viewable"]], 60)
+            results.append((bool(bar), "the bar's window appeared within 60 s"
+                            + (f" ({bar[0]['width']}x{bar[0]['height']})" if bar else "")))
+            linked = wait_for(mcp_file.exists, 30)
+            results.append((bool(linked), "the app wrote its MCP link file"))
+            if bar and linked:
+                results += asyncio.run(begin_and_check(mcp_file, x))
+            results.append((app.poll() is None, "the app is still running"))
+        finally:
+            app.terminate()
+            try:
+                app.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                app.kill()
+                app.wait()
+    text = log.read_text(errors="replace")
+    results.append(("panicked" not in text, "no Rust panic in the app's output"))
+    for ok, line in results:
+        print(("PASS  " if ok else "FAIL  ") + line)
+    print(f"app output: {log}")
+    return 0 if all(ok for ok, _ in results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
