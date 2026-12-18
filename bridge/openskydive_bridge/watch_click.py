@@ -218,6 +218,11 @@ class TextFrames:
         self._clock = clock
         self._recognize = recognize  # where the driver has no text recognition (Linux): ``screen_text``
 
+    @property
+    def recognize(self) -> Recognizer | None:
+        """The text recognition these looks add to the driver's pictures, if any (the area mode's stream checks)."""
+        return self._recognize
+
     async def __call__(self, app: str | int, window: int | None = None) -> tuple[Frame, dict] | str:
         """The look, its time being when it was asked for (what is clicked is at most that old plus the wait)."""
         mark = new_mark()

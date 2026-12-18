@@ -94,8 +94,11 @@ def _sizes(windows: list[dict], app: str) -> str:
 class WindowStream:
     """One stream of the agreed window's place on screen (a ``frame_source.FrameSource``)."""
 
-    def __init__(self, stream, content: tuple[int, int], now_ns=screen_stream.now_ns, monotonic=time.monotonic):
+    def __init__(self, stream, content: tuple[int, int], now_ns=screen_stream.now_ns, monotonic=time.monotonic,
+                 title=None):
+        """``title``: reads the streamed window's title now (``x11_title``, Linux), or None where there is none."""
         self._stream = stream
+        self._title = title
         self._content = content
         self._now_ns = now_ns
         self._monotonic = monotonic
@@ -167,8 +170,36 @@ class WindowStream:
     def window_change(self) -> str | None:
         return self._stream.window_change()
 
+    @property
+    def title(self):
+        """The streamed window's title, read anew at each call (None: it has none); None where it cannot be read
+        here (macOS, Windows). The area mode's stream checks (``watch_area``) use it on Linux."""
+        return self._title
+
     def close(self) -> None:
-        self._stream.close()
+        try:
+            self._stream.close()
+        finally:
+            closing = getattr(self._title, "close", None)
+            if closing is not None:
+                closing()
+
+
+def x11_title(window_id: int, display=None):
+    """A reader of the X11 window's title as the helper lists it (``_NET_WM_NAME``, else ``WM_NAME``), on its own
+    connection (closed by its ``close``); None without a display. A read that fails raises ``x11.X11Error``."""
+    from . import x11
+
+    display = display if display is not None else x11.open_display()
+    if display is None:
+        return None
+
+    def title() -> str | None:
+        name = display.text(window_id, "_NET_WM_NAME")
+        return name if name is not None else display.text(window_id, "WM_NAME")
+
+    title.close = display.close
+    return title
 
 
 def open_window_stream(caption: str, title: str, content: tuple[int, int], *, module=screen_stream,
@@ -194,4 +225,5 @@ def open_window_stream(caption: str, title: str, content: tuple[int, int], *, mo
         stream.start()
     except (module.ScreenStreamError, OSError, ValueError, subprocess.SubprocessError) as error:  # no permission, no helper, a bad answer
         return f"the screen stream could not start: {error}"
-    return WindowStream(stream, content)
+    title_of = x11_title(int(window["id"])) if sys.platform.startswith("linux") else None
+    return WindowStream(stream, content, title=title_of)

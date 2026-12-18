@@ -213,3 +213,38 @@ def test_the_app_in_front_comes_from_the_helper_only_while_its_answer_is_current
 
     frames.front = broken
     assert source.front() == (False, None)
+
+
+class Titles:
+    """An X11 display (``x11.Display``) with window properties."""
+
+    def __init__(self, props):
+        self.props, self.closed = props, False
+
+    def text(self, window, name):
+        return self.props.get((window, name))
+
+    def close(self):
+        self.closed = True
+
+
+def test_the_streamed_windows_title_is_read_as_the_helper_lists_it_and_its_connection_closes_with_the_stream():
+    from openskydive_bridge.area_stream import WindowStream, x11_title
+
+    display = Titles({(7, "_NET_WM_NAME"): "OSD click rerun", (8, "WM_NAME"): "Old style"})
+    assert x11_title(7, display)() == "OSD click rerun"
+    assert x11_title(8, display)() == "Old style"
+    assert x11_title(9, display)() is None
+
+    class Inner:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    inner, title = Inner(), x11_title(7, display)
+    stream = WindowStream(inner, (600, 500), title=title)
+    assert stream.title() == "OSD click rerun"
+    stream.close()
+    assert inner.closed and display.closed
+    assert WindowStream(Inner(), (600, 500)).title is None  # macOS, Windows: no title reader

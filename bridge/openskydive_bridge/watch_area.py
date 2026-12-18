@@ -60,6 +60,7 @@ import asyncio
 import base64
 import dataclasses
 import json
+import sys
 import time
 from io import BytesIO
 from dataclasses import dataclass, field
@@ -75,7 +76,7 @@ from .locate import MIN_REGION, locate_with
 from .locate_model import Backend
 from .pixels import Unreadable, decode
 from .region_guard import Grid, grid, lines_in, new_text, outside, over, placed_lines_in, wordy
-from .same_control import buttons_corner, quoted, seen, touches
+from .same_control import _norm, buttons_corner, quoted, seen, touches
 from .window_frames import Frame, app_of, unusable, window_of
 
 MAX_AREA_SHARE = 0.60  # of the window: an outer limit, not what keeps a click safe
@@ -113,6 +114,14 @@ CHECK_EVERY = 1.0
 # s a background driver read may take: longer, and the source is dropped and the driver read every cycle (a click
 # is never sent while the text and title checks are older than CHECK_EVERY + CHECK_DEADLINE + one cycle).
 CHECK_DEADLINE = 1.0
+# Linux with a screen stream (``AreaClicker._streamed``): the title and text checks read the stream's newest frame
+# (text recognition) and the streamed window's X11 title, on the same CHECK_EVERY and CHECK_DEADLINE, and a frame they
+# read must be at most MAX_AGE old when they finish. The driver's read goes on beside them as a slow second source,
+# never holding a cycle: its title, size, surroundings and words are held to the same agreement, and one read that
+# fails ends the loop. BYPASS_LIMIT: s without a finished driver read before the loop stops (it would run on the
+# stream alone). The Linux driver read a still window in 0.8 s, and in up to 1.3 s under the loop's load (GB10,
+# 12-18): CHECK_EVERY plus more than twice the slowest read. Elsewhere (macOS, Windows) nothing of this applies.
+BYPASS_LIMIT = 4.0
 WORST_EXTRA_CLICKS = 1  # clicks sent after your input began, at most
 
 
@@ -150,6 +159,16 @@ class Look:
     raw: tuple = ()  # (text as read, box): what the question shows
     source: str = "driver"  # or "frames": from the frame source (its lines are the last driver read's)
     seq: int = -1  # the source frame's number
+
+
+@dataclass(frozen=True)
+class StreamCheck:
+    """A check of a stream frame (Linux): its text lines (picture px), the window's title read then, and the frame's
+    age when the check finished."""
+
+    lines: tuple
+    title: str | None
+    age: float
 
 
 @dataclass(frozen=True)
@@ -337,6 +356,13 @@ class AreaClicker:
         self._hands_busy = hands_busy
         self._hands_free = hands_free
         self._frames = frames
+        self._recognize = getattr(read, "recognize", None)  # Linux: what reads a stream frame's text
+
+    def _streamed(self, source) -> bool:
+        """Whether the title and text checks come from ``source``'s frames (``BYPASS_LIMIT``): Linux, a source that
+        reads its window's title, and text recognition here."""
+        return ((self._system or sys.platform).startswith("linux") and self._recognize is not None
+                and callable(getattr(source, "title", None)))
 
     async def __call__(self, app, target: str, region: object, seconds: float, most: int, click_code,
                        title: str) -> Done:
@@ -473,6 +499,10 @@ class AreaClicker:
         lines: tuple = asked.lines  # the text lines of the last driver read (stream frames have none of their own)
         check: asyncio.Future | None = None  # the background driver read, with a frame source
         last_check = started
+        streamed = False  # Linux with a source: the checks read its frames, the driver read goes on beside them
+        scheck: asyncio.Future | None = None  # the check of a source frame (streamed)
+        last_scheck = bypass_done = started
+        part = (0, 0)  # the window's part of a source frame (streamed)
         try:
             while True:
                 if clicks >= most:
@@ -504,10 +534,30 @@ class AreaClicker:
                         ended, detail = found_why
                         cycle["by_check"] = True
                         break
+                    bypass_done = self._clock()
+                    if not streamed:
+                        lines = got.lines
+                if scheck is not None and scheck.done():  # the check of a source frame (streamed)
+                    try:
+                        got = scheck.result()
+                    except Exception as error:  # noqa: BLE001 - a check that fails ends the loop with why
+                        got = ("no_picture", f"the check of the stream's frame failed ({type(error).__name__})")
+                    scheck = None
+                    found_why = self._stream_checked(got, window, words, area)
+                    if found_why is not None:
+                        ended, detail = found_why
+                        cycle["by_check"] = "stream"
+                        break
                     lines = got.lines
-                if source is not None and self._check_late(check, last_check):
-                    record["frames_stopped"] = (f"the background read of the window took over {CHECK_DEADLINE:g} s, "
-                                                "so the driver is read every cycle")
+                if streamed and self._clock() - bypass_done > BYPASS_LIMIT:
+                    ended, detail = "driver_timeout", (f"no read of the window by the driver beside the stream "
+                                                       f"finished for {BYPASS_LIMIT:g} s")
+                    break
+                if source is not None and (self._check_late(scheck, last_scheck) if streamed
+                                           else self._check_late(check, last_check)):
+                    record["frames_stopped"] = (f"the background {'check of the stream' if streamed else 'read'} of "
+                                                f"the window took over {CHECK_DEADLINE:g} s, so the driver is read "
+                                                "every cycle")
                     check = self._drop_check(check)
                     source = self._close_source(source)
                 looked = None
@@ -528,6 +578,8 @@ class AreaClicker:
                         looked = None
                     elif looked is not None:
                         seen_seq = looked.seq
+                if source is None and streamed:  # the driver every cycle from here: its own reads are the checks
+                    streamed, scheck = False, self._drop_check(scheck)
                 if looked is None:
                     looked = await self._look(app, window[0], cycle)
                     if isinstance(looked, tuple):
@@ -550,6 +602,11 @@ class AreaClicker:
                         if opened is not None:
                             source, seen_seq, backdrop = opened
                             last_check = self._clock()
+                            streamed = self._streamed(source)
+                            if streamed:
+                                part = _window_part(looked)[0]
+                                last_scheck = bypass_done = self._clock()
+                                record["checks_from"] = "stream, with the driver beside it"
                 why = outside(reference, looked.grid, area)
                 if why is not None:
                     ended, detail = "outside_changed", why
@@ -571,6 +628,12 @@ class AreaClicker:
                     note: dict = {}
                     record.setdefault("checks", []).append(note)
                     check = asyncio.ensure_future(self._look(app, window[0], note))
+                if (streamed and scheck is None and looked.source == "frames"
+                        and self._clock() - last_scheck >= CHECK_EVERY):
+                    last_scheck = self._clock()
+                    note = {"from": "stream"}
+                    record.setdefault("checks", []).append(note)
+                    scheck = asyncio.ensure_future(self._stream_check(source, looked, part, note))
                 if clicked_block is not None:  # did the last click change its block?
                     reacted = changed(looked.image, clicked_block)
                     cycle["reacted"] = reacted
@@ -620,7 +683,8 @@ class AreaClicker:
                 if stop is not None:
                     ended, detail = stop
                     break
-                if source is not None and self._check_late(check, last_check):  # dropped at the next cycle's top
+                if source is not None and (self._check_late(scheck, last_scheck) if streamed
+                                           else self._check_late(check, last_check)):  # dropped at the next cycle's top
                     continue
                 if clicks and front is None:
                     ended, detail = "front_unknown", ("after the first click the app in front could not be read, so "
@@ -685,6 +749,7 @@ class AreaClicker:
             raise
         finally:
             self._drop_check(check)
+            self._drop_check(scheck)
             if source is not None:
                 self._close_source(source)
         if ended == "user_input" and self._user_moved is not None:
@@ -719,6 +784,38 @@ class AreaClicker:
         if why is not None:
             return "new_text", why
         return None
+
+    def _stream_checked(self, got, window, words, area) -> tuple[str, str] | None:
+        """Why the check of a source frame ends the loop, or None: the frame no older than ``MAX_AGE``, the window's
+        title the one agreed to, no new words in the area."""
+        if isinstance(got, tuple):
+            return got
+        if got.age > MAX_AGE:  # an old frame vouches for nothing
+            return "no_picture", f"the frame the text check read was {got.age:.2f} s old when it was read"
+        if got.title != window[1]:
+            return "window_changed", "its title is not the one asked about"
+        why = new_text(words, placed_lines_in(got.lines, area))
+        if why is not None:
+            return "new_text", why
+        return None
+
+    async def _stream_check(self, source, looked: Look, part: tuple[int, int], note: dict) -> StreamCheck | tuple:
+        """The text of the source frame ``looked`` (its window's part ``part``) and the window's title now."""
+        started = self._clock()
+        try:
+            visual = await self._run(self._recognize, looked.image.crop((0, 0, *part)))
+            title = await self._run(source.title)
+        except Exception as error:  # noqa: BLE001 - a check that cannot be made is not a check that passed
+            return "no_picture", f"the check of the stream's frame failed ({type(error).__name__})"
+        age = self._clock() - looked.frame.taken_at
+        note.update(ms=round((self._clock() - started) * 1000, 1), age_ms=round(age * 1000, 1))
+        lines = []
+        for line in visual.get("lines", []):
+            rect = line["rect"]
+            lines.append((_norm(line["text"]), (int(rect["x"]), int(rect["y"]),
+                                                int(rect["x"] + rect["width"] + 0.999),
+                                                int(rect["y"] + rect["height"] + 0.999))))
+        return StreamCheck(tuple(lines), title, age)
 
     async def _open_source(self, looked: Look, window, area, block: Block, reference: Grid,
                            record: dict) -> tuple[FrameSource, int, Any] | None:

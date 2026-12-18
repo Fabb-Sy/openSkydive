@@ -144,15 +144,15 @@ async def inline(function, *args):
 
 
 def loop(desk, *, model=Model, front=lambda: 5, holds=lambda: 0, hands=None, revoked=None, moved=None,
-         frames=None):
+         frames=None, read=None, system=None, run=inline):
     async def nap(seconds):
         desk.now += seconds
 
-    return WatchAndClick(desk.read, model(desk), desk.step, desk.authorize, watch=hands or Hands(), holds=holds,
-                         sleep=nap, clock=desk.clock, run=inline, front=front,
+    return WatchAndClick(read or desk.read, model(desk), desk.step, desk.authorize, watch=hands or Hands(),
+                         holds=holds, sleep=nap, clock=desk.clock, run=run, front=front,
                          revoke=(revoked.append if revoked is not None else (lambda agreement: None)),
                          user_moved=moved, desk=StillDesk(), hands_busy=overlay_ready, hands_free=overlay_freed,
-                         frames=frames)
+                         frames=frames, system=system)
 
 
 def go(clicker, region=REGION, seconds=30, most=20):
