@@ -210,6 +210,43 @@ class Mechanism(unittest.TestCase):
         self.assertEqual(self.run_apply(), ["0001-a.patch: applied"])
         self.assertEqual(self.run_apply(), ["0001-a.patch: already applied"])
 
+    def test_a_file_of_the_users_own_where_a_patch_once_added_one_is_kept(self):
+        # Review of #156: restore removed whatever was at a path an earlier patch added.
+        def add(repo: Path) -> None:
+            write(repo / "new.py", "new\n")
+        self.add_patch("0001-new.patch", add)
+        self.run_apply()
+        with cup.Checkout(self.repo) as c:
+            c.restore()
+        (self.patches / "0001-new.patch").unlink()  # the next openSkydive has no such patch
+        write(self.repo / "new.py", "mine\n")
+        with cup.Checkout(self.repo) as c, self.assertRaisesRegex(cup.PatchError, "user's own"):
+            c.restore()
+        self.assertEqual((self.repo / "new.py").read_text(), "mine\n")
+
+    def test_own_changes_that_cannot_be_told_exit_2(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(cup.main(["computer_use_patches.py", "own-changes", str(self.tmp / "not-a-checkout")]), 2)
+        self.assertIn("Could not tell", err.getvalue())
+
+    def test_gits_variables_from_the_caller_do_not_point_it_elsewhere(self):
+        other = self.tmp / "other"
+        other.mkdir()
+        git("init", "-q", cwd=other)
+        self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
+        saved = {k: os.environ.get(k) for k in ("GIT_DIR", "GIT_WORK_TREE")}
+        os.environ["GIT_DIR"], os.environ["GIT_WORK_TREE"] = str(other / ".git"), str(other)
+        try:
+            self.assertEqual(self.run_apply(), ["0001-a.patch: applied"])
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        self.assertIn("line one\n", (self.repo / "a.py").read_text())
+
     def test_a_crlf_checkout_is_patched_like_any_other(self):
         # Git for Windows checks out with core.autocrlf=true by default.
         self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))

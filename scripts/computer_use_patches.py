@@ -5,7 +5,8 @@ everywhere. It uses git apply, which every setup has (the checkout is a git chec
 files through git's own line-ending conversion, so a Windows checkout with core.autocrlf is patched like any other.
 
 Usage: computer_use_patches.py apply <checkout>        patch it; a checkout already patched is left as it is
-       computer_use_patches.py own-changes <checkout>  exit 0 if it has changes other than the patches, else 1
+       computer_use_patches.py own-changes <checkout>  exit 0 if it has changes other than the patches, 1 if not,
+                                                       2 if that cannot be told (the caller stops)
        computer_use_patches.py restore <checkout>      undo the patches (only when own-changes says there are none)
 
 Each patch is applied in name order. A patch that does not apply stops with its name and git's reason: nothing is
@@ -36,7 +37,9 @@ def patches() -> list[Path]:
 def git(checkout: Path, *args: str, index: "str | None" = None, check: bool = True,
         patch: "Path | None" = None) -> subprocess.CompletedProcess:
     """git in the checkout; ``patch`` is given to it on stdin (``git apply`` with no file reads stdin)."""
-    env = dict(os.environ)
+    # git's own variables (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ...) from whatever ran this would point these
+    # commands at another repository or index: only the checkout's own, and the index given here.
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     if index is not None:
         env["GIT_INDEX_FILE"] = index
     # LF line ends whatever the openSkydive checkout did to the file (.gitattributes keeps them LF; a copy made
@@ -133,7 +136,16 @@ class Checkout:
             # Files a patch added are not tracked by HEAD, so a reset leaves them: remove them first.
             added = git(self.path, "diff", "--name-only", "--no-renames", "--diff-filter=A", head, tree).stdout
             for name in added.splitlines():
-                (self.path / name).unlink(missing_ok=True)
+                path = self.path / name
+                if not path.exists():
+                    continue
+                # Only as the patch made it: a file of the user's own at that path is kept, and nothing is undone.
+                made = git(self.path, "rev-parse", f"{tree}:{name}").stdout.strip()
+                there = git(self.path, "hash-object", f"--path={name}", "--", name).stdout.strip()
+                if there != made:
+                    raise PatchError(f"{path} is not the file a patch added, so it is the user's own; not restoring "
+                                     f"{self.path}.")
+                path.unlink()
         git(self.path, "reset", "-q", "--hard", "HEAD")
 
     def apply(self) -> list[str]:
@@ -174,7 +186,12 @@ def main(argv: list[str]) -> int:
     try:
         with Checkout(path) as checkout:
             if command == "own-changes":
-                return 0 if checkout.own_changes() else 1
+                try:
+                    return 0 if checkout.own_changes() else 1
+                except PatchError as e:
+                    print(f"Could not tell the computer-use checkout's own changes from the patches'. {e}",
+                          file=sys.stderr)
+                    return 2
             if command == "restore":
                 checkout.restore()
                 return 0

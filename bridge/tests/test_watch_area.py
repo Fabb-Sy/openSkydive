@@ -654,9 +654,10 @@ def test_every_click_names_the_window_read_and_the_agreement_holds_it():
 
 
 def test_on_windows_every_click_of_the_loop_leaves_out_the_drivers_read_after_it(monkeypatch):
-    from openskydive_bridge import watch_click
+    from openskydive_bridge import driver_options, watch_click
 
     monkeypatch.setattr(watch_click, "QUICK_CLICK", True)
+    monkeypatch.setattr(driver_options, "supported", lambda: True)
     desk = Desk(moving(4))
     done = go(loop(desk), most=3)
     assert done.clicks == 3 and all(code.endswith(', window=0), observe="none")') for code in clicked(desk))
@@ -1326,7 +1327,10 @@ class SettleDesk(StreamDesk):
 
 
 @pytest.mark.parametrize("system", ["darwin", "win32"])
-def test_only_the_background_check_reads_without_the_settle_wait_and_only_on_windows(system):
+def test_only_the_background_check_reads_without_the_settle_wait_and_only_on_windows(monkeypatch, system):
+    from openskydive_bridge import driver_options
+
+    monkeypatch.setattr(driver_options, "supported", lambda: True)
     quick = system == "win32"
     desk = SettleDesk([{"lit": (2, 3)}], click_takes=0.3)
     stream = Stream(desk, [{"lit": (2, 3)}] + moving(40, start=3))
@@ -1347,3 +1351,17 @@ def test_the_background_check_waits_only_off_windows():
     from openskydive_bridge.watch_area import QUICK_CHECK_SYSTEMS
 
     assert QUICK_CHECK_SYSTEMS == ("win32",)
+
+
+def test_on_windows_with_an_unpatched_driver_the_loop_clicks_and_checks_the_slow_way(monkeypatch):
+    """A driver without patch 0002 would refuse both options (TypeError): nothing would be clicked."""
+    from openskydive_bridge import driver_options, watch_click
+
+    monkeypatch.setattr(watch_click, "QUICK_CLICK", True)
+    monkeypatch.setattr(driver_options, "supported", lambda: False)
+    desk = SettleDesk([{"lit": (2, 3)}], click_takes=0.3)
+    stream = Stream(desk, [{"lit": (2, 3)}] + moving(40, start=3))
+    done = go(loop(desk, frames=stream.open, system="win32"), most=12)
+    assert done.clicks == 12 and len(done.record["checks"]) >= 2
+    assert all(k == {} for k in desk.settles)
+    assert not any("observe" in code for code in clicked(desk))

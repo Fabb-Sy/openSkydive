@@ -49,6 +49,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Protocol
 
+from . import driver_options
 from .authorizer import Agreement
 from .hands_off import HandsOff
 from .locate import MIN_SCORE, locate_with
@@ -232,9 +233,10 @@ QUICK_CLICK = sys.platform == "win32"
 
 def click_code(app: str | int, x: float, y: float, window: int | None = None) -> str:
     """The one click the agreement covers: at (x, y) of the picture of ``window`` (none: only for the probe).
-    Where ``QUICK_CLICK``, with ``observe="none"``: the Authorizer lets that through only for this loop's clicks."""
+    Where ``QUICK_CLICK`` and the driver takes it (``driver_options``), with ``observe="none"``: the Authorizer
+    lets that through only for this loop's clicks."""
     which = "" if window is None else f", window={int(window)}"
-    quick = ', observe="none"' if QUICK_CLICK else ""
+    quick = ', observe="none"' if QUICK_CLICK and driver_options.supported() else ""
     return f"computer.click(target={app_handle(app)}.point(({x:g}, {y:g}){which}){quick})"
 
 

@@ -70,6 +70,7 @@ from typing import Any, Awaitable, Callable
 
 from PIL import Image, ImageDraw
 
+from . import driver_options
 from .authorizer import MORE_TEXT, PREVIEW_LIMIT, Agreement, fit_screen_text, fit_target, sent_scrub
 from .frame_source import FrameSource, Opener, WindowChanged
 from .color_block import Block, Why, agreed, changed, find, matches
@@ -154,8 +155,11 @@ READ_FRAMES = 32  # stream frames kept while one driver read runs
 # checks is unchanged: the window's title and size, the window around the area against the picture agreed to, the
 # words in the area, each from the driver's own picture, beside the frame source's checks of every frame. What
 # changes is only when the picture is taken: it may be taken before the loop's last click has painted, so what that
-# click changed in the title or the area's words is seen by the next read, at most CHECK_EVERY later. What anything
-# else changed is not waited for in either case. The driver's per-cycle reads (no frame source) still wait. On macOS
+# click changed in the title or the area's words is seen by the next read, up to CHECK_EVERY plus one read later
+# (about 1.36 s on the A100, 12-18: 2 or 3 more clicks at 133 a minute; the frames' own checks of every frame go
+# on meanwhile). On Windows this read checks the title and the words by itself: the comparison with the stream's
+# frames taken during the read (``_cross_checked``) is Linux's only. What anything else changed is not waited for
+# in either case. The driver's per-cycle reads (no frame source) still wait. On macOS
 # and Linux the driver has no such wait (it ignores settle), so it is not passed there.
 QUICK_CHECK_SYSTEMS = ("win32",)
 BYPASS_LIMIT = BYPASS_EVERY + 3.0
@@ -421,8 +425,8 @@ class AreaClicker:
 
     def _quick_check(self) -> bool:
         """Whether the background driver read leaves out the driver's wait for the last input to paint
-        (``QUICK_CHECK_SYSTEMS``)."""
-        return (self._system or sys.platform) in QUICK_CHECK_SYSTEMS
+        (``QUICK_CHECK_SYSTEMS``, where the driver takes it: ``driver_options``)."""
+        return (self._system or sys.platform) in QUICK_CHECK_SYSTEMS and driver_options.supported()
 
     def _streamed(self, source) -> bool:
         """Whether the title and text checks come from ``source``'s frames (``BYPASS_LIMIT``): Linux, a source that
