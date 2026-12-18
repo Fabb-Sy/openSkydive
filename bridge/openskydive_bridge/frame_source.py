@@ -24,6 +24,13 @@ class WindowChanged(str):
     the window's own pixels even where another window covers them, so reading it instead would not see the cover."""
 
 
+class Refused(str):
+    """An opener's word that the area mode must not run at all, not merely without a source: the loop ends
+    (``unsafe``) instead of reading the driver. On Linux the driver's picture is the window's own pixels even where
+    another window covers them, and only the source tells covers; a helper whose cover rules are not the bridge's
+    (``area_stream``) is such a case."""
+
+
 @dataclass(frozen=True)
 class Shot:
     """One frame, mapped to the driver picture: ``image`` (RGB) is the window's part of the picture at the driver

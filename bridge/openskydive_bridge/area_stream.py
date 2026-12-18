@@ -49,7 +49,7 @@ import sys
 import time
 
 from . import screen_stream
-from .frame_source import WindowChanged, Shot
+from .frame_source import Refused, WindowChanged, Shot
 from .window_frames import app_of
 
 SIZE_SLACK = 2  # px a frame may differ from the window picture's size each way (rounding); more: not the window
@@ -302,8 +302,8 @@ class X11WindowStream(WindowStream):
             window, _at, by, kind = read
             state, at = stamp  # one load: the state and its time together (the locked read is not ordered)
             since = (self._now_ns() - at) / 1e9 if at > 0 else math.inf
-            if state == window.state and 0 <= since <= COVER_GAP:
-                break  # else torn, or written in between: read again
+            if state == window.state and _at == at and 0 <= since <= COVER_GAP:
+                break  # else torn, or written in between (the two carry one time): read again
             if (self._now_ns() - started) / 1e9 > COVER_WAIT:
                 return False, f"no fresh read of the window came (the newest was {since:.3f} s old)", 0.0
             self._nap(0.002)
@@ -419,9 +419,9 @@ def open_window_stream(caption: str, title: str, content: tuple[int, int], area=
         return f"the screen stream could not start: {error}"
     rules = getattr(stream, "rules", 0)
     if system.startswith("linux") and rules != module.LINUX_RULES:  # an older helper: its older cover rules, unseen
-        stream.close()
-        return (f"the screen stream helper follows cover rules {rules}, this bridge needs {module.LINUX_RULES}: "
-                "rebuild it (scripts/build-screen-stream.sh) or reinstall openSkydive")
+        stream.close()  # and the area mode ends: without the stream nothing tells a window over the area
+        return Refused(f"the screen stream helper follows cover rules {rules}, this bridge needs "
+                       f"{module.LINUX_RULES}: rebuild it (scripts/build-screen-stream.sh) or reinstall openSkydive")
     if system.startswith("linux") and area is not None:
         # The area was put in root pixels from where the window list saw the window; the helper keeps it as an
         # offset from where it found the window when it started. A window that moved in between would have the

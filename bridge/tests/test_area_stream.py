@@ -543,6 +543,7 @@ class Tracked:
     def __init__(self, reads, clock):
         self.reads, self.clock, self.asked, self.place = list(reads), clock, 0, (10, 20, 600, 500)
         self.torn = 0  # reads whose stamp says another state than the locked read
+        self.later = 0  # reads whose stamp is a newer write (same state, another time) than the locked read
 
     def window_read_by(self):
         self.asked += 1
@@ -555,7 +556,11 @@ class Tracked:
             self.torn -= 1
             self.stamp = (screen_stream.WINDOW_ON_SCREEN if state != screen_stream.WINDOW_ON_SCREEN
                           else screen_stream.WINDOW_COVERED, self.stamp[1])
-        return screen_stream.Window(*self.place, state), self.stamp[1], by, kind
+        at = self.stamp[1]
+        if self.later:
+            self.later -= 1
+            self.stamp = (self.stamp[0], at + 1_000_000)  # 1 ms newer: the place read is from the write before
+        return screen_stream.Window(*self.place, state), at, by, kind
 
     def window_stamp(self):
         return self.stamp
@@ -641,3 +646,10 @@ def test_on_linux_a_locked_read_whose_state_is_not_the_stamps_is_read_again():
     tracked.torn = 2  # the stamp says on screen twice: neither read is used
     known, why, _ = stream.cover()
     assert known and "over the area" in why and tracked.asked == 3
+
+
+def test_on_linux_a_locked_read_from_another_write_than_the_stamp_is_read_again_even_with_the_same_state():
+    stream, tracked = _x11([(screen_stream.WINDOW_ON_SCREEN, 0.0)])
+    tracked.later = 2  # the window may have moved between the two writes: its place is not taken from the older
+    known, why, _ = stream.cover()
+    assert known and why is None and tracked.asked == 3

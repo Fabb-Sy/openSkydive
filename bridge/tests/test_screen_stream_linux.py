@@ -791,13 +791,16 @@ def test_with_no_window_manager_every_input_only_window_over_the_area_counts(bar
 
 def test_the_window_managers_input_only_window_with_more_windows_inside_than_are_read_counts(bare_server):
     # Up to OWN_MOST (256) windows of the tree are read; with more, not every owner is known, so it counts.
-    assert not _covered_by(bare_server, AREA, (170, 190, 40, 30, "wm", "frame", "kids=200"))
-    assert _covered_by(bare_server, AREA, (170, 190, 40, 30, "wm", "frame", "kids=300"))
+    # 255 inside and itself: 256 windows, all read; one more and the tree is not all read.
+    assert not _covered_by(bare_server, AREA, (170, 190, 40, 30, "wm", "frame", "kids=255"))
+    assert _covered_by(bare_server, AREA, (170, 190, 40, 30, "wm", "frame", "kids=256"))
 
 
 def test_a_target_more_levels_below_its_frame_than_are_read_has_every_input_only_window_count(bare_server):
     # The frame is found by walking up at most OWN_MOST levels; deeper, the window manager is not told.
-    assert not _covered_by(bare_server, AREA, (170, 190, 40, 30, "wm", "frame", "depth=250"))
+    # depth=255: the target and 255 windows up to the frame, 256 reads; one level more is past the cap.
+    assert not _covered_by(bare_server, AREA, (170, 190, 40, 30, "wm", "frame", "depth=255"))
+    assert _covered_by(bare_server, AREA, (170, 190, 40, 30, "wm", "frame", "depth=256"))
 
 
 def test_a_target_nested_deeper_than_are_read_has_every_input_only_window_count(bare_server):

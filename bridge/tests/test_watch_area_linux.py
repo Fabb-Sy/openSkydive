@@ -674,3 +674,24 @@ def test_on_linux_a_window_that_came_over_the_area_after_the_helpers_read_and_be
     done = go(streamed(desk, stream))
     assert done.ended == "covered" and done.clicks == 2 and len(desk.click_times) == 2
     assert done.record["cycles"][-1].get("cover_again") and stream.asked == 4
+
+
+def test_on_linux_a_stream_refused_for_its_helpers_cover_rules_ends_the_area_mode_without_the_driver():
+    # The driver's picture is the window's own pixels: read every cycle instead, a window over the area would not
+    # show and the clicks would go on. A helper that follows other cover rules (area_stream) ends it.
+    from openskydive_bridge.frame_source import Refused
+
+    desk = LinuxDesk(moving(10))
+    opened = []
+
+    def refuse(*args):
+        opened.append(args)
+        return Refused("the screen stream helper follows cover rules 0, this bridge needs 1: rebuild it")
+
+    done = go(loop(desk, frames=refuse))
+    assert opened and done.ended == "unsafe" and done.clicks == 0 and clicked(desk) == []
+    assert "cover rules 0" in done.text and "over the area" in done.text
+    # A plain "not used" reason still leaves the driver every cycle, as before.
+    desk = LinuxDesk(moving(4))
+    done = go(loop(desk, frames=lambda *args: "the screen stream could not start: no helper"))
+    assert done.ended != "unsafe" and done.clicks > 0
