@@ -250,8 +250,8 @@ def _press(number: int, label: str, shows: str | None = None, **extra) -> dict:
 
 
 def _acts(connection: Connection) -> list[str]:
-    return [inputs["code"] for _, inputs in connection.calls
-            if ".read(" not in inputs["code"] and "computer.list_windows(" not in inputs["code"]]
+    return [inputs["code"] for name, inputs in connection.calls if name != "computer_use_reset"
+            and ".read(" not in inputs["code"] and "computer.list_windows(" not in inputs["code"]]
 
 
 async def test_a_plan_that_proves_the_task_done_ends_it_without_another_model_call(needs_computer_use):
@@ -389,6 +389,8 @@ async def test_a_stop_during_a_plan_returns_within_a_second(needs_computer_use):
         await agent.close()
         model.close()
     assert _acts(connection) == ['computer.app("Calculator").element(9).click()']
+    # The step's input ends there: the driver was told to reset the worker running it (code_loop.limited).
+    assert [name for name, _ in connection.calls].count("computer_use_reset") == 1
 
 
 # ---- the run log ----
