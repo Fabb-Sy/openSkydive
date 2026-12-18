@@ -21,6 +21,11 @@ REF = dict(line.split("=", 1) for line in (SCRIPTS / "computer-use.ref").read_te
 PINNED = os.environ.get("OPENSKYDIVE_CU_CHECKOUT")
 
 
+def write(path: Path, text: str) -> None:
+    """LF as written: write_text would make CRLF on Windows, and the stand-in's files are LF, as the driver's are."""
+    path.write_bytes(text.encode())
+
+
 def git(*args: str, cwd: Path) -> str:
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
@@ -66,7 +71,7 @@ class Mechanism(unittest.TestCase):
         self.repo.mkdir()
         git("init", "-q", cwd=self.repo)
         git("config", "core.autocrlf", "false", cwd=self.repo)
-        (self.repo / "a.py").write_text("".join(f"line {n}\n" for n in range(10)))
+        write(self.repo / "a.py", "".join(f"line {n}\n" for n in range(10)))
         git("add", ".", cwd=self.repo)
         git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one", cwd=self.repo)
         self.patches = self.tmp / "patches"
@@ -86,8 +91,8 @@ class Mechanism(unittest.TestCase):
             git("reset", "-q", cwd=self.repo)
             for name_ in added:
                 (self.repo / name_).unlink()
-        (self.repo / "a.py").write_text(before)
-        (self.patches / name).write_text("What: a test.\n\n" + diff)
+        write(self.repo / "a.py", before)
+        write(self.patches / name, "What: a test.\n\n" + diff)
 
     def run_apply(self) -> list:
         with cup.Checkout(self.repo) as c:
@@ -100,7 +105,7 @@ class Mechanism(unittest.TestCase):
     def replace_in(self, old: str, new: str):
         def edit(repo: Path) -> None:
             p = repo / "a.py"
-            p.write_text(p.read_text().replace(old, new))
+            write(p, p.read_text().replace(old, new))
         return edit
 
     def test_patches_apply_in_name_order_and_again_as_already_applied(self):
@@ -114,14 +119,14 @@ class Mechanism(unittest.TestCase):
 
     def test_a_patch_that_does_not_apply_is_named_with_gits_reason(self):
         self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
-        (self.repo / "a.py").write_text((self.repo / "a.py").read_text().replace("line 1\n", "line uno\n"))
+        write(self.repo / "a.py", (self.repo / "a.py").read_text().replace("line 1\n", "line uno\n"))
         git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "upstream changed it", cwd=self.repo)
         with self.assertRaisesRegex(cup.PatchError, r"0001-a\.patch does not apply to computer-use [0-9a-f]+: .*a\.py"):
             self.run_apply()
         self.assertEqual(git("status", "--porcelain", cwd=self.repo), "", "nothing is half-applied")
 
     def test_the_command_line_fails_with_the_patch_name(self):
-        (self.patches / "0001-bad.patch").write_text(
+        write(self.patches / "0001-bad.patch",
             "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-nothing like this\n+x\n")
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
@@ -133,7 +138,7 @@ class Mechanism(unittest.TestCase):
         self.run_apply()
         self.assertFalse(self.own_changes())
         p = self.repo / "a.py"
-        p.write_text(p.read_text() + "mine\n")
+        write(p, p.read_text() + "mine\n")
         self.assertTrue(self.own_changes())
         with cup.Checkout(self.repo) as c, self.assertRaises(cup.PatchError):
             c.restore()
@@ -148,7 +153,7 @@ class Mechanism(unittest.TestCase):
     def test_a_checkout_with_edits_of_its_own_gets_the_patches_beside_them(self):
         self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
         p = self.repo / "a.py"
-        p.write_text(p.read_text() + "mine\n")
+        write(p, p.read_text() + "mine\n")
         self.assertEqual(self.run_apply(), ["0001-a.patch: applied"])
         self.assertEqual(self.run_apply(), ["0001-a.patch: already applied"])
         self.assertTrue(p.read_text().endswith("mine\n"))
@@ -160,7 +165,7 @@ class Mechanism(unittest.TestCase):
         patched = (self.repo / "a.py").read_text()
         git("checkout", "-q", "--", ".", cwd=self.repo)
         self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line ONE\n"))  # the next openSkydive's patch
-        (self.repo / "a.py").write_text(patched)
+        write(self.repo / "a.py", patched)
         self.assertFalse(self.own_changes())
         self.assertEqual(self.run_apply(), ["0001-a.patch: applied"])
         self.assertIn("line ONE\n", (self.repo / "a.py").read_text())
@@ -168,7 +173,7 @@ class Mechanism(unittest.TestCase):
 
     def test_a_file_a_patch_adds_is_removed_by_restore(self):
         def add(repo: Path) -> None:
-            (repo / "new.py").write_text("new\n")
+            write(repo / "new.py", "new\n")
         self.add_patch("0001-new.patch", add)
         self.assertEqual(self.run_apply(), ["0001-new.patch: applied"])
         self.assertEqual((self.repo / "new.py").read_text(), "new\n")
