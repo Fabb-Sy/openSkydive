@@ -2,6 +2,7 @@
   "cargo": {},
   "npm": {},
   "python": {
+    "intelli-router 0.1.0b1": "Apache-2.0",
     "openjiuwen 0.1.21": "Apache-2.0",
     "openjiuwen-computeruse 0.0.1": "Apache-2.0",
     "tiktoken 0.14.0": "MIT",
