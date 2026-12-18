@@ -221,6 +221,20 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     return [field("API key", key, `Stored in the system keychain as ${variable}. A variable set in your shell wins.`), store];
   };
 
+  /** Filled in when the check answers, a few seconds later; the pane is usable meanwhile. */
+  const localModelLine = (): HTMLElement => {
+    const line = el("div", { "data-part": "local-model" }, [el("p", { class: "hint" }, ["Checking…"])]);
+    api.localModelStatus().then(
+      (found) => {
+        const parts = [el("p", { class: found.status === "ok" ? "ok" : "warn" }, [found.text])];
+        if (found.fix !== null) parts.push(el("p", { class: "hint" }, [found.fix]));
+        line.replaceChildren(...parts);
+      },
+      (error: unknown) => line.replaceChildren(el("p", { class: "warn" }, [`Fast local model: not checked (${messageOf(error)})`])),
+    );
+    return line;
+  };
+
   const panes: Record<Pane, (into: HTMLElement) => Promise<void>> = {
     async models(into) {
       const input = el("input", { type: "text", spellcheck: "false" });
@@ -252,6 +266,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         demo,
       );
       if (status.variable !== null) into.append(...keyEntry(status.variable, statusLine));
+      into.append(el("h3", {}, ["Fast local model"]), localModelLine());
     },
     async appearance(into) {
       for (const [value, label, hint] of APPEARANCES) {

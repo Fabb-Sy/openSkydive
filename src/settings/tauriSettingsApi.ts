@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Platform } from "../core/shortcuts";
-import type { AppNotes, HistoryItem, KeyStatus, Settings, SettingsApi, UpdateStatus } from "./api";
+import type { AppNotes, HistoryItem, KeyStatus, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "./api";
 
 /** A command's failure as a message a person can read. */
 async function readable<T>(command: Promise<T>): Promise<T> {
@@ -38,5 +38,6 @@ export function tauriSettingsApi(platform: Platform): SettingsApi {
     removeAppNote: (app, index) => notesCall("remove_app_note", { app, index }),
     setNeverSendNotes: (on) => notesCall("set_never_send_notes", { on }),
     runningApps: () => readable(invoke<string[]>("list_running_apps")),
+    localModelStatus: () => invoke<LocalModelStatus>("local_model_status"),
   };
 }

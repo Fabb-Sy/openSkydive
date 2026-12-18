@@ -18,11 +18,22 @@ fn model(provider: &str) -> ModelRef {
     }
 }
 
+fn on() -> LocalModel {
+    LocalModel {
+        agent: true,
+        locate: true,
+        watch_and_click: true,
+        reason: None,
+        stream: None,
+    }
+}
+
 fn clean() -> Probe {
     Probe {
         runtime: None,
         model: None,
         ping: None,
+        local_model: Some(on()),
     }
 }
 
@@ -125,9 +136,9 @@ fn the_json_report_is_one_object_with_the_same_checks_and_fixes_as_the_text() {
         assert_eq!(reported["fix"], serde_json::json!(check.fix));
     }
     let names: Vec<&str> = reported.iter().map(|check| check["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["desktop_session", "model", "model_key", "agent_runtime"]);
+    assert_eq!(names, ["desktop_session", "model", "model_key", "agent_runtime", "local_model"]);
     let statuses: Vec<&str> = reported.iter().map(|check| check["status"].as_str().unwrap()).collect();
-    assert_eq!(statuses, ["warn", "ok", "missing", "ok"]);
+    assert_eq!(statuses, ["warn", "ok", "missing", "ok", "ok"]);
     let key = reported.iter().find(|check| check["name"] == "model_key").unwrap();
     assert!(key["text"].as_str().unwrap().contains("OPENROUTER_API_KEY"), "{key}");
     assert!(key["fix"].as_str().unwrap().contains("set the OPENROUTER_API_KEY environment variable"), "{key}");
@@ -145,7 +156,14 @@ fn a_healthy_json_report_says_so() {
     let names: Vec<&str> = checks.iter().map(|check| check["name"].as_str().unwrap()).collect();
     assert_eq!(
         names,
-        ["accessibility_permission", "screen_recording_permission", "model", "model_key", "agent_runtime"]
+        [
+            "accessibility_permission",
+            "screen_recording_permission",
+            "model",
+            "model_key",
+            "agent_runtime",
+            "local_model"
+        ]
     );
 }
 
@@ -171,6 +189,7 @@ fn every_json_check_has_a_stable_name_scripts_can_match_on() {
             "model",
             "model_key",
             "agent_runtime",
+            "local_model",
             "model_reply"
         ]
     );
@@ -337,13 +356,13 @@ fn a_ping_that_could_not_be_tried_warns() {
         ping_asked: true,
         ..facts()
     };
-    assert_eq!(statuses(&not_set)[5].0, Status::Warn);
+    assert_eq!(statuses(&not_set)[6].0, Status::Warn);
     let no_runtime = Facts {
         probe: Err("not found".into()),
         ping_asked: true,
         ..facts()
     };
-    assert!(statuses(&no_runtime)[5].1.contains("runtime did not start"));
+    assert!(statuses(&no_runtime)[6].1.contains("runtime did not start"));
 }
 
 #[test]
@@ -356,6 +375,7 @@ fn the_probe_line_is_found_among_other_output() {
                 ok: true,
                 reason: String::new()
             }),
+            local_model: None,
             ..clean()
         })
     );
@@ -492,4 +512,109 @@ mod binary {
         assert_eq!(output.status.code(), Some(2));
         assert!(String::from_utf8(output.stderr).unwrap().contains("--doctor --ping"));
     }
+}
+
+fn with_local_model(found: Option<LocalModel>, checkout: bool) -> Line {
+    let probe = Ok(Probe {
+        local_model: found,
+        ..clean()
+    });
+    local_model_line(&probe, checkout)
+}
+
+#[test]
+fn the_local_model_on_is_ok_says_it_loads_at_first_use_and_what_the_area_mode_does() {
+    let line = with_local_model(Some(on()), false);
+    assert_eq!((line.name, line.status), ("local_model", Status::Ok));
+    assert_eq!(
+        line.text,
+        "Fast local model: on (locate and watch_and_click; the model loads at its first use)."
+    );
+    let without_stream = with_local_model(
+        Some(LocalModel {
+            stream: Some("the area mode (region) is not offered: no X11".into()),
+            ..on()
+        }),
+        false,
+    );
+    assert!(without_stream.text.ends_with("first use); the area mode (region) is not offered: no X11."));
+}
+
+#[test]
+fn the_local_model_off_is_a_warning_with_its_reason_and_the_guide_for_this_install() {
+    let off = LocalModel {
+        locate: false,
+        watch_and_click: false,
+        reason: Some("no local model backend: PyTorch is not installed (torch missing)".into()),
+        ..on()
+    };
+    let installed = with_local_model(Some(off.clone()), false);
+    assert_eq!(installed.status, Status::Warn);
+    assert_eq!(installed.text, "Fast local model: off: no local model backend: PyTorch is not installed (torch missing).");
+    assert!(installed.fix.unwrap().ends_with("docs/local-model.md#with-the-installed-app"));
+    let checkout = with_local_model(Some(off), true);
+    assert!(checkout.fix.unwrap().ends_with("#1-install-a-backend-into-the-bridges-environment-in-a-checkout"));
+}
+
+#[test]
+fn a_checkout_command_in_the_reason_is_said_to_be_for_a_checkout_in_an_installed_app() {
+    let no_ocr = LocalModel {
+        watch_and_click: false,
+        reason: Some(
+            "the driver has no text recognition here, and RapidOCR is not installed (ModuleNotFoundError); install \
+             it with uv pip install --python bridge/.venv -e \"bridge[local-ocr]\""
+                .into(),
+        ),
+        ..on()
+    };
+    let installed = with_local_model(Some(no_ocr.clone()), false);
+    assert_eq!(installed.status, Status::Warn);
+    assert!(installed.text.starts_with("Fast local model: locate is on; watch_and_click is off: the driver has no text"));
+    assert!(installed.fix.unwrap().starts_with("The command above is for a checkout. For the installed app, see "));
+    let checkout = with_local_model(Some(no_ocr), true);
+    assert!(checkout.fix.unwrap().starts_with("To turn on the fast local model, see "));
+}
+
+#[test]
+fn the_classic_agent_is_a_warning_first_even_with_both_tools_there() {
+    let line = with_local_model(
+        Some(LocalModel {
+            agent: false,
+            reason: Some(
+                "the classic agent is chosen (OPENSKYDIVE_AGENT=classic); only the default agent, jiuwen, uses the \
+                 local model"
+                    .into(),
+            ),
+            ..on()
+        }),
+        false,
+    );
+    assert_eq!(line.status, Status::Warn);
+    assert_eq!(
+        line.text,
+        "Fast local model: not used: the classic agent is chosen (OPENSKYDIVE_AGENT=classic); only the default \
+         agent, jiuwen, uses the local model."
+    );
+    assert!(line.fix.is_some());
+}
+
+#[test]
+fn the_local_model_unknown_is_a_warning_never_missing_so_the_setup_stays_healthy() {
+    let line = with_local_model(None, false);
+    assert_eq!(line.status, Status::Warn);
+    assert_eq!(line.text, "Fast local model: not checked, the agent runtime did not start");
+    let facts = Facts {
+        probe: Ok(Probe {
+            local_model: None,
+            ..clean()
+        }),
+        ..facts()
+    };
+    assert!(report(&lines(&facts), false).1);
+}
+
+#[test]
+fn an_older_bridge_without_the_local_model_still_parses() {
+    let probe = parse_probe(r#"{"runtime": null, "model": null, "ping": null}"#).unwrap();
+    assert_eq!(probe.local_model, None);
 }

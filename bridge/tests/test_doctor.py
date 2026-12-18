@@ -299,7 +299,7 @@ def test_the_probe_prints_one_json_line_without_the_key(capsys: pytest.CaptureFi
     _, send = answers(ANSWER)
     doctor.report(probe(True, OPENROUTER, READY, send), Redactor.from_env(OPENROUTER))
     line = capsys.readouterr().out
-    assert json.loads(line) == {"runtime": None, "model": None, "ping": {"ok": True, "reason": ""}}
+    assert json.loads(line) == {"runtime": None, "model": None, "ping": {"ok": True, "reason": ""}, "local_model": None}
     assert "sk-secret" not in line
 
 
@@ -360,3 +360,19 @@ def test_a_chat_completions_answer_from_provider_anthropic_fails_the_ping() -> N
     _, send = answers(ANSWER)
     result = probe(True, ANTHROPIC, READY, send)
     assert result.ping is not None and not result.ping.ok
+
+
+def test_the_probe_carries_what_the_local_model_status_says() -> None:
+    said = {"agent": False, "locate": False, "watch_and_click": False, "reason": "no local model backend", "stream": None}
+    local = ModuleType("openskydive_bridge.local_status")
+    setattr(local, "status", lambda env: said)
+
+    def load(name: str) -> ModuleType:
+        return local if name == local.__name__ else READY(name)
+
+    assert probe(False, OPENROUTER, load, never).local_model == said
+
+
+def test_a_local_model_status_that_fails_is_unknown_not_an_error() -> None:
+    assert probe(False, OPENROUTER, READY, never).local_model is None
+    assert probe(False, OPENROUTER, missing("computer_use"), never).local_model is None

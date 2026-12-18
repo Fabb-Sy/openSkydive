@@ -1,12 +1,17 @@
 # The local model (`locate`, `watch_and_click`)
 
-The jiuwen agent (the default) can find a described target ("the third star") in an
+The agent (v2, the default) can find a described target ("the third star") in an
 app's window with a vision model that runs on this machine: GUI-Actor-2B
 (`microsoft/GUI-Actor-2B-Qwen2-VL`). The bridge offers the `locate` tool only when a backend for
 that model is installed here. Otherwise it offers nothing extra, and the agent works from the
 app's tree as before. Where it can also stop for your mouse and keyboard, the same model drives
 `watch_and_click`, repeated clicking on one control or inside an area you agree to (see
 [below](#watch_and_click-repeated-clicking-off-by-default)); it needs nothing more to download.
+
+**What it does today.** It speeds up one kind of work: repeated clicking (`watch_and_click`), as in the click
+test in [Benchmarks](benchmarks.md#blue-square-click-benchmark). In everyday tasks the cloud model has not called
+`locate` or `watch_and_click` in any qa/demo run so far (macOS, Windows, Linux), so loading the local model did
+not change them; making everyday tasks use it is planned for a later version.
 
 The bridge never downloads the model. To use it, you need two things: a backend that runs the model (on
 Windows and Linux, PyTorch), and the model's files. Only the local model uses PyTorch, so the steps for both
@@ -146,6 +151,11 @@ It must print `63c798ba4fe73c9a92c4d15fa58ca9739774d83bfcd7911d5d2c58310fbd9146`
 
 ## 4. Check that it is on
 
+Settings → Models says, under "Fast local model", whether `locate` and `watch_and_click` are on and, if not,
+why not. `openskydive --doctor` prints the same line (`local_model`; see [Check your setup](setup-check.md)).
+Both run the checks below without loading the model, and both take a few seconds (Settings keeps the answer
+for a minute). "On" means the tools are offered: the model loads at its first use.
+
 From the checkout, with the same environment variables the app has:
 
 ```bash
@@ -153,7 +163,7 @@ cd bridge && .venv/bin/python -c "import os; from openskydive_bridge.locate_mode
 ```
 
 It checks what the agent checks when it starts (a backend, the 11 files with their sizes, the settings below)
-and loads nothing. "locate is offered" means the jiuwen agent (the default; not with `OPENSKYDIVE_AGENT=classic`) offers the tool;
+and loads nothing. "locate is offered" means the agent (v2, the default; v1 has no local model, see [the classic agent](jiuwen-agent.md#the-classic-agent-v1)) offers the tool;
 otherwise the line gives the reason, the same line the bridge's log has when the agent starts. A file that
 fails its SHA-256 check is only found at the first call, which then answers "not available" with the reason.
 It does not say whether `watch_and_click` is offered: that needs more (see "Turning it on" below), and the
@@ -211,7 +221,7 @@ only local tool that holds your mouse for a stretch of clicks.
 There is no switch of its own. It comes with `locate`, on the same model and the same files (nothing
 more to download), and is offered when all of these hold:
 
-- `locate` is offered (the jiuwen agent, a backend and the files: sections 1 to 4 above).
+- `locate` is offered (the v2 agent, a backend and the files: sections 1 to 4 above).
   `OPENSKYDIVE_LOCATE=off` turns both off.
 - The model is not on the CPU: with `OPENSKYDIVE_LOCATE_DEVICE=cpu` it is not offered (a picture is
   about 2 s old before the model answers).
@@ -370,15 +380,17 @@ the window and the point from the click's own code:
 - **Windows gives no idle time by kind of input**: there the area mode reads only the pointer and the left
   button by kind; keys, the wheel and the other buttons are left to the desktop's idle time, so the
   "at most one click" bound does not cover them there.
-- **Not verified on a real Windows machine**: the app in front, the input by kind, the overlay stepping
-  aside (Tauri's click-through) and Windows text recognition.
+- **On Windows only the area mode has run on a real machine** (Windows Server 2025 with an NVIDIA A100, through
+  the app, from a checkout and as an installed app, 2026-12-18): the app in front, the pointer and the overlay
+  stepping aside worked there. The control mode and Windows text recognition have not been checked on a real
+  machine.
 - **Area mode speed on Windows needs the screen stream helper**, built with
   `scripts/build-screen-stream-win.ps1` (Windows' own C# compiler, nothing to install). It reads the display
   at the window's place (Windows.Graphics.Capture) into shared memory on this computer; nothing leaves it,
   and Windows draws its capture border around that display while it runs. Without the helper, or for a
   window the driver shows scaled down, each click reads the driver's picture (0.2–0.6 s), which mostly
   stops the area mode as too slow. It gives no "screen unchanged" signal, so a still page is read from the
-  driver too. Built and checked only offline so far.
+  driver too. The Windows installer includes it, and the installed app ran it on the machine above.
 - **Linux: only with RapidOCR**, under X11 only (no Wayland). Run on one Linux desktop with a GPU (an NVIDIA
   GB10 under Xvfb and openbox, not a desktop someone sits at): see "The area mode's checks on Linux" below.
   RapidOCR reads a scaled picture, so small text may be missed where macOS Vision reads it, and it adds its
@@ -399,7 +411,7 @@ the window and the point from the click's own code:
 | Platform | Control mode | Area mode |
 | --- | --- | --- |
 | macOS | On | On |
-| Windows | On where the idle time can be read; not yet checked on a Windows machine | Offered where the app in front and the pointer can be read; not yet checked on a Windows machine |
+| Windows | On where the idle time can be read; not yet checked on a Windows machine | Offered where the app in front and the pointer can be read, with the screen stream helper; run through the app on one machine (Windows Server 2025, NVIDIA A100), also as an installed app |
 | Linux (X11) | On with the `local-ocr` extra | Offered with the `local-ocr` extra, the app in front and the input by kind; run on one GPU machine under Xvfb, with the screen stream |
 
 ### The screen stream (macOS)

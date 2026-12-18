@@ -25,7 +25,8 @@ from . import screen_text, watch_click
 from .desk_input import desk_input
 from .hands_off import desktop_idle
 from .locate import PROMPT_SECTION, TOOL, TOOL_DESCRIPTION, TOOL_SCHEMA, Found, Locate, min_score, point_binder
-from .locate_model import Unavailable, choose, cpu_named, preload
+from .local_status import watch_unavailable
+from .locate_model import Unavailable, choose, preload
 from .point_check import text_checker
 from .watch_click import Clicked, TextFrames, WatchAndClick, input_watch
 from .window_frames import DeliveredFrames
@@ -156,18 +157,12 @@ def local_tools(env: Mapping[str, str], call: Callable[[str, dict], Any], author
     tools, prompt = [LocateTool(locate, lambda found: record(TOOL, found.record))], PROMPT_SECTION
     if step is None or holds is None:
         return tools, prompt
-    if system not in ("darwin", "win32") and recognize is None:
-        why = screen_text.unavailable(system)
-        log.info("watch_and_click is not offered: the driver has no text recognition here"
-                 + (f", and {why}" if system.startswith("linux") and why else ""))
+    idle = desktop_idle()
+    why = watch_unavailable(env, system, recognize is not None, idle)  # what the doctor and Settings show too
+    if why is not None:
+        log.info("watch_and_click is not offered: %s", why)
         return tools, prompt
-    if cpu_named(env):
-        log.info("watch_and_click is not offered: on the CPU a picture is about 2 s old before the model answers")
-        return tools, prompt
-    watch = input_watch(desktop_idle())
-    if not watch.readable():
-        log.info("watch_and_click is not offered: the desktop's idle time cannot be read here")
-        return tools, prompt
+    watch = input_watch(idle)
     desk = desk_input(system) if front is not None else None
     loop = WatchAndClick(TextFrames(call, look or authorize, recognize=recognize), backend, reported(step), authorize, watch=watch, holds=holds,
                          min_score=min_score(env), front=front, revoke=revoke or (lambda agreement: None),

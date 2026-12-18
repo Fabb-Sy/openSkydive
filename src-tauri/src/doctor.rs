@@ -22,6 +22,10 @@ const JSON: &str = "--json";
 /// With `--ping` it waits up to 20 s for the model.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(90);
 const HELPER_APP: &str = "Jiuwen CUA";
+/// Where docs/local-model.md says how to add the local model, for an installed app and for a checkout.
+const LOCAL_MODEL_INSTALLED: &str =
+    "https://github.com/ThinkFlowLab/openSkydive/blob/main/docs/local-model.md#with-the-installed-app";
+const LOCAL_MODEL_CHECKOUT: &str = "https://github.com/ThinkFlowLab/openSkydive/blob/main/docs/local-model.md#1-install-a-backend-into-the-bridges-environment-in-a-checkout";
 
 /// What `--doctor` was asked to do: ping the model, and print JSON instead of the text report.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -89,12 +93,30 @@ pub struct Ping {
     pub reason: String,
 }
 
+/// Whether the agent would offer the local model's tools here (the bridge's `local_status`), with no user's
+/// folder in the reasons. "Offered" is not "loads": the model loads at its first use.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct LocalModel {
+    /// The agent that runs uses them: the default one, not `OPENSKYDIVE_AGENT=classic`. When false, `reason`
+    /// says why and the tools say only what this machine could offer.
+    pub agent: bool,
+    pub locate: bool,
+    pub watch_and_click: bool,
+    /// Why the first tool missing is not offered.
+    pub reason: Option<String>,
+    /// What the area mode does without the screen stream, and why there is none.
+    pub stream: Option<String>,
+}
+
 /// What the bridge's Python found: each field is a problem in plain words, or none.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Probe {
     pub runtime: Option<String>,
     pub model: Option<String>,
     pub ping: Option<Ping>,
+    /// None from a bridge that does not report it, or when its code did not load.
+    #[serde(default)]
+    pub local_model: Option<LocalModel>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,7 +140,7 @@ pub enum Status {
 }
 
 impl Status {
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Status::Ok => "ok",
             Status::Missing => "missing",
@@ -272,12 +294,55 @@ fn ping_line(model: &ModelRef, probe: &Result<Probe, String>) -> Line {
     }
 }
 
+/// The local model: optional, so it is never "missing"; off is a warning with the way to turn it on.
+pub fn local_model_line(probe: &Result<Probe, String>, checkout: bool) -> Line {
+    let Some(found) = probe.as_ref().ok().and_then(|p| p.local_model.as_ref()) else {
+        return line(
+            "local_model",
+            Status::Warn,
+            "Fast local model: not checked, the agent runtime did not start".into(),
+            None,
+        );
+    };
+    let reason = found.reason.as_deref().unwrap_or("no reason given");
+    // The bridge's reasons name a checkout's commands (bridge/.venv, scripts/…), which an installed app has not.
+    let checkout_only = !checkout && (reason.contains("bridge/.venv") || reason.contains("scripts/"));
+    let guide = if checkout { LOCAL_MODEL_CHECKOUT } else { LOCAL_MODEL_INSTALLED };
+    let fix = Some(if checkout_only {
+        format!("The command above is for a checkout. For the installed app, see {guide}")
+    } else {
+        format!("To turn on the fast local model, see {guide}")
+    });
+    if !found.agent {
+        return line("local_model", Status::Warn, format!("Fast local model: not used: {reason}."), fix);
+    }
+    match (found.locate, found.watch_and_click) {
+        (true, true) => {
+            let stream = found.stream.as_deref().map(|effect| format!("; {effect}")).unwrap_or_default();
+            line(
+                "local_model",
+                Status::Ok,
+                format!("Fast local model: on (locate and watch_and_click; the model loads at its first use){stream}."),
+                None,
+            )
+        }
+        (true, false) => line(
+            "local_model",
+            Status::Warn,
+            format!("Fast local model: locate is on; watch_and_click is off: {reason}."),
+            fix,
+        ),
+        _ => line("local_model", Status::Warn, format!("Fast local model: off: {reason}."), fix),
+    }
+}
+
 /// One line per check, in the order the report prints them.
 pub fn lines(facts: &Facts) -> Vec<Line> {
     let mut lines = desktop_lines(&facts.desktop);
     lines.push(model_line(&facts.model, &facts.probe));
     lines.push(key_line(&facts.model.provider, facts.key));
     lines.push(runtime_line(&facts.probe, facts.checkout));
+    lines.push(local_model_line(&facts.probe, facts.checkout));
     if facts.ping_asked {
         lines.push(ping_line(&facts.model, &facts.probe));
     }
@@ -346,7 +411,7 @@ fn desktop(bridge_dir: &Path) -> Desktop {
     }
 }
 
-fn probe(bridge_dir: &Path, model: &ModelRef, key: Option<(&str, String)>, ping: bool) -> Result<Probe, String> {
+pub fn probe(bridge_dir: &Path, model: &ModelRef, key: Option<(&str, String)>, ping: bool) -> Result<Probe, String> {
     let mut invocation = Invocation::doctor(bridge_dir, ping, cfg!(windows));
     invocation.env.extend(model.env());
     invocation.env.extend(key.map(|(variable, value)| (variable.to_string(), value)));

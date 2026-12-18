@@ -6,7 +6,7 @@ touch the mouse or keyboard while it runs (the preflight prints the estimated sc
 ```sh
 python3 qa/live/run.py --preflight-only   # check the preconditions only
 python3 qa/live/run.py --smoke-only       # preconditions + smoke check (~20 s, no cloud, clicks Calculator's AC once)
-python3 qa/live/run.py                    # calc and form with the classic agent (`default`), 1 cold + 3 warm runs each
+python3 qa/live/run.py                    # calc and form with v1, the classic agent (`default`), 1 cold + 3 warm runs each
 python3 qa/live/selftest.py               # offline check of the reset, success and verdict rules (no screen, no cloud)
 python3 qa/live/e2e.py                    # two checks through the app's own window (needs the debug app)
 ```
@@ -42,13 +42,13 @@ two checks that need `openskydive` importable. Where `agent/` is present they ru
 
 ### Agent values
 
-- `default`: the classic agent (`OPENSKYDIVE_AGENT=classic`, computer-use's own, the bridge's default until the
-  jiuwen agent became it) with provider `custom`, Anthropic's OpenAI-compatible endpoint through the
+- `default`: v1, the classic agent (`OPENSKYDIVE_AGENT=classic`; the name is from when it was the bridge's
+  default; [what it is](../../docs/jiuwen-agent.md#the-classic-agent-v1)) with provider `custom`, Anthropic's OpenAI-compatible endpoint through the
   recording proxy (no prompt caching). The baseline's configs use this one.
-- `default:anthropic`: the classic agent with provider `anthropic`, so the bridge uses openJiuwen's Anthropic
+- `default:anthropic`: v1 with provider `anthropic`, so the bridge uses openJiuwen's Anthropic
   client with prompt caching; `anthropic_proxy.py` points that provider's address at the recording proxy for
   the run (QA only). `summary.json` then shows each run's `cache_read_tok` and `cache_write_tok`.
-- `jiuwen`: the jiuwen agent, the bridge's default, with provider `custom` through the recording proxy. No baseline
+- `jiuwen`: v2, the bridge's default agent, with provider `custom` through the recording proxy. No baseline
   of its own yet: compare it with `default` in the same run.
 - `fast`: the fast agent, only where `agent/` is present, and only for the `click` task: the bridge has no fast
   agent, so `calc` and `form` refuse it.
@@ -106,7 +106,7 @@ succeed), their times are not.
 ## End-to-end checks
 
 `qa/live/e2e.py` drives the real app the way a person does: the debug build (`npx tauri build --debug --no-bundle`)
-starts its own bridge and the bridge's default agent (jiuwen), with a throwaway `OPENSKYDIVE_HOME` (never the real settings or
+starts its own bridge and the bridge's default agent (v2), with a throwaway `OPENSKYDIVE_HOME` (never the real settings or
 keychain), provider `custom` through the recording proxy, microphone off. No voice.
 
 - `ui-text`: type the Calculator request into the app's input, press Return; passes when the app shows the task

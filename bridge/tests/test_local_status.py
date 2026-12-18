@@ -1,0 +1,81 @@
+from openskydive_bridge import local_status
+from openskydive_bridge.local_status import status, stream_effect, watch_unavailable, without_paths
+from openskydive_bridge.locate_model import Unavailable
+
+READABLE = lambda: 5.0  # noqa: E731 - the desktop's idle time, readable
+DEFAULT = {}  # the jiuwen agent is the default
+CLASSIC = {"OPENSKYDIVE_AGENT": "classic"}
+BACKEND = object()  # a backend that is there (not loaded: status never loads it)
+GUIDE = "https://github.com/ThinkFlowLab/openSkydive/blob/main/docs/local-model.md"
+
+
+def test_no_backend_says_why_without_the_user() -> None:
+    missing = Unavailable("the model's files are not on this machine (missing model.safetensors in "
+                          "/Users/someone/.cache/huggingface/hub/models--x/snapshots/8f87); download them as "
+                          f"docs/local-model.md says: {GUIDE}")
+    found = status(DEFAULT, "darwin", backend=missing)
+    assert found == {"agent": True, "locate": False, "watch_and_click": False, "stream": None,
+                     "reason": "the model's files are not on this machine (missing model.safetensors in "
+                               "~/.cache/huggingface/hub/models--x/snapshots/8f87); download them as "
+                               f"docs/local-model.md says: {GUIDE}"}
+
+
+def test_everything_there_offers_both_tools() -> None:
+    assert status(DEFAULT, "darwin", backend=BACKEND, idle=READABLE, stream=None) == {
+        "agent": True, "locate": True, "watch_and_click": True, "reason": None, "stream": None}
+
+
+def test_the_classic_agent_comes_first_even_when_both_tools_could_be_offered() -> None:
+    found = status(CLASSIC, "darwin", backend=BACKEND, idle=READABLE, stream=None)
+    assert (found["agent"], found["locate"], found["watch_and_click"]) == (False, True, True)
+    assert found["reason"] == local_status.CLASSIC_CHOSEN
+    missing = status(CLASSIC, "darwin", backend=Unavailable("no local model backend"))
+    assert missing["reason"] == local_status.CLASSIC_CHOSEN
+
+
+def test_a_misspelt_agent_is_named_as_the_bridge_names_it() -> None:
+    found = status({"OPENSKYDIVE_AGENT": "jiuwn"}, "darwin", backend=BACKEND, idle=READABLE, stream=None)
+    assert found["agent"] is False
+    assert found["reason"].startswith("OPENSKYDIVE_AGENT='jiuwn' is not an agent")
+
+
+def test_without_the_screen_stream_windows_reads_every_cycle_and_linux_has_no_area_mode() -> None:
+    why = r"the screen stream helper is not built (C:\Users\John Smith\osk\screen-stream-win\helper.exe)"
+    found = status(DEFAULT, "win32", backend=BACKEND, idle=READABLE, stream=why)
+    assert found["watch_and_click"] is True
+    assert found["stream"] == (r"the area mode reads the window every cycle, more slowly: "
+                               r"the screen stream helper is not built (~\osk\screen-stream-win\helper.exe)")
+    assert stream_effect("linux", "no X11").startswith("the area mode (region) is not offered: ")
+
+
+def test_linux_without_text_recognition_offers_locate_only(monkeypatch) -> None:
+    monkeypatch.setattr(local_status.screen_text, "unavailable", lambda system=None: "RapidOCR is not installed")
+    found = status(DEFAULT, "linux", backend=BACKEND, recognizes=False, idle=READABLE, stream=None)
+    assert (found["locate"], found["watch_and_click"]) == (True, False)
+    assert found["reason"] == "the driver has no text recognition here, and RapidOCR is not installed"
+
+
+def test_the_cpu_and_an_unreadable_idle_time_are_the_reasons_local_tools_gives() -> None:
+    assert watch_unavailable({"OPENSKYDIVE_LOCATE_DEVICE": "cpu"}, "darwin", True, READABLE) == local_status.ON_CPU
+    assert watch_unavailable({}, "darwin", True, None) == local_status.NO_IDLE
+    assert watch_unavailable({}, "win32", False, READABLE) is None  # the driver reads the text there
+
+
+def test_a_users_folder_becomes_home_whatever_its_spaces_and_slashes() -> None:
+    nowhere = "/nobody"
+    assert without_paths(r"in C:\Users\John Smith\.cache\x now", nowhere) == r"in ~\.cache\x now"
+    assert without_paths("in C:/Users/john/x now", nowhere) == "in ~/x now"
+    assert without_paths("in /home/john doe/.cache/x now", nowhere) == "in ~/.cache/x now"
+    assert without_paths("(/Users/someone)", nowhere) == "(~)"
+    assert without_paths(r"in D:\Data\me\x and E:\data\me\y", r"D:\Data\me") == r"in ~\x and …\y"
+    assert without_paths("in /srv/me/x", "/srv/me") == "in ~/x"
+
+
+def test_other_folders_keep_their_last_part_and_urls_stay() -> None:
+    nowhere = "/nobody"
+    assert without_paths("in /usr/lib/openSkydive/bridge/runtime/bin/python3 now", nowhere) == "in …/python3 now"
+    assert without_paths(r"at C:\Program Files\openSkydive\bridge", nowhere) == r"at …\bridge"
+    assert without_paths(r"on \\server\share\John\x.txt now", nowhere) == r"on …\x.txt now"
+    assert without_paths(f"see {GUIDE}", nowhere) == f"see {GUIDE}"
+    assert without_paths("on darwin/arm64", nowhere) == "on darwin/arm64"
+    assert without_paths("in ~/.cache/openskydive/locate", nowhere) == "in ~/.cache/openskydive/locate"
