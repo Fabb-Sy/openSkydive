@@ -121,11 +121,12 @@ jobs:
         if: matrix.image == 'ubuntu:22.04'
         run: |
           apt-get update -qq
-          if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ./deb/*.deb >apt.log 2>&1; then
+          # Without -qq: that hides the line saying which dependency is missing.
+          if DEBIAN_FRONTEND=noninteractive apt-get install -y ./deb/*.deb >apt.log 2>&1; then
             echo "apt installed the .deb on Ubuntu 22.04, whose python3 the driver is not staged for" >&2; exit 1
           fi
           cat apt.log
-          grep -q 'Depends: python3 (>= 3.11)' apt.log
+          grep -F 'Depends: python3 (>= 3.11)' apt.log
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
