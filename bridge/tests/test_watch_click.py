@@ -948,16 +948,19 @@ async def test_on_linux_the_desktops_own_ui_over_the_control_ends_it_without_the
 
 
 @pytest.mark.parametrize("said, left", [
-    ("see https://example.com/help/stream for how", "see https://example.com/help/stream for how"),
     (r"the helper C:\Program Files\openSkydive\screen-stream.exe failed", "the helper a file failed"),
     (r"not built (C:\Users\Ann Smith\osk\helper.exe); run the build", "not built; run the build"),
     (r"on \\server\share\osk\helper.exe now", "on a file now"),
     ("open /usr/lib/x.so failed", "open a file failed"),
     ("helper file:///home/alice/h failed", "helper file:a file failed"),
     ("ld -L/home/alice/lib failed", "ld -L~/lib failed"),
-    ("url http://localhost:8080/home/alice/x now", "url http://localhost:8080/home/alice/x now"),
+    ("url http://localhost:8080/home/alice/x now", "url http:a file now"),  # a URL's path goes too: never a name
+    ("see https://alice:pw@host/x now", "see https:a file now"),
+    ("see https://h/x,/home/alice/secret now", "see https:a file,a file now"),
+    ("exit (C:\\Users\\Ann (Work)\\osk\\h.exe) now", "exit now"),
+    ("in /home/smith, john/osk/h now", "in a file now"),
 ])
-def test_paths_are_left_out_of_a_reason_and_urls_are_not(said, left):
+def test_paths_are_left_out_of_a_reason_with_any_name_in_them(said, left):
     from openskydive_bridge.watch_area import _no_paths
 
     assert _no_paths(said) == left

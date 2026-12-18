@@ -96,11 +96,16 @@ def test_a_users_folder_after_a_scheme_with_no_host_a_colon_or_a_flag_is_still_l
         assert "alice" not in without_paths(said, home)
 
 
-def test_a_url_with_home_or_users_in_it_stays() -> None:
-    for url in ("https://example.com/home/x/page", "https://example.com/Users/x/page"):
-        assert without_paths(f"see {url} now", "/nobody") == f"see {url} now"
-    assert without_paths("see https://example.com/home/me/page now", "/home/me") == (
-        "see https://example.com/home/me/page now")
+@pytest.mark.parametrize("said", [
+    "see https://h/x,/home/alice/secret now", r"see https://h/x;C:\Users\alice\secret now",
+    "see https://h/x(/home/alice/secret) now", "see https://h/x|/home/alice/s now",
+    "open file://localhost/Users/alice/secret.txt", "open file://host/home/alice/secret.txt", "C://Users/alice/x",
+    "see https://example.com/home/alice/page now", "a https://a/b /home/alice/c https://d/e /Users/alice/f",
+])
+def test_a_users_folder_next_to_or_inside_a_url_is_left_out_too(said) -> None:
+    # A URL's own "/home/…" or "/Users/…" goes as well: the URL is harder to read, and no name gets through.
+    for home in ("/Users/alice", "/nobody"):
+        assert "alice" not in without_paths(said, home), said
 
 
 def test_other_folders_keep_their_last_part_and_urls_stay() -> None:
