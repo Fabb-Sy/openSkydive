@@ -131,6 +131,7 @@ import ctypes, sys, time
 X = ctypes.CDLL("libX11.so.6")
 X.XOpenDisplay.restype = ctypes.c_void_p
 X.XDefaultRootWindow.restype = ctypes.c_ulong
+X.XDefaultRootWindow.argtypes = [ctypes.c_void_p]  # else the display's 64-bit pointer is cut to an int
 X.XCreateSimpleWindow.restype = ctypes.c_ulong
 X.XCreateSimpleWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong] + [ctypes.c_int] * 2 + [ctypes.c_uint] * 3 + [
     ctypes.c_ulong] * 2
@@ -455,3 +456,59 @@ def test_a_strip_whose_input_shape_or_owner_cannot_be_read_counts(missing, count
 @pytest.mark.parametrize("without", ["SHAPE", "X-Resource"])
 def test_a_strip_counts_when_the_helper_cannot_read_its_input_shape_or_owner(target, without):
     assert _over(target, "click-through", without=without)
+
+
+# -- --cover-area: only a window over the area the loop clicks in counts (as on macOS) --------------------------------
+
+def _covered_with_area(target, area, at):
+    """Whether the stream of ``target`` will not start with a 60x40 override-redirect window at ``at`` (root px),
+    given ``area`` (root px; None: no --cover-area). Every window counts the same: ours, another app's, any."""
+    popup, _ = _popup(*at)
+    try:
+        time.sleep(0.2)
+        try:
+            ss.ScreenStream(window_id=target["id"], cover_area=area).start().close()
+        except ss.ScreenStreamError as error:
+            assert "covered" in str(error), error
+            return True
+        return False
+    finally:
+        popup.kill()
+        popup.wait()
+
+
+# The target is about 100,100, 300x200 (framed: its client area a little lower); the area 150,180, 100x60 inside it.
+AREA = (150.0, 180.0, 100.0, 60.0)
+
+
+def test_a_window_over_the_target_but_outside_the_area_does_not_count(target):
+    assert not _covered_with_area(target, AREA, (320, 110))  # over the target's top right, away from the area
+    assert _covered_with_area(target, None, (320, 110))  # without an area it does: over the window
+
+
+def test_a_window_over_the_area_counts_whoever_it_is_ours_included(target):
+    assert _covered_with_area(target, AREA, (170, 190))  # wholly inside the area
+
+
+def test_a_window_over_only_the_areas_edge_counts(target):
+    assert _covered_with_area(target, AREA, (95 + 150, 230))  # 5 px into the area's right edge, 10 px into its foot
+    # The area ends at x 249.2: rounded outwards, a window from x 249 is over it (cut down to whole pixels, it is not).
+    assert _covered_with_area(target, (150.0, 180.0, 99.2, 60.0), (249, 200))
+
+
+@pytest.mark.parametrize("area", [(150.0, 180.0, 0.0, 60.0), (150.0, 180.0, -5.0, 60.0), (float("nan"), 180.0, 100.0,
+                                  60.0), (float("inf"), 180.0, 100.0, 60.0), (50.0, 180.0, 100.0, 60.0),
+                                  (150.0, 180.0, 400.0, 60.0)])
+def test_an_area_that_is_missing_unusable_or_not_inside_the_window_leaves_the_whole_window_counting(target, area):
+    assert _covered_with_area(target, area, (320, 110))
+
+
+def test_an_area_the_helper_cannot_read_leaves_the_whole_window_counting(target):
+    popup, _ = _popup(320, 110)
+    try:
+        time.sleep(0.2)
+        with pytest.raises(ss.ScreenStreamError, match="covered"):
+            ss.ScreenStream(window_id=target["id"], extra_args=["--cover-area", "150,180,wide,60"]).start().close()
+    finally:
+        popup.kill()
+        popup.wait()
