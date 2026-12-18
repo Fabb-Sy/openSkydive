@@ -61,6 +61,13 @@ def browser_flags() -> list[str]:
     return flags
 
 
+def browser_lang() -> str:
+    """Windows: Edge's own title bar has a Downloads button, named in the UI language; in Chinese it is "下载", the
+    export page's target word, so the tree check voided every export run and the agent could click Edge's button for
+    the page's. Edge's UI is English there; the pages draw their own Chinese text either way."""
+    return "en-US" if WINDOWS else "zh-CN"
+
+
 def browser_env() -> dict:
     """Linux: Chromium joins the AT-SPI bus only when told to (without it the driver gets no tree of the window)."""
     return os.environ.copy() if WINDOWS else {**os.environ, "ACCESSIBILITY_ENABLED": "1"}
@@ -74,7 +81,7 @@ def make_open_chrome(m):
         (profile / "Default" / "Preferences").write_text(json.dumps({"translate": {"enabled": False}}))
         return subprocess.Popen([m.CHROME, f"--user-data-dir={profile}", f"--app={url}", "--window-position=80,40",
                                  f"--window-size={m.WINDOW[0]},{m.WINDOW[1]}", "--no-first-run", "--no-default-browser-check",
-                                 "--disable-features=Translate,TranslateUI", "--lang=zh-CN", *browser_flags()],
+                                 "--disable-features=Translate,TranslateUI", f"--lang={browser_lang()}", *browser_flags()],
                                 env=browser_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL), profile
     return open_chrome
 
@@ -355,7 +362,19 @@ def install_calc(bt) -> None:
     bt.calc_tree = calc_tree
     bt.calc_display = calc_display
     bt.windows = lambda *owners: {"skipped": f"windows.swift is macOS only ({sys.platform})"}
-    bt.CHROME = browser()[0]
+    bt.CHROME, name = browser()
+    # The form opens with the same flags and environment as the demo's pages: on Linux without them the driver gets
+    # no tree of the window and Chromium may wait on a keyring and never load the page (12-18: all three agents
+    # answered that they found no Chrome window).
+    bt.FORM_FLAGS, bt.FORM_ENV = browser_flags(), browser_env()
+    # The form opens in this platform's browser (Edge on Windows): the task must name that window, or the agent
+    # looks for a "Google Chrome" window, opens one from the Start menu and finds an empty new tab.
+    bt.TASKS = {task: text.replace("Google Chrome", name) for task, text in bt.TASKS.items()}
+    if WINDOWS:
+        # Edge's --app window is its own app to the driver ("MSEdge.127.0.0.1_/..."), not "Microsoft Edge": asked for
+        # "the Microsoft Edge window", the agent's read opened a new Edge window. The demo items name the page's window
+        # by its title; so does the form here (form_page.html's <title>).
+        bt.TASKS["form"] = bt.TASKS["form"].replace(f"the {name} window", f'the "Planner test page" window ({name})')
 
 
 # ---------------------------------------------------------------- install

@@ -62,8 +62,9 @@ from .point_check import check_code, new_mark, parse
 from .screen_text import Recognizer, filled
 from .same_control import Control, buttons_corner, control, differs, quoted, seen, touches
 from .frame_source import FrameSource, Refused, missing
-from .watch_area import (COVER_SEND_MAX, FIRST_FRAME_WAIT, GRACE, OPEN_AGAIN, AreaClicker, _tries, area_preview,
-                         cover_now)
+from .region_guard import grid, outside
+from .watch_area import (COVER_SEND_MAX, FIRST_FRAME_WAIT, GRACE, OPEN_AGAIN, AreaClicker, _no_paths, _pasted, _tries,
+                         _window_part, area_preview, cover_now)
 from .window_frames import Frame, frame_from_result, unusable, window_of
 
 TOOL = "watch_and_click"
@@ -398,7 +399,7 @@ class WatchAndClick:
             source = await self._open_cover(view, window, allowed, record)
             if isinstance(source, str):
                 record.update(clicks=0, ended="unsafe")
-                detail = source if isinstance(source, Refused) else f"{_tries(record)}. {OPEN_AGAIN}"
+                detail = _no_paths(source) if isinstance(source, Refused) else f"{_tries(record)}. {OPEN_AGAIN}"
                 return Clicked(f"Not run: on Linux watch_and_click clicks only with the screen stream, which tells a "
                                f"window over the control, and it could not be used ({detail})", ended="unsafe",
                                record=record)
@@ -543,11 +544,14 @@ class WatchAndClick:
     async def _open_cover(self, view, window, box, record: dict) -> FrameSource | str:
         """Linux: a frame source of the window, its helper told to count a window over the control (``box`` with
         AREA_SLACK, in the picture's pixels) as covering, once its first frame came; else why not (a ``Refused`` as
-        it came). One more try after a failure, with the same checks: no threshold is eased."""
-        width, height = view.content
-        margins = getattr(view.frame, "margins", None) or (0, 0)
-        part = (min(width, view.image.width - margins[0]), min(height, view.image.height - margins[1]))
+        it came). One more try after a failure, with the same checks: no threshold is eased.
+
+        The first frame must agree with the driver's picture ``view`` around the control, as the area mode's does
+        (``area_stream.match_window`` finds the window by its title and size, and this is what holds it to the one
+        the driver read: another window with the same title and size would show other pixels)."""
+        part, backdrop = _window_part(view)
         area = (max(0, box[0]), max(0, box[1]), min(part[0], box[2]), min(part[1], box[3]))
+        reference = grid(view.image, view.content)
         why = ""
         for attempt in range(2):
             try:
@@ -562,7 +566,8 @@ class WatchAndClick:
             else:
                 try:
                     shot = await self._run(opened.next, -1, FIRST_FRAME_WAIT)
-                    why = "no frame came" if shot is None else shot if isinstance(shot, str) else ""
+                    why = ("no frame came" if shot is None else shot if isinstance(shot, str)
+                           else outside(reference, grid(_pasted(backdrop, shot.image), view.content), area) or "")
                 except Exception as error:  # noqa: BLE001 - a source that fails is not used
                     why = f"it failed ({type(error).__name__})"
                 if not why:
@@ -582,6 +587,8 @@ class WatchAndClick:
         if moved is not None:
             return "window_changed", moved
         why, cover_at = await cover_now(source, self._run, self._clock, cycle)
+        if why is not None and why[0] == "covered":  # the control mode does not ask openSkydive's bar to step aside
+            return "covered", f"{why[1]}; {OWN_OVER}"
         if why is None and cover_at is not None and self._clock() - cover_at > COVER_SEND_MAX:
             cycle["cover_again"] = True
             why, cover_at = await cover_now(source, self._run, self._clock, cycle)
@@ -636,6 +643,8 @@ class WatchAndClick:
             age = now - frame.taken_at
             if age > MAX_AGE:
                 return "stale", f"the picture was {age:.1f} s old when the click would have gone"
+            if self._in_front is not None and self._front() != self._in_front:
+                return "front_changed", ""
             cover_age = self._clock() - cycle["cover_at"]
             cycle["cover_age_ms"] = round(cover_age * 1000, 1)
             if cover_age > COVER_SEND_MAX:
@@ -681,6 +690,10 @@ _WHY = {
     "covered": "something came over the control",
     "cover_unknown": "whether another window was over the control could not be read",
 }
+
+
+OWN_OVER = ("if that is openSkydive's own bar, question or mascot, move it off the control, or use the area mode "
+            "(region), which asks the bar to step aside")
 
 
 def _close(source: FrameSource) -> None:

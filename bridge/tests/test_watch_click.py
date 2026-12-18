@@ -671,17 +671,28 @@ def test_the_default_click_count_outlasts_the_longest_run_at_the_area_modes_spee
 
 # --- On Linux the control mode clicks only with the screen stream, and asks it before every click ------------------
 
-class CoverSource:
-    """A frame source as the control mode uses it on Linux: a first frame, then ``cover`` and ``window_change``."""
+THE_WINDOW = object()  # CoverSource's first frame: the window's own picture, as the driver read it
 
-    def __init__(self, covered_after=None, known=True, moved_after=None, first=SimpleNamespace(seq=1), during=None):
+
+def shot_of(scene):
+    from openskydive_bridge.pixels import decode
+
+    return SimpleNamespace(seq=1, image=decode(scene.frame.data))
+
+
+class CoverSource:
+    """A frame source as the control mode uses it on Linux: a first frame, then ``cover`` and ``window_change``.
+    ``during(n)``: called inside the n-th cover read, for what happens while it runs."""
+
+    def __init__(self, covered_after=None, known=True, moved_after=None, first=THE_WINDOW, age=0.0, during=None,
+                 change_fails=False):
         self.covered_after, self.known, self.moved_after, self.first = covered_after, known, moved_after, first
-        self.during = during  # called inside the n-th cover read: what comes while it runs
+        self.age, self.during, self.change_fails = age, during, change_fails
         self.covers = self.changes = 0
         self.closed = False
 
     def next(self, after, wait):
-        return self.first
+        return shot_of(NEXT) if self.first is THE_WINDOW else self.first
 
     def cover(self):
         self.covers += 1
@@ -691,10 +702,12 @@ class CoverSource:
             return False, "the helper's read is 0.300 s old", 0.0
         if self.covered_after is not None and self.covers > self.covered_after:
             return True, "another window is over the area (window 0x2c00001: a menu)", 0.0
-        return True, None, 0.0
+        return True, None, self.age
 
     def window_change(self):
         self.changes += 1
+        if self.change_fails:
+            raise OSError("the helper is gone")
         return "moved" if self.moved_after is not None and self.changes > self.moved_after else None
 
     def close(self):
@@ -783,24 +796,111 @@ def holds(held, now, late):
 async def test_on_linux_a_pause_your_input_the_time_limit_or_an_old_picture_during_the_cover_read_sends_no_click():
     from openskydive_bridge.watch_click import MAX_AGE
 
-    for what in ("pause", "input", "time", "age"):
-        now, held, hands, late = [100.0], [0], Hands(), [0.0]
+    for what in ("pause", "resumed", "input", "time", "age", "front"):
+        now, held, hands, late, app = [100.0], [0], Hands(), [0.0], [5]
 
-        def during(n, what=what, now=now, held=held, hands=hands, late=late):
+        def during(n, what=what, now=now, held=held, hands=hands, late=late, app=app):
             if what == "age" and n >= 2:  # time passes just after each read from the second on (in the
                 late[0] = MAX_AGE + 0.1  # first question after it): read again once, then too slow
             elif what == "time" and n == 2:  # just after the second read the 1 s limit is reached; the picture,
                 late[0] = MAX_AGE  # exactly MAX_AGE old, is not yet too old
             elif n == 2:  # while the second click's cover read runs
-                if what == "pause":
-                    held[0] = 1
+                if what in ("pause", "resumed"):  # paused, and for "resumed" let go again before the read ends:
+                    held[0] = 1  # holds only grows, so either way it differs from the start
                 elif what == "input":
                     hands.after = 0
+                elif what == "front":
+                    app[0] = 6
 
         opener, _ = opening(CoverSource(during=during))
         desk = Desk()
         done = await loop(desk, system="linux", frames=opener, clock=lambda now=now: now[0], watch=hands,
+                          front=lambda app=app: app[0],
                           holds=lambda held=held, now=now, late=late: holds(held, now, late))(
             {"app": "Wizard", "target": "Next", "max_clicks": 5, "max_seconds": 1 if what == "time" else 30})
-        ended = {"pause": "paused", "input": "user_input", "time": "limit_seconds", "age": "too_slow"}[what]
+        ended = {"pause": "paused", "input": "user_input", "time": "limit_seconds", "age": "too_slow",
+                 "resumed": "paused", "front": "front_changed"}[what]
         assert done.ended == ended and done.clicks == 1 == len(clicks(desk)), (what, done.ended, done.clicks)
+
+
+async def test_on_linux_a_stream_whose_first_frame_is_another_windows_is_not_used():
+    # match_window finds the window by its title and size: another window with both shows other pixels.
+    from PIL import ImageOps
+
+    other = shot_of(NEXT)
+    other.image = ImageOps.invert(other.image.convert("RGB"))  # same size, a dark page: not the driver's window
+    source = CoverSource(first=other)
+    opener, calls = opening(source)
+    desk = Desk()
+    done = await loop(desk, system="linux", frames=opener)({"app": "Wizard", "target": "Next", "max_clicks": 3})
+    assert done.ended == "unsafe" and done.clicks == 0 and "ask" not in desk.log and len(calls) == 2
+    assert source.closed and "changed" in done.text
+
+
+async def test_on_linux_a_cover_read_too_old_is_asked_again_and_twice_too_old_sends_nothing():
+    from openskydive_bridge.watch_area import COVER_SEND_MAX
+
+    source = CoverSource(age=COVER_SEND_MAX + 0.02)
+    opener, _ = opening(source)
+    desk = Desk()
+    done = await loop(desk, system="linux", frames=opener)({"app": "Wizard", "target": "Next", "max_clicks": 3})
+    assert done.ended == "cover_unknown" and done.clicks == 0 and clicks(desk) == [] and source.covers == 2
+
+
+def stepping_clock():
+    now = [100.0]
+    return now, (lambda: now[0])
+
+
+async def test_on_linux_a_cover_read_that_grew_old_before_the_send_sends_nothing():
+    now, clock = stepping_clock()
+    source = CoverSource()
+    state = {"after_cover": False}
+    source.during = lambda n: state.update(after_cover=True)
+
+    def holds():  # the first thing asked after the cover read: 0.1 s pass there
+        if state["after_cover"]:
+            state["after_cover"] = False
+            now[0] += 0.1
+        return 0
+
+    opener, _ = opening(source)
+    desk = Desk()
+    done = await loop(desk, system="linux", frames=opener, clock=clock, holds=holds)(
+        {"app": "Wizard", "target": "Next", "max_clicks": 3})
+    assert done.ended == "cover_unknown" and done.clicks == 0 and "s old" in done.text
+
+
+async def test_on_linux_a_window_check_that_fails_ends_it_as_unsafe():
+    source = CoverSource(change_fails=True)
+    opener, _ = opening(source)
+    desk = Desk()
+    done = await loop(desk, system="linux", frames=opener)({"app": "Wizard", "target": "Next", "max_clicks": 3})
+    assert done.ended == "unsafe" and done.clicks == 0 and "OSError" in done.text and source.closed
+
+
+async def test_on_linux_a_window_over_the_control_says_it_may_be_openskydives_own():
+    opener, _ = opening(CoverSource(covered_after=0))
+    done = await loop(Desk(), system="linux", frames=opener)({"app": "Wizard", "target": "Next", "max_clicks": 3})
+    assert done.ended == "covered" and "openSkydive's own bar" in done.text and "area mode" in done.text
+
+
+async def test_the_reason_a_stream_could_not_be_had_names_no_path_of_this_machine():
+    opener, _ = opening("the screen stream could not start: [Errno 2] No such file or directory: "
+                        "'/usr/lib/openSkydive/bridge/screen-stream-linux/openskydive-screen-stream'",
+                        "the screen stream could not start: the screen stream helper is not built "
+                        "(/home/someone/openSkydive/build/native/linux/openskydive-screen-stream); run "
+                        "scripts/build-screen-stream.sh")
+    done = await loop(Desk(), system="linux", frames=opener)({"app": "Wizard", "target": "Next", "max_clicks": 3})
+    assert done.ended == "unsafe" and "/usr/lib" not in done.text and "/home/" not in done.text
+    assert "scripts/build-screen-stream.sh" in done.text and "No such file" in done.text
+
+
+async def test_on_windows_the_control_mode_takes_the_control_and_clicks_as_on_macos():
+    desk = Desk()
+    done = await loop(desk, system="win32")({"app": "Wizard", "target": "the Next button", "max_clicks": 3})
+    assert done.clicks == 3 and desk.log == ["probe", "look", "ask", "look", "let", ("click", CLICK)] + [
+        "look", "let", ("click", CLICK)] * 2
+    desk = Desk()
+    done = await loop(desk, system="win32", watch=Hands(after=1))({"app": "Wizard", "target": "Next", "max_clicks": 5})
+    assert done.ended == "user_input" and done.clicks == 1

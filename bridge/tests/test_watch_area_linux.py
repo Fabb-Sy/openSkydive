@@ -794,3 +794,44 @@ def test_on_linux_a_first_open_that_fails_is_tried_once_more_with_the_same_check
     assert len(tries) == 2 and tries[0] == tries[1] and done.clicks == 4
     assert done.record["frames_first"] == "the window moved before the helper started"
     assert done.record["frames"] == "used"
+
+
+class DuringCoverStream(CoverTellingStream):
+    """``during(n)`` runs inside the n-th cover read: what comes while it runs (it can take up to COVER_WAIT)."""
+
+    def __init__(self, desk, frames, during, **kwargs):
+        super().__init__(desk, frames, [(True, None, 0.0)], **kwargs)
+        self.during = during
+
+    def cover(self):
+        said = super().cover()
+        self.during(self.asked)
+        return said
+
+
+def test_on_linux_another_app_in_front_after_the_cover_read_gets_no_click():
+    app = [5]
+    desk = ClockedDesk([{"lit": (2, 3)}], click_takes=0.3)
+    stream = DuringCoverStream(desk, [{"lit": (2, 3)}] + moving(30, start=3),
+                               lambda n: app.__setitem__(0, 6) if n == 3 else None)
+    done = go(streamed(desk, stream, front=lambda: app[0]))
+    assert done.ended == "front_changed" and done.clicks == 2 and len(desk.click_times) == 2
+
+
+def test_on_linux_the_time_limit_reached_during_the_cover_read_gets_no_click():
+    # The first cover read in the last 0.4 s of a 3 s run lasts until just past the limit (the run began before the
+    # first read): the limit passes during it, the picture still well under MAX_AGE old.
+    desk = ClockedDesk([{"lit": (2, 3)}], click_takes=0.3)
+    first, slow = [], [True]
+
+    def during(n):
+        first.append(desk.now) if not first else None
+        if slow[0] and desk.now - first[0] >= 2.6:
+            slow[0] = False
+            slow.append(first[0] + 3.01 - desk.now)
+            desk.now = first[0] + 3.01
+
+    stream = DuringCoverStream(desk, [{"lit": (2, 3)}] + moving(30, start=3), during)
+    done = go(streamed(desk, stream), seconds=3)
+    assert done.ended == "limit_seconds" and not slow[0] and done.clicks == len(desk.click_times)
+    assert slow[1] <= 0.41 and all(t < first[0] + 3 for t in desk.click_times)  # none after the slow read
