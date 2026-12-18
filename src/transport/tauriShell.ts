@@ -11,8 +11,9 @@ export const tauriShell: Shell = {
   },
 };
 
-export function listenJson<T>(event: string, handler: (payload: T) => void): void {
-  void listen<T>(event, (message) => handler(message.payload));
+/** Listens for `event`; the promise settles once the listener is in place. */
+export function listenJson<T>(event: string, handler: (payload: T) => void): Promise<void> {
+  return listen<T>(event, (message) => handler(message.payload)).then(() => undefined);
 }
 
 export const inTauri = (): boolean => "__TAURI_INTERNALS__" in window;

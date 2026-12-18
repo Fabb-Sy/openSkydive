@@ -73,6 +73,61 @@ impl RemoteAction {
     }
 }
 
+/// Requests for the bar's page, held until the page says it listens for them. The page of a bar that has never been
+/// shown may not have run yet (on Linux, WebKitGTK runs it only once the window is first shown): an event sent then
+/// is lost, and the client that began a task would wait for an answer that never comes.
+///
+/// A request is held for `ACCEPT_WITHIN` at most, as long as its client waits: an older one is dropped, never sent,
+/// so a task nobody waits for any more does not start when the page comes up later. A start keeps the id its reply
+/// waits under (`Waiting`), so the core can turn it down when it is dropped, or when the app became busy meanwhile.
+#[derive(Debug, Default)]
+pub struct BarInbox {
+    listening: bool,
+    held: VecDeque<Held>,
+}
+
+/// A request held for the bar's page: when it came, and for a start the id its reply waits under.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Held {
+    pub request: Value,
+    pub start: Option<String>,
+    since: Instant,
+}
+
+/// At most this many requests wait for the page; an older one goes first.
+pub const HELD_MAX: usize = 16;
+
+impl BarInbox {
+    /// The request to send the page now, or none while it is held for the page; and the ids of starts dropped to
+    /// make room, to be turned down.
+    pub fn take(&mut self, request: Value, start: Option<String>, now: Instant) -> (Option<Value>, Vec<String>) {
+        if self.listening {
+            return (Some(request), Vec::new());
+        }
+        let mut dropped = Vec::new();
+        while self.held.len() >= HELD_MAX {
+            dropped.extend(self.held.pop_front().and_then(|held| held.start));
+        }
+        self.held.push_back(Held { request, start, since: now });
+        (None, dropped)
+    }
+
+    /// The page listens from now on: the requests held for it that are still waited for, in the order they came,
+    /// and the ids of the starts dropped for their age, to be turned down.
+    pub fn listening(&mut self, now: Instant) -> (Vec<Held>, Vec<String>) {
+        self.listening = true;
+        let (fresh, old): (Vec<Held>, Vec<Held>) = std::mem::take(&mut self.held)
+            .into_iter()
+            .partition(|held| now.saturating_duration_since(held.since) < ACCEPT_WITHIN);
+        (fresh, old.into_iter().filter_map(|held| held.start).collect())
+    }
+
+    /// Forgets what is held, as when the door for other agents closes: nothing from before is sent later.
+    pub fn clear(&mut self) {
+        self.held.clear();
+    }
+}
+
 /// The id of a step's answer from the bridge, which goes to the one client that sent the step.
 pub fn reply_id(line: &str) -> Option<String> {
     let value: Value = serde_json::from_str(line).ok()?;
@@ -1216,5 +1271,56 @@ mod tests {
             rejection(true, Some("Mail")).unwrap(),
             r#"{"reason":"busy","type":"rejected"}"#
         );
+    }
+
+    fn drive(n: u32) -> Value {
+        serde_json::json!({"type": "drive", "text": format!("t{n}"), "mode": "act"})
+    }
+
+    #[test]
+    fn a_request_before_the_bar_page_listens_is_held_and_handed_over_in_order_once_it_does() {
+        let (mut inbox, now) = (BarInbox::default(), Instant::now());
+        let stop = serde_json::json!({"type": "stop"});
+        assert_eq!(inbox.take(drive(1), Some("r1".into()), now), (None, vec![]));
+        assert_eq!(inbox.take(stop.clone(), None, now), (None, vec![]));
+        let (fresh, old) = inbox.listening(now + Duration::from_secs(1));
+        let sent: Vec<_> = fresh.iter().map(|held| (held.request.clone(), held.start.clone())).collect();
+        assert_eq!(sent, vec![(drive(1), Some("r1".to_string())), (stop, None)]);
+        assert!(old.is_empty());
+        assert_eq!(inbox.take(drive(2), None, now), (Some(drive(2)), vec![]));
+        assert_eq!(inbox.listening(now), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_request_held_as_long_as_its_client_waits_or_longer_is_dropped_and_a_start_is_named_to_turn_it_down() {
+        let (mut inbox, now) = (BarInbox::default(), Instant::now());
+        inbox.take(drive(1), Some("r1".into()), now);
+        inbox.take(serde_json::json!({"type": "set_mode", "mode": "guide"}), None, now);
+        inbox.take(drive(2), Some("r2".into()), now + Duration::from_secs(3));
+        let (fresh, old) = inbox.listening(now + ACCEPT_WITHIN);
+        assert_eq!(fresh.len(), 1);
+        assert_eq!(fresh[0].start.as_deref(), Some("r2"));
+        assert_eq!(old, vec!["r1".to_string()]);
+    }
+
+    #[test]
+    fn the_held_requests_are_bounded_the_oldest_goes_first_and_a_start_that_goes_is_named() {
+        let (mut inbox, now) = (BarInbox::default(), Instant::now());
+        assert_eq!(inbox.take(drive(0), Some("r0".into()), now), (None, vec![]));
+        for n in 1..HELD_MAX as u32 {
+            assert_eq!(inbox.take(serde_json::json!({"n": n}), None, now), (None, vec![]));
+        }
+        assert_eq!(inbox.take(serde_json::json!({"n": 99}), None, now), (None, vec!["r0".to_string()]));
+        let (fresh, _) = inbox.listening(now);
+        assert_eq!(fresh.len(), HELD_MAX);
+        assert_eq!(fresh[0].request, serde_json::json!({"n": 1}));
+    }
+
+    #[test]
+    fn clearing_forgets_what_is_held() {
+        let (mut inbox, now) = (BarInbox::default(), Instant::now());
+        inbox.take(serde_json::json!({"type": "stop"}), None, now);
+        inbox.clear();
+        assert_eq!(inbox.listening(now), (vec![], vec![]));
     }
 }

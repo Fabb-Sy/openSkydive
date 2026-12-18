@@ -33,7 +33,7 @@ use crate::login_env;
 use crate::login_item;
 use crate::notes::{self, AppNotes, NotesFile};
 use crate::permissions::{self, Permissions};
-use crate::remote::{self, RemoteAction, RemoteHub, Reply};
+use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
 use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
 use crate::settings::{Appearance, FileStore, Settings, SettingsStore};
@@ -71,6 +71,8 @@ struct Core {
     /// The client whose run_task or begin is waiting for the overlay to start it.
     /// Another agent's request to start a task, while the overlay has yet to take it up.
     pending_remote: remote::Waiting<Reply>,
+    /// Other agents' requests for the bar's page, held until the page listens for them.
+    bar_inbox: Mutex<BarInbox>,
     /// Step id to the client that sent the step, until the bridge answers it.
     pending_steps: Mutex<HashMap<String, Reply>>,
     mcp_file: PathBuf,
@@ -340,6 +342,55 @@ fn save_spot(core: &Core) {
 fn show_bar(app: AppHandle) {
     if let Some(bar) = window(&app, BAR) {
         let _ = bar.show();
+    }
+}
+
+/// The bar's page listens for other agents' requests: those held for it go now, and the rest as they come. A start
+/// held too long is turned down, not sent: its client stopped waiting. One still waited for is checked again, as on
+/// its arrival: the app may have become busy, or Private mode been turned on, while it was held.
+#[tauri::command]
+fn bar_listening(app: AppHandle, core: tauri::State<'_, Core>) {
+    let now = Instant::now();
+    let mut inbox = core.bar_inbox.lock().unwrap();
+    let (fresh, old) = inbox.listening(now);
+    turn_down(&core, old);
+    for held in fresh {
+        if let Some(id) = &held.start {
+            let settings = core.store.load();
+            if let Some(line) = remote::rejection(core.agent.is_busy(), settings.shared_app()) {
+                if let Some(reply) = core.pending_remote.take(id, now) {
+                    reply.send(&line);
+                }
+                continue;
+            }
+        }
+        let _ = app.emit_to(BAR, "remote", held.request);
+    }
+}
+
+/// Turns down the starts with these ids that still wait: the overlay will not see them.
+fn turn_down(core: &Core, starts: Vec<String>) {
+    for id in starts {
+        if let Some(reply) = core.pending_remote.take(&id, Instant::now()) {
+            reply.send(&remote::rejected(remote::NOT_TAKEN));
+        }
+    }
+}
+
+/// A task request is held because the bar's page has not run yet. On Linux it runs only once the window is first
+/// shown: show it now, as the page itself would for the task (`show_bar`, no focus), so the page runs and takes the
+/// request. Elsewhere a hidden window's page runs anyway and shows the bar when it starts the task.
+fn show_bar_for_held_task(app: &AppHandle) {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    match window(app, BAR) {
+        Some(bar) => {
+            if let Err(error) = bar.show() {
+                eprintln!("openSkydive: could not show the bar for another agent's task: {error}");
+            }
+        }
+        None => eprintln!("openSkydive: no bar window for another agent's task"),
     }
 }
 
@@ -1275,6 +1326,7 @@ fn set_remote(app: &AppHandle, on: bool) {
     *remote = None;
     // A request from before belongs to a door that is closed now; its client is gone with it.
     core.pending_remote.clear();
+    core.bar_inbox.lock().unwrap().clear();
     let _ = std::fs::remove_file(&core.mcp_file);
     if !on {
         return;
@@ -1310,10 +1362,20 @@ fn set_remote(app: &AppHandle, on: bool) {
         }
         if let Some(mut request) = action.overlay_request() {
             // The overlay names this id when it starts the task, or tells the core it could not.
-            if let Some(id) = request_id {
-                request["request"] = id.into();
+            if let Some(id) = &request_id {
+                request["request"] = id.clone().into();
             }
-            let _ = handle.emit_to(BAR, "remote", request);
+            // Sent while the lock is held, so a request never overtakes the ones handed over when the page listens.
+            let mut inbox = core.bar_inbox.lock().unwrap();
+            let (now_sent, dropped) = inbox.take(request, request_id, Instant::now());
+            turn_down(&core, dropped);
+            match now_sent {
+                Some(request) => {
+                    let _ = handle.emit_to(BAR, "remote", request);
+                }
+                None if action.starts_task() => show_bar_for_held_task(&handle),
+                None => {}
+            }
         }
     });
     match hub {
@@ -1490,6 +1552,7 @@ pub fn run() {
                 bound: Mutex::new(HashMap::new()),
                 remote: Mutex::new(None),
                 pending_remote: remote::Waiting::default(),
+                bar_inbox: Mutex::new(BarInbox::default()),
                 pending_steps: Mutex::new(HashMap::new()),
                 tray_icon: Mutex::new(None),
                 placed: Mutex::new(None),
@@ -1535,6 +1598,7 @@ pub fn run() {
             end_bar_drag,
             reset_bar_spot,
             show_bar,
+            bar_listening,
             hide_bar,
             take_focus,
             return_focus,

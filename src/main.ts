@@ -102,9 +102,13 @@ async function startBar(): Promise<void> {
   window.addEventListener("keydown", (event) => keys.press(event, active));
 
   if (tauri) {
-    listenJson<RemoteRequest>("remote", (request) => {
+    // Other agents' requests wait in the app until this listens (a bar never shown may not have run yet, on Linux).
+    void listenJson<RemoteRequest>("remote", (request) => {
       for (const intent of routeRemote(request, active.current)) active.handle(intent);
-    });
+    })
+      .then(() => tauriShell.invoke("bar_listening"))
+      // Held requests then go stale in the app (5 s) and are turned down; nothing starts late.
+      .catch((error: unknown) => console.error("openSkydive: the bar could not listen for other agents", error));
     tauriShell.listen("shortcut", (action) => {
       const intent = routeShortcut(action, active.current);
       if (intent !== null) active.handle(intent);
