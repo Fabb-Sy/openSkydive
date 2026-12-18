@@ -553,7 +553,7 @@ class AreaClicker:
         streamed = False  # Linux with a source: the checks read its frames, the driver read goes on beside them
         scheck: asyncio.Future | None = None  # the check of a source frame (streamed)
         last_scheck = bypass_done = started
-        stale = 0  # stream checks in a row put aside for their age alone; while one is, no click goes (STALE_CHECKS)
+        late_checks = 0  # stream checks in a row put aside for their age alone; while one is, no click goes
         read_frames: list[Look] = []  # the stream frames looked at while the driver's read beside them runs
         part = (0, 0)  # the window's part of a source frame (streamed)
         try:
@@ -603,13 +603,13 @@ class AreaClicker:
                     if found_why is not None and isinstance(got, StreamCheck) and got.age > MAX_AGE:
                         found_why = self._stream_checked(replace(got, age=0.0), window, words, area) or found_why
                     if (found_why is not None and found_why[0] == "no_picture" and isinstance(got, StreamCheck)
-                            and got.age > MAX_AGE and stale + 1 < STALE_CHECKS):
-                        stale, found_why = stale + 1, None  # its age alone: a newer frame is checked at once
+                            and got.age > MAX_AGE and late_checks + 1 < STALE_CHECKS):
+                        late_checks, found_why = late_checks + 1, None  # its age alone: a newer frame is checked
                         last_scheck = -math.inf
                         record["stale_checks"] = record.get("stale_checks", 0) + 1
                         cycle["stale_check"] = True
                     elif found_why is None:
-                        stale = 0
+                        late_checks = 0
                         lines = got.lines
                     if found_why is not None:
                         ended, detail = found_why
@@ -759,7 +759,7 @@ class AreaClicker:
                 if source is not None and (self._check_late(scheck, last_scheck) if streamed
                                            else self._check_late(check, last_check)):  # dropped at the next cycle's top
                     continue
-                if streamed and stale:  # a check was put aside for its age: no click until a newer one passes
+                if streamed and late_checks:  # a check was put aside for its age: no click until a newer one passes
                     cycle["held_for_check"] = True
                     await asyncio.sleep(0)
                     if scheck is not None and not scheck.done():

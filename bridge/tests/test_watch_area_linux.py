@@ -214,18 +214,39 @@ def test_on_linux_a_stream_check_whose_frame_is_older_than_max_age_when_read_fai
 
 class OnceSlowStream(TitledStream):
     """Its ``slow``-th text check takes past MAX_AGE (the machine was busy), every other one 0.1 s; ``ends`` keeps,
-    for each check, when its text was read and whether it was the slow one."""
+    for each text read, when it ended and whether it was the slow one. ``hold_recheck``: the check of a newer frame
+    after the slow one stays unfinished for that many of the loop's turns; ``passed_at`` is when it finished."""
 
-    def __init__(self, desk, frames, slow=(2,), **kwargs):
+    def __init__(self, desk, frames, slow=(2,), hold_recheck=0, **kwargs):
         super().__init__(desk, frames, **kwargs)
-        self.slow, self.ends = set(slow), []
+        self.slow, self.ends, self.hold_recheck, self.passed_at, self.last = set(slow), [], hold_recheck, None, None
 
     def recognize(self, image):
         late = self.recognised + 1 in self.slow
         self.ocr_takes = MAX_AGE + 0.2 if late else 0.1
         out = super().recognize(image)
         self.ends.append((self.desk.now, late))
+        self.last = "text"
         return out
+
+    def title(self):
+        self.last = "title"
+        return super().title()
+
+    def is_recheck(self, function):
+        """A stream check reads the text, then the title (a cross-check the other way round): the first one after
+        the slow one, at its title."""
+        return (function == self.title and self.last == "text" and self.passed_at is None and len(self.ends) > 1
+                and any(late for _, late in self.ends[:-1]) and not self.ends[-1][1])
+
+    async def run(self, function, *args):
+        if self.is_recheck(function):
+            for _ in range(self.hold_recheck):
+                await asyncio.sleep(0)
+            out = function(*args)
+            self.passed_at = self.desk.now
+            return out
+        return function(*args)
 
 
 class ClockedDesk(LinuxDesk):
@@ -239,15 +260,16 @@ class ClockedDesk(LinuxDesk):
 
 
 def test_on_linux_one_stream_check_late_for_its_age_alone_is_put_aside_and_no_click_goes_until_a_newer_one_passes():
+    # The late check ends while no read by the driver runs beside the stream (whose own hold would stop a click),
+    # and the newer frame's check stays unfinished for a few of the loop's turns: only the hold for it stops a click.
     desk = ClockedDesk([{"lit": (2, 3)}], click_takes=0.3)
-    stream = OnceSlowStream(desk, [{"lit": (2, 3)}] + moving(60, start=3))
-    done = go(streamed(desk, stream), most=20)
-    assert done.clicks == 20 and done.ended == "limit_clicks"  # it went on
-    assert done.record["stale_checks"] == 1
+    stream = OnceSlowStream(desk, [{"lit": (2, 3)}] + moving(60, start=3), slow=(5,), hold_recheck=4)
+    done = go(streamed(desk, stream, run=stream.run), most=20)
+    assert stream.passed_at is not None
     late_at = next(t for t, late in stream.ends if late)
-    passed_at = next(t for t, late in stream.ends if t > late_at and not late)  # the newer frame's check
-    assert not [t for t in desk.click_times if late_at < t < passed_at]
-    assert [t for t in desk.click_times if t > passed_at]  # and clicks again once it passed
+    assert not [t for t in desk.click_times if late_at < t < stream.passed_at]
+    assert done.clicks == 20 and done.ended == "limit_clicks" and done.record["stale_checks"] == 1  # it went on
+    assert [t for t in desk.click_times if t > stream.passed_at]  # and clicks again once it passed
 
 
 def test_on_linux_stream_checks_late_in_a_row_still_end_it():
@@ -255,6 +277,13 @@ def test_on_linux_stream_checks_late_in_a_row_still_end_it():
     stream = OnceSlowStream(desk, [{"lit": (2, 3)}] + moving(60, start=3), slow=(2, 3))
     done = go(streamed(desk, stream))
     assert done.ended == "no_picture" and "s old" in done.text and done.record["stale_checks"] == 1
+
+
+def test_on_linux_frames_older_than_max_age_still_end_it_as_too_slow_with_the_stream():
+    desk = LinuxDesk([{"lit": (2, 3)}], click_takes=0.3)
+    stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(30, start=3), age=MAX_AGE + 0.05)
+    done = go(streamed(desk, stream))
+    assert done.ended == "too_slow" and clicked(desk) == [at(2, 3)] and len(done.record["cycles"]) <= 5
 
 
 def test_on_linux_a_late_stream_check_that_read_new_words_ends_it_though_it_is_late():
