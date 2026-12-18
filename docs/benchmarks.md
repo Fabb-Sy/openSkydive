@@ -6,10 +6,10 @@ machine and the model. A number not measured is not given. Raw results and recor
 
 | Test | Where | What it measures | macOS | Windows | Linux |
 |---|---|---|---|---|---|
-| Blue-square click benchmark | [`qa/live/click_bench/`](../qa/live/click_bench/) | hits a minute, reaction time and accuracy of the local model's area mode | yes | no | `--mode area` under X11, not run yet |
+| Blue-square click benchmark | [`qa/live/click_bench/`](../qa/live/click_bench/) | hits a minute, reaction time and accuracy: through the app with a cloud model, or the local model's area mode alone | yes | yes | yes, under X11 |
 | Local model desktop checks | [`qa/local-model/`](../qa/local-model/README.md) | the local model's window reading, locating and `watch_and_click`, and when it must stop | yes | no | no |
-| Live tasks (calculator, form) | [`qa/live/`](../qa/live/README.md) | small real tasks against a baseline, default agent | yes | no | no |
-| Comparison demo | [`qa/demo/`](../qa/demo/README.md) | the same tasks on the default agent, the jiuwen agent and jiuwen with the local model | yes | yes | yes |
+| Live tasks (calculator, form) | [`qa/live/`](../qa/live/README.md) | small real tasks against a baseline, classic agent loop | yes | no | no |
+| Comparison demo | [`qa/demo/`](../qa/demo/README.md) | the same tasks on the classic agent loop, the jiuwen agent and jiuwen with the local model | yes | yes | yes |
 
 All of them take the mouse and the front window while they run: keep your hands off the desk. Each one has a
 `--dry-run` or self-test that touches nothing on the desktop.
@@ -44,21 +44,64 @@ bridge/.venv/bin/python qa/live/click_bench/rerun.py --mode area --area-stream o
 Pass `--pointer off`: with the driver's pointer overlay on, clicks are much slower (in one run 43 of 105 clicks
 took over 300 ms, against 0 with it off).
 
-**Latest result.**
+**Two ways to run it.** The numbers below come in two kinds that are not compared with each other:
 
-| Commit | Machine | Model | Command | Hits a minute | Accuracy | Reaction mean / median / p95 | Model time p50 | Clicks over 300 ms |
-|---|---|---|---|---|---|---|---|---|
-| product `8f06ce1` (main), 2026-12-17 | Apple M5, 32 GB, macOS 26.6 | GUI-Actor-2B, MLX, weights `8f87b366`, input side 448 | `--mode area --area-stream on --pointer off --seed 1`, 60 s | 142 | 100% | 411.2 / 405.1 / 440.2 ms | 295 ms | 0 of 144 |
+- **Through the app**: the app is started as a person would, the task sentence is typed into its bar, and a
+  cloud model (Claude Haiku 5.5 through OpenRouter) plans the run and calls the tools. This is what a person gets.
+  The harness that drives the app this way is not in the repository yet.
+- **Script-driven**: `rerun.py --mode area` calls the area loop directly. No cloud model, no app planning; it is
+  the ceiling of the local loop on that machine.
 
-Driver `computer-use` `8f79c0b`. With a video of the screen being recorded at the same time (ffmpeg, for a demo; not the screen stream), the page counted about 135 a
-minute and 434 ms (read from the recording; the run's own result was lost when the driver's connection ended
-while closing, which `rerun.py` now survives).
+Through the app, two agent loops were measured:
 
-**Known gap: through the app.** The 142 a minute is `rerun.py` calling the area mode directly. Started from the
-app's panel through the jiuwen agent, the same page and seed gave 89 a minute, 100% accuracy, mean reaction
-604.9 ms (median 584.5 ms), on product `90be9cd`, the same Mac and model, no video being recorded. The gap is a fixed cost
-per click (the fastest click 552 ms against 386 ms), not a slow tail; where it goes is being investigated. With a
-video of the screen being recorded (ffmpeg), the app path goes over the 0.6 s limit and the area mode stops early.
+- **Classic loop**: the agent the app used with no `OPENSKYDIVE_AGENT` at the time of these runs (#160, still open, proposes
+  making jiuwen the default and naming this one `OPENSKYDIVE_AGENT=classic`). The cloud model looks at the screen and clicks once per answer.
+- **jiuwen loop with the local model**: `OPENSKYDIVE_AGENT=jiuwen` with the local model loaded. The cloud model
+  calls `watch_and_click` in area mode once; the local model finds and clicks each target.
+
+**Latest result through the app** (2026-12-18; grid 16, 640 px, seed 1, 60 s; every run 100% accurate, 0 misses;
+cost is the cloud model only):
+
+| Platform | Commit | Loop | Hits a minute, each run | Cloud requests a run | Reaction median | Cloud cost a run |
+|---|---|---|---|---|---|---|
+| macOS | `817a06f` | classic | 15, 15, 11 | 19, 19, 26 | 3.6–4.9 s | $0.059–0.075 (median $0.068) |
+| macOS | `817a06f` | classic, task says not to write a script | 10, 12, 11 | 25, 27, 26 | 4.8–5.3 s | $0.073–0.079 (median $0.074) |
+| macOS | `817a06f` | jiuwen + local model | 140, 138, 139 | 3, 2, 2 | 417–418 ms | $0.0045–0.0070 (median $0.0045) |
+| Linux | `817a06f` | classic | 13 (1 run) | 25 | 4.3 s | $0.073 |
+| Linux | `6152c85` (#143–#146 before they were merged) | jiuwen + local model | 228, 231, 224 | 5, 6, 5 | 142–144 ms | $0.0125–0.0158 |
+| Windows | `9ad77b2` | classic | 16 (1 run) | 20 | not recorded | about $0.05 (estimated) |
+| Windows | `a9370b0` (#156) + #147, both now on main | jiuwen + local model | 139, 138, 139 | 6, 8, 5 | 314 ms | $0.012–0.022 |
+
+Machines and models:
+
+- macOS: MacBook Air, Apple M5, 32 GB, macOS 26.6; debug build of the app and screen stream helper; local model
+  GUI-Actor-2B on MLX.
+- Linux: NVIDIA DGX Spark (GB10), Ubuntu 24.04 aarch64, Xvfb and openbox; release build; GUI-Actor-2B on torch.
+- Windows: a cloud server with an NVIDIA A100 80 GB, Windows Server 2025; GUI-Actor-2B on torch with CUDA.
+- Cloud model on every platform: `anthropic/claude-haiku-5.5` through OpenRouter.
+
+Per hit, the jiuwen loop costs about $0.00003 of cloud model on macOS, against about $0.0045 for the classic loop.
+
+**Script-driven** (`rerun.py --mode area --area-stream on`, 60 s, no cloud model; every run 0 misses):
+
+| Platform | Commit | Hits a minute | Reaction median | Notes |
+|---|---|---|---|---|
+| macOS | `8f06ce1` (2026-12-17) | 142 | 405.1 ms | seed 1, `--pointer off`, MLX, input side 448; 0 of 144 clicks over 300 ms |
+| Linux | `70d0717`, `817a06f` | 217–223 | not recorded | seed 28 (not seed 1), window off or against the screen edge |
+| Windows | `a9370b0` (#156) + #147 | 129, 131, 129 | 438–440 ms | seed 1; the third run ended at 56.7 s with `too_slow` |
+
+**Limits of these numbers.**
+
+- The platforms ran a different number of times: the classic loop once on Linux and Windows, three times on macOS.
+- On Windows, some jiuwen runs ended at 55–57 s because the newest frame was too old (`too_slow`); why is being
+  looked into. Two more Windows jiuwen runs reached only 2 a minute because the cloud model gave `watch_and_click`
+  a wrong area or window; they are not in the table.
+- On macOS, one more classic run reached 91 a minute: the cloud model wrote its own pixel loop inside
+  `computer_use`, which clicked with no check per click. #139 stops such loops, so it is not counted.
+- Cost is the cloud model only. Prompt caching was off in these runs: the tests set the bridge's provider to
+  `custom` (through a local proxy), and cache marks are only added for `openrouter`. With caching, as in normal use,
+  the classic loop's cost is about a third of the table's.
+- The Windows classic cost is estimated from its request count; its run log was overwritten.
 
 ## Local model desktop checks
 
@@ -69,7 +112,7 @@ needs, is in [its README](../qa/local-model/README.md). macOS.
 
 ## Live tasks: calculator and form
 
-**What it measures.** [`qa/live/run.py`](../qa/live/README.md): the default agent does two small real tasks
+**What it measures.** [`qa/live/run.py`](../qa/live/README.md): the classic agent loop does two small real tasks
 (Calculator, and a form page served by [`form_page.py`](../qa/live/form_page.py)), 1 cold and 3 warm runs each, and
 the result is judged against [`baseline.json`](../qa/live/baseline.json). How to run it, the preconditions and the
 baseline are in [its README](../qa/live/README.md). macOS.
@@ -81,7 +124,7 @@ checkout:
 
 | Set-up | What it is |
 |---|---|
-| `default` | the default agent (no `OPENSKYDIVE_AGENT`) |
+| `default` | no `OPENSKYDIVE_AGENT`: the classic agent loop in the runs below (#160, still open, proposes making jiuwen the default) |
 | `jiuwen` | `OPENSKYDIVE_AGENT=jiuwen`, with `run_plan`; the local model off (`OPENSKYDIVE_LOCATE=off`) |
 | `jiuwen+local` | the jiuwen agent with the local model: `locate` and `watch_and_click` |
 
@@ -148,7 +191,7 @@ On `9647d60` every model call was `computer_use`: neither jiuwen set-up called `
 
 ### macOS, `--preset tonight`, before the jiuwen agent (once, informal)
 
-Main `2fcaf06`, default agent, 2026-12-16 22:32–22:37 UTC, the same Mac and model, seed 12: export ok 29.3 s
+Main `2fcaf06`, classic agent loop, 2026-12-16 22:32–22:37 UTC, the same Mac and model, seed 12: export ok 29.3 s
 (5 calls), whiteboard ok 33.9 s (6 calls), inbox ok 164.1 s (27 calls, 16 of 16 archived), calc ok 14.8 s
 (4 calls).
 
