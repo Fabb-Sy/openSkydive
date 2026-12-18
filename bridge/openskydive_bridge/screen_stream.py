@@ -199,8 +199,12 @@ def _process_paths() -> list[str]:
 
     lib = ctypes.CDLL("/usr/lib/libproc.dylib")
     count = lib.proc_listallpids(None, 0)
+    if count <= 0:
+        raise OSError(f"the process list could not be read (proc_listallpids gave {count})")
     pids = (ctypes.c_int * (count * 2))()
     count = lib.proc_listallpids(pids, ctypes.sizeof(pids))
+    if count < 0:
+        raise OSError(f"the process list could not be read (proc_listallpids gave {count})")
     path = ctypes.create_string_buffer(4096)
     found = []
     for pid in pids[:max(count, 0)]:
@@ -235,35 +239,43 @@ def _ditto(src: Path, dst: Path) -> None:
 def install_helper(source: Path, target: Path, running=_running, verify=_verify, copy=_ditto) -> str | None:
     """Make ``target`` (an executable in a bundle) a verified copy of ``source``'s bundle; why not, or None.
 
-    Copied only when the files differ, into a temporary folder first and moved into place. A copy that is
-    running now is not replaced (the next start brings the new one) but is checked like a new one; nothing is
-    used that does not verify, and no temporary or old folder is left behind, whatever fails.
+    Only a copy with the same files and bytes as the app's own helper is run. It is copied when the files differ,
+    into a temporary folder first, checked (``verify``) and moved into place. A different copy that is running
+    now is neither replaced nor used: whatever runs from there was not made from this app's helper (an older
+    update's copy, or another program ad-hoc signed with the same identifier, which ``verify`` alone would let
+    through); it is replaced at a start after it has exited. No temporary or old folder is left behind, whatever
+    fails, and a failure is returned as a reason, never raised.
     """
     src, dst = _bundle_of(source), _bundle_of(target)
-    if dst.exists() and _same_tree(src, dst):
-        return None
-    if dst.exists() and running(target):
-        why = verify(dst)
-        return f"the screen stream helper at {dst} cannot be used: {why}" if why else None
     parent = dst.parent
     tmp = parent / f".{dst.name}.{os.getpid()}.{secrets.token_hex(3)}"
     old = parent / f".{dst.name}.old.{secrets.token_hex(3)}"
     try:
+        if dst.exists() and _same_tree(src, dst):
+            return None
+        if dst.exists() and running(target):
+            return (f"the screen stream helper at {dst} cannot be used: a program that is not this app's helper "
+                    "runs from there; it is replaced once it has exited")
         parent.mkdir(parents=True, exist_ok=True)
         copy(src, tmp)
         why = verify(tmp)
         if why:
             return f"the screen stream helper copied to {dst} cannot be used: {why}"
-        if dst.exists():
+        try:
             os.rename(dst, old)
+        except FileNotFoundError:  # none yet, or another start moved it aside meanwhile
+            pass
         try:
             os.rename(tmp, dst)
         except OSError:
             if old.exists() and not dst.exists():
-                os.rename(old, dst)
+                try:
+                    os.rename(old, dst)
+                except FileNotFoundError:
+                    pass
             if not (dst.exists() and _same_tree(src, dst)):  # not another start that copied the same at once
                 raise
-    except (OSError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         return f"could not copy the screen stream helper to {dst}: {error}"
     finally:
         for leftover in (tmp, old):

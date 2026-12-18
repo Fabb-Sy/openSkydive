@@ -378,8 +378,10 @@ It is macOS only. **The macOS app** (`scripts/build-dmg.sh`, the DMG) has it ins
 (`openSkydive.app/Contents/Helpers/OpenSkydiveScreenStream.app`). The first time the area mode needs it, the bridge
 copies it to `~/Library/Application Support/openSkydive/` and runs that copy: inside the app, macOS counts it as
 part of openSkydive for Screen Recording, and the app's own signature changes with every update. The copy is
-checked (its signature and its identifier) before it runs, and replaced when an update brings a different one,
-never while it is streaming. **A checkout** builds it from source, once:
+run only while it has the same files and bytes as the helper inside the app, and a new copy's signature and
+identifier are checked first, so another program signed with the same identifier is not run from there. It is
+replaced when an update brings a different one, never while it is running; a different copy that is running is
+not used. **A checkout** builds it from source, once:
 
 ```sh
 scripts/build-screen-stream.sh     # needs the Command Line Tools (xcode-select --install)
@@ -394,7 +396,7 @@ updates.
 What macOS keeps with the permission is the requirement the helper was signed with when it was granted. For an
 ad-hoc build (no `APPLE_SIGNING_IDENTITY`, today's DMG) that is only the identifier
 `dev.thinkflowlab.openskydive.capture`: any program you run that is ad-hoc signed with that identifier gets the
-same Screen Recording permission. A build signed with a Developer ID also names the signing team, so only that
+same Screen Recording permission (the bridge itself runs only a copy identical to the app's helper). A build signed with a Developer ID also names the signing team, so only that
 team's builds match. The ad-hoc gap is accepted for now; signing the app with a Developer ID will close
 it. Going from an ad-hoc build to a Developer ID one should keep the permission (the kept
 requirement names only the identifier); going back asks again. Neither move has been tried yet.
