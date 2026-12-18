@@ -4,8 +4,8 @@
 
 Tasks run with an agent assembled on openJiuwen's `DeepAgent`. It became the default in place of the agent
 computer-use ships, which is still there as the classic agent. Unset, or set to `jiuwen` or `default`,
-`OPENSKYDIVE_AGENT` runs the jiuwen agent. Any other value than `classic` stops the bridge with an error that names
-the variable, so a misspelling never runs an agent you did not pick.
+`OPENSKYDIVE_AGENT` runs the jiuwen agent. Any other value than `classic` runs no agent: each task fails at once, and
+the app shows why, naming the variable and its values, so a misspelling never runs an agent you did not pick.
 
 It uses the same model settings, keys, modes, Private mode and checks as the classic agent, and has two tools:
 
@@ -43,8 +43,11 @@ jiuwen agent does it once, before the first model call of each instruction, so i
 conversation grows faster within one instruction: on the qa/demo tasks (139 runs, Haiku 5.5) by about 2,400 tokens
 a model call (median; at most 5,400), against 1,500 for the classic agent. One instruction makes at most 40 model
 calls, so it ends at about 110,000 to 230,000 tokens: inside the 1,000,000-token window of Haiku 5.5 and Sonnet 5.5,
-but a model with a window of 128,000 tokens or so can reach it, and the task then ends with the provider's error.
-Neither agent summarises the conversation before 80% of a 1,000,000-token window. The classic agent keeps no run
+but a model with a window of 128,000 tokens or so can reach it. The jiuwen agent does not summarise the
+conversation: the task then fails, and the app says that the conversation grew longer than the model can read and
+to start a new task or choose a model with a larger window. The classic agent carries openJiuwen's summariser, which is
+built to summarise once when the provider refuses the conversation as too long and then try again; that path was
+not measured here. The classic agent keeps no run
 log.
 
 What it sends to the model provider is what the classic agent sends: your task, and the screenshots and

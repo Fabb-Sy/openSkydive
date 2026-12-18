@@ -20,6 +20,14 @@ _KNOWN = (
         "The model key was refused. Paste a new one from the menu bar: Permissions and key…",
     ),
     (re.compile(r"\b429\b|rate.?limit", re.I), "The model is busy right now. Try again in a moment."),
+    # The conversation outgrew the model's window (docs/jiuwen-agent.md): providers say it in their own words, often
+    # inside a plain "400 Bad Request" whose text is only the URL. The phrases are openJiuwen's own overflow test's.
+    (
+        re.compile(r"context.?length|maximum context|context.?window|context limit|prompt (is )?too long|"
+                   r"input (is )?too long|too many tokens|range of input length", re.I),
+        "The task's conversation grew longer than the model can read at once. Start a new task for the rest, or "
+        "choose a model with a larger context window in Settings → Models.",
+    ),
     (
         re.compile(r"\b404\b.{0,40}(model|endpoint)|no endpoints found|model.{0,20}not (found|exist)", re.I),
         "That model isn't available. Pick another in Settings → Models.",

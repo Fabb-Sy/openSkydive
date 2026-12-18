@@ -77,3 +77,21 @@ def test_thinking_refused_for_an_unrecognised_model_name_says_to_use_the_full_na
     reason = reason_for(wrapped(message))
     assert "full name" in reason and "claude-sonnet-5-5" in reason
 
+
+
+@pytest.mark.parametrize("message", [
+    "Error code: 400 - {'error': {'message': \"This model's maximum context length is 128000 tokens. However, your "
+    "messages resulted in 131072 tokens.\", 'code': 'context_length_exceeded'}}",
+    "prompt is too long: 210000 tokens > 200000 maximum",
+    "Input is too long for requested model.",
+])
+def test_a_conversation_longer_than_the_model_window_says_so_and_what_to_do(message):
+    """(review of #160, F3) The person used to see "Client error '400 Bad Request' for url ..." and nothing else."""
+    reason = reason_for(wrapped(message))
+    assert reason.startswith("The task's conversation grew longer than the model can read at once.")
+    assert "Settings → Models" in reason
+
+
+def test_a_plain_bad_request_is_not_taken_for_a_full_context():
+    assert reason_for(wrapped("Client error '400 Bad Request' for url 'https://openrouter.ai/api/v1/chat'")) == (
+        "Client error '400 Bad Request' for url 'https://openrouter.ai/api/v1/chat'")

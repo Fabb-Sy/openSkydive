@@ -38,6 +38,17 @@ ENTRY_POINT = "__main__"
 # - trafilatura: openJiuwen's context engine imports it by name in a try when it compresses HTML; without it the
 #   compression is skipped and nothing fails.
 CALL_TIME_PACKAGES = ("anthropic", "httpcore", "trafilatura")
+# What the jiuwen agent, the default, takes from openJiuwen when it builds (jiuwen_agent.JiuwenAgent._build), each
+# a module and a name in it. openjiuwen is not walked, and the installers take its newest release, so a release that
+# moved or renamed one of these would pass the walk and fail every task; each is loaded and looked up here.
+# tests/test_doctor.py keeps this list in step with _build's imports.
+JIUWEN_BUILD = (
+    ("openjiuwen.core.context_engine.schema.config", "ContextEngineConfig"),
+    ("openjiuwen.core.single_agent", "AgentCard"),
+    ("openjiuwen.harness", "DeepAgent"),
+    ("openjiuwen.harness.factory", "apply_deep_agent_parts"),
+    ("openjiuwen.harness.factory", "resolve_deep_agent_parts"),
+)
 PING_TIMEOUT = 20.0
 PING_MAX_TOKENS = 16
 
@@ -69,6 +80,10 @@ def runtime_problem(load: Importer) -> str | None:
     failures = import_failures(WALKED, load)
     for package in CALL_TIME_PACKAGES:
         _load(package, load, failures)
+    for module_name, name in JIUWEN_BUILD:
+        module = _load(module_name, load, failures)
+        if module is not None and not hasattr(module, name):
+            failures[f"{module_name}.{name}"] = f"ImportError: cannot import name '{name}' from '{module_name}'"
     if failures:
         return _describe(failures)
     reason = load("computer_use.paths").installed_backend_unavailable_reason()
