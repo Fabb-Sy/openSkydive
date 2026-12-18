@@ -24,6 +24,10 @@ from anthropic_proxy import wants_proxy
 ENDINGS = ("done", "failed", "stopped")
 CONFIRM = ("allow", "skip", "off")
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+# The form's browser flags and environment past macOS's: qa/demo/demo_platform.install_calc sets this platform's
+# (Linux: the window's tree for the driver, no keyring wait, and its sandbox flags).
+FORM_FLAGS = []
+FORM_ENV = None  # a dict of the whole environment, or None for this process's
 TASKS = {
     "calc": "Compute 12 times 7 in Calculator. Press AC first to clear it.",
     "form": "In the form in the Google Chrome window, type the name Ada, pick Banana, light the star, then submit the form.",
@@ -80,8 +84,8 @@ def prepare(task, scratch):
     (profile / "Default" / "Preferences").write_text(json.dumps({"translate": {"enabled": False}}))
     chrome = subprocess.Popen([CHROME, f"--user-data-dir={profile}", f"--app={page.url}", "--window-position=80,60",
                                "--window-size=900,900", "--no-first-run", "--no-default-browser-check",
-                               "--disable-features=Translate,TranslateUI", "--lang=en-US"],
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                               "--disable-features=Translate,TranslateUI", "--lang=en-US", *FORM_FLAGS],
+                              env=FORM_ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(4.0)
     return {"before_state": dict(page.state), "reset_ok": page.state == {}}, page, chrome
 

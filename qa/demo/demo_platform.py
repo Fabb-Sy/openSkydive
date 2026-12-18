@@ -363,6 +363,10 @@ def install_calc(bt) -> None:
     bt.calc_display = calc_display
     bt.windows = lambda *owners: {"skipped": f"windows.swift is macOS only ({sys.platform})"}
     bt.CHROME, name = browser()
+    # The form opens with the same flags and environment as the demo's pages: on Linux without them the driver gets
+    # no tree of the window and Chromium may wait on a keyring and never load the page (12-18: all three agents
+    # answered that they found no Chrome window).
+    bt.FORM_FLAGS, bt.FORM_ENV = browser_flags(), browser_env()
     # The form opens in this platform's browser (Edge on Windows): the task must name that window, or the agent
     # looks for a "Google Chrome" window, opens one from the Start menu and finds an empty new tab.
     bt.TASKS = {task: text.replace("Google Chrome", name) for task, text in bt.TASKS.items()}

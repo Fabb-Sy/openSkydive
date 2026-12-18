@@ -68,6 +68,25 @@ def units() -> None:
     check("windows display regex", dp.WIN_DISPLAY.findall(win_tree) == ["84"])
 
 
+def form_launch(bridge_task) -> dict:
+    """What bridge_task.prepare("form") starts the browser with: its Popen and sleep replaced, the page served."""
+    seen: dict = {}
+
+    def popen(cmd, env=None, **_):
+        seen.update(cmd=list(cmd), env=env)
+        return None
+
+    real_popen, real_sleep = bridge_task.subprocess.Popen, bridge_task.time.sleep
+    bridge_task.subprocess.Popen, bridge_task.time.sleep = popen, lambda s: None
+    try:
+        with tempfile.TemporaryDirectory() as scratch:
+            _, page, _ = bridge_task.prepare("form", scratch)
+            page.close()
+    finally:
+        bridge_task.subprocess.Popen, bridge_task.time.sleep = real_popen, real_sleep
+    return seen
+
+
 def install_on_copy() -> None:
     os.environ["DEMO_BROWSER"] = "/opt/fake/chrome-linux-arm64/chrome" if not dp.WINDOWS else r"C:\fake\msedge.exe"
     rd = load_run_demo("run_demo_installed")
@@ -87,6 +106,14 @@ def install_on_copy() -> None:
     check("calc control replaced", bridge_task.calc_display is dp.calc_display and bridge_task.windows("x").get("skipped"))
     want = f'the "Planner test page" window ({name})' if dp.WINDOWS else f"the {name} window"
     check("form task names the page's window", want in bridge_task.TASKS["form"])
+    launched = form_launch(bridge_task)
+    check("form opens in the platform's browser", launched["cmd"][0] == os.environ["DEMO_BROWSER"], launched["cmd"][:1])
+    if dp.WINDOWS:
+        check("form: Edge with no Linux flags", "--force-renderer-accessibility" not in launched["cmd"])
+    else:
+        check("form: the window's tree and no keyring wait (Linux)",
+              {"--force-renderer-accessibility", "--password-store=basic"} <= set(launched["cmd"]), launched["cmd"])
+        check("form: Chromium joins the AT-SPI bus (Linux)", (launched["env"] or {}).get("ACCESSIBILITY_ENABLED") == "1")
     del os.environ["DEMO_BROWSER"], os.environ["OPENROUTER_API_KEY"]
 
 
