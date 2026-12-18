@@ -95,6 +95,36 @@ def test_other_loops_and_code_are_not_found(code):
     assert not watches_and_clicks(code)
 
 
+@pytest.mark.parametrize("code", [
+    # (review 12-18) a named function handed to map was not followed; a lambda was
+    'def step(p):\n    app.read(view="image")\n    app.click(at=p)\nlist(map(step, points))',
+    'def step(p):\n    app.read(view="image")\n    app.click(at=p)\nlist(filter(step, points))',
+    'def step(p):\n    app.read(view="image")\n    return app.click(at=p)\nsorted(points, key=step)',
+    'def step(p):\n    app.read(view="image")\n    return app.click(at=p)\nmax(points, key=step)',
+    'class Bot:\n    def step(self, p):\n        app.read(view="image")\n        app.click(at=p)\n'
+    '    def go(self):\n        list(map(self.step, points))\nBot().go()',
+    'def look():\n    return app.read()\ndef press(p):\n    app.click(at=p)\nfns = [look, press]\n'
+    'for p in points:\n    for f in fns:\n        f(p)',
+    'def step(p):\n    app.read()\n    app.click(at=p)\ns = step\nfor p in points:\n    s(p)',
+    'class Clicker:\n    def __call__(self, p):\n        app.read()\n        app.click(at=p)\nc = Clicker()\n'
+    'for p in points:\n    c(p)',
+    'class Step:\n    def __init__(self, p):\n        app.read()\n        app.click(at=p)\nfor p in points:\n    Step(p)',
+])
+def test_a_function_handed_on_and_called_in_a_loop_is_followed(code):
+    assert watches_and_clicks(code)
+
+
+@pytest.mark.parametrize("code", [
+    # (review 12-18) a loop's else runs once, after the loop: reading in the loop and clicking once there is fine
+    'for i in range(5):\n    if "Done" in app.read().text:\n        break\nelse:\n    app.element(4).click()',
+    'n = 0\nwhile n < 3:\n    n += 1\n    app.read()\nelse:\n    app.click(at=(1, 1))',
+    # a function handed on but never called in the loop
+    'def step(p):\n    app.click(at=p)\nfor i in range(3):\n    print(app.read().text)\nstep((1, 1))',
+])
+def test_a_click_that_runs_once_after_a_reading_loop_is_not_found(code):
+    assert not watches_and_clicks(code)
+
+
 def test_the_note_points_to_watch_and_click_only_where_it_is_offered():
     assert "watch_and_click" in loop_note(BLUE_BOX, offers_watch=True)
     offered_not = loop_note(BLUE_BOX, offers_watch=False)

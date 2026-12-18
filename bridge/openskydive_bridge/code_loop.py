@@ -32,6 +32,7 @@ call, and ``Worker``'s to end at the next pause or stop: a pause or a stop betwe
 
 import ast
 import asyncio
+import builtins
 import contextvars
 import logging
 import re
@@ -101,13 +102,15 @@ def _reads(call: ast.Call) -> bool:
 
 
 def _repeated(loop: ast.AST) -> list[ast.AST]:
-    """The parts of a loop that run on every turn (a for's iterable, and a comprehension's first, run once)."""
+    """The parts of a loop that run on every turn (a for's iterable, and a comprehension's first, run once; a loop's
+    else runs at most once, after it)."""
     if isinstance(loop, (ast.For, ast.AsyncFor)):
-        return [*loop.body, *loop.orelse]
+        return list(loop.body)
     if isinstance(loop, ast.While):
-        return [loop.test, *loop.body, *loop.orelse]
-    if isinstance(loop, ast.Call):  # map(f, ...) or filter(f, ...): f runs for each item
-        return loop.args[:1]
+        return [loop.test, *loop.body]
+    if isinstance(loop, ast.Call):  # map(f, ...), filter(f, ...), sorted/min/max/.sort(key=f): f runs for each item
+        keys = [keyword.value for keyword in loop.keywords if keyword.arg == "key"]
+        return keys if _name(loop.func) in _KEYED else loop.args[:1]
     first, *rest = loop.generators
     parts = [*first.ifs, *(part for gen in rest for part in (gen.iter, *gen.ifs))]
     if isinstance(loop, ast.DictComp):
@@ -118,35 +121,72 @@ def _repeated(loop: ast.AST) -> list[ast.AST]:
 _LOOPS = (ast.For, ast.AsyncFor, ast.While, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
 
+_KEYED = frozenset({"sorted", "min", "max", "sort", "nsmallest", "nlargest", "groupby"})
+
+
 def _is_loop(node: ast.AST) -> bool:
-    return isinstance(node, _LOOPS) or (isinstance(node, ast.Call) and _name(node.func) in ("map", "filter")
-                                        and bool(node.args))
+    if isinstance(node, _LOOPS):
+        return True
+    if not isinstance(node, ast.Call):
+        return False
+    name = _name(node.func)
+    if name in _KEYED:
+        return any(keyword.arg == "key" for keyword in node.keywords)
+    return name in ("map", "filter") and bool(node.args)
+
+
+_BUILTINS = frozenset(dir(builtins))
 
 
 class _Kinds:
-    """What a part of the code does, functions it defines and calls (methods too, by name) followed through."""
+    """What a part of the code does, with the functions, methods and classes the code defines followed through.
+
+    A defined function is followed wherever the part names it: called (``step(p)``), or handed on to be called
+    (``map(step, points)``, ``sorted(points, key=step)``, ``self.step`` as a value). A call the code cannot name
+    (a variable, ``fns[i](p)``, ``make()(p)``) may run any function the code hands on as a value anywhere
+    (``fns = [step]``, ``s = step``) or any ``__call__`` it defines, so all of those are followed. Calling a class
+    follows its whole body. Not followed: functions defined by an earlier call (the worker keeps them) or reached
+    through text; ``limited`` covers that code.
+    """
 
     def __init__(self, tree: ast.AST):
         self._defined: dict[str, list[ast.AST]] = {}
         for node in ast.walk(tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 self._defined.setdefault(node.name, []).append(node)
+        called = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
+        self._handed = [body for node in ast.walk(tree)
+                        if isinstance(node, (ast.Name, ast.Attribute)) and id(node) not in called
+                        and isinstance(node.ctx, ast.Load) for body in self._defined.get(_name(node) or "", ())]
+        self._handed += self._defined.get("__call__", [])
+
+    def _unnamed(self, call: ast.Call) -> bool:
+        """Whether the call's target cannot be told from the code: a variable, an item, a call's result."""
+        func = call.func
+        if isinstance(func, ast.Name):
+            return func.id not in self._defined and func.id not in _BUILTINS
+        return not isinstance(func, ast.Attribute)
 
     def of(self, parts: list[ast.AST]) -> tuple[bool, bool]:
         reads = acts = False
         seen: set[int] = set()
         todo = list(parts)
+
+        def follow(bodies) -> None:
+            for body in bodies:
+                if id(body) not in seen:
+                    seen.add(id(body))
+                    todo.append(body)
+
         while todo:
             for node in ast.walk(todo.pop()):
-                if not isinstance(node, ast.Call):
-                    continue
-                name = _name(node.func)
-                reads = reads or _reads(node)
-                acts = acts or _acts(node)
-                for body in self._defined.get(name or "", ()):
-                    if id(body) not in seen:
-                        seen.add(id(body))
-                        todo.append(body)
+                if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Load):
+                    follow(self._defined.get(_name(node) or "", ()))
+                elif isinstance(node, ast.Call):
+                    reads = reads or _reads(node)
+                    acts = acts or _acts(node)
+                    if self._unnamed(node):
+                        follow(self._handed)
         return reads, acts
 
 

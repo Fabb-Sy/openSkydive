@@ -97,12 +97,38 @@ def test_ordinary_code_is_let_through(code):
     assert check(code) is None
 
 
+@pytest.mark.parametrize("code, name", [
+    ('computer.app("Google Chrome").watch_and_click(target="the blue square")', "watch_and_click"),
+    ('app = computer.app("Board")\nawait app.locate("the red swatch")', "locate"),
+    ('w = computer.app("Board").window(0)\nw.locate("x")', "locate"),
+    ('for w in computer.app("Board").windows():\n    w.run_plan(steps=[])', "run_plan"),
+    ("run_plan(app='Calculator', steps=[])", "run_plan"),
+    ("locate('the red swatch')", "locate"),
+])
+def test_an_own_tool_called_on_the_sdk_or_by_its_bare_name_is_refused(code, name):
+    """(review 12-18, #141) Still refused: the tool written as if the SDK had it."""
+    assert f"`{name}` is a tool of its own" in check(code)
+
+
+@pytest.mark.parametrize("code", [
+    "def locate(text, lines):\n    return [l for l in lines if text in l]\nprint(locate('7', app.read().text.splitlines()))",
+    "from re import search as locate\nprint(locate('7', 'x7'))",
+    "class Finder:\n    def locate(self, text):\n        return text\nprint(Finder().locate('7'))",
+    "board = Board()\nboard.locate('x')",
+    "self.locate('x')",
+])
+def test_the_code_s_own_function_or_another_object_s_method_of_that_name_is_let_through(code):
+    """(review 12-18, #141) locate is a common name: the code's own function, or a method of an object not reached
+    from computer, is not the tool."""
+    assert check(code) is None
+
+
 def test_code_that_does_not_parse_is_left_to_the_driver():
     assert check("for (") is None
 
 
 def test_an_own_tool_is_told_first_and_a_loop_last():
-    assert "a tool of its own" in check("import os\napp.watch_and_click(target='x')")
+    assert "a tool of its own" in check("import os\ncomputer.app('X').watch_and_click(target='x')")
     assert check(BLUE_BOX) == loop_refusal(False)
     assert check(BLUE_BOX, offers_watch=True) == loop_refusal(True)
     assert check("import os\n" + BLUE_BOX).startswith("Not run: this code uses")

@@ -168,14 +168,81 @@ def outside_note(tree: ast.AST) -> str | None:
             + " Change those lines and send the call again.")
 
 
-def _own_tool_called(tree: ast.AST) -> str | None:
-    """The first of OWN_TOOLS that the code calls, by name or as a method; text in strings does not count."""
+def _bound(tree: ast.AST) -> set[str]:
+    """Names the code binds itself: functions and classes it defines, imports, assignment targets."""
+    names: set[str] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            func = node.func
-            name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else None
-            if name in OWN_TOOLS:
-                return name
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, ast.alias):
+            names.add((node.asname or node.name).split(".")[0])
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            names.add(node.id)
+    return names
+
+
+def _root(node: ast.AST) -> str | None:
+    """The name an expression starts from: ``computer`` for ``computer.app("X").window(0)``."""
+    while True:
+        if isinstance(node, ast.Attribute):
+            node = node.value
+        elif isinstance(node, ast.Call):
+            node = node.func
+        elif isinstance(node, (ast.Subscript, ast.Starred)):
+            node = node.value
+        elif isinstance(node, ast.Await):
+            node = node.value
+        else:
+            return node.id if isinstance(node, ast.Name) else None
+
+
+def _sdk_names(tree: ast.AST) -> set[str]:
+    """``computer`` and the names the code binds to what it reached from it (``app = computer.app("X")``,
+    ``for w in computer.app("X").windows()``), followed until nothing changes."""
+    pairs: list[tuple[ast.AST, ast.AST]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            pairs += [(target, node.value) for target in node.targets]
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and node.value is not None:
+            pairs.append((node.target, node.value))
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+            pairs.append((node.target, node.iter))
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            pairs += [(item.optional_vars, item.context_expr) for item in node.items if item.optional_vars]
+    sdk = {"computer"}
+    grew = True
+    while grew:
+        grew = False
+        for target, value in pairs:
+            if _root(value) in sdk:
+                for name in ast.walk(target):
+                    if isinstance(name, ast.Name) and name.id not in sdk:
+                        sdk.add(name.id)
+                        grew = True
+    return sdk
+
+
+def _own_tool_called(tree: ast.AST) -> str | None:
+    """The first of OWN_TOOLS that the code calls as if the SDK had it; text in strings does not count.
+
+    Called by name, it is a misuse unless the code binds that name itself (``def locate(...)``). Called as a
+    method, it is one when the object comes from ``computer`` (``computer.app("X").watch_and_click(...)``, or
+    ``app.locate(...)`` after ``app = computer.app("X")``). A method of any other object (one the code made, an
+    earlier call's variable, ``self``) is left to run: the SDK's objects are reached from ``computer``, and an
+    object the code cannot trace there is more likely its own (``locate`` is a common name). If it was the SDK's
+    after all, the driver fails the call at once, which costs a call, not a check."""
+    bound = _bound(tree)
+    sdk = None
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Name) and func.id in OWN_TOOLS and func.id not in bound:
+            return func.id
+        if isinstance(func, ast.Attribute) and func.attr in OWN_TOOLS:
+            sdk = _sdk_names(tree) if sdk is None else sdk
+            if _root(func.value) in sdk:
+                return func.attr
     return None
 
 
