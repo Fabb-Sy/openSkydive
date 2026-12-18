@@ -50,13 +50,14 @@ async function startBar(): Promise<void> {
     root,
     (intent) => controller?.handle(intent),
     () => keys.labels(),
-    speech.available,
-    undefined,
-    speech.reason ?? undefined,
+    speech,
   );
   const voice = new VoiceLink(speech, {
     heard: (text) => controller?.hear(text),
     submit: (text) => controller?.handle({ type: "submit", text }),
+    ended: () => {
+      if (controller !== null) show(controller.current);
+    },
   });
   const render = (state: OverlayState): void => {
     show(state);

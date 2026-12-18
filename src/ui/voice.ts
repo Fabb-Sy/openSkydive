@@ -3,8 +3,16 @@ import type { OverlayState } from "../core/overlayState";
 /** Something that turns speech into text. The bar does not care which engine it is. */
 export interface SpeechSource {
   readonly available: boolean;
-  start(onText: (text: string, final: boolean) => void): void;
+  /** `ended` hears listening that stopped on its own, with why; after it the source is no longer available. */
+  start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void): void;
   stop(): void;
+}
+
+/** What the bar shows about voice: whether it works, why not, and why listening stopped on its own. */
+export interface VoiceInfo {
+  readonly available: boolean;
+  readonly reason?: string | null;
+  readonly stopped?: string | null;
 }
 
 export const VOICE_UNAVAILABLE = "Voice is not available here";
@@ -12,6 +20,8 @@ export const VOICE_UNAVAILABLE = "Voice is not available here";
 export interface VoiceSink {
   heard(text: string): void;
   submit(text: string): void;
+  /** Listening stopped on its own: draw the bar again so it shows why. */
+  ended?(reason: string): void;
 }
 
 /** Listens exactly while the prompt is open with the mic on; a finished sentence runs. */
@@ -31,8 +41,15 @@ export class VoiceLink {
     const wanted = this.source.available && state.phase === "prompt" && state.micOn;
     if (wanted === this.listening) return;
     this.listening = wanted;
-    if (wanted) this.source.start((text, final) => this.onText(text, final));
-    else this.source.stop();
+    if (wanted) {
+      this.source.start(
+        (text, final) => this.onText(text, final),
+        (reason) => {
+          this.listening = false;
+          this.sink.ended?.(reason);
+        },
+      );
+    } else this.source.stop();
   }
 
   private onText(text: string, final: boolean): void {
@@ -119,12 +136,13 @@ export interface VoiceStatus {
  * The app's own listener (macOS): the microphone and the system speech recogniser, on this Mac only.
  * WKWebView's speech recognition gives no text inside the app, so on macOS this replaces `WebSpeechSource`.
  */
-export class NativeSpeechSource implements SpeechSource {
+export class NativeSpeechSource implements SpeechSource, VoiceInfo {
   private unlisten: (() => void)[] = [];
+  private stoppedWhy: string | null = null;
 
   constructor(
     private readonly shell: VoiceShell,
-    private readonly status: VoiceStatus,
+    private status: VoiceStatus,
     private readonly locale: string,
   ) {}
 
@@ -137,14 +155,25 @@ export class NativeSpeechSource implements SpeechSource {
     return this.status.reason;
   }
 
-  start(onText: (text: string, final: boolean) => void): void {
+  /** Why listening stopped on its own (Dictation off, say), or null while it has not. */
+  get stopped(): string | null {
+    return this.stoppedWhy;
+  }
+
+  start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void): void {
     this.stop();
     this.unlisten = [
       this.shell.listen("voice-text", (payload) => {
         const heard = payload as { text: string; final: boolean };
         onText(heard.text, heard.final);
       }),
-      this.shell.listen("voice-ended", (reason) => console.warn(`Voice stopped: ${String(reason)}`)),
+      this.shell.listen("voice-ended", (payload) => {
+        const reason = String(payload);
+        this.stoppedWhy = reason;
+        this.status = { available: false, reason };
+        this.stop();
+        ended?.(reason);
+      }),
     ];
     this.shell.invoke("voice_start", { locale: this.locale }).catch((error: unknown) => {
       console.warn(`Voice did not start: ${String(error)}`);
@@ -160,7 +189,7 @@ export class NativeSpeechSource implements SpeechSource {
 }
 
 /** The listener for this platform: the app's own on macOS, the webview's elsewhere. */
-export async function speechSourceFor(platform: string, shell: VoiceShell | null, locale: string): Promise<SpeechSource & { reason?: string | null }> {
+export async function speechSourceFor(platform: string, shell: VoiceShell | null, locale: string): Promise<SpeechSource & VoiceInfo> {
   if (platform !== "mac" || shell === null) return new WebSpeechSource();
   try {
     const status = (await shell.invoke("voice_status", { locale })) as VoiceStatus;

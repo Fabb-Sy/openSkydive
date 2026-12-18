@@ -705,15 +705,16 @@ def test_a_link_to_another_target_is_a_difference(tmp_path):
     assert os.readlink(target.parents[1] / "Link") == "Info.plist"
 
 
-def test_a_running_helper_is_not_replaced_but_still_checked(tmp_path):
+def test_a_different_copy_that_is_running_is_neither_replaced_nor_used(tmp_path):
     source = _bundle(tmp_path / "app")
     target = ss.support_helper(tmp_path / "support")
     _install(source, target)
+    assert _install(source, target, running=True) is None  # the app's own helper, running: fine
     _bundle(tmp_path / "app", b"v2")
-    assert _install(source, target, running=True) is None
+    why = _install(source, target, running=True)  # verify alone would pass it
+    assert why.endswith("is not this app's helper runs from there; it is replaced once it has exited")
     assert target.read_bytes().endswith(b"v1\n")
-    why = _install(source, target, running=True, verify=lambda _: "not signed as it should be")
-    assert why.endswith("cannot be used: not signed as it should be")
+    assert _install(source, target) is None and target.read_bytes().endswith(b"v2\n")  # once it has exited
 
 
 def test_a_copy_that_does_not_verify_is_not_used(tmp_path):
@@ -721,6 +722,18 @@ def test_a_copy_that_does_not_verify_is_not_used(tmp_path):
     target = ss.support_helper(tmp_path / "support")
     why = _install(source, target, verify=lambda _: "its signature does not verify")
     assert "cannot be used: its signature does not verify" in why
+    assert not target.exists() and _left_over(target) == []
+
+
+def test_a_copy_changed_after_it_was_copied_is_not_used(tmp_path):
+    source = _bundle(tmp_path / "app")
+    target = ss.support_helper(tmp_path / "support")
+
+    def swapped_then_signed(bundle):  # another program put in the copy, signed so that it verifies
+        (bundle / "Contents" / "MacOS" / ss.EXE).write_bytes(b"#!/bin/sh\necho other\n")
+
+    why = _install(source, target, verify=swapped_then_signed)
+    assert why.endswith("cannot be used: it changed after it was copied")
     assert not target.exists() and _left_over(target) == []
 
 
@@ -757,6 +770,56 @@ def test_two_starts_copying_at_once_both_end_with_the_helper(tmp_path):
     assert target.read_bytes() == source.read_bytes() and _left_over(target) == [ss.APP]
 
 
+def test_a_copy_moved_aside_by_another_start_meanwhile_is_no_failure(tmp_path, monkeypatch):
+    source = _bundle(tmp_path / "app")
+    target = ss.support_helper(tmp_path / "support")
+    _install(source, target)
+    _bundle(tmp_path / "app", b"v2")
+    rename = os.rename
+
+    def other_start_first(src, dst):
+        if Path(src) == target.parents[2] and Path(src).exists():
+            shutil.rmtree(src)  # another start moved it aside after this one saw it
+        rename(src, dst)
+
+    monkeypatch.setattr(ss.os, "rename", other_start_first)
+    assert _install(source, target) is None
+    assert target.read_bytes().endswith(b"v2\n") and _left_over(target) == [ss.APP]
+
+
+def test_a_failure_to_look_at_the_copy_is_a_reason_not_an_exception(tmp_path, monkeypatch):
+    source = _bundle(tmp_path / "app")
+    target = ss.support_helper(tmp_path / "support")
+    _install(source, target)
+    _bundle(tmp_path / "app", b"v2")
+
+    def no_process_list(_):
+        raise OSError("the process list could not be read")
+
+    why = ss.install_helper(source, target, running=no_process_list, verify=lambda _: None, copy=_copy)
+    assert "could not copy" in why and "process list" in why
+
+    def unreadable(a, b):
+        raise PermissionError("Permission denied")
+
+    monkeypatch.setattr(ss, "_same_tree", unreadable)
+    assert "could not copy" in _install(source, target)
+    assert target.read_bytes().endswith(b"v1\n")
+
+
+def test_a_process_list_that_cannot_be_read_raises_oserror(monkeypatch):
+    import ctypes
+
+    class Lib:
+        def proc_listallpids(self, *_):
+            return -1
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(ctypes, "CDLL", lambda _: Lib())
+    with pytest.raises(OSError, match="proc_listallpids"):
+        ss._process_paths()
+
+
 def test_running_means_this_executable_not_a_command_line_that_names_it(tmp_path):
     exe = _bundle(tmp_path / "app")
     link = tmp_path / "link"
@@ -767,8 +830,13 @@ def test_running_means_this_executable_not_a_command_line_that_names_it(tmp_path
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="the process list is read through macOS libproc")
-def test_the_process_list_has_this_python():
-    assert os.path.realpath(sys.executable) in {os.path.realpath(p) for p in ss._process_paths()}
+def test_the_process_list_has_a_program_started_here():
+    sleeper = subprocess.Popen(["/bin/sleep", "30"])
+    try:
+        assert "/bin/sleep" in {os.path.realpath(p) for p in ss._process_paths()}
+    finally:
+        sleeper.kill()
+        sleeper.wait()
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="codesign and ditto are macOS only")
@@ -789,6 +857,29 @@ def test_only_the_exact_identifier_verifies(tmp_path):
     target = ss.support_helper(tmp_path / "support")
     assert ss.install_helper(source, target, running=lambda _: False) is None  # real ditto and codesign
     assert ss._verify(target.parents[2]) is None and _left_over(target) == [ss.APP]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="codesign is macOS only")
+def test_another_program_signed_as_the_helper_is_not_run_from_the_copys_place(tmp_path):
+    """Signed as scripts/build-screen-stream.sh signs the helper ad-hoc (designated requirement: the identifier only),
+    another program passes ``_verify``; while it runs from the copy's place it is not used."""
+    def signed(root, program):
+        exe = _bundle(root)
+        shutil.copy(program, exe)
+        plistlib.dump({"CFBundleExecutable": ss.EXE, "CFBundleIdentifier": ss.IDENTIFIER},
+                      (exe.parents[1] / "Info.plist").open("wb"))
+        subprocess.run(["codesign", "--force", "-s", "-", "-i", ss.IDENTIFIER,
+                        f"-r=designated => identifier \"{ss.IDENTIFIER}\"", str(exe.parents[2])],
+                       check=True, capture_output=True)
+        return exe
+
+    source = signed(tmp_path / "app", "/usr/bin/true")
+    other = signed(tmp_path / "other", "/usr/bin/false")
+    assert ss._verify(other.parents[2]) is None  # the identifier alone does not tell them apart
+    target = ss.support_helper(tmp_path / "support")
+    shutil.copytree(other.parents[2], target.parents[2], symlinks=True)
+    why = ss.install_helper(source, target, running=lambda _: True)
+    assert why is not None and "cannot be used" in why
 
 
 def test_offered_in_the_app_copies_the_helper_first(tmp_path, monkeypatch):

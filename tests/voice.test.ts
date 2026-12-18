@@ -168,6 +168,23 @@ describe("NativeSpeechSource", () => {
     expect(shell.calls).toHaveLength(2);
   });
 
+  it("when listening stops on its own, turns voice off, says why and tells the bar", async () => {
+    const { NativeSpeechSource } = await import("../src/ui/voice");
+    const shell = new FakeShell();
+    const source = new NativeSpeechSource(shell, { available: true, reason: null }, "zh-CN");
+    const ended: string[] = [];
+    const voice = new VoiceLink(source, { heard: () => {}, submit: () => {}, ended: (why) => ended.push(why) });
+    voice.update(prompt);
+    const why = "Dictation is off on this Mac. Turn it on in System Settings → Keyboard → Dictation, then reopen openSkydive. You can type instead.";
+    shell.emit("voice-ended", why);
+    expect(ended).toEqual([why]);
+    expect([source.available, source.reason, source.stopped]).toEqual([false, why, why]);
+    expect(shell.calls.map(([command]) => command)).toEqual(["voice_start", "voice_stop"]);
+    voice.update(promptMicOff);
+    voice.update(prompt);
+    expect(shell.calls.map(([command]) => command)).toEqual(["voice_start", "voice_stop"]);
+  });
+
   it("finishes a spoken sentence into the task entry through VoiceLink", async () => {
     const { NativeSpeechSource } = await import("../src/ui/voice");
     const shell = new FakeShell();
