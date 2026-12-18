@@ -25,6 +25,8 @@ SOURCE_SUFFIXES = frozenset({".pyi", ".c", ".h", ".pxd", ".pyx", ".cpp", ".hpp"}
 STDLIB_TOOLS = ("tkinter", "idlelib", "turtledemo", "lib2to3", "pydoc_data", "ensurepip", "venv")
 # The agent's native helper (on macOS a signed app bundle): nothing under it is deleted, whatever a rule says.
 NATIVE_HELPER: Parts = ("computer_use", "_resources")
+# MLX compiles kernels against these headers: nothing under them is deleted either.
+MLX_HEADERS: Parts = ("mlx", "include")
 # win32com stays: model-written Python drives Excel, Word and Outlook through win32com.client.
 PYWIN32_UNUSED: tuple[Parts, ...] = (
     ("pythonwin",), ("win32comext",), ("adodbapi",), ("isapi",), ("PyWin32.chm",), ("win32com", "demos"),
@@ -183,10 +185,10 @@ def walk(root: Path) -> list[Entry]:
 
 
 def plan(layout: Layout, entries: list[Entry]) -> dict[Rule, list[Entry]]:
-    helper = relative(layout, layout.site_packages) + NATIVE_HELPER
+    kept = [under(relative(layout, layout.site_packages) + folder) for folder in (NATIVE_HELPER, MLX_HEADERS)]
     claimed: dict[Rule, list[Entry]] = {rule: [] for rule in rules_for(layout)}
     for entry in entries:
-        if entry.parts[: len(helper)] == helper:
+        if any(keeps(entry) for keeps in kept):
             continue
         rule = next((rule for rule in claimed if rule.matches(entry)), None)
         if rule is not None:

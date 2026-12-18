@@ -414,6 +414,12 @@ class PosixLayout(FakeRuntime):
         self.assertTrue((outside / "tests/keep.py").exists())
         self.assertTrue((outside / "keep.h").exists())
 
+    def test_mlx_headers_stay_while_other_headers_and_mlx_stubs_go(self) -> None:
+        write_tree(self.sp, {"mlx/include/mlx/array.h": "", "mlx/include/metal_cpp/x.hpp": "", "mlx/core/__init__.pyi": ""})
+        self.run_prune()
+        self.assert_kept(f"{SP_POSIX}/mlx/include/mlx/array.h", f"{SP_POSIX}/mlx/include/metal_cpp/x.hpp")
+        self.assert_gone(f"{SP_POSIX}/greenlet/greenlet.h", f"{SP_POSIX}/mlx/core/__init__.pyi")
+
     def test_a_tcl_rule_that_matches_nothing_is_named(self) -> None:
         for name in ("libtcl9.0.so", "libtcl9tk9.0.so"):
             (self.root / "lib" / name).unlink()
