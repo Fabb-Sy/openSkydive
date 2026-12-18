@@ -6,9 +6,10 @@ wiring: every decision lives in a module that is tested without it.
 
 import asyncio
 import logging
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from .agent_port import Authorize, OnEvent
+from .code_loop import Cut, limited, loop_note
 from .model_config import (
     ANTHROPIC_CLIENT,
     DROP_OUTDATED_THINKING,
@@ -52,6 +53,7 @@ class RealAgent:
         self._authorize: Authorize = _refuse
         self._refresher: Refresher | None = None
         self._runs = 0  # runs going on, waiting for the build included: a close put off to the build's end skips
+        self._offers_watch = False  # whether the model has watch_and_click (code_loop's notes point to it)
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         self._runs += 1
@@ -138,7 +140,7 @@ class RealAgent:
             language="en",
             on_event=lambda kind, data: self._on_event(kind, data),
             rails=[_list_apps_rail(lambda: self._refresher),
-                   _authorize_rail(lambda title, code: self._authorize(title, code))],
+                   _authorize_rail(lambda title, code: self._authorize(title, code), lambda: self._offers_watch)],
         )
         self._refresh_apps(getattr(agent, "toolkit", None))
         return agent
@@ -152,7 +154,22 @@ class RealAgent:
         # The connection is looked up at each call: it is the toolkit's, which may replace it.
         self._refresher = Refresher(toolkit.call, lambda name, inputs: toolkit.connection.call(name, inputs),
                                     authorize, mark)
-        toolkit.call = self._refresher.call
+        refreshed = self._refresher.call
+        toolkit.call = lambda name, inputs: self._limited_call(refreshed, name, inputs)
+
+    async def _limited_call(self, call, name: str, inputs: Any) -> Any:
+        """The model's computer_use call, through ``call``: one that sends input is cancelled at code_loop's limit
+        or when the run is paused, and the model is told so in the tool's own failure shape."""
+        if name != GATED_TOOL:
+            return await call(name, inputs)
+        code = inputs.get("code") if isinstance(inputs, dict) else None
+        outcome = await limited(lambda: call(name, inputs), code if isinstance(code, str) else "",
+                                getattr(self._authorize, "held", None), offers_watch=self._offers_watch)
+        if not isinstance(outcome, Cut):
+            return outcome
+        from openjiuwen.core.foundation.tool.schema import ToolOutput
+
+        return ToolOutput(success=False, data={"content": outcome.note}, error=outcome.note)
 
     def _model(self, settings: ModelSettings):
         from computer_use_agent.resilience import install_stream_retry
@@ -188,12 +205,17 @@ def send_openjiuwen_logs_to_root() -> None:
     configure_log_config(OPENJIUWEN_LOGS)
 
 
-async def screen(arguments: object, authorize: Authorize) -> Call | str:
-    """The call to run, as it was checked, or the note the model is told in its place."""
+async def screen(arguments: object, authorize: Authorize, offers_watch: bool = False) -> Call | str:
+    """The call to run, as it was checked, or the note the model is told in its place.
+
+    Code that clicks in a loop that reads the screen is refused before it is asked about (code_loop.py)."""
     try:
         call = read_call(arguments)
         if call is None:
             return UNREADABLE
+        note = loop_note(call.code, offers_watch)
+        if note is not None:
+            return note
         note = await authorize(call.title, call.code)
     # openJiuwen logs a rail's error and runs the call anyway, so a check that fails must refuse it here.
     except Exception:
@@ -217,8 +239,9 @@ def _list_apps_rail(refresher):
     return ListAppsRail()
 
 
-def _authorize_rail(authorize: Authorize):
-    """A rail that asks before each computer_use call and skips a refused one."""
+def _authorize_rail(authorize: Authorize, offers_watch: Callable[[], bool] = lambda: False):
+    """A rail that asks before each computer_use call and skips a refused one; ``offers_watch`` says whether
+    the model has watch_and_click, read at each call."""
     from openjiuwen.core.foundation.llm import ToolMessage
     from openjiuwen.core.single_agent.rail.base import AgentRail, ToolCallInputs
 
@@ -227,7 +250,7 @@ def _authorize_rail(authorize: Authorize):
             inputs = ctx.inputs
             if not isinstance(inputs, ToolCallInputs) or inputs.tool_name != GATED_TOOL:
                 return
-            outcome = await screen(inputs.tool_args, authorize)
+            outcome = await screen(inputs.tool_args, authorize, offers_watch())
             if isinstance(outcome, Call):
                 # openJiuwen runs these in place of the arguments it was sent, which it would repair if broken.
                 inputs.tool_args = as_sent(outcome, inputs.tool_args)

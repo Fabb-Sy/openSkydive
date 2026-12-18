@@ -410,6 +410,10 @@ class Authorizer:
         """A new instruction came: every agreement for repeated clicking ends."""
         self._repeats.clear()
 
+    async def held(self) -> None:
+        """Wait until the run is paused or stopped (code_loop.limited cancels a call sending input then)."""
+        await self._arbiter.held()
+
     @property
     def holds(self) -> int:
         """How many times this run has been held so far (paused, or stopped): work can tell it was."""
