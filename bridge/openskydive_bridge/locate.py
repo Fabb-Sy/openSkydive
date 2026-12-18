@@ -114,7 +114,8 @@ check): if that is not your target, do not click it.
 For a small target in a large window, pass `region=[x0, y0, x1, y1]` around where it should be from the first
 call, a few times the target's size each way (at least 112 px; it is seen at its own pixels, up to 448): in the
 whole picture a small target is often missed. Prefer an
-element number from the tree when the tree names the target; use locate when it does not.
+element number from the tree when the tree names the target. When it does not (icons, small swatches, canvas
+items), call locate rather than estimating the point from a screenshot yourself.
 """
 
 

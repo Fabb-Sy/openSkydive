@@ -72,8 +72,10 @@ TOOL_SCHEMA = {
 }
 
 TOOL_DESCRIPTION = (
-    "Carry out several steps in one app, in order, each checked on the app's own tree right after it; "
-    "no model turn in between. Stops at the first step that fails its check or is refused; "
+    "Use this instead of a computer_use code block whenever you can already write two or more steps in one "
+    "app (keys of a keypad, fields of a form, a row of checkboxes), from its tree or its latest screenshot "
+    "(`at` points). Carries them out in order, each checked right after it (on the app's tree, or the pixels "
+    "around an `at` point); no model turn in between. Stops at the first step that fails its check or is refused; "
     "the user is asked before a step marked risky, "
     "and reports which steps ran. The app keeps working in the background."
 )
@@ -82,10 +84,13 @@ PROMPT_SECTION = f"""
 
 ## run_plan: several checked steps in one call
 
-Besides computer_use you have `run_plan`. Once you have read an app's tree, give every step you can
-already predict from it (pressing keys of a keypad, filling the fields of a form, a sequence of
-buttons) as one `run_plan` call instead of one computer_use call per step. Stop the plan where the
-screen will change in a way you cannot predict (a page loads, a menu or dialog opens).
+Besides computer_use you have `run_plan`. Once you have read an app's tree or its screenshot, give every
+step you can already predict from it (pressing keys of a keypad, filling the fields of a form, ticking a
+row of checkboxes, a sequence of buttons or points) as one `run_plan` call, rather than one computer_use
+call per step or the same steps batched in one computer_use code block: run_plan checks each step without
+a model turn. Where the tree does not show the targets (a page drawn in a canvas), place the steps with
+`at` and check them with `region_change`. Stop the plan where the screen will change in a way you cannot
+predict (a page loads, a menu or dialog opens, a list scrolls).
 
 - `app` is the exact selector you passed to computer.app(...); element numbers are that App's.
 - Each step: `kind` ({", ".join(KINDS)}), `title`, and its place: `element` with `label` (the words

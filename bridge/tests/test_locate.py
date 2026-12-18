@@ -413,3 +413,10 @@ def test_with_timing_the_record_gets_each_stage_and_the_wait_for_the_models_thre
     untimed: dict = {}
     asyncio.run(locate_with(Timed(None), None, "x", later, untimed))
     assert "model_parts" not in untimed
+
+
+def test_the_prompt_says_to_locate_rather_than_estimate_a_point():
+    from openskydive_bridge.locate import PROMPT_SECTION
+
+    text = " ".join(PROMPT_SECTION.split())
+    assert "call locate rather than estimating the point from a screenshot yourself" in text
