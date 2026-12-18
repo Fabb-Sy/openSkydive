@@ -101,6 +101,18 @@ def test_a_users_folder_after_a_scheme_with_no_host_a_colon_or_a_flag_is_still_l
 
 
 @pytest.mark.parametrize("said", [
+    r"C:\Users\Ann Smith and C:\Users\Bob Lee", r"in C:\Users\Ann Smith now and D:\Users\Bob Lee\x",
+    r"C:\Users\Ann Smith; C:\Users\Bob Lee\x", r"(C:\Users\Ann Smith\x) and (C:\Users\Bob Lee\y)",
+    r"\\srv\Users\Bob Lee\x",
+])
+def test_a_second_users_folder_on_the_line_is_left_out_too(said) -> None:
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, "/nobody"), without_paths(said, r"C:\Users\Ann Smith"), _no_paths(said)):
+        assert "Bob" not in left and "Lee" not in left and "Ann" not in left and "Smith" not in left, (said, left)
+
+
+@pytest.mark.parametrize("said", [
     "see https://h/x,/home/alice/secret now", r"see https://h/x;C:\Users\alice\secret now",
     "see https://h/x(/home/alice/secret) now", "see https://h/x|/home/alice/s now",
     "open file://localhost/Users/alice/secret.txt", "open file://host/home/alice/secret.txt", "C://Users/alice/x",
