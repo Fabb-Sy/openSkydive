@@ -5,6 +5,8 @@ from pathlib import Path
 
 from openskydive_bridge import driver_options
 
+REAL_SUPPORTED = driver_options.supported  # before conftest's stand-in
+
 PATCHED = '''
 class Computer:
     @synchronous
@@ -37,6 +39,7 @@ def test_an_unpatched_driver_or_one_with_half_the_patch_takes_neither(tmp_path: 
 
 def test_without_the_driver_installed_it_says_once_to_run_setup_again(monkeypatch, caplog):
     monkeypatch.setattr(driver_options, "_source", lambda: None)
+    monkeypatch.setattr(driver_options, "supported", REAL_SUPPORTED)
     driver_options.supported.cache_clear()
     try:
         with caplog.at_level(logging.WARNING):
