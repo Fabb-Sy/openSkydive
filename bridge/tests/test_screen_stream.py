@@ -524,7 +524,7 @@ def test_a_one_shot_cover_read_and_its_failures(monkeypatch):
         ss.read_cover(42, (1, 2, 3, 4))
 
 
-@pytest.mark.skipif(ss.offered() is not None, reason="the macOS helper is not built here")
+@pytest.mark.skipif(ss.offered() is not None or sys.platform != "darwin", reason="the macOS helper is not built here")
 def test_the_real_helper_reads_the_windows_over_an_area():
     """The Swift helper on this Mac: an area on no display is said so, by the stream and by the one-shot read alike;
     the one-shot read of a real window's own area names only windows that overlap it (no Screen Recording needed)."""
@@ -582,7 +582,7 @@ def cover_test(tmp_path, desktop, *passes):
     return json.loads(out.stdout)
 
 
-@pytest.mark.skipif(ss.offered() is not None, reason="the macOS helper is not built here")
+@pytest.mark.skipif(ss.offered() is not None or sys.platform != "darwin", reason="the macOS helper is not built here")
 def test_the_real_helpers_cover_rules_on_made_up_desktops(tmp_path):
     """coverIn, the Swift rule itself: only openSkydive's click-through overlays (its own windows with a --cover-pass
     title) are left out; overlap in negative and second-display coordinates; a window whose bounds cannot be read
@@ -616,7 +616,7 @@ def test_the_real_helpers_cover_rules_on_made_up_desktops(tmp_path):
     assert run([win(11, [150, 150, 10, 10])], on_screen=False)["state"] == ss.COVER_NO_WINDOW
 
 
-@pytest.mark.skipif(ss.offered() is not None, reason="the macOS helper is not built here")
+@pytest.mark.skipif(ss.offered() is not None or sys.platform != "darwin", reason="the macOS helper is not built here")
 def test_the_rings_strips_over_an_area_at_the_screens_edge_are_left_out_and_another_apps_window_there_is_not(tmp_path):
     """The edge ring's four strips sit on the screen's edges (ring::strips: 6 points thick on this screen), so they are
     over the area whenever the window is maximized or the area reaches an edge. They are left out as openSkydive's own
@@ -644,7 +644,7 @@ def test_the_rings_strips_over_an_area_at_the_screens_edge_are_left_out_and_anot
     assert (got["state"], got["window"]) == (ss.COVER_COVERED, 30), got
 
 
-@pytest.mark.skipif(ss.offered() is not None, reason="the macOS helper is not built here")
+@pytest.mark.skipif(ss.offered() is not None or sys.platform != "darwin", reason="the macOS helper is not built here")
 def test_only_the_window_servers_window_at_the_cursor_level_is_left_out_as_the_pointer(tmp_path):
     """The mouse pointer is a window of WindowServer at the cursor level; it takes no clicks and sits over the area
     whenever the person leaves the pointer there (seen on the desktop: the loop stopped before its first click). It is
@@ -676,7 +676,7 @@ def test_only_the_window_servers_window_at_the_cursor_level_is_left_out_as_the_p
     assert (got["state"], got["window"]) == (ss.COVER_COVERED, 7)
 
 
-@pytest.mark.skipif(ss.offered() is not None, reason="the macOS helper is not built here")
+@pytest.mark.skipif(ss.offered() is not None or sys.platform != "darwin", reason="the macOS helper is not built here")
 def test_the_real_helper_refuses_an_area_that_is_not_four_finite_numbers():
     for bad in ("1,2,3", "nan,1,2,3", "1,2,inf,4", "1,,2,3", "1,2,3,4,5", "a,1,2,3", "1,2,0,4"):
         out = subprocess.run([str(ss.helper_path()), "--list-cover", "1", "--cover-area", bad], capture_output=True,
@@ -684,7 +684,7 @@ def test_the_real_helper_refuses_an_area_that_is_not_four_finite_numbers():
         assert out.returncode == 2 and b"four finite numbers" in out.stderr, bad
 
 
-@pytest.mark.skipif(ss.offered() is not None, reason="the macOS helper is not built here")
+@pytest.mark.skipif(ss.offered() is not None or sys.platform != "darwin", reason="the macOS helper is not built here")
 def test_the_real_helper_says_a_missing_window_is_not_on_screen():
     """For a window that is not there the system lists every on-screen window as "in front" of it (seen on the
     desktop): the helper says the window is not on screen rather than count them, or worse, none."""
