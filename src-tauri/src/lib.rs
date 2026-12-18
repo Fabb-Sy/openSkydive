@@ -17,6 +17,7 @@ pub mod notes;
 pub mod model_ref;
 pub mod permissions;
 pub mod remote;
+pub mod ring;
 pub mod running_apps;
 pub mod settings;
 pub mod shortcuts;
