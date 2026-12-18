@@ -253,6 +253,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       input.addEventListener("change", async () => {
         where.querySelector("[role=alert]")?.remove();
         const asked = input.checked;
+        // Locked until fill() draws a fresh switch, so a second change cannot be compared with the first one's answer.
+        input.disabled = true;
         try {
           await api.setStartAtLogin(asked);
         } catch (error) {

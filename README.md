@@ -479,9 +479,9 @@ in Settings → Updates → *Check for updates*.
   `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`. Where Windows already has the key
   `HKEY_CURRENT_USER\...\Explorer\StartupApproved\Run`, which Task Manager's "Startup apps" reads, turning it on
   also writes a value `openSkydive` there that marks the item enabled; that value stays after you turn it off. On
-  macOS it is the file
-  `~/Library/LaunchAgents/openSkydive.plist`, on Linux the file `~/.config/autostart/openSkydive.desktop`.
-  Nothing about it is stored in openSkydive's own files or sent anywhere.
+  macOS it is the file `~/Library/LaunchAgents/openSkydive.plist`, on Linux the file
+  `~/.config/autostart/openSkydive.desktop`. Nothing about it is stored in openSkydive's own files or sent
+  anywhere.
 - **Voice** on macOS is turned into text by the system speech recogniser on your Mac only. If your language
   cannot be recognised on the Mac, voice is off and nothing is sent. On Windows it uses the webview's speech
   recognition, which may send your audio to Microsoft; type instead to keep it local. On Linux, voice works

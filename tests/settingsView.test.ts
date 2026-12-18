@@ -416,6 +416,18 @@ describe("start at login", () => {
     expect(root.querySelector("[role=alert]")?.textContent).toBe("The system did not change Start at login. It is still on.");
   });
 
+  it("ignores a second click until the system has answered the first", async () => {
+    await open("appearance");
+    // A click, not the change helper: a disabled checkbox ignores a click but not a dispatched event.
+    box().click();
+    box().click();
+    await flush();
+    expect(api.loginItemSets).toEqual([true]);
+    expect(box().checked).toBe(true);
+    expect(box().disabled).toBe(false);
+    expect(root.querySelector("[role=alert]")).toBeNull();
+  });
+
   it("clears an earlier refusal once a change works", async () => {
     api.loginItemRefusal = "Access is denied. (os error 5)";
     await open("appearance");
