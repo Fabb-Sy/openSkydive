@@ -1,4 +1,5 @@
-"""Manual check on Linux (X11): openSkydive's edge ring takes no click, and the screen stream may lie under it.
+"""Manual check on Linux (X11): openSkydive's edge ring takes no click, the screen stream may lie under it, and the bar
+is no taller than what it shows.
 
 Run it while the ring shows (a task is running, or the app's demo mode, OPENSKYDIVE_FAKE=1), on the desktop the
 app is on: python3 qa/live/linux_ring_check.py. Standard library only; it loads libX11, libXext and libXtst.
@@ -10,7 +11,10 @@ For every window titled "openSkydive ring" (and "openSkydive ink" when it is up)
 - its size: a strip's thinner side must be at most THIN_MOST px (the helper's limit);
 - where the pointer lands at the middle of each strip: the X server must put it in a window that is not the
   strip's. This moves the pointer (XTest) and puts it back after; --no-pointer leaves it alone.
-There must be four strips, all mapped. It prints one line per check and exits 0 when all pass, 1 when one fails,
+There must be four strips, all mapped. The bar (the window titled "openSkydive"), when it is mapped, must be less than
+BAR_BELOW px tall: while a task acts it shows a 48 px pill, and GTK keeps a window that is not resizable at least
+200 px tall, whose clear part then lies over the window being worked on (run it while the pill shows, not while a
+question is open). It prints one line per check and exits 0 when all pass, 1 when one fails,
 2 when there is no ring (or no X display).
 
 libXext gives a count of 0 for an input shape it could not allocate as well as for an empty one; this check runs
@@ -26,6 +30,8 @@ TITLES = ("openSkydive ring", "openSkydive ink")
 STRIPS = 4
 THIN_MOST = 32  # px, as THIN_MOST in bridge/native/screen-stream-linux/screen_stream.c
 SHAPE_INPUT = 2  # ShapeInput
+BAR = "openSkydive"
+BAR_BELOW = 150  # px: under GTK's 200 px floor for a window that is not resizable, over the pill at a scale of 2
 
 
 def verdict(windows: list[dict]) -> list[tuple[bool, str]]:
@@ -37,6 +43,10 @@ def verdict(windows: list[dict]) -> list[tuple[bool, str]]:
             f"{len(strips)} ring strips, {sum(w['viewable'] for w in strips)} mapped (want {STRIPS}, all mapped)")]
     for w in windows:
         if not w["viewable"]:
+            continue
+        if w["title"] == BAR:
+            out.append((w["height"] < BAR_BELOW, f"bar {w['width']}x{w['height']}: {w['height']} px tall "
+                        f"(want less than {BAR_BELOW})"))
             continue
         name = f"{w['title']} {w['width']}x{w['height']}"
         out.append((w["rects"] == 0 and w["top_rects"] == 0,
@@ -154,10 +164,11 @@ def read(x: X, pointer: bool) -> list[dict]:
         kids = x.tree(w)[1]
         todo += kids
         title = x.name(w) if w != x.root else None
-        if title in TITLES:
+        if title in TITLES or title == BAR:
             viewable, width, height, rx, ry = x.attrs(w)
+            shapes = (x.input_rects(w), x.input_rects(x.top_level(w))) if title in TITLES else (None, None)
             found.append(dict(id=w, title=title, viewable=viewable, width=width, height=height, rx=rx, ry=ry,
-                              rects=x.input_rects(w), top_rects=x.input_rects(x.top_level(w)), pointer_in=None))
+                              rects=shapes[0], top_rects=shapes[1], pointer_in=None))
     if pointer:
         _, back_x, back_y = x.pointer()
         try:

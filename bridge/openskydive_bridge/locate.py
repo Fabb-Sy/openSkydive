@@ -106,7 +106,7 @@ PROMPT_SECTION = """
 
 ## locate: a local model points at what you describe
 
-`locate(app, target)` reads a fresh picture of the app's window and returns where the target is, in that
+`locate(app, target)`, a tool of its own (call it directly, never inside computer_use code), reads a fresh picture of the app's window and returns where the target is, in that
 picture's pixels, and a name that keeps that point (`osd_locate_N`): click it as the answer says. When it
 says "not found", it gives no point: do not click anything for it. Its point is a candidate: what looks most
 like the target, given even when it is not there. The answer says what text the picture shows under the point (or that it could not
@@ -114,7 +114,8 @@ check): if that is not your target, do not click it.
 For a small target in a large window, pass `region=[x0, y0, x1, y1]` around where it should be from the first
 call, a few times the target's size each way (at least 112 px; it is seen at its own pixels, up to 448): in the
 whole picture a small target is often missed. Prefer an
-element number from the tree when the tree names the target; use locate when it does not.
+element number from the tree when the tree names the target. When it does not (icons, small swatches, canvas
+items), call locate rather than estimating the point from a screenshot yourself.
 """
 
 

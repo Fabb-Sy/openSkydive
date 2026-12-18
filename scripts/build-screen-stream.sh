@@ -24,7 +24,7 @@ if [ "$(uname)" = "Linux" ]; then
   mkdir -p "$OUT"
   # shellcheck disable=SC2046  # pkg-config's flags are words
   "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -o "$OUT/openskydive-screen-stream" \
-    "$ROOT/bridge/native/screen-stream-linux/screen_stream.c" $(pkg-config --cflags --libs $LIBS)
+    "$ROOT/bridge/native/screen-stream-linux/screen_stream.c" $(pkg-config --cflags --libs $LIBS) -lm
   echo "$OUT/openskydive-screen-stream"
   exit 0
 fi

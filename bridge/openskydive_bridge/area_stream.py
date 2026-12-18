@@ -313,7 +313,8 @@ def open_window_stream(caption: str, title: str, content: tuple[int, int], area=
     """A stream of the window the driver's picture (``caption``, ``title``, ``content``) is of, started; or why not.
     ``mode``: this system's (``MODES``, else ``MODE``) when not given. On macOS ``area`` (``x0, y0, x1, y1`` in the
     picture's pixels; None: the whole window) is where other windows are looked for (:class:`CoveredWindowStream`);
-    the Linux and Windows helpers do not read that, and their streams are as before."""
+    on Linux the helper counts only a window over it as covering (``--cover-area``); the Windows helper does not
+    read it."""
     system = system or sys.platform
     mode = mode or MODES.get(system, MODE)
     windows = system == "win32"
@@ -348,11 +349,22 @@ def open_window_stream(caption: str, title: str, content: tuple[int, int], area=
                 options = {}
                 if system.startswith("linux") and (own := own_app_pid()) is not None:
                     options["own_pid"] = own  # the edge ring's strips are not over the window
+                if system.startswith("linux") and area is not None:  # only a window over the area counts, as on
+                    options["cover_area"] = cover_area(window, scale, area)  # macOS; any window there, ours too
                 stream = module.ScreenStream(region=region, window_id=window["id"], scale=scale,
                                              front_own=OWN_BUNDLE_ID, **options)
         stream.start()
     except (module.ScreenStreamError, OSError, ValueError, subprocess.SubprocessError) as error:  # no permission, no helper, a bad answer
         return f"the screen stream could not start: {error}"
+    if system.startswith("linux") and area is not None:
+        # The area was put in root pixels from where the window list saw the window; the helper keeps it as an
+        # offset from where it found the window when it started. A window that moved in between would have the
+        # helper watch a place beside the area, and the stream's start (window_change's reference) would not show
+        # it: the stream is not used.
+        at = getattr(stream, "start_window", None)
+        if at is None or abs(at.x - window["x"]) > 0.5 or abs(at.y - window["y"]) > 0.5:
+            stream.close()
+            return "the window moved while the screen stream started"
     if system == "darwin":
         window_id = window["id"]
         return CoveredWindowStream(stream, content, ask_cover=lambda: module.read_cover(
