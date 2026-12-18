@@ -129,7 +129,9 @@ var failures = 0
 }
 
 /// Waits real time; the page's own timers, frames and observers run meanwhile (or do not: counts tell).
-@MainActor func settle(_ ms: Int = 400) async { _ = await js("await new Promise(r => setTimeout(r, \(ms))); return 0;") }
+/// The default is longer than SEEN_AFTER_MS (500 ms in src/ui/view.ts): a part counts as seen only once it has
+/// stayed in view that long, so a step that stops scrolling waits it out before it is judged.
+@MainActor func settle(_ ms: Int = 800) async { _ = await js("await new Promise(r => setTimeout(r, \(ms))); return 0;") }
 
 /// Scrolls the panel body by setting scrollTop, as a wheel would end up; `to` is "max" or a JS number expression.
 @MainActor func scroll(_ to: String) async {

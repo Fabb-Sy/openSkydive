@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HANDS_BUSY, initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
 import { defaultBindings, keyLabels, NO_KEY_LABELS, type KeyLabels } from "../src/core/shortcuts";
 import { routeKey, routeShortcut } from "../src/core/shortcutRouter";
-import { createView, LOOK_AGAIN_MS, PAGE_SEEING, type Intent, type Seeing } from "../src/ui/view";
+import { createView, LOOK_AGAIN_MS, PAGE_SEEING, SEEN_AFTER_MS, type Intent, type Seeing } from "../src/ui/view";
 
 let root: HTMLElement;
 let intents: Intent[];
@@ -664,11 +664,18 @@ describe("a question's picture", () => {
     let queued: (() => void)[] = [];
     let hidden = false;
     let shown: (() => void)[] = [];
+    let hiding: (() => void)[] = [];
+    // A clock of its own: time passes only through `wait`, and runs the timers that fall due.
+    let clock = 0;
+    let timers: { at: number; run: () => void }[] = [];
     const seeing: Seeing = {
       edges: (node) => boxes.get(node) ?? { top: 0, bottom: 0 },
       later: (run) => void queued.push(run),
       hidden: () => hidden,
       onShown: (run) => void shown.push(run),
+      onHidden: (run) => void hiding.push(run),
+      now: () => clock,
+      after: (ms, run) => void timers.push({ at: clock + ms, run }),
     };
     return {
       seeing,
@@ -677,11 +684,31 @@ describe("a question's picture", () => {
         queued = [];
         hidden = false;
         shown = [];
+        hiding = [];
+        clock = 0;
+        timers = [];
       },
       /** The page stops being visible (its window covered or minimised), or becomes visible again. */
       setHidden(now: boolean): void {
         hidden = now;
-        if (!now) shown.forEach((run) => run());
+        if (now) hiding.forEach((run) => run());
+        else shown.forEach((run) => run());
+      },
+      /** Lets `ms` pass, running each timer as it falls due. */
+      wait(ms: number): void {
+        const end = clock + ms;
+        for (;;) {
+          const next = timers.filter((t) => t.at <= end).sort((a, b) => a.at - b.at)[0];
+          if (next === undefined) break;
+          timers = timers.filter((t) => t !== next);
+          clock = Math.max(clock, next.at);
+          next.run();
+        }
+        clock = end;
+      },
+      /** Lets a part that is in view stay there long enough to count as seen. */
+      dwell(): void {
+        this.wait(SEEN_AFTER_MS);
       },
       /** Places each part, by selector, at [top, bottom]; the panel's scroll area is `body`, the question's pinned footer `actions`. */
       place(parts: Record<string, [number, number]>): void {
@@ -716,6 +743,7 @@ describe("a question's picture", () => {
     sight.place({ body: [0, 1000], actions: [960, 1000], question: [10, 100], picture: [110, 400] });
     if (root.querySelector("[data-part=screen-text]:not([hidden])") !== null) sight.place({ screenText: [410, 500] });
     sight.look();
+    sight.dwell();
   };
 
   /** The view and the reducer together, as the controller joins them: the view's reports reach the state. */
@@ -830,6 +858,7 @@ describe("a question's picture", () => {
       load(images()[0], 480, 600);
       layout(0);
       sight.look();
+      sight.dwell();
       // The question is in view, the top of the picture too, but not its bottom, nor the window's text.
       expect(view.current().confirm?.seen).toEqual(["question"]);
       expect(buttons()).toEqual(["Skip"]);
@@ -837,11 +866,13 @@ describe("a question's picture", () => {
       // Scrolled so the window's text sits under the buttons: the picture's bottom is now in view, the text is not.
       layout(205);
       sight.scroll();
+      sight.dwell();
       expect(view.current().confirm?.seen).toEqual(["question", "picture"]);
       expect(buttons()).toEqual(["Skip"]);
       // Scrolled further: the text is above the buttons.
       layout(250);
       sight.scroll();
+      sight.dwell();
       expect(view.current().confirm?.seen).toEqual(["question", "picture", "screenText"]);
       expect(buttons()).toEqual(["Allow", "Skip"]);
       expect(routeKey("Cmd+Enter", defaultBindings("mac"), view.current())).toEqual({ type: "answer", allow: true });
@@ -874,6 +905,7 @@ describe("a question's picture", () => {
     expect(view.current().confirm?.seen).toEqual([]);
     expect(buttons()).toEqual(["Skip"]);
     sight.setHidden(false);
+    sight.dwell();
     expect(view.current().confirm?.seen).toEqual(["picture", "question"]);
     expect(buttons()).toEqual(["Allow", "Skip"]);
   });
@@ -1015,11 +1047,15 @@ describe("a question's picture", () => {
       Object.defineProperty(root.querySelector("[data-part=ask-foot]"), "offsetHeight", { value: 60, configurable: true });
       return {
         body,
-        /** Lays the parts out at the current scroll position, then the browser's scroll event comes. */
+        /**
+         * Lays the parts out at the current scroll position, then the browser's scroll event comes, and the person
+         * stays there for SEEN_AFTER_MS.
+         */
         follow(parts) {
           const moved = Object.fromEntries(Object.entries(parts).map(([name, [a, b]]) => [name, [a - top, b - top]]));
           sight.place({ body: [0, 300], actions: [240, 300], ...moved } as Record<string, [number, number]>);
           sight.scroll();
+          sight.dwell();
         },
       };
     }
@@ -1032,6 +1068,7 @@ describe("a question's picture", () => {
       const area = scrollArea(height);
       sight.place({ body: [0, 300], actions: [240, 300], ...PARTS });
       sight.look();
+      sight.dwell();
       return { ...view, ...area };
     }
 
@@ -1153,6 +1190,7 @@ describe("a question's picture", () => {
       scrollArea(300);
       sight.place({ body: [0, 300], actions: [240, 300], question: [10, 100], picture: [110, 230], screenText: [235, 290] });
       sight.look();
+      sight.dwell();
       expect(view.current().confirm?.seen).toEqual(["picture", "question"]);
       expect(hint()).not.toBeNull();
       expect(showRest()?.disabled).toBe(true);
@@ -1216,6 +1254,144 @@ describe("a question's picture", () => {
       sight.scroll();
       expect(view.current().confirm?.seen).toEqual([]);
       expect(hint()).toBeNull();
+    });
+  });
+
+  describe("a part counts as seen only once it has stayed in view", () => {
+    const SCREEN = ["Invoices", "Row 3 · Paid"];
+    const takeOver = (extra: Record<string, unknown> = {}): OverlayInput => ask(PNG, { allow: "Take over", screen_text: SCREEN, ...extra });
+    const hint = (): HTMLElement | null => root.querySelector<HTMLElement>("[data-part=scroll-hint]");
+    const body = (): HTMLElement => root.querySelector("[data-part=panel-body]") as HTMLElement;
+    /** A 300 px scroll area over `height` px, its footer pinned over the bottom 60 px; parts laid out at the scroll. */
+    function area(height: number): (parts: Record<string, [number, number]>) => void {
+      let top = 0;
+      Object.defineProperty(body(), "clientHeight", { value: 300, configurable: true });
+      Object.defineProperty(body(), "scrollHeight", { value: height, configurable: true });
+      Object.defineProperty(body(), "scrollTop", {
+        configurable: true,
+        get: () => top,
+        set: (to: number) => void (top = Math.max(0, Math.min(height - 300, to))),
+      });
+      return (parts) => {
+        const moved = Object.fromEntries(Object.entries(parts).map(([name, [a, b]]) => [name, [a - top, b - top]]));
+        sight.place({ body: [0, 300], actions: [240, 300], ...moved } as Record<string, [number, number]>);
+        sight.scroll();
+      };
+    }
+    const PARTS: Record<string, [number, number]> = { question: [10, 120], picture: [130, 430], screenText: [440, 500] };
+    const seen = (view: { current: () => OverlayState }): string[] => [...(view.current().confirm?.seen ?? [])].sort();
+
+    it("is not seen when it was in view for less than SEEN_AFTER_MS, then scrolled away", () => {
+      // On a Mac (12-18) a question in view for a frame or two, then scrolled out, counted as seen, and Take over came
+      // with the question out of view.
+      const view = live([...working, takeOver()]);
+      load(images()[0], 480, 600);
+      const lay = area(560);
+      lay(PARTS);
+      sight.look();
+      sight.wait(100);
+      body().scrollTop = 200;
+      lay(PARTS);
+      sight.wait(2000);
+      expect(seen(view)).not.toContain("question");
+    });
+
+    it("is seen once it has stayed in view for SEEN_AFTER_MS, with no scroll in between", () => {
+      const view = live([...working, takeOver()]);
+      load(images()[0], 480, 600);
+      area(560)(PARTS);
+      sight.look();
+      sight.wait(SEEN_AFTER_MS - 1);
+      expect(seen(view)).toEqual([]);
+      sight.wait(1);
+      expect(seen(view)).toEqual(["question"]);
+    });
+
+    it("keeps counting while the panel scrolls, as long as the part stays in view", () => {
+      const view = live([...working, takeOver()]);
+      load(images()[0], 480, 600);
+      const lay = area(560);
+      lay(PARTS);
+      sight.look();
+      sight.wait(300);
+      body().scrollTop = 5;
+      lay(PARTS);
+      sight.wait(200);
+      expect(seen(view)).toEqual(["question"]);
+    });
+
+    it("starts again when the page is hidden while it waits", () => {
+      const view = live([...working, takeOver()]);
+      load(images()[0], 480, 600);
+      area(560)(PARTS);
+      sight.look();
+      sight.wait(300);
+      sight.setHidden(true);
+      sight.wait(1000);
+      sight.setHidden(false);
+      sight.wait(300);
+      expect(seen(view)).toEqual([]);
+      sight.wait(200);
+      expect(seen(view)).toEqual(["question"]);
+    });
+
+    it("counts parts in view together at the same time: one wait for a question that fits", () => {
+      const view = live([...working, takeOver()]);
+      load(images()[0], 480, 300);
+      sight.place({ body: [0, 1000], actions: [960, 1000], question: [10, 100], picture: [110, 400], screenText: [410, 500] });
+      sight.look();
+      expect(buttons()).toEqual(["Skip"]);
+      sight.wait(SEEN_AFTER_MS);
+      expect(seen(view)).toEqual(["picture", "question", "screenText"]);
+      expect(buttons()).toEqual(["Take over", "Skip"]);
+    });
+
+    it("needs the top and the bottom of a part taller than the panel each to stay in view", () => {
+      const view = live([...working, takeOver()]);
+      load(images()[0], 480, 600);
+      const lay = area(560);
+      lay(PARTS);
+      sight.look();
+      sight.dwell();
+      // The picture's top was in view long enough; its bottom never was.
+      expect(seen(view)).toEqual(["question"]);
+      body().scrollTop = 200;
+      lay(PARTS);
+      sight.wait(SEEN_AFTER_MS - 1);
+      expect(seen(view)).toEqual(["question"]);
+      sight.wait(1);
+      expect(seen(view)).toEqual(["picture", "question"]);
+    });
+
+    it("says nothing about scrolling while every part not yet seen is in view and only waiting", () => {
+      live([...working, takeOver()]);
+      load(images()[0], 480, 300);
+      sight.place({ body: [0, 300], actions: [240, 300], question: [10, 60], picture: [70, 180], screenText: [190, 230] });
+      sight.look();
+      expect(buttons()).toEqual(["Skip"]);
+      expect(hint()).toBeNull();
+      sight.dwell();
+      expect(buttons()).toEqual(["Take over", "Skip"]);
+      expect(hint()).toBeNull();
+    });
+
+    it("starts from nothing for a new question", () => {
+      const view = live([...working, takeOver()]);
+      load(images()[0], 480, 600);
+      const lay = area(560);
+      lay(PARTS);
+      sight.look();
+      sight.wait(300);
+      view.handle({ type: "ui/answer", allow: false });
+      view.handle(takeOver({ id: "c2" }));
+      load(images()[0], 480, 600);
+      lay(PARTS);
+      sight.look();
+      sight.wait(300);
+      expect(view.current().confirm?.id).toBe("c2");
+      expect(seen(view)).toEqual([]);
+      sight.wait(200);
+      expect(seen(view)).toEqual(["question"]);
     });
   });
 
