@@ -100,6 +100,10 @@ if useWindow {
 var failures = 0
 /// `expectAllow` nil: only recorded, not judged (a result that depends on timing offscreen).
 @MainActor func check(_ step: String, expectAllow: Bool?, note: String = "") async {
+    // Allow may come a little later than the step (a part's wait, or timers a hidden page runs late): give it 2 s.
+    if expectAllow == true {
+        for _ in 0..<20 where !(await json("return qa.buttons()")).contains("\"label\":\"Allow\"") { await settle(100) }
+    }
     let buttons = await json("return qa.buttons()")
     let state = await json("return qa.state()")
     let rects = await json("return qa.rects()")
@@ -137,15 +141,17 @@ var failures = 0
     await settle()
 }
 
-/// Scrolls the panel body in wheel-sized steps of 40 px towards `to` ("max", or a JS number expression).
-@MainActor func scrollStepwise(_ to: String) async {
+/// Scrolls the panel body in wheel-sized steps of 40 px towards `to` ("max", or a JS number expression), stopping
+/// `pause` ms after each step as someone reading does. The default is longer than SEEN_AFTER_MS (500 ms in
+/// src/ui/view.ts, once a part has to stay in view that long to count as seen).
+@MainActor func scrollStepwise(_ to: String, pause: Int = 700) async {
     let target = (await js("const b = qa.scroller(); return (\(to)) === 'max' ? b.scrollHeight - b.clientHeight : (\(to));") as? Double) ?? 0
     while true {
         let now = (await js("return qa.scroller().scrollTop;") as? Double) ?? 0
         if abs(now - target) < 1 { break }
         let next = now < target ? min(target, now + 40) : max(target, now - 40)
         let moved = (await js("const b = qa.scroller(); b.scrollTop = \(next); return b.scrollTop;") as? Double) ?? now
-        await settle(120)
+        await settle(pause)
         // The end can move up meanwhile (the scroll hint goes once Allow comes): stop where it cannot go further.
         if abs(moved - now) < 1 { break }
     }
@@ -161,8 +167,11 @@ return c.toDataURL('image/png');
 """
 
 /// Starts a task and asks one picture question through the product's own parser.
-@MainActor func ask(id: String, question: String, lines: Int) async {
-    _ = await js("""
+/// Sends a `confirm` line; returns the question's buttons as drawn in the same JavaScript task, before any image load,
+/// frame or timer could run.
+@discardableResult
+@MainActor func ask(id: String, question: String, lines: Int) async -> String {
+    (await js("""
     const s = qa.state();
     if (s.phase === 'idle') qa.toggle();
     if (qa.state().task === null || !['working','thinking','confirm'].includes(qa.state().phase)) qa.handle({ type: 'submit', text: 'click the cell in the area' });
@@ -171,8 +180,9 @@ return c.toDataURL('image/png');
     const preview = (() => { \(picture) })();
     const screen_text = Array.from({ length: \(lines) }, (_, i) => `Row ${i + 1} · Paid · 2026-12-${String(i + 1).padStart(2, '0')}`);
     qa.stamp('confirm \(id) sent');
-    return qa.line({ type: 'confirm', task, id: '\(id)', question: \(question), allow: 'Allow', preview, screen_text, target: 'the lit cell in row 3' });
-    """)
+    qa.line({ type: 'confirm', task, id: '\(id)', question: \(question), allow: 'Allow', preview, screen_text, target: 'the lit cell in row 3' });
+    return JSON.stringify(qa.buttons());
+    """) as? String) ?? "null"
 }
 
 /// Presses "Show the rest" until the hint goes (20 at most), checking each press scrolls the `way` asked ("up" or
@@ -195,6 +205,8 @@ return c.toDataURL('image/png');
         if (way == "up" && top1 >= top0) || (way == "down" && top1 <= top0) { wrongWay += 1 }
         print("    press \(presses): scrollTop \(top0) -> \(top1) state=\(await json("return qa.state()"))")
     }
+    // Allow can come a little after the hint goes: the hint goes once every part left is in view, only waiting.
+    for _ in 0..<20 where (await json("return qa.hint()")).contains("\"allow\":null") { await settle(100) }
     let verdict = await json("""
     const h = qa.hint(); const rests = \(restRects.isEmpty ? "[]" : "[" + restRects.joined(separator: ",") + "]").map(r => r.rest).filter(r => r);
     if (h.shown || h.allow === null || rests.length === 0) return { ok: false, why: 'hint still shown, no Allow, or never pressed', h, rests };
@@ -238,9 +250,13 @@ return c.toDataURL('image/png');
 
     // 1. Content fits: the panel body may be as tall as the page.
     _ = await js("document.documentElement.style.setProperty('--body-max', '820px'); return 0;")
-    await ask(id: "c1", question: "'Allow clicks inside the outlined area of Ledger? At most 1 click, for 60 s.'", lines: 2)
-    _ = await js("return qa.buttons()")
-    await check("1a-fits-right-after-confirm", expectAllow: false, note: "(same task as the event, before the image load and a frame)")
+    // Judged on the buttons read in the same task as the event: by the time `check` reads them, the picture may have
+    // loaded and the view's timer looked (100 ms), so that is only recorded.
+    let atOnce = await ask(id: "c1", question: "'Allow clicks inside the outlined area of Ledger? At most 1 click, for 60 s.'", lines: 2)
+    let allowAtOnce = atOnce.contains("\"label\":\"Allow\"")
+    if allowAtOnce { failures += 1 }
+    print("[\(allowAtOnce ? "FAIL" : "PASS")] 1a-fits-right-after-confirm: Allow \(allowAtOnce ? "shown" : "absent") (expected absent) (buttons in the same task as the event: \(atOnce))")
+    await check("1a-fits-right-after-confirm-later", expectAllow: nil, note: "(read after the event's task; timing offscreen)")
     await settle(800)
     await fitsCheck("1b-fits-after-load")
 

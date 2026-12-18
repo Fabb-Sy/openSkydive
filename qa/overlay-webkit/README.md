@@ -4,6 +4,9 @@ Checks, in Apple's WebKit (the engine Tauri uses on macOS), that a picture quest
 only once the picture, the question and the screen-text block have each been inside the panel body's visible
 area (above the question's buttons, which stay pinned at its bottom), and that collapsing to the pill drops it.
 
+CI runs it in the `overlay-macos` job. `npx tsc --noEmit` type-checks `page/harness.ts` with the app, so a change
+to `createView` or the controller that the harness does not follow fails there, not only here.
+
 It runs the product's own view, controller, reducer and bridge-line parser (`page/harness.ts` wires them as
 `src/main.ts` does in a browser, with a transport the driver feeds). `main.swift` loads the built page in a
 `WKWebView` that is never on screen: its `NSWindow` is never ordered front (`--no-window`: no window at all),

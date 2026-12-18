@@ -53,6 +53,9 @@ request can merge:
 | `bridge` | `pytest` in `bridge` | `bridge/.venv/bin/python -m pytest bridge/tests/test_gate.py -q` |
 | `actionlint` | the workflow files in `.github/workflows` | CI only |
 
+`overlay-macos` also runs `qa/overlay-webkit/run.sh`: the bar's picture questions in Apple's WebKit, in a page
+that is never on screen (no model, no input). Run it yourself on a Mac when you change `src/ui/view.ts`.
+
 `driver-patches` also checks that the patches in `scripts/computer-use-patches` apply to the pinned computer-use
 commit, on Ubuntu and Windows (see that folder's README.md).
 

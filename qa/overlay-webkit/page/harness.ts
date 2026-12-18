@@ -35,7 +35,7 @@ const stamp = (what: string): void => void log.push(`${(performance.now() - t0).
 const show = createView(root, (intent) => {
   if (intent.type === "seen" || intent.type === "picture") stamp(`intent ${JSON.stringify(intent)}`);
   controller?.handle(intent);
-}, () => NO_KEY_LABELS);
+}, () => NO_KEY_LABELS, false);
 controller = new Controller({
   transport,
   render: show,
