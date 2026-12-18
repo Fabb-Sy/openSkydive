@@ -1234,17 +1234,37 @@ def _tries(record: dict) -> str:
     return _no_paths(f"{last}; the first try: {first}" if first and first != last else str(last))
 
 
+# A URL with a host (``https://example.com/...``, not ``file:///...``): kept whole by the path scrubbers.
+_URL = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s/\\'\"()\[\]<>]+[^\s'\"<>]*")
+
+
+def keeping_urls(text: str, scrub: Callable[[str], str]) -> str:
+    """``scrub(text)`` with every URL that names a host left as it was: a path in a URL is not this machine's."""
+    urls: list[str] = []
+
+    def hide(found: re.Match) -> str:
+        urls.append(found.group(0))
+        return f"\x00{len(urls) - 1}\x00"
+
+    return re.sub(r"\x00(\d+)\x00", lambda found: urls[int(found.group(1))], scrub(_URL.sub(hide, text)))
+
+
 # A Windows path (a drive or a UNC share): its folders may hold spaces, its last part ends at a space.
 _WINDOWS_PATH = r"(?:\b[A-Za-z]:[\\/]|\\\\)(?:[^\\/\n;,()'\"\[\]]+[\\/])*[^\\/\s;,()'\"\[\]]*"
 
 
 def _no_paths(text: str) -> str:
     """``text`` with every absolute path left out (the helper's, from ``offered`` or an OSError's words), on any
-    system; a URL stays."""
+    system; a URL that names a host stays."""
+    return keeping_urls(text, _paths_out)
+
+
+def _paths_out(text: str) -> str:
     # "(/usr/lib/...)", "[helper /x, exit 1]", "(C:\\...)"
     text = re.sub(r"\s*[\(\[]\s*'?(?:/|~/|[A-Za-z]:[\\/]|\\\\)[^)\]]*[\)\]]", "", text)
     text = re.sub(rf"'?{_WINDOWS_PATH}'?", "a file", text)
-    return re.sub(r"(?<![\w.~/:\\-])'?(?:/|~/)[^\s'\",;)\]]+'?", "a file", text)  # not a URL's "://"
+    text = re.sub(r"(?i)(?:/Users|/home)/[^\s/'\",;)\]]+", "~", text)  # a user's name, wherever it starts ("-L/home/x")
+    return re.sub(r"(?<![\w.~/\\-])'?(?:/|~/)[^\s'\",;)\]]+'?", "a file", text)
 
 
 def _window_part(looked: Look) -> tuple[tuple[int, int], Any]:

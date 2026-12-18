@@ -1,3 +1,5 @@
+import pytest
+
 from openskydive_bridge import local_status
 from openskydive_bridge.local_status import status, stream_effect, watch_unavailable, without_paths
 from openskydive_bridge.locate_model import Unavailable
@@ -79,6 +81,19 @@ def test_a_users_folder_with_a_comma_an_apostrophe_or_brackets_in_its_name_is_le
     assert without_paths("in /home/o'brien now", nowhere) == "in ~ now"
     assert without_paths("in /Users/a,b now", nowhere) == "in ~ now"
     assert without_paths("(/Users/someone), then", nowhere) == "(~), then"
+
+
+@pytest.mark.parametrize("said, left", [
+    ("open file:///Users/alice/Documents/secret.txt now", "open file://~/Documents/secret.txt now"),
+    ("open file:///home/alice/doc.txt now", "open file://~/doc.txt now"),
+    ("cfg:/Users/alice/x", "cfg:~/x"),
+    ("cc -I/home/alice/include x", "cc -I~/include x"),
+    ("at ~/Users/alice/x", "at ~~/x"),
+])
+def test_a_users_folder_after_a_scheme_with_no_host_a_colon_or_a_flag_is_still_left_out(said, left) -> None:
+    for home in ("/Users/alice", "/nobody"):
+        assert without_paths(said, home) == left
+        assert "alice" not in without_paths(said, home)
 
 
 def test_a_url_with_home_or_users_in_it_stays() -> None:

@@ -14,6 +14,7 @@ from typing import Mapping
 from . import screen_text
 from .agent_choice import AGENT_VARIABLE, CHOICE, CLASSIC, chosen
 from .locate_model import Unavailable, choose, cpu_named
+from .watch_area import keeping_urls
 from .watch_click import input_watch
 
 NO_TEXT = "the driver has no text recognition here"
@@ -25,12 +26,10 @@ CLASSIC_CHOSEN = (f"the classic agent is chosen ({AGENT_VARIABLE}={CLASSIC}); on
 # Characters that end a path in a sentence; a folder in the middle of one may hold spaces.
 _END = r"\s;,()'\""
 _STOP = r";,()'\"\n"
-# Not inside a URL or another path: what may come before a path's first slash.
-_NOT_AFTER = r"(?<![\w.:/~\\-])"
 # A user's own folder, on any machine: written as ~. The name is everything up to the next slash (commas,
 # apostrophes, brackets and spaces too); with no slash after it, up to a space, less any closing punctuation. A few
 # words more may go with it, never a part of the name.
-_USERS = re.compile(rf"(?i)(?:\b[a-z]:[\\/]Users|{_NOT_AFTER}/Users|{_NOT_AFTER}/home)[\\/]"
+_USERS = re.compile(r"(?i)(?:\b[a-z]:[\\/]Users|/Users|/home)[\\/]"
                     r"""(?:[^\\/\n]+(?=[\\/])|[^\\/\s]*[^\\/\s)\]'",;.:])""")
 # Other folders, kept to their last part: Windows (either slash), a UNC share, POSIX (not a URL's //, not ~).
 _WINDOWS = re.compile(rf"\b[A-Za-z]:[\\/](?:[^\\/{_STOP}]+[\\/])*([^\\/{_END}]*)")
@@ -40,11 +39,16 @@ _POSIX = re.compile(rf"(?<![\w.:/~\\])/(?:[^/{_STOP}]+/)+([^/{_END}]*)")
 
 def without_paths(text: str, home: str | None = None) -> str:
     """``text`` with no user's folder in it: a home folder (this machine's ``home`` or any ``/Users/…``,
-    ``/home/…``, ``C:\\Users\\…``) becomes ``~``, and any other absolute path its last part after ``…/``."""
+    ``/home/…``, ``C:\\Users\\…``) becomes ``~``, and any other absolute path its last part after ``…/``. A URL
+    that names a host stays as it is (``file:///…`` names none)."""
+    return keeping_urls(text, lambda text: _scrubbed(text, home))
+
+
+def _scrubbed(text: str, home: str | None) -> str:
     home = home if home is not None else str(Path.home())
     if len(home) > 1:
         for form in {home, home.replace("\\", "/")}:
-            text = re.sub(_NOT_AFTER + re.escape(form) + r"(?=[\\/]|\b|$)", "~", text, flags=re.IGNORECASE)
+            text = re.sub(re.escape(form) + r"(?=[\\/]|\b|$)", "~", text, flags=re.IGNORECASE)
     text = _USERS.sub("~", text)
     text = _UNC.sub(lambda found: "…\\" + found.group(1), text)
     text = _WINDOWS.sub(lambda found: "…\\" + found.group(1), text)

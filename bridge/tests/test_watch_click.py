@@ -953,6 +953,9 @@ async def test_on_linux_the_desktops_own_ui_over_the_control_ends_it_without_the
     (r"not built (C:\Users\Ann Smith\osk\helper.exe); run the build", "not built; run the build"),
     (r"on \\server\share\osk\helper.exe now", "on a file now"),
     ("open /usr/lib/x.so failed", "open a file failed"),
+    ("helper file:///home/alice/h failed", "helper file:a file failed"),
+    ("ld -L/home/alice/lib failed", "ld -L~/lib failed"),
+    ("url http://localhost:8080/home/alice/x now", "url http://localhost:8080/home/alice/x now"),
 ])
 def test_paths_are_left_out_of_a_reason_and_urls_are_not(said, left):
     from openskydive_bridge.watch_area import _no_paths
