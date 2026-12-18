@@ -76,7 +76,8 @@ def checks(windows: list[dict]) -> list[tuple[bool, str]]:
 
 
 async def begin_and_check(mcp_file: Path, x: "ring.X") -> list[tuple[bool, str]]:
-    remote = RemoteControl(lambda: AppLink.open(read_endpoint(mcp_file)))
+    # The overlay's page may still be loading under Xvfb when the link opens: wait a minute for its answer.
+    remote = RemoteControl(lambda: AppLink.open(read_endpoint(mcp_file)), accept_timeout=60)
     results = []
     try:
         started = await remote.begin("Linux smoke test: show the ring", "act")
@@ -124,7 +125,10 @@ def main() -> int:
             linked = wait_for(mcp_file.exists, 60)
             results.append((bool(linked), "the app wrote its MCP link file within 60 s"))
             if linked:
-                results += asyncio.run(begin_and_check(mcp_file, x))
+                try:
+                    results += asyncio.run(begin_and_check(mcp_file, x))
+                except Exception as error:  # noqa: BLE001 - reported as a failed check, with what was on screen
+                    results.append((False, f"the task through the MCP link: {type(error).__name__}: {error}"))
             if not all(ok for ok, _ in results):
                 print("windows with a title on the X server:", titled(x))
             results.append((app.poll() is None, "the app is still running"))
