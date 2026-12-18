@@ -5,7 +5,7 @@
 
 It starts the app in demo mode (OPENSKYDIVE_FAKE=1) with its settings and data in a temporary folder, turns on the
 MCP link there, and begins a task through it as another agent would, so the edge ring shows. Then, on the X server:
-- the bar's window appears;
+- the bar's window is built at start, and shows once the task begins;
 - four ring strips are mapped, each RING_PX (6) px thin at a scale of 1, with an empty input shape, and the pointer at
   the middle of each lands in the window under it (qa/live/linux_ring_check.py's checks, which this imports);
 - the ring goes away once the task is finished;
@@ -69,6 +69,10 @@ async def begin_and_check(mcp_file: Path, x: "ring.X") -> list[tuple[bool, str]]
     try:
         started = await remote.begin("Linux smoke test: show the ring", "act")
         results.append((bool(started.get("task")), f"a task began through the MCP link: {started}"))
+        bar = await asyncio.to_thread(
+            wait_for, lambda: [w for w in ring.read(x, False) if w["title"] == ring.BAR and w["viewable"]], 20)
+        results.append((bool(bar), "the bar's window showed within 20 s of the task's start"
+                        + (f" ({bar[0]['width']}x{bar[0]['height']})" if bar else "")))
         shown = await asyncio.to_thread(
             wait_for, lambda: len([w for w in strips(x) if w["viewable"]]) == ring.STRIPS, 20)
         results.append((bool(shown), "the ring showed within 20 s of the task's start"))
@@ -104,12 +108,12 @@ def main() -> int:
     with open(log, "wb") as output:
         app = subprocess.Popen([a.app], stdout=output, stderr=subprocess.STDOUT, env=env)
         try:
-            bar = wait_for(lambda: [w for w in ring.read(x, False) if w["title"] == ring.BAR and w["viewable"]], 60)
-            results.append((bool(bar), "the bar's window appeared within 60 s"
-                            + (f" ({bar[0]['width']}x{bar[0]['height']})" if bar else "")))
+            # The bar is built at start and stays hidden until a task begins.
+            built = wait_for(lambda: [w for w in ring.read(x, False) if w["title"] == ring.BAR], 60)
+            results.append((bool(built), "the app built the bar's window within 60 s"))
             linked = wait_for(mcp_file.exists, 30)
             results.append((bool(linked), "the app wrote its MCP link file"))
-            if bar and linked:
+            if built and linked:
                 results += asyncio.run(begin_and_check(mcp_file, x))
             results.append((app.poll() is None, "the app is still running"))
         finally:
