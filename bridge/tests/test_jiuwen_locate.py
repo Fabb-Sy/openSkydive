@@ -105,6 +105,41 @@ async def test_where_input_can_be_read_watch_and_click_is_offered_too(monkeypatc
     assert "region" in request["tools"][-1]["function"]["parameters"]["properties"]
 
 
+async def test_on_linux_with_text_recognition_of_its_own_watch_and_click_and_its_area_mode_are_offered(monkeypatch):
+    from openskydive_bridge import foreground, screen_text
+
+    recognize = lambda image: {"source": "linuxRapidOCR", "lines": []}  # noqa: E731
+    monkeypatch.setattr(jiuwen_local_tools, "desktop_idle", lambda: lambda: 5.0)
+    monkeypatch.setattr(jiuwen_local_tools.sys, "platform", "linux")
+    monkeypatch.setattr(screen_text, "recognizer", lambda system=None: recognize)
+    monkeypatch.setattr(foreground, "front_reader", lambda: lambda: 5)
+    monkeypatch.setattr(jiuwen_local_tools, "desk_input", lambda system=None: StillDesk())
+    request = await _first_request({"OPENSKYDIVE_LOCATE": ""}, Model(), monkeypatch)
+    assert [t["function"]["name"] for t in request["tools"]] == [*FAST_PATH_TOOLS, "locate", "watch_and_click"]
+    assert "region" in request["tools"][-1]["function"]["parameters"]["properties"]
+
+
+def test_on_linux_the_loops_looks_and_locates_check_read_the_text_with_it(monkeypatch):
+    from openskydive_bridge import screen_text
+
+    recognize = lambda image: {"source": "linuxRapidOCR", "lines": []}  # noqa: E731
+    monkeypatch.setattr(jiuwen_local_tools, "desktop_idle", lambda: lambda: 5.0)
+    monkeypatch.setattr(screen_text, "recognizer", lambda system=None: recognize)
+    monkeypatch.setattr(jiuwen_local_tools, "desk_input", lambda system=None: StillDesk())
+    monkeypatch.setattr(jiuwen_local_tools, "choose", lambda env: Model())
+    monkeypatch.setattr(jiuwen_local_tools, "area_frames", lambda: None)
+
+    async def authorize(title, code):
+        return None
+
+    tools, _ = jiuwen_local_tools.local_tools({}, lambda name, arguments: None, authorize, lambda kind, data: None,
+                                              step=lambda name, arguments: None, holds=lambda: 0, front=lambda: 5,
+                                              system="linux")
+    loop = next(tool for tool in tools if isinstance(tool, jiuwen_local_tools.WatchAndClickTool))._loop
+    assert loop._read._recognize is recognize  # noqa: SLF001
+    assert recognize in [cell.cell_contents for cell in tools[0]._locate._check.__closure__]  # noqa: SLF001
+
+
 async def test_where_the_pointer_and_input_by_kind_cannot_be_read_region_is_not_offered(monkeypatch):
     from openskydive_bridge import foreground
 
@@ -135,8 +170,11 @@ async def test_where_the_app_in_front_cannot_be_read_region_is_not_offered(monke
 
 @pytest.mark.parametrize("platform, env", [("linux", {}), ("darwin", {"OPENSKYDIVE_LOCATE_DEVICE": "cpu"})])
 async def test_without_text_recognition_or_on_the_cpu_watch_and_click_is_not_offered(monkeypatch, platform, env):
+    from openskydive_bridge import screen_text
+
     monkeypatch.setattr(jiuwen_local_tools, "desktop_idle", lambda: lambda: 5.0)
     monkeypatch.setattr(jiuwen_local_tools.sys, "platform", platform)
+    monkeypatch.setattr(screen_text, "recognizer", lambda system=None: None)  # Linux without RapidOCR
     request = await _first_request({"OPENSKYDIVE_LOCATE": "", **env}, Model(), monkeypatch)
     assert [t["function"]["name"] for t in request["tools"]] == [*FAST_PATH_TOOLS, "locate"]
     assert "## watch_and_click" not in _system(request)

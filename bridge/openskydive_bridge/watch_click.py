@@ -57,6 +57,7 @@ from .app_selector import DESCRIPTION as APP_DESCRIPTION
 from .app_selector import ambiguous, explain, selector
 from .plan_steps import app_handle
 from .point_check import check_code, new_mark, parse
+from .screen_text import Recognizer, filled
 from .same_control import Control, buttons_corner, control, differs, quoted, seen, touches
 from .watch_area import GRACE, AreaClicker, area_preview
 from .window_frames import Frame, frame_from_result, unusable, window_of
@@ -210,10 +211,12 @@ class TextFrames:
 
     TITLE = "Look at the app"
 
-    def __init__(self, call: Call, authorize: Authorize, clock: Callable[[], float] = time.monotonic):
+    def __init__(self, call: Call, authorize: Authorize, clock: Callable[[], float] = time.monotonic,
+                 recognize: Recognizer | None = None):
         self._call = call
         self._authorize = authorize
         self._clock = clock
+        self._recognize = recognize  # where the driver has no text recognition (Linux): ``screen_text``
 
     async def __call__(self, app: str | int, window: int | None = None) -> tuple[Frame, dict] | str:
         """The look, its time being when it was asked for (what is clicked is at most that old plus the wait)."""
@@ -236,6 +239,9 @@ class TextFrames:
         found = parse(result, mark)
         if found is None:
             return "the driver's reply had no text recognition lines for the picture"
+        found = await filled(found, result, self._recognize)
+        if isinstance(found, str):
+            return found
         return frame, found
 
 

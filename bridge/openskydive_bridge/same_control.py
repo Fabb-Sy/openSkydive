@@ -44,7 +44,9 @@ from .window_frames import Frame
 
 # The window's own buttons (close, minimize, zoom or maximize), in points, from the corner they sit in: never clicked
 # by a repeated click (a zoom clicked by mistake takes the window to full screen). macOS: top left; Windows: top right.
-WINDOW_BUTTONS = {"darwin": ((84, 44), "left"), "win32": ((140, 32), "right")}
+# Linux: the window manager's frame is not in the window's picture, but an app that draws its own title bar (Chrome,
+# GTK header bars) puts them inside it, top right by default; kept out as on Windows, a little taller.
+WINDOW_BUTTONS = {"darwin": ((84, 44), "left"), "win32": ((140, 32), "right"), "linux": ((140, 48), "right")}
 BACKING = 2  # capture px per point assumed (the larger, so the corner kept out is never too small)
 ICON = 40  # px of the capture: the control's square where no text is under the point
 SLACK = 3  # px of the picture around a line that still count as on it
