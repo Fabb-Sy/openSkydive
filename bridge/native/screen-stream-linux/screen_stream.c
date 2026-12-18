@@ -29,6 +29,11 @@
 //     (override-redirect menus and tooltips included; the compositor's overlay excluded) makes the state
 //     WIN_COVERED, in the header and in the frame's slot. Nothing is confirmed while covered. A stacking order
 //     that cannot be read counts as covered.
+//     With --cover-area x,y,w,h (root coordinates, X pixels: the area the loop clicks in, as on macOS) only a
+//     window over that part of the target counts, every window as above, openSkydive's own included; the area
+//     moves with the window. It is rounded outwards to whole pixels. An area that is not four finite numbers with
+//     a size above 0, or not wholly inside the window when the stream starts, is not used: the whole window counts,
+//     as without the flag.
 //   * With --own-pid, openSkydive's own click-through strips (the edge ring) are not over the target, and nothing
 //     else is let through: a window above counts as over it unless all of these are read and hold. Its input shape
 //     is empty (SHAPE 1.1: the X server sends it no pointer event, nor any window inside it); its thinner side is at
@@ -53,6 +58,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -194,6 +200,8 @@ typedef struct {
     const char *front_own;
     unsigned long own_pid;  // openSkydive's process: its click-through strips are not over the target (0: none are)
     int without_shape, without_res;  // tests: act as if the X server lacked SHAPE or X-Resource
+    int has_cover;     // --cover-area given and read as four numbers (whether it is used: set_cover_area)
+    double cover[4];   // root coordinates when given: x, y, w, h
 } Options;
 
 static Options opts = {.fps = 60, .slots = 3};
@@ -217,6 +225,9 @@ static void parse_args(int argc, char **argv) {
             if (sscanf(NEXT(), "%lf,%lf,%lf,%lf", &r[0], &r[1], &r[2], &r[3]) != 4 || r[2] <= 0 || r[3] <= 0)
                 fail(2, "usage", "--rect wants x,y,w,h");
             opts.has_rect = 1;
+        } else if (!strcmp(a, "--cover-area")) {
+            double *r = opts.cover;  // not four numbers: not used (the whole window counts), as an unusable area
+            opts.has_cover = sscanf(NEXT(), "%lf,%lf,%lf,%lf", &r[0], &r[1], &r[2], &r[3]) == 4;
         } else if (!strcmp(a, "--window")) opts.window = parse_window(a, NEXT());
         else if (!strcmp(a, "--track-window")) opts.track_window = parse_window(a, NEXT());
         else if (!strcmp(a, "--fps")) opts.fps = atoi(NEXT());
@@ -529,10 +540,37 @@ static int covered(Window w, const Bounds *b) {
     return 0;
 }
 
-// The window's bounds and state now, covered included.
+// --cover-area, from the window's origin, once it is found usable (set_cover_area); else the whole window counts.
+static int cover_used, cover_dx, cover_dy, cover_w, cover_h;
+
+// Takes --cover-area against the window's bounds when the stream starts: rounded outwards, it must be wholly inside.
+static void set_cover_area(const Bounds *start) {
+    const double *r = opts.cover;
+    if (!opts.has_cover) return;
+    for (int i = 0; i < 4; i++)
+        if (!isfinite(r[i]) || fabs(r[i]) > 1e6) return;
+    if (r[2] <= 0 || r[3] <= 0) return;
+    double x0 = floor(r[0]), y0 = floor(r[1]), x1 = ceil(r[0] + r[2]), y1 = ceil(r[1] + r[3]);
+    if (x0 < start->x || y0 < start->y || x1 > (double)start->x + start->w || y1 > (double)start->y + start->h)
+        return;
+    cover_dx = (int)x0 - start->x;
+    cover_dy = (int)y0 - start->y;
+    cover_w = (int)(x1 - x0);
+    cover_h = (int)(y1 - y0);
+    cover_used = 1;
+}
+
+// The window's bounds and state now, covered included: a window over the area (--cover-area), or over any of it.
 static Bounds state_of(Window w) {
     Bounds b = bounds_of(w);
-    if (b.state == WIN_ON_SCREEN && covered(w, &b)) b.state = WIN_COVERED;
+    Bounds over = b;
+    if (cover_used) {
+        over.x = b.x + cover_dx;
+        over.y = b.y + cover_dy;
+        over.w = cover_w;
+        over.h = cover_h;
+    }
+    if (b.state == WIN_ON_SCREEN && covered(w, &over)) b.state = WIN_COVERED;
     return b;
 }
 
@@ -858,6 +896,8 @@ static void run_window(void) {
     if (segment.shmaddr == (void *)-1) fail(5, "shm", "shmat failed: %s", strerror(errno));
     if (!attached || x_errors != before) fail(5, "shm", "the X server could not attach the shared image");
 
+    Bounds found = bounds_of(win);
+    set_cover_area(&found);
     Bounds start = state_of(win);
     if (start.state == WIN_COVERED) fail(2, "window", "window %lu is covered by another window", opts.window);
     if (start.state != WIN_ON_SCREEN || start.w != attr.width || start.h != attr.height)

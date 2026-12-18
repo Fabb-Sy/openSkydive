@@ -138,8 +138,9 @@ def test_a_stopped_stream_says_why():
 class Module:
     ScreenStreamError = screen_stream.ScreenStreamError
 
-    def __init__(self, windows, offered=None, fail=None):
-        self.windows, self._offered, self.fail, self.started = windows, offered, fail, []
+    def __init__(self, windows, offered=None, fail=None, moved=(0, 0)):
+        self.windows, self._offered, self.fail, self.started, self.moved = windows, offered, fail, [], moved
+        self.streams = []
 
     def offered(self):
         return self._offered
@@ -155,9 +156,15 @@ class Module:
                 if module.fail:
                     raise screen_stream.ScreenRecordingPermission(module.fail)
                 module.started.append(options)
+                if options.get("window_id") is not None:  # where the helper found the window when it started
+                    found = next(w for w in module.windows if w["id"] == options["window_id"])
+                    self.start_window = screen_stream.Window(found["x"] + module.moved[0], found["y"] + module.moved[1],
+                                                             found["width"], found["height"], 0)
                 return self
 
-        return Stream([])
+        stream = Stream([])
+        self.streams.append(stream)
+        return stream
 
 
 def test_the_stream_is_started_on_the_window_at_the_drivers_scale_with_its_area_watched_or_not_at_all(monkeypatch):
@@ -185,8 +192,9 @@ def test_the_stream_is_started_on_the_window_at_the_drivers_scale_with_its_area_
 
 def test_only_macos_gets_a_stream_that_says_what_is_over_the_area(monkeypatch):
     """darwin: always a CoveredWindowStream (``cover``), its helper asked to read the windows over the area. Linux and
-    Windows: a plain WindowStream with no ``cover`` and no cover option to their helpers, so ``watch_area`` asks them
-    nothing, as before this change."""
+    Windows: a plain WindowStream with no ``cover``, so ``watch_area`` asks them nothing. The Windows helper gets no
+    cover option; the Linux one gets the area alone (``cover_area``: its covered state counts a window over the area
+    only), never a window of ours to let through by name."""
     caption = 'Window 0: "Board", App: Board'
     monkeypatch.setattr(area_stream, "x11_title", lambda window_id: None)  # no X server here
     for system in ("darwin", "linux", "win32"):
@@ -201,7 +209,8 @@ def test_only_macos_gets_a_stream_that_says_what_is_over_the_area(monkeypatch):
                 assert {"cover_area", "cover_own", "cover_pass"} <= set(options)
             else:
                 assert type(opened) is WindowStream and not hasattr(opened, "cover"), system
-                assert not any(key.startswith("cover") for key in options), (system, options)
+                covers = {key for key in options if key.startswith("cover")}
+                assert covers == ({"cover_area"} if system == "linux" and area else set()), (system, options)
 
 
 def test_the_area_is_watched_in_screen_points_at_the_drivers_scale():
@@ -470,6 +479,37 @@ def test_our_own_process_is_the_bridges_parent_or_the_one_named_and_only_if_it_i
     assert own_app_pid({"OPENSKYDIVE_APP_PID": "43"}, parent=lambda: 40, program=program) is None  # gone
     assert own_app_pid({"OPENSKYDIVE_APP_PID": "x"}, parent=lambda: 40, program=program) is None
     assert own_app_pid({}, parent=lambda: 1, program=program) is None  # orphaned
+
+
+def test_on_linux_the_helper_is_told_the_area_where_windows_over_it_count_and_without_one_the_whole_window(
+        monkeypatch):
+    monkeypatch.setattr(area_stream, "own_app_pid", lambda: None)
+    monkeypatch.setattr(area_stream.sys, "platform", "linux")
+    caption = 'Window 0: "Board", App: Board'
+    module = Module([window()])
+    open_window_stream(caption, "Board", (600, 500), (100, 50, 300, 250), module=module, system="linux")
+    assert module.started[0]["cover_area"] == (110, 70, 200, 200)  # root pixels, as macOS's in screen points
+    assert not {"cover_own", "cover_pass"} & set(module.started[0])  # no window of ours is let through by name
+    module = Module([window()])
+    open_window_stream(caption, "Board", (600, 500), module=module, system="linux")
+    assert "cover_area" not in module.started[0]  # the helper then counts a window over any of the window
+
+
+@pytest.mark.parametrize("moved", [(30, 0), (0, -1), (0.6, 0)])
+def test_on_linux_a_window_that_moved_while_the_stream_started_gets_no_stream(monkeypatch, moved):
+    # The area went to the helper in root pixels from the window list's place; the helper keeps it from where it found
+    # the window. A move in between would have it watch beside the area, so the stream is not used.
+    monkeypatch.setattr(area_stream, "own_app_pid", lambda: None)
+    monkeypatch.setattr(area_stream.sys, "platform", "linux")
+    caption = 'Window 0: "Board", App: Board'
+    module = Module([window()], moved=moved)
+    why = open_window_stream(caption, "Board", (600, 500), (100, 50, 300, 250), module=module, system="linux")
+    assert why == "the window moved while the screen stream started" and module.streams[0].closed
+    module = Module([window()], moved=(0.4, 0))  # the helper's place in points, the list's in whole pixels
+    assert isinstance(open_window_stream(caption, "Board", (600, 500), (100, 50, 300, 250), module=module,
+                                         system="linux"), WindowStream)
+    module = Module([window()], moved=(30, 0))  # with no area the whole window counts, wherever it is
+    assert isinstance(open_window_stream(caption, "Board", (600, 500), module=module, system="linux"), WindowStream)
 
 
 @pytest.mark.parametrize("own,expected", [(40, {"own_pid": 40}), (None, {})])
