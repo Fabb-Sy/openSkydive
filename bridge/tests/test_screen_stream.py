@@ -1,5 +1,6 @@
 """The screen stream's reader, against a stand-in helper with synthetic frames (and the real helper when it is built)."""
 
+import subprocess
 import sys
 import threading
 import os
@@ -378,3 +379,83 @@ def test_no_confirmation_before_the_first_callback(helper):
     with stream(helper, "--no-frames") as s:
         time.sleep(0.1)
         assert s.confirmed() is None and s.latest() is None
+
+
+# -- windows over the area (cover) ----------------------------------------------------------
+
+
+def test_the_helper_publishes_the_windows_over_the_area(helper):
+    with stream(helper, window_id=5, cover_area=(100.0, 200.0, 4.0, 2.0), cover_own="dev.own") as s:
+        s.wait_newer(0, timeout=5)
+        latest = s.cover()
+        assert latest.state == ss.COVER_CLEAR and latest.why() is None and 0 <= (ss.now_ns() - latest.ns) / 1e9 < 1
+    with stream(helper, "--cover-script", "2,3", window_id=5, cover_area=(100.0, 200.0, 4.0, 2.0)) as s:
+        s.wait_newer(0, timeout=5)
+        latest = s.cover()
+        assert latest.state == ss.COVER_COVERED and (latest.count, latest.window, latest.pid) == (3, 900, 901)
+        assert latest.why() == "another window is over the area (window 900 of process 901 and 2 more)"
+    with stream(helper, window_id=5) as s:
+        s.wait_newer(0, timeout=5)
+        assert s.cover() is None  # not asked to publish it
+
+
+def test_a_cover_area_is_passed_to_the_helper_and_wants_the_window_it_is_in(helper):
+    s = stream(helper, window_id=5, cover_area=(1, 2, 3, 4), cover_own="dev.own")
+    assert s._args[s._args.index("--cover-area") + 1] == "1.0,2.0,3.0,4.0"
+    assert s._args[s._args.index("--cover-own") + 1] == "dev.own"
+    with pytest.raises(ValueError):
+        stream(helper, cover_area=(1, 2, 3, 4))
+
+
+def test_what_each_cover_state_says():
+    assert ss.Cover(ss.COVER_CLEAR, 0).why() is None
+    assert ss.Cover(ss.COVER_COVERED, 0, 1, 7, 8).why() == "another window is over the area (window 7 of process 8)"
+    assert ss.Cover(ss.COVER_OFF_DISPLAY, 0).why() == "the area is not all on one display"
+    assert "unknown cover state 9" in ss.Cover(9, 0).why()  # never taken for "nothing over it"
+
+
+def test_a_one_shot_cover_read_and_its_failures(monkeypatch):
+    asked = []
+
+    def answer(said):
+        def run(flags, helper, timeout):
+            asked.append((flags, timeout))
+            if isinstance(said, Exception):
+                raise said
+            return said
+        return run
+
+    monkeypatch.setattr(ss, "_list", answer({"state": 2, "count": 1, "window": 7, "pid": 8, "over": []}))
+    got = ss.read_cover(42, (1, 2, 3, 4), "dev.own", timeout=0.5)
+    assert (got.state, got.count, got.window, got.pid) == (2, 1, 7, 8) and got.ns <= ss.now_ns()
+    assert asked[-1] == (["--list-cover", "42", "--cover-area", "1.0,2.0,3.0,4.0", "--cover-own", "dev.own"], 0.5)
+    for said in ({"state": 1}, ["x"], subprocess.CalledProcessError(5, "helper")):
+        monkeypatch.setattr(ss, "_list", answer(said))
+        with pytest.raises(ss.ScreenStreamError):
+            ss.read_cover(42, (1, 2, 3, 4))
+    monkeypatch.setattr(ss, "_list", answer(subprocess.TimeoutExpired("helper", 0.5)))
+    with pytest.raises(subprocess.TimeoutExpired):  # the caller's timeout: area_stream takes it for "cannot tell"
+        ss.read_cover(42, (1, 2, 3, 4))
+
+
+@pytest.mark.skipif(ss.offered() is not None, reason="the macOS helper is not built here")
+def test_the_real_helper_reads_the_windows_over_an_area():
+    """The Swift helper on this Mac: an area on no display is said so, by the stream and by the one-shot read alike;
+    the one-shot read of a real window's own area names only windows that overlap it (no Screen Recording needed)."""
+    windows = [w for w in ss.list_windows() if w["layer"] == 0 and w["width"] > 50 and w["height"] > 50]
+    if not windows:
+        pytest.skip("no normal window on screen")
+    target = windows[-1]  # the back-most: whatever is over it is named
+    nowhere = (-100000.0, -100000.0, 10.0, 10.0)
+    with ss.ScreenStream(region=(10, 20, 32, 16), window_id=target["id"], synthetic=(64, 32), fps=60,
+                         cover_area=nowhere) as s:
+        s.wait_newer(0, timeout=5)
+        assert s.cover().state == ss.COVER_OFF_DISPLAY
+    assert ss.read_cover(target["id"], nowhere).state == ss.COVER_OFF_DISPLAY
+    own = (target["x"], target["y"], target["width"], target["height"])
+    got = ss.read_cover(target["id"], own)
+    assert got.state in (ss.COVER_CLEAR, ss.COVER_COVERED, ss.COVER_OFF_DISPLAY)
+    if got.state == ss.COVER_COVERED:
+        over = next(w for w in ss.list_windows() if w["id"] == got.window)
+        assert over["x"] < own[0] + own[2] and own[0] < over["x"] + over["width"]
+        assert over["y"] < own[1] + own[3] and own[1] < over["y"] + over["height"]

@@ -16,6 +16,12 @@
 //   * Every complete or idle ScreenCaptureKit callback is recorded in the header (confirmed_ns, confirmed_seq,
 //     idle_count; guarded by its own sequence lock), so a reader can tell "still the same picture as of T"
 //     from "no callback since T".
+//   * With --cover-area the helper also reads, every 10 ms, the on-screen windows in front of the tracked window
+//     (CoreGraphics' window list, front to back) and publishes whether any of them overlaps that area (screen
+//     points), and whether the area lies on one display. Every window counts, transparent or not, except those
+//     of the app whose bundle id --cover-own names (openSkydive's own overlays). Guarded by its own sequence lock;
+//     the time is when the read began. A read that fails publishes nothing, so the reader sees the stamp age.
+//     --list-cover WINDOW --cover-area ... prints one such read with the windows that count, and exits.
 //   * On failure it prints one JSON line {"error": kind, "message": ...} on stderr and exits:
 //     2 usage, 3 permission, 4 stream stopped, 5 system.
 //   * It exits (and unlinks the shared memory) on stdin EOF (the parent closed it or died),
@@ -23,6 +29,7 @@
 
 import CShim
 import CoreGraphics
+import AppKit
 import CoreMedia
 import CoreVideo
 import Foundation
@@ -31,9 +38,9 @@ import ScreenCaptureKit
 // MARK: - Layout (must match screen_stream.py)
 
 let kMagic: UInt32 = 0x5353_534F  // "OSSS"
-let kVersion: UInt32 = 1
+let kVersion: UInt32 = 2
 let kFourCC_BGRA: UInt32 = 0x4247_5241
-let kSlotTable = 256
+let kSlotTable = 512
 let kSlotMetaSize = 96
 let kPage = 16384
 
@@ -49,6 +56,9 @@ enum H {  // header field offsets
     // The app in front (``--front-own``): a sequence lock, its pid (0: none), when that read began, and flags
     // (1: it is the app whose bundle id --front-own names, i.e. openSkydive's own bar).
     static let frontSeq = 216, frontPID = 224, frontNS = 232, frontFlags = 240
+    // Windows over the area (``--cover-area``): a sequence lock, the state (kCover*), when that read began, how many
+    // windows overlap the area, and the first of them (front-most): its window number and owner pid.
+    static let coverSeq = 248, coverState = 256, coverNS = 264, coverCount = 272, coverWindow = 280, coverPID = 288
 }
 
 enum S {  // per-slot meta offsets
@@ -58,6 +68,8 @@ enum S {  // per-slot meta offsets
 
 // Window states, as written in the header and in each slot.
 let kWinNone: UInt64 = 0, kWinOnScreen: UInt64 = 1, kWinOffScreen: UInt64 = 2, kWinGone: UInt64 = 3
+// Cover states: nothing over the area; a window over it; the area is not all on one display.
+let kCoverClear: UInt64 = 1, kCoverCovered: UInt64 = 2, kCoverOffDisplay: UInt64 = 3
 
 // MARK: - Small utilities
 
@@ -93,6 +105,9 @@ struct Options {
     var listDisplays = false
     var listWindows = false
     var frontOwn: String? = nil  // publish the app in front; this bundle id is flagged as openSkydive's own
+    var coverArea: CGRect? = nil  // publish the windows over this area (global points) in front of the tracked window
+    var coverOwn: String? = nil  // windows of the app with this bundle id do not count as over the area
+    var listCover: CGWindowID? = nil  // print one cover read for this window and exit
 }
 
 func parseArgs() -> Options {
@@ -127,10 +142,19 @@ func parseArgs() -> Options {
         case "--list-displays": o.listDisplays = true
         case "--list-windows": o.listWindows = true
         case "--front-own": o.frontOwn = next(a)
+        case "--cover-area":
+            let p = next(a).split(separator: ",").compactMap { Double($0) }
+            guard p.count == 4, p[2] > 0, p[3] > 0 else { fail(2, "usage", "--cover-area wants x,y,w,h") }
+            o.coverArea = CGRect(x: p[0], y: p[1], width: p[2], height: p[3])
+        case "--cover-own": o.coverOwn = next(a)
+        case "--list-cover":
+            guard let v = UInt32(next(a)) else { fail(2, "usage", "--list-cover wants a window number") }
+            o.listCover = v
         default: fail(2, "usage", "unknown argument \(a)")
         }
     }
-    if !o.listDisplays && !o.listWindows {
+    if o.listCover != nil && o.coverArea == nil { fail(2, "usage", "--list-cover needs --cover-area") }
+    if !o.listDisplays && !o.listWindows && o.listCover == nil {
         if o.shm.isEmpty { fail(2, "usage", "--shm is required") }
         if o.fps < 1 || o.fps > 240 { fail(2, "usage", "--fps must be 1...240") }
         if o.slots < 2 || o.slots > 8 { fail(2, "usage", "--slots must be 2...8") }
@@ -138,6 +162,9 @@ func parseArgs() -> Options {
             fail(2, "usage", "--window captures the window alone; it takes no --rect or --track-window")
         }
         if let s = o.scale, !(s > 0 && s <= 4) { fail(2, "usage", "--scale must be in (0, 4]") }
+        if o.coverArea != nil && o.window == nil && o.trackWindow == nil {
+            fail(2, "usage", "--cover-area needs the window it is in (--window or --track-window)")
+        }
     }
     return o
 }
@@ -186,6 +213,60 @@ func windowBounds(_ id: CGWindowID) -> (CGRect, UInt64) {
     else { return (.zero, kWinGone) }
     let on = w[kCGWindowIsOnscreen as String] as? Bool ?? false
     return (r, on ? kWinOnScreen : kWinOffScreen)
+}
+
+/// Which apps' windows do not count as over the area: those whose bundle id is `bundle` (openSkydive's own).
+final class OwnApps {
+    let bundle: String?
+    private var known: [pid_t: Bool] = [:]
+    init(_ bundle: String?) { self.bundle = bundle }
+
+    func contains(_ pid: pid_t) -> Bool {
+        guard let bundle = bundle, pid > 0 else { return false }
+        if let v = known[pid] { return v }
+        let v = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == bundle
+        known[pid] = v
+        return v
+    }
+}
+
+struct CoverRead {
+    var state = kCoverClear
+    var count: UInt64 = 0
+    var window: UInt64 = 0  // the front-most window over the area, 0: none
+    var pid: UInt64 = 0
+    var over: [[String: Any]] = []  // what counts, for --list-cover
+}
+
+/// The windows in front of `id` that overlap `area` (global points), front to back: all of them, whatever their
+/// alpha or layer, except `own`'s; nil when the window list cannot be read.
+func coverOf(_ id: CGWindowID, area: CGRect, own: OwnApps, detail: Bool = false) -> CoverRead? {
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], id) as? [[String: Any]] else {
+        return nil
+    }
+    var read = CoverRead()
+    for w in list {
+        let pid = w[kCGWindowOwnerPID as String] as? Int ?? 0
+        if own.contains(pid_t(truncatingIfNeeded: pid)) { continue }
+        if let b = w[kCGWindowBounds as String] as? NSDictionary,
+           let r = CGRect(dictionaryRepresentation: b as CFDictionary)
+        {
+            let i = r.intersection(area)
+            if i.isNull || i.width <= 0 || i.height <= 0 { continue }
+        }  // a window whose bounds cannot be read counts as over the area
+        read.count += 1
+        if read.window == 0 {
+            read.window = UInt64(w[kCGWindowNumber as String] as? UInt32 ?? 0)
+            read.pid = UInt64(max(0, pid))
+        }
+        if detail, var info = windowInfo(w) {
+            info["alpha"] = w[kCGWindowAlpha as String] as? Double ?? -1
+            read.over.append(info)
+        }
+    }
+    if read.count > 0 { read.state = kCoverCovered }
+    if !activeDisplays().contains(where: { CGDisplayBounds($0).contains(area) }) { read.state = kCoverOffDisplay }
+    return read
 }
 
 func resolveDisplay(_ o: Options, around: CGRect?) -> CGDirectDisplayID {
@@ -364,6 +445,20 @@ final class FrameSlots {
         put64(H.frontSeq, g &+ 2)
     }
 
+    /// The latest read of the windows over the area. One writer (the cover queue).
+    func setCover(_ c: CoverRead, atNS: UInt64) {
+        let g = get64(H.coverSeq)
+        put64(H.coverSeq, g &+ 1)  // odd: being written
+        osd_fence()
+        put64(H.coverState, c.state)
+        put64(H.coverNS, atNS)
+        put64(H.coverCount, c.count)
+        put64(H.coverWindow, c.window)
+        put64(H.coverPID, c.pid)
+        osd_fence()
+        put64(H.coverSeq, g &+ 2)
+    }
+
     /// A callback whose frame was not published: confirmations vouch for nothing until the next publish.
     func dropped(atNS: UInt64) {
         unpublished = true
@@ -471,6 +566,23 @@ func trackWindow(_ id: CGWindowID, _ slot: FrameSlots) {
         let (r, s) = windowBounds(id)
         slot.setWindow(r, s)
     }
+    t.resume()
+    keep.append(t)
+}
+
+/// Publish the windows over the area every 10 ms (and once now), each time read anew; a read that fails publishes
+/// nothing, so the stamp ages and the reader asks the system itself.
+func trackCover(_ id: CGWindowID, _ slot: FrameSlots, area: CGRect, own: String?) {
+    let apps = OwnApps(own)
+    let q = DispatchQueue(label: "screen-stream.cover", qos: .userInitiated)
+    func read() {
+        let at = nowNS()  // before the read: the answer is at least this new
+        if let c = coverOf(id, area: area, own: apps) { slot.setCover(c, atNS: at) }
+    }
+    q.sync { read() }
+    let t = DispatchSource.makeTimerSource(queue: q)
+    t.schedule(deadline: .now() + .milliseconds(10), repeating: .milliseconds(10), leeway: .milliseconds(2))
+    t.setEventHandler { read() }
     t.resume()
     keep.append(t)
 }
@@ -608,6 +720,7 @@ func runCapture(_ o: Options) async {
                           windowID: windowID, mode: mode)
     slotRef = slot
     if windowID != 0 { trackWindow(windowID, slot) }
+    if windowID != 0, let area = o.coverArea { trackCover(windowID, slot, area: area, own: o.coverOwn) }
     let out = Output(slot: slot)
     let stream = SCStream(filter: filter, configuration: cfg, delegate: out)
     let q = DispatchQueue(label: "screen-stream.capture", qos: .userInteractive)
@@ -631,6 +744,7 @@ func runSynthetic(_ o: Options, _ w: Int, _ h: Int) {
                           windowID: o.trackWindow ?? 0, mode: 0)
     slotRef = slot
     if let id = o.trackWindow { trackWindow(id, slot) }
+    if let id = o.trackWindow, let area = o.coverArea { trackCover(id, slot, area: area, own: o.coverOwn) }
     let q = DispatchQueue(label: "screen-stream.synthetic", qos: .userInteractive)
     let timer = DispatchSource.makeTimerSource(flags: .strict, queue: q)
     var n: UInt64 = 0
@@ -690,6 +804,12 @@ if opts.listWindows {
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
         as? [[String: Any]] ?? []
     printJSON(list.compactMap(windowInfo))
+}
+if let id = opts.listCover, let area = opts.coverArea {
+    guard let c = coverOf(id, area: area, own: OwnApps(opts.coverOwn), detail: true) else {
+        fail(5, "system", "the window list could not be read")
+    }
+    printJSON(["state": c.state, "count": c.count, "window": c.window, "pid": c.pid, "over": c.over])
 }
 if opts.synthetic == nil && getenv("OSD_SCREEN_STREAM_DISCLAIMED") == nil { relaunchDisclaimed() }
 installExitWatchers()

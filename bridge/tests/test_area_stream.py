@@ -110,20 +110,99 @@ class Module:
         return Stream([])
 
 
-def test_the_stream_is_started_on_the_windows_place_at_the_drivers_scale_or_not_at_all():
+def test_the_stream_is_started_on_the_window_at_the_drivers_scale_with_its_area_watched_or_not_at_all():
+    own = "dev.thinkflowlab.openskydive"
     module = Module([window()])
-    opened = open_window_stream('Window 0: "Board", App: Board', "Board", (600, 500), module=module)
-    assert isinstance(opened, WindowStream) and area_stream.MODE == "region"
-    assert module.started == [{"region": (10, 20, 600, 500), "window_id": 1, "scale": 1.0, "front_own": "dev.thinkflowlab.openskydive"}]
-    module = Module([window()])
-    open_window_stream('Window 0: "Board", App: Board', "Board", (600, 500), module=module, mode="window")
-    assert module.started == [{"region": None, "window_id": 1, "scale": 1.0, "front_own": "dev.thinkflowlab.openskydive"}]  # its own pixels
     caption = 'Window 0: "Board", App: Board'
+    opened = open_window_stream(caption, "Board", (600, 500), (100, 50, 300, 250), module=module)
+    assert isinstance(opened, WindowStream) and area_stream.MODE == "window"
+    # its own pixels; the area in screen points, for the windows over it
+    assert module.started == [{"region": None, "window_id": 1, "scale": 1.0, "front_own": own,
+                               "cover_area": (110, 70, 200, 200), "cover_own": own}]
+    module = Module([window()])
+    open_window_stream(caption, "Board", (600, 500), module=module, mode="region")
+    assert module.started == [{"region": (10, 20, 600, 500), "window_id": 1, "scale": 1.0, "front_own": own,
+                               "cover_area": (10.0, 20.0, 600.0, 500.0), "cover_own": own}]  # no area: the window
     assert open_window_stream(caption, "Board", (600, 500), module=Module([], offered="not macOS")) == "not macOS"
     assert "no on-screen window" in open_window_stream(caption, "Board", (600, 500), module=Module([]))
     assert "does not name its app" in open_window_stream("Window 0", "Board", (600, 500), module=Module([window()]))
     refused = open_window_stream(caption, "Board", (600, 500), module=Module([window()], fail="no Screen Recording"))
     assert refused.startswith("the screen stream could not start") and "Screen Recording" in refused
+
+
+def test_the_area_is_watched_in_screen_points_at_the_drivers_scale():
+    from openskydive_bridge.area_stream import cover_area
+
+    assert cover_area(window(), 1.0, (100, 50, 300, 250)) == (110, 70, 200, 200)
+    big = window(width=3000, height=2000)  # the driver's picture at half its points
+    assert cover_area(big, 0.5, (100, 50, 300, 250)) == (210, 120, 400, 400)
+    assert cover_area(big, 0.5, None) == (10.0, 20.0, 3000.0, 2000.0)
+
+
+def test_with_a_stale_cover_read_the_system_is_asked_with_cover_wait():
+    from openskydive_bridge.area_stream import COVER_WAIT
+
+    asked = []
+    module = Module([window()])
+
+    def read_cover(window_id, area, own, timeout):
+        asked.append((window_id, area, own, timeout))
+        return screen_stream.Cover(screen_stream.COVER_CLEAR, 0)
+
+    module.read_cover = read_cover
+    opened = open_window_stream('Window 0: "Board", App: Board', "Board", (600, 500), (100, 50, 300, 250),
+                                module=module)
+    assert opened.cover() == (True, None)  # the stand-in stream publishes nothing: the system is asked
+    assert asked == [(1, (110, 70, 200, 200), "dev.thinkflowlab.openskydive", COVER_WAIT)]
+
+
+def test_what_is_over_the_area_comes_from_the_helper_only_while_its_read_is_current():
+    """``cover``: the helper's read if at most COVER_GAP old; otherwise the system once more; with no answer from it,
+    not known (the loop stops). Covered, or the area off the display, is said either way; never taken for clear."""
+    from openskydive_bridge.area_stream import COVER_GAP
+
+    now = 2_000_000_000
+    fresh, stale = now - 20_000_000, now - int((COVER_GAP + 0.01) * 1e9)
+    frames, asks = Frames([]), []
+
+    def ask():
+        asks.append(1)
+        if isinstance(answer[0], BaseException):
+            raise answer[0]
+        return answer[0]
+
+    answer = [screen_stream.Cover(screen_stream.COVER_CLEAR, now)]
+    source = WindowStream(frames, (600, 500), now_ns=lambda: now, monotonic=lambda: 100.0, ask_cover=ask)
+    frames.cover = lambda: frames.latest
+    frames.latest = screen_stream.Cover(screen_stream.COVER_CLEAR, fresh)
+    assert source.cover() == (True, None) and not asks
+    frames.latest = screen_stream.Cover(screen_stream.COVER_COVERED, fresh, 1, 7, 8)
+    assert source.cover() == (True, "another window is over the area (window 7 of process 8)") and not asks
+    frames.latest = screen_stream.Cover(screen_stream.COVER_OFF_DISPLAY, fresh)
+    assert source.cover() == (True, "the area is not all on one display")
+    for latest in (screen_stream.Cover(screen_stream.COVER_CLEAR, stale), None,
+                   screen_stream.Cover(screen_stream.COVER_CLEAR, now + 5_000_000)):  # stale, none yet, from ahead
+        frames.latest = latest
+        asks.clear()
+        assert source.cover() == (True, None) and asks == [1], latest  # the system says nothing is over it
+    frames.latest = screen_stream.Cover(screen_stream.COVER_CLEAR, stale)
+    answer[0] = screen_stream.Cover(screen_stream.COVER_COVERED, now, 2, 7, 8)
+    assert source.cover()[0] is True and "window 7" in source.cover()[1]
+    import subprocess
+
+    for error in (screen_stream.ScreenStreamError("x"), subprocess.TimeoutExpired("helper", 0.5), OSError("x")):
+        answer[0] = error
+        known, why = source.cover()
+        assert not known and type(error).__name__ in why  # not known: never "nothing over it"
+
+    def broken():
+        raise screen_stream.ScreenStreamError("closed")
+
+    frames.cover = broken
+    answer[0] = screen_stream.Cover(screen_stream.COVER_CLEAR, now)
+    asks.clear()
+    assert source.cover() == (True, None) and asks == [1]
+    assert WindowStream(Frames([]), (600, 500)).cover() == (False, "the windows over the area were not read")
 
 
 def test_a_still_frame_is_handed_out_again_only_on_the_streams_own_recent_confirmation_of_it():

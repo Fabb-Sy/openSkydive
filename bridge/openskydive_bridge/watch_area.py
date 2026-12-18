@@ -176,6 +176,7 @@ WHY = {
     "window_changed": "the window is not the one agreed to any more",
     "outside_changed": "the window around the area changed",
     "covered": "something came over the area",
+    "cover_unknown": "whether another window was over the area could not be read",
     "new_text": "new words showed in the area",
     "absent": "the target did not show in the area",
     "no_reaction": "the clicks did not change anything",
@@ -648,6 +649,11 @@ class AreaClicker:
                 if note is not None:
                     ended, detail = "held", note
                     break
+                if source is not None:  # last before the click: nothing over the area its frames cannot show
+                    why = await self._cover_now(source, cycle)
+                    if why is not None:
+                        ended, detail = why
+                        break
                 sent = self._clock()
                 age = sent - looked.frame.taken_at
                 if age > MAX_AGE:  # the bridge's answer took the time: this one is not sent, and it ends here
@@ -728,7 +734,7 @@ class AreaClicker:
         started = self._clock()
         try:
             part, backdrop = _window_part(looked)
-            opened = await self._run(self._frames, looked.frame.caption, window[1], part)
+            opened = await self._run(self._frames, looked.frame.caption, window[1], part, tuple(area))
         except Exception as error:  # noqa: BLE001 - an opener that fails leaves the driver every cycle
             opened = f"the frame source could not open ({type(error).__name__})"
         if isinstance(opened, str):
@@ -811,6 +817,23 @@ class AreaClicker:
                 return app
         cycle["front_from"] = "system"
         return self._front()
+
+    async def _cover_now(self, source: FrameSource, cycle: dict) -> tuple[str, str] | None:
+        """Why no click may go now because of what is over the area (``covered``, ``cover_unknown``), or None, from
+        a source that can tell (``cover``). A source whose frames are its window's own pixels offers it; another window
+        over the area shows in none of them (nor in the driver's picture), so it is asked before every click."""
+        read = getattr(source, "cover", None)
+        if read is None:
+            return None
+        started = self._clock()
+        try:
+            known, why = await self._run(read)
+        except Exception as error:  # noqa: BLE001 - unknown is not "nothing over it"
+            known, why = False, f"the frame source failed ({type(error).__name__})"
+        cycle["cover_ms"] = round((self._clock() - started) * 1000, 1)
+        if not known:
+            return "cover_unknown", why or "no answer"
+        return None if why is None else ("covered", why)
 
     def _close_source(self, source: FrameSource) -> None:
         try:

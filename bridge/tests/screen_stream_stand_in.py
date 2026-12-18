@@ -5,7 +5,9 @@ Frames are filled with the low byte of their sequence number (blue), the sequenc
 and 0x7F (red). Test-only flags make it fail the ways the real helper can:
 ``--fail permission|usage`` (exit before ready), ``--silent`` (never ready), ``--frames N`` (then stay
 alive but publish nothing more), ``--exit-after N`` (exit with a stream error after N frames), and
-``--window-script x,y,w,h,state;...`` (the tracked window's place, one entry per frame, the last kept).
+``--window-script x,y,w,h,state;...`` (the tracked window's place, one entry per frame, the last kept) and, with
+``--cover-area``, ``--cover-script state,count;...`` (the windows over the area, one entry per tick, the last kept;
+default: nothing over it) and ``--cover-once`` (read once, then never again: a stalled helper).
 """
 
 import argparse
@@ -62,6 +64,11 @@ def main():
     p.add_argument("--front-pid", type=int, default=4242)
     p.add_argument("--front-is-own", action="store_true")
     p.add_argument("--front-once", action="store_true")  # read once, then never again (a stalled helper)
+    # as the helper: the windows over --cover-area, published each tick
+    p.add_argument("--cover-area")
+    p.add_argument("--cover-own")
+    p.add_argument("--cover-script", default="")
+    p.add_argument("--cover-once", action="store_true")
     a = p.parse_args()
     if a.fail == "permission":
         fail(3, "permission", "ScreenCaptureKit refused (stand-in). Grant Screen Recording, then retry.")
@@ -127,6 +134,20 @@ def main():
 
     front_now()
 
+    covers = [tuple(int(v) for v in item.split(",")) for item in a.cover_script.split(";") if item]
+    cover = [0, 0]  # lock, ticks
+
+    def cover_now():
+        if not a.cover_area or (a.cover_once and cover[0]):
+            return
+        state, count = covers[min(cover[1], len(covers) - 1)] if covers else (ss.COVER_CLEAR, 0)
+        cover[0] += 2
+        cover[1] += 1
+        t = time.clock_gettime_ns(getattr(time, "CLOCK_UPTIME_RAW", time.CLOCK_MONOTONIC))
+        ss._COVER.pack_into(mm, ss._COVER_AT, cover[0], state, t, count, 900 if count else 0, 901 if count else 0)
+
+    cover_now()
+
     def confirmed(is_idle):
         confirm[1] += is_idle
         confirm[0] += 2
@@ -137,6 +158,7 @@ def main():
         time.sleep(0.05)
     while True:
         front_now()
+        cover_now()
         if a.idle_after and seq >= a.idle_after:
             if a.unpublished_before_idle and not confirm[2]:
                 confirm[2] = True  # as the helper's ``dropped``: nothing is vouched for until the next publish

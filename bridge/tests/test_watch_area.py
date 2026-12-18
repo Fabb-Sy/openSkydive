@@ -14,7 +14,7 @@ from openskydive_bridge.authorizer import valid_preview
 from openskydive_bridge.frame_source import Shot
 from openskydive_bridge.pixels import decode
 from openskydive_bridge.watch_area import (ABSENT_FRAMES, CHECK_DEADLINE, CHECK_EVERY, FIRST_STALE_LIMIT, HALF_SECOND,
-                                          MAX_AGE,
+                                          MAX_AGE, WHY,
                                           MODEL_PAD, MODEL_SIDE, NO_REACTION, REACT_WAIT, area_box, model_scale,
                                           model_view, placed)
 from openskydive_bridge.watch_click import WatchAndClick, click_code
@@ -756,8 +756,8 @@ class Stream:
         self.desk, self.frames, self.age, self.change_after = desk, list(frames), age, change_after
         self.seq, self.calls, self.closed, self.opened = 0, 0, False, []
 
-    def open(self, caption, title, content):
-        self.opened.append((caption, title, content))
+    def open(self, caption, title, content, area):
+        self.opened.append((caption, title, content, area))
         return self
 
     def next(self, after, wait):
@@ -811,6 +811,55 @@ def test_a_stream_whose_first_frame_does_not_agree_with_the_drivers_picture_is_n
     desk = StreamDesk([{"lit": (2, 3)}] * 2 + moving(4, start=3))
     done = go(loop(desk, frames=lambda *args: "no screen stream helper here"), most=3)
     assert done.record["frames"] == "no screen stream helper here" and done.clicks == 3
+
+
+class CoveringStream(Stream):
+    """As ``Stream``, whose frames are its window's own pixels: it says before each click what is over the area,
+    ``covers`` in turn ((known, why); an exception is raised), the last kept."""
+
+    def __init__(self, desk, frames, covers, **kwargs):
+        super().__init__(desk, frames, **kwargs)
+        self.covers, self.asked = list(covers), 0
+
+    def cover(self):
+        self.asked += 1
+        said = self.covers[min(self.asked, len(self.covers)) - 1]
+        if isinstance(said, BaseException):
+            raise said
+        return said
+
+
+def test_with_a_stream_of_the_windows_own_pixels_nothing_is_clicked_while_another_window_is_over_the_area():
+    over = "another window is over the area (window 900 of process 901)"
+    desk = StreamDesk([{"lit": (2, 3)}])
+    stream = CoveringStream(desk, [{"lit": (2, 3)}] + moving(6, start=3), [(True, None)] * 2 + [(True, over)])
+    done = go(loop(desk, frames=stream.open))
+    assert done.ended == "covered" and over in done.text and stream.closed
+    assert done.clicks == 2 and len(clicked(desk)) == 2 and stream.asked == 3  # asked before every click
+    assert "read_to_click_ms" not in done.record["cycles"][-1] and "cover_ms" in done.record["cycles"][-1]
+    assert stream.opened[0][3] == tuple(REGION)  # the source watches the agreed area
+
+
+def test_with_a_stream_of_the_windows_own_pixels_a_cover_that_cannot_be_told_stops_before_the_click():
+    for said, why in (((False, "the windows over the area could not be read (TimeoutExpired)"), "TimeoutExpired"),
+                      ((False, None), "no answer"), (RuntimeError("helper gone"), "RuntimeError")):
+        desk = StreamDesk([{"lit": (2, 3)}])
+        stream = CoveringStream(desk, [{"lit": (2, 3)}] + moving(4, start=3), [said])
+        done = go(loop(desk, frames=stream.open))
+        assert done.ended == "cover_unknown" and why in done.text and done.clicks == 0 and not clicked(desk), said
+        assert "could not be read" in WHY["cover_unknown"]
+
+
+def test_without_a_frame_source_nothing_is_asked_about_windows_over_the_area():
+    """Off macOS (no frame source: Windows, Linux) and where the stream is not used, the loop is as it was: the
+    driver every cycle, no cover read."""
+    desk = StreamDesk([{"lit": (2, 3)}] * 2 + moving(4, start=3))
+    done = go(loop(desk), most=3)
+    assert done.clicks == 3 and done.record.get("frames") is None
+    assert not any("cover_ms" in c for c in done.record["cycles"])
+    desk = StreamDesk([{"lit": (2, 3)}] * 2 + moving(4, start=3))
+    done = go(loop(desk, frames=lambda *args: "no frame source on linux"), most=3)
+    assert done.clicks == 3 and not any("cover_ms" in c for c in done.record["cycles"])
 
 
 def test_with_a_stream_the_window_moving_ends_it_at_once():

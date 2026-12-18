@@ -30,6 +30,11 @@ picture with the window where it was then. :func:`window_change` says when the t
 changed size, went off screen or closed since the stream started; a region stream must then be
 restarted around the window's new place.
 
+A stream given ``cover_area`` (screen points, inside the tracked window) also publishes, read anew every 10 ms,
+whether another window is over that area (:meth:`ScreenStream.cover`, a :class:`Cover`): a window capture shows the
+window's own pixels even where another window covers it, so what is over it is read from the window list.
+:func:`read_cover` asks the same of the system once, without a stream.
+
 Times are ``CLOCK_UPTIME_RAW`` nanoseconds (:func:`now_ns`), the clock of ScreenCaptureKit's display
 time.
 
@@ -56,8 +61,8 @@ from typing import Any
 
 # Shared-memory layout; must match bridge/native/screen-stream/Sources/openskydive-screen-stream/main.swift.
 MAGIC = 0x5353534F  # "OSSS"
-VERSION = 1
-SLOT_TABLE = 256
+VERSION = 2
+SLOT_TABLE = 512
 SLOT_META = 96
 _HEAD = struct.Struct("<8I2Q6d2Q3I4x")  # magic..displayID, slotOffset, slotStride, region, scale, latest, seen, pid, window, mode
 _LATEST, _SEEN = 96, 104
@@ -67,6 +72,8 @@ _CONFIRM = struct.Struct("<4Q")  # confirmSeq (lock), confirmed_seq, confirmed_n
 _CONFIRM_AT = 184
 _FRONT = struct.Struct("<4Q")  # frontSeq (lock), pid, read_ns, flags (1: openSkydive's own) at 216 (``front_own``)
 _FRONT_AT = 216
+_COVER = struct.Struct("<6Q")  # coverSeq (lock), state, read_ns, count, first window, its pid at 248 (``cover_area``)
+_COVER_AT = 248
 _SLOT = struct.Struct("<6Q4dQ")  # gen, seq, display, publish, arrival, pts, window x, y, w, h, state
 
 # Tracked window states.
@@ -75,6 +82,9 @@ _STATE_WORDS = {
     WINDOW_OFF_SCREEN: "the window is not on screen (minimized, hidden or on another desktop space)",
     WINDOW_GONE: "the window was closed",
 }
+
+# Cover states (``cover_area``): nothing over the area; a window over it; the area not all on one display.
+COVER_CLEAR, COVER_COVERED, COVER_OFF_DISPLAY = 1, 2, 3
 
 _SLICE = 0.25  # the longest wait_newer blocks before it looks whether the stream was closed
 
@@ -165,6 +175,32 @@ class FrontApp:
     pid: int
     ns: int
     own: bool
+
+
+@dataclass(frozen=True)
+class Cover:
+    """The windows over an area as the helper read them at ``ns`` (:func:`now_ns` clock; when the read began).
+
+    ``state`` is ``COVER_CLEAR`` (no window in front of the tracked one overlaps the area), ``COVER_COVERED``
+    (``count`` do; ``window`` and ``pid`` name the front-most) or ``COVER_OFF_DISPLAY`` (the area is not all on one
+    display). Every window counts, whatever its transparency, except openSkydive's own (``cover_own``)."""
+
+    state: int
+    ns: int
+    count: int = 0
+    window: int = 0
+    pid: int = 0
+
+    def why(self) -> str | None:
+        """Why nothing may be clicked in the area, or None when nothing is over it."""
+        if self.state == COVER_CLEAR:
+            return None
+        if self.state == COVER_OFF_DISPLAY:
+            return "the area is not all on one display"
+        if self.state == COVER_COVERED:
+            more = f" and {self.count - 1} more" if self.count > 1 else ""
+            return f"another window is over the area (window {self.window} of process {self.pid}{more})"
+        return f"the helper gave an unknown cover state {self.state}"
 
 
 @dataclass(frozen=True)
@@ -304,11 +340,28 @@ def find_window(windows: list[dict], app: str, size: tuple[float, float] | None 
     return f"{len(found)} windows of {app} match" if found else f"no on-screen window of {app} matches"
 
 
-def _list(flag: str, helper: Path | None) -> list[dict]:
+def read_cover(window_id: int, area: Rect, own: str | None = None, helper: Path | None = None,
+               timeout: float = 10.0) -> Cover:
+    """One read of the windows over ``area`` (screen points) in front of window ``window_id``, by the helper's
+    one-shot ``--list-cover``: what a running stream publishes, asked of the system now (no Screen Recording needed).
+    Raises :class:`ScreenStreamError` (or ``subprocess.TimeoutExpired``) when there is no answer."""
+    args = ["--list-cover", str(int(window_id)), "--cover-area", ",".join(repr(float(v)) for v in area)]
+    if own:
+        args += ["--cover-own", own]
+    started = now_ns()
+    try:
+        said = _list(args, helper, timeout)
+        return Cover(int(said["state"]), started, int(said["count"]), int(said["window"]), int(said["pid"]))
+    except (subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
+        raise ScreenStreamError(f"the helper could not read the windows over the area ({type(error).__name__})") from error
+
+
+def _list(flag: str | list[str], helper: Path | None, timeout: float = 10.0):
     reason = offered(helper=helper)
     if reason:
         raise ScreenStreamUnavailable(reason)
-    out = subprocess.run([str(helper or helper_path()), flag], check=True, capture_output=True, timeout=10)
+    flags = [flag] if isinstance(flag, str) else list(flag)
+    out = subprocess.run([str(helper or helper_path()), *flags], check=True, capture_output=True, timeout=timeout)
     return json.loads(out.stdout)
 
 
@@ -333,7 +386,8 @@ class ScreenStream:
     def __init__(self, region: Rect | None = None, window_id: int | None = None, fps: int = 60,
                  scale: float | None = None, cursor: bool = False, slots: int = 3,
                  helper: Path | str | None = None, synthetic: tuple[int, int] | None = None,
-                 start_timeout: float = 10.0, extra_args: list[str] | None = None, front_own: str | None = None):
+                 start_timeout: float = 10.0, extra_args: list[str] | None = None, front_own: str | None = None,
+                 cover_area: Rect | None = None, cover_own: str | None = None):
         if region is None and window_id is None and synthetic is None:
             raise ValueError("give a region, a window, or both")
         self._helper = Path(helper) if helper is not None else helper_path()
@@ -348,6 +402,12 @@ class ScreenStream:
             args.append("--cursor")
         if front_own:  # the helper also publishes the app in front; this bundle id is flagged as openSkydive's own
             args += ["--front-own", front_own]
+        if cover_area is not None:  # the helper also publishes the windows over this area (screen points)
+            if window_id is None:
+                raise ValueError("cover_area needs the window it is in (window_id)")
+            args += ["--cover-area", ",".join(repr(float(v)) for v in cover_area)]
+            if cover_own:
+                args += ["--cover-own", cover_own]
         if synthetic is not None:
             args += ["--synthetic", f"{synthetic[0]}x{synthetic[1]}"]
         self._args = args + list(extra_args or [])
@@ -512,6 +572,16 @@ class ScreenStream:
             if lock & 1 == 0 and struct.unpack_from("<Q", mm, _FRONT_AT)[0] == lock:
                 return None if lock == 0 else FrontApp(pid, ns, bool(flags & 1))
         raise ScreenStreamError("could not read the helper's front app")
+
+    def cover(self) -> Cover | None:
+        """The windows over the area as the helper last read them (started with ``cover_area``), or None before its
+        first read."""
+        mm = self._live()
+        for _ in range(100):
+            lock, state, ns, count, window, pid = _COVER.unpack_from(mm, _COVER_AT)
+            if lock & 1 == 0 and struct.unpack_from("<Q", mm, _COVER_AT)[0] == lock:
+                return None if lock == 0 else Cover(state, ns, count, window, pid)
+        raise ScreenStreamError("could not read the helper's windows over the area")
 
     def confirmed(self) -> Confirmed | None:
         """The latest complete-or-idle callback (see :class:`Confirmed`), or None before the first."""

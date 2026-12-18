@@ -43,6 +43,10 @@ class FrameSource(Protocol):
     # A source without it is read anew from the driver on a still screen. (``watch_area`` asks with getattr.)
     # Optional: ``front() -> (known, pid)``, the app in front as ``foreground`` reads it, where the source can tell it
     # cheaply and currently; ``known`` False: the loop asks the system itself.
+    # Optional: ``cover() -> (known, why)``, whether another window is over the area now (``why`` None: nothing is).
+    # A source whose frames are the window's own pixels (another window over it does not show) must offer it: the
+    # loop asks before every click and stops when one is over it (``covered``) or it cannot be told
+    # (``cover_unknown``). A source without it: the frames' pixels alone, as the driver's.
 
     def window_change(self) -> str | None:
         """Why the window is not where and as large as when the source opened (``moved``, ``changed size``, ``not
@@ -52,8 +56,9 @@ class FrameSource(Protocol):
         """Idempotent."""
 
 
-# (driver picture's caption, window title, the window's part of the picture in px) -> a source, or why there is none
-Opener = Callable[[str, str, tuple[int, int]], "FrameSource | str"]
+# (driver picture's caption, window title, the window's part of the picture in px, the agreed area in its px:
+# x0, y0, x1, y1) -> a source, or why there is none
+Opener = Callable[[str, str, tuple[int, int], tuple[int, int, int, int]], "FrameSource | str"]
 
 
 def opener(system: str | None = None) -> tuple[Opener | None, str]:
