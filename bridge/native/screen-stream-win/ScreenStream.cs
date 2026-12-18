@@ -205,6 +205,79 @@ namespace OpenSkydive.ScreenStream
         }
     }
 
+    // The window's app as the driver (computer-use 8f79c0b, NativeWindowApplication) names it: the window's
+    // AppUserModelID, and the Start menu's name for that ID when Start has one. Chrome gives each profile and each
+    // app window its own ID ("Chrome.<profile>.Default"), and without a Start entry the driver names the app by it.
+    static class AppId
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        struct PropertyKey { internal Guid Format; internal uint Id; }
+
+        [StructLayout(LayoutKind.Explicit, Size = 24)]
+        struct PropertyValue { [FieldOffset(0)] internal ushort Type; [FieldOffset(8)] internal IntPtr String; }
+
+        [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface PropertyStore
+        {
+            [PreserveSig] int GetCount(out uint count);
+            [PreserveSig] int GetAt(uint index, out PropertyKey key);
+            [PreserveSig] int GetValue(ref PropertyKey key, out PropertyValue value);
+        }
+
+        [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface ShellItem
+        {
+            [PreserveSig] int BindToHandler(IntPtr context, ref Guid handler, ref Guid iid, out IntPtr value);
+            [PreserveSig] int GetParent(out ShellItem parent);
+            [PreserveSig] int GetDisplayName(uint kind, out IntPtr value);
+        }
+
+        [DllImport("shell32.dll", ExactSpelling = true)]
+        static extern int SHGetPropertyStoreForWindow(IntPtr handle, ref Guid iid, out PropertyStore store);
+        [DllImport("ole32.dll", ExactSpelling = true)]
+        static extern int PropVariantClear(ref PropertyValue value);
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        static extern int SHCreateItemInKnownFolder(ref Guid folder, uint flags, string name, ref Guid iid, out ShellItem item);
+
+        // PKEY_AppUserModel_ID; null when the window has none.
+        internal static string Of(IntPtr window)
+        {
+            var iid = typeof(PropertyStore).GUID;
+            PropertyStore store;
+            if (SHGetPropertyStoreForWindow(window, ref iid, out store) < 0 || store == null) return null;
+            var key = new PropertyKey { Format = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), Id = 5 };
+            var value = new PropertyValue();
+            try
+            {
+                if (store.GetValue(ref key, out value) < 0 || value.Type != 31) return null;  // VT_LPWSTR
+                var id = Marshal.PtrToStringUni(value.String);
+                return String.IsNullOrWhiteSpace(id) || id.Length > 128 ? null : id;
+            }
+            finally
+            {
+                PropVariantClear(ref value);
+                Marshal.ReleaseComObject(store);
+            }
+        }
+
+        // The Start menu's (AppsFolder) name for the ID, or null.
+        internal static string StartName(string id)
+        {
+            if (String.IsNullOrWhiteSpace(id) || id.Length > 128 || id.IndexOfAny(new[] { '\\', '/', ':' }) >= 0) return null;
+            var folder = new Guid("1E87508D-89C2-42F0-8A7E-645A0F50CA58");
+            var iid = typeof(ShellItem).GUID;
+            ShellItem item;
+            if (SHCreateItemInKnownFolder(ref folder, 0, id, ref iid, out item) < 0 || item == null) return null;
+            IntPtr value = IntPtr.Zero;
+            try { return item.GetDisplayName(0, out value) < 0 ? null : Marshal.PtrToStringUni(value); }
+            finally
+            {
+                Marshal.FreeCoTaskMem(value);
+                Marshal.ReleaseComObject(item);
+            }
+        }
+    }
+
     sealed class Slots
     {
         internal readonly IntPtr Base;
@@ -482,10 +555,25 @@ namespace OpenSkydive.ScreenStream
             return names;
         }
 
+        // The process's names, then the window's AppUserModelID and its Start menu name (as the driver names the app),
+        // when they are not among them already. The process's first name stays the window's "app".
+        static List<string> WithAppId(List<string> process, IntPtr window, Dictionary<string, string> startNames)
+        {
+            string id = AppId.Of(window);
+            if (id == null) return process;
+            string start;
+            if (!startNames.TryGetValue(id, out start)) startNames[id] = start = AppId.StartName(id);
+            var n = new List<string>(process);
+            foreach (var name in new[] { id, start })
+                if (!String.IsNullOrWhiteSpace(name) && !n.Contains(name.Trim())) n.Add(name.Trim());
+            return n;
+        }
+
         static object ListWindows()
         {
             var list = new List<object>();
             var names = new Dictionary<uint, List<string>>();
+            var startNames = new Dictionary<string, string>();
             Native.EnumWindows((h, _) =>
             {
                 if (!Native.IsWindowVisible(h)) return true;
@@ -495,6 +583,7 @@ namespace OpenSkydive.ScreenStream
                 Native.GetWindowThreadProcessId(h, out pid);
                 List<string> n;
                 if (!names.TryGetValue(pid, out n)) names[pid] = n = Names(pid);
+                n = WithAppId(n, h, startNames);
                 var title = new StringBuilder(Native.GetWindowTextLengthW(h) + 1);
                 Native.GetWindowTextW(h, title, title.Capacity);
                 long ex = Native.GetWindowLongPtr(h, Native.GWL_EXSTYLE).ToInt64();

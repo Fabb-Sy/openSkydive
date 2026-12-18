@@ -53,6 +53,31 @@ def test_on_linux_the_window_is_found_by_its_read_title_and_size_on_the_whole_sc
     assert "no on-screen window" in match_window([window(title="")], "Board", "", (600, 500), by_app=False)
 
 
+def test_a_chrome_window_the_driver_names_by_its_app_id_is_found_by_the_names_the_windows_helper_lists():
+    """Measured on Windows Server 2025 with computer-use 8f79c0b: the driver names a Chrome window of its own profile
+    by the window's AppUserModelID ("Chrome.<profile>.Default", an --app window "Chrome.<url>.<profile>.Default"), not
+    "Google Chrome". The Windows helper lists that ID among the window's names, so the window is found by it."""
+    driver_app = "Chrome.127.0.0.1_/host.html.osdlocalmoht.Default"
+    chrome = window(app="Google Chrome", title="Blue square test", width=886, height=873) | {
+        "names": ["Google Chrome", "chrome", driver_app]}
+    other_profile = chrome | {"id": 2, "x": 900, "names": ["Google Chrome", "chrome", "Chrome.other.Default"]}
+    assert match_window([chrome, other_profile], driver_app, "Blue square test", (886, 873)) == (chrome, 1.0)
+    # Without the ID (main's helper), no window of that app is listed.
+    plain = chrome | {"names": ["Google Chrome", "chrome"]}
+    assert "none of its windows listed" in match_window([plain], driver_app, "Blue square test", (886, 873))
+
+
+def test_the_windows_helper_lists_each_windows_app_id_and_its_start_name():
+    """The helper adds the window's own AppUserModelID (PKEY_AppUserModel_ID) and Start's name for it to the names."""
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[1] / "native" / "screen-stream-win" / "ScreenStream.cs").read_text()
+    listing = source[source.index("static object ListWindows()"):source.index("static object ListDisplays()")]
+    assert "n = WithAppId(n, h, startNames);" in listing
+    assert '"9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"' in source and "Id = 5" in source  # PKEY_AppUserModel_ID
+    assert "SHGetPropertyStoreForWindow" in source and "1E87508D-89C2-42F0-8A7E-645A0F50CA58" in source  # AppsFolder
+
+
 class Frames:
     def __init__(self, frames, fail=None):
         self.frames, self.fail, self.closed, self.change = list(frames), fail, False, None
