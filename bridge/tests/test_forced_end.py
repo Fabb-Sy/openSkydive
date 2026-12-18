@@ -45,6 +45,9 @@ def test_the_bridge_ends_and_calls_nothing_more_when_the_app_is_ended_during_a_c
             events.append(json.loads(line))
 
         gone = time.time()
+        # Counted, not timed: on Windows time.time() moves in steps of about 15 ms, so a call made just before the
+        # question can carry the same time as this moment.
+        before = len(_calls(calls))
         bridge.stdout.close()  # nobody reads the bridge any more
         bridge.stdin.close()  # and its input ends
         try:
@@ -57,7 +60,7 @@ def test_the_bridge_ends_and_calls_nothing_more_when_the_app_is_ended_during_a_c
         bridge.wait()
 
     made = _calls(calls)
-    after = [(kind, round(at - gone, 2)) for kind, at in made if at >= gone]
+    after = [(kind, round(at - gone, 2)) for kind, at in made[before:]]
     assert not outlived and after == [], (
         f"outlived the app by {ENDS_WITHIN} s: {outlived}; calls after it was gone (kind, s): {after}")
     assert [kind for kind, _ in made] == ["model"], "one model call, then the question; nothing ran"
