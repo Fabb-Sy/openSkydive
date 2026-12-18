@@ -170,7 +170,8 @@ class Session:
         # its next model call, in the same run (no "stopped", the step numbers go on). A question open now
         # was asked for the old instruction: it is withdrawn, answered no, never taken as a yes; a pause
         # stays. An agent that cannot take one (classic, a driven task), or a run being stopped, goes on as
-        # it was: the app says so, and nothing is started over.
+        # it was: the app says so, and nothing is started over. Words the app typed while the task ran
+        # ("steer") are never a new run, also when the run has ended meanwhile.
         if self._running() and self._run.task == command.task:
             instruction = self._scope.instructions(_with_notes(command, command.text, self._scope))
             if self._arbiter.signal(new_instruction(instruction)):
@@ -178,6 +179,9 @@ class Session:
                 self._run.say("steer", state="taken")
             else:
                 self._run.say("steer", state="not_taken")
+            return
+        if command.fields.get("steer") is True:
+            self._emit(Event("steer", {"task": command.task, "state": "not_taken"}))
             return
         text = command.text
         if command.task not in self._conversations:

@@ -170,9 +170,12 @@ impl Hands {
     pub fn sent(&mut self, line: &str, host: &mut dyn Host) {
         let Ok(value) = serde_json::from_str::<Value>(line) else { return };
         let Some(kind) = field(&value, "type") else { return };
-        if kind == "follow_up" && self.running.is_some() && self.running.as_deref() == field(&value, "task") {
+        let steers = value.get("steer").and_then(Value::as_bool) == Some(true);
+        let same_task = self.running.is_some() && self.running.as_deref() == field(&value, "task");
+        if kind == "follow_up" && (steers || same_task) {
             // A new instruction for the task that runs: the agreement is over, but it is the same task. One started
             // by another agent stays so, and a question stays on screen until the bridge says it was withdrawn.
+            // Words typed while the task ran start nothing, also when it has ended meanwhile.
             self.restore(host);
             return;
         }
@@ -740,7 +743,17 @@ mod tests {
         assert!(host.calls.is_empty() && host.sent.is_empty());
     }
 
-    const STEER: &str = r#"{"dir":"command","type":"follow_up","task":"t1","text":"Not 30, make it 20"}"#;
+    const STEER: &str = r#"{"dir":"command","type":"follow_up","task":"t1","text":"Not 30, make it 20","steer":true}"#;
+
+    #[test]
+    fn words_typed_while_the_task_ran_start_nothing_once_it_has_ended() {
+        let (mut hands, mut host) = running();
+        hands.received(&event("done"), NOW, &mut host);
+        hands.sent(STEER, &mut host);
+        hands.received(&busy("t1", "a1", NOW + 30_000), NOW, &mut host);
+        assert_eq!(host.sent, [ready(false)]);
+        assert!(!hands.is_busy());
+    }
 
     #[test]
     fn a_new_instruction_for_the_running_task_keeps_its_question_until_the_bridge_withdraws_it() {

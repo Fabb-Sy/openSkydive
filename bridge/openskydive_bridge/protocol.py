@@ -32,6 +32,8 @@ _OPTIONAL: Mapping[str, Callable[[object], bool]] = {
     "notes": is_app_notes,
     "front_app": lambda value: isinstance(value, str),
     "ui": lambda value: isinstance(value, list) and all(isinstance(item, str) for item in value),
+    # A follow_up typed while the task ran: a new instruction for that run, never a new run.
+    "steer": lambda value: isinstance(value, bool),
 }
 
 

@@ -736,13 +736,29 @@ async def test_a_question_withdrawn_by_a_new_instruction_tells_the_model_of_the_
     reads that the call did not run because of the instruction, not that you said no."""
     agent = JiuwenAgent({})
 
+    from openskydive_bridge.authorizer import NOT_RUN
+
     async def withdrawn(title, code, **options):
         agent._steering.push("make it 20 instead")
-        return "Not run: the user said no."
+        return NOT_RUN["act"]
 
     agent._authorize = withdrawn
     agent._steering.started()
     assert await agent._gated("Send the reply", "app.element(5).click()") == STEERED_NOTE
+
+
+async def test_another_reason_a_call_did_not_run_stands_after_a_new_instruction():
+    """Private mode's note, say: the call was never going to run, and the model is told why."""
+    agent = JiuwenAgent({})
+    outside = "Not run: only TextEdit may be used in this task."
+
+    async def out_of_scope(title, code, **options):
+        agent._steering.push("make it 20 instead")
+        return outside
+
+    agent._authorize = out_of_scope
+    agent._steering.started()
+    assert await agent._gated("Click in Mail", 'computer.app("Mail").element(5).click()') == outside
 
 
 async def test_computer_use_code_that_calls_an_own_tool_is_not_run_or_asked_about():

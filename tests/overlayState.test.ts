@@ -738,6 +738,44 @@ describe("changing course while the task works", () => {
     expect(reduce(sending, { type: "steer", task: "t9", state: "taken" })).toBe(sending);
   });
 
+  it("gives the words back when the task ends before the bridge answered, and shows nothing of a run after it", () => {
+    // (review of 462c7cf) The words raced the end of the run: the bridge's answer comes after done, and the
+    // overlay must not take the task as running again.
+    const state = run(
+      [
+        { type: "ui/steer", text: "Not 30" },
+        { type: "done", task: "t1", summary: "ok", steps: 1 },
+        { type: "steer", task: "t1", state: "not_taken" },
+        { type: "thinking", task: "t1" },
+        { type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send" },
+      ],
+      working(),
+    );
+    expect(state).toMatchObject({ phase: "done", confirm: null, steering: { text: "Not 30", state: "ended" } });
+  });
+
+  it("takes one change at a time", () => {
+    const sending = reduce(working(), { type: "ui/steer", text: "Not 30" });
+    expect(reduce(sending, { type: "ui/steer", text: "Make it 20" })).toBe(sending);
+  });
+
+  it("shows two changes the agent read, in order", () => {
+    const state = run(
+      [
+        { type: "ui/steer", text: "Not 30" },
+        { type: "steer", task: "t1", state: "taken" },
+        { type: "ui/steer", text: "Make it 20" },
+        { type: "steer", task: "t1", state: "taken" },
+        { type: "steer", task: "t1", state: "read" },
+      ],
+      working(),
+    );
+    expect(state.instructions.map((given) => [given.text, given.after])).toEqual([
+      ["Not 30", 1],
+      ["Make it 20", 1],
+    ]);
+  });
+
   it("forgets the instructions with the task", () => {
     const state = run(
       [

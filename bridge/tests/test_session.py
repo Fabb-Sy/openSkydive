@@ -2066,3 +2066,26 @@ async def test_the_agent_reading_a_new_instruction_is_said_to_the_app():
     await overlay.send("follow_up", task="t1", text="Not 30, make it 20")
     await overlay.until("done")
     assert [e.fields["state"] for e in overlay.of("steer")] == ["taken", "read"]
+
+
+async def test_words_typed_while_the_task_ran_start_no_run_once_it_has_ended():
+    """(review of 462c7cf) The overlay still showed the task running and sent a new instruction; the bridge's run
+    had just ended. It must not start a run the overlay no longer shows: the words are not taken."""
+    agent = Steerable([READ])
+    overlay = Overlay(agent)
+    await overlay.start()
+    await overlay.until("done")
+    await overlay.send("follow_up", task="t1", text="Not 30, make it 20", steer=True)
+    await overlay.quiet()
+    assert agent.runs == 1 and agent.instructions == []
+    assert overlay.events[-1] == event("steer", state="not_taken")
+
+
+async def test_a_follow_up_after_the_task_ended_still_starts_a_run():
+    agent = Steerable([READ])
+    overlay = Overlay(agent)
+    await overlay.start()
+    await overlay.until("done")
+    await overlay.send("follow_up", task="t1", text="Now email it", steer=False)
+    await overlay.until("done", 2)
+    assert agent.runs == 2 and not overlay.of("steer")

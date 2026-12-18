@@ -554,6 +554,7 @@ const TAKES_REQUEST: readonly Phase[] = ["prompt", "done", "failed"];
 /** What the panel says of the last new instruction typed while the task works. */
 export function steerNote(state: OverlayState): string {
   const { steering } = state;
+  if (steering?.state === "ended") return "The task ended before your change reached it. Press Enter to send it as a follow-up.";
   if (steering === null || !isRunning(state.phase)) return "";
   switch (steering.state) {
     case "sending":
@@ -823,7 +824,8 @@ class Panel {
     const { steering } = state;
     if (steering !== this.shownSteering && steering !== null) {
       if (steering.state === "sending") this.input.value = "";
-      if (steering.state === "not_taken" && this.input.value === "") this.input.value = steering.text;
+      const givenBack = steering.state === "not_taken" || steering.state === "ended";
+      if (givenBack && this.input.value === "") this.input.value = steering.text;
     }
     this.shownSteering = steering;
     const note = steerNote(state);

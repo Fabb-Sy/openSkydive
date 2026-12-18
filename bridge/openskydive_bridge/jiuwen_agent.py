@@ -301,8 +301,8 @@ class JiuwenAgent(RealAgent):
                     if value is not None}
         note = await self._authorize(title, code, **options)
         # An instruction that came while the call was asked about is read before the call runs. A question it
-        # withdrew answers no; the model is told why: a new instruction, not your no.
-        return STEERED_NOTE if self.steered() else note
+        # withdrew answers no; the model is told why: a new instruction, not your no. Any other reason stands.
+        return STEERED_NOTE if self.steered() and _no_or_none(note) else note
 
 
     async def _looked(self, title: str, code: str) -> str | None:
@@ -320,7 +320,14 @@ class JiuwenAgent(RealAgent):
             return STEERED_NOTE
         may_look = self._part("may_look", None)
         note = await may_look(code) if may_look is not None else await self._authorize(title, code)
-        return STEERED_NOTE if self.steered() else note
+        return STEERED_NOTE if self.steered() and _no_or_none(note) else note
+
+
+def _no_or_none(note: str | None) -> bool:
+    """The call may run, or the answer was no (Skip, or a question a new instruction withdrew)."""
+    from .authorizer import NOT_RUN
+
+    return note is None or note == NOT_RUN["act"]
 
 
 class ToolkitDesktop:

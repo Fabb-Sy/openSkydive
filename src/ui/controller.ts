@@ -150,7 +150,7 @@ export class Controller {
     this.apply({ type: "ui/steer", text });
     const { steering } = this.state;
     if (this.state === before || steering === null) return;
-    this.sendForTask((task) => ({ type: "follow_up", task, text: steering.text, ui: [...OVERLAY_UI] }));
+    this.sendForTask((task) => ({ type: "follow_up", task, text: steering.text, steer: true, ui: [...OVERLAY_UI] }));
   }
 
   private stop(): void {

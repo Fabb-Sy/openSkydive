@@ -19,11 +19,16 @@ fn kind_and_task(line: &str) -> Option<(String, String)> {
     ))
 }
 
+/// A `follow_up` typed while the task ran: an instruction for that run, which the bridge never starts a run for.
+fn steers(line: &str) -> bool {
+    serde_json::from_str::<Value>(line).is_ok_and(|value| value.get("steer").and_then(Value::as_bool) == Some(true))
+}
+
 impl TaskTracker {
     /// Call with every command line handed to the bridge.
     pub fn sent(&mut self, line: &str) {
         if let Some((kind, task)) = kind_and_task(line) {
-            if STARTS.contains(&kind.as_str()) {
+            if STARTS.contains(&kind.as_str()) && !steers(line) {
                 self.live = Some(task);
             }
         }
@@ -98,6 +103,15 @@ mod tests {
         tracker.received(r#"{"dir":"event","type":"done","task":"t1","summary":"ok","steps":1}"#);
         tracker.sent(r#"{"dir":"command","type":"follow_up","task":"t1","text":"more"}"#);
         assert!(tracker.failure("gone").is_some());
+    }
+
+    #[test]
+    fn words_typed_while_the_task_ran_do_not_make_it_live_again() {
+        let mut tracker = TaskTracker::default();
+        tracker.sent(START);
+        tracker.received(r#"{"dir":"event","type":"done","task":"t1","summary":"ok","steps":1}"#);
+        tracker.sent(r#"{"dir":"command","type":"follow_up","task":"t1","text":"more","steer":true}"#);
+        assert!(!tracker.is_busy());
     }
 
     #[test]

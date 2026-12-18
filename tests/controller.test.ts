@@ -193,7 +193,7 @@ describe("Controller", () => {
     start();
     transport.deliver({ type: "step", task: "t1", n: 1, title: "Typing 30", dry: false });
     controller.handle({ type: "submit", text: "Not 30, make it 20" });
-    expect(transport.sent.at(-1)).toEqual({ type: "follow_up", task: "t1", text: "Not 30, make it 20", ui: ["confirm_picture"] });
+    expect(transport.sent.at(-1)).toEqual({ type: "follow_up", task: "t1", text: "Not 30, make it 20", steer: true, ui: ["confirm_picture"] });
     expect(last()).toMatchObject({ phase: "working", task: "t1", request: "Export this report" });
     expect(transport.sent.map((c) => c.type)).toEqual(["start", "follow_up"]);
   });
@@ -208,6 +208,26 @@ describe("Controller", () => {
     controller.handle({ type: "answer", allow: true });
     expect(transport.sent.map((c) => c.type)).toEqual(["start", "follow_up"]);
     expect(last()).toMatchObject({ phase: "thinking", confirm: null });
+  });
+
+  it("sends one change at a time: the next waits for the bridge's answer to this one", () => {
+    start();
+    controller.handle({ type: "submit", text: "Not 30" });
+    controller.handle({ type: "submit", text: "Make it 20" });
+    expect(transport.sent.map((c) => c.type)).toEqual(["start", "follow_up"]);
+    transport.deliver({ type: "steer", task: "t1", state: "taken" });
+    controller.handle({ type: "submit", text: "Make it 20" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", text: "Make it 20", steer: true });
+  });
+
+  it("sends a follow-up, not a change, once the task has ended", () => {
+    start();
+    controller.handle({ type: "submit", text: "Not 30" });
+    transport.deliver({ type: "done", task: "t1", summary: "ok", steps: 1 });
+    transport.deliver({ type: "steer", task: "t1", state: "not_taken" });
+    controller.handle({ type: "submit", text: "Not 30" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", text: "Not 30", previous_summary: "ok" });
+    expect(transport.sent.at(-1)).not.toHaveProperty("steer");
   });
 
   it("still lets a question be answered no while new words are on their way", () => {

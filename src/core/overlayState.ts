@@ -21,12 +21,12 @@ export interface StepRecord {
 
 /**
  * A new instruction typed while the task runs: `sending` until the bridge answers, then as the bridge said (see the
- * `steer` event). `after` is how many steps had come when the agent read it, so it shows in its place among them;
- * `null` until then.
+ * `steer` event), or `ended` when the task ended first and the words are given back. `after` is how many steps had
+ * come when the agent read it, so it shows in its place among them; `null` until then.
  */
 export interface Steering {
   text: string;
-  state: "sending" | SteerState;
+  state: "sending" | SteerState | "ended";
   after: number | null;
 }
 
@@ -278,7 +278,8 @@ export const takesSteering = (state: OverlayState): boolean => isRunning(state.p
 
 function steer(state: OverlayState, typed: string): OverlayState {
   const text = typed.trim();
-  if (!takesSteering(state) || text === "") return state;
+  // One at a time: the next waits until the bridge has answered for this one.
+  if (!takesSteering(state) || text === "" || state.steering?.state === "sending") return state;
   return { ...state, steering: { text, state: "sending", after: null } };
 }
 
@@ -303,6 +304,13 @@ function steered(state: OverlayState, said: SteerState): OverlayState {
   if (state.phase === "confirm") return { ...next, phase: "thinking" };
   if (state.phase === "paused" && state.resumeTo === "confirm") return { ...next, resumeTo: "thinking" };
   return next;
+}
+
+/** The task ended before the bridge answered for new words: they are given back, to send as a follow-up. */
+function unsent(state: OverlayState): OverlayState {
+  const { steering } = state;
+  if (steering?.state !== "sending" || isRunning(state.phase)) return state;
+  return { ...state, steering: { ...steering, state: "ended" } };
 }
 
 /** True once no more pointers can come: the known total is shown, or the agent has finished. */
@@ -470,9 +478,9 @@ function reduceTaskEvent(state: OverlayState, event: Exclude<AgentEvent, { type:
     case "undone":
       return { ...state, phase: "undone", message: event.summary };
     case "done":
-      return finish(state, event.summary);
+      return unsent(finish(state, event.summary));
     case "failed":
-      return { ...state, phase: "failed", message: event.reason, detail: event.detail, guide: null, confirm: null };
+      return unsent({ ...state, phase: "failed", message: event.reason, detail: event.detail, guide: null, confirm: null });
     case "stopped":
       return toIdle(state);
   }

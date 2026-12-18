@@ -1508,6 +1508,14 @@ describe("changing course while the task works", () => {
     expect(note()).toBe("This agent can't change course while it works. Stop it, then run your words again.");
   });
 
+  it("gives the words back as a follow-up when the task ended before they reached it", () => {
+    show(state([...working, { type: "ui/steer", text: "Not 30" }]));
+    show(state([...working, { type: "ui/steer", text: "Not 30" }, { type: "done", task: "t1", summary: "ok", steps: 1 }]));
+    expect(input().value).toBe("Not 30");
+    expect(input().disabled).toBe(false);
+    expect(note()).toBe("The task ended before your change reached it. Press Enter to send it as a follow-up.");
+  });
+
   it("takes the question's buttons away once the words withdrew it", () => {
     const ask: OverlayInput = { type: "confirm", task: "t1", id: "c1", question: "Send the reply?", allow: "Send" };
     show(state([...working, ask, { type: "ui/steer", text: "Not 30" }, { type: "steer", task: "t1", state: "taken" }]));
