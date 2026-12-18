@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "../build/native/linux/openskydive-screen-stream": "bridge/screen-stream-linux/openskydive-screen-stream"
+    }
+  }
+}

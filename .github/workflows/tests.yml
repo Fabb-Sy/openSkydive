@@ -135,6 +135,33 @@ jobs:
         working-directory: .
       - run: python -m pytest -q -rs tests/test_screen_stream.py
 
+  # The screen stream on Linux (X11): the helper (C) is built and the tests that run it run against it, under Xvfb
+  # with openbox (the window manager some of them need: framed windows, _NET_ACTIVE_WINDOW), and xterm and xdotool.
+  # The bridge job above has no helper built, so there these files skip.
+  bridge-linux-stream:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: bridge
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: X11 development files, Xvfb, openbox, xterm, xdotool, xwininfo (x11-utils)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential pkg-config libx11-dev libxext-dev libxcomposite-dev \
+            libxdamage-dev xvfb openbox xterm xdotool x11-utils
+      - run: python -m pip install --quiet -e ".[dev]" numpy
+      - run: scripts/build-screen-stream.sh
+        working-directory: .
+      - run: |
+          xvfb-run -a -s "-screen 0 1920x1080x24 +extension Composite" sh -c \
+            'openbox & sleep 1; python -m pytest -q -rs tests/test_screen_stream_linux.py tests/test_screen_stream.py'
+
   # The bridge reads the app's commands from a stdin pipe; on Windows a blocking read there once stalled the
   # first numpy import (bridge/tests/test_stdin_reader.py). Only that file runs here: the rest of the suite
   # assumes macOS or Linux.
@@ -152,3 +179,31 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install --quiet -e ".[dev]" numpy
       - run: python -m pytest -q tests/test_stdin_reader.py
+
+  # Every patch in scripts/computer-use-patches applies to the commit scripts/computer-use.ref pins, and a second run
+  # finds it applied. A shallow fetch of that one commit (about 18 MB, seconds); nothing is built. Windows too: its
+  # git checks out with CRLF line ends (core.autocrlf), as on the people's machines.
+  driver-patches:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Fetch the pinned computer-use commit
+        shell: bash
+        run: |
+          repo="$(sed -n 's/^repo=//p' scripts/computer-use.ref)"
+          ref="$(sed -n 's/^ref=//p' scripts/computer-use.ref)"
+          git init -q "$RUNNER_TEMP/computer-use"
+          git -C "$RUNNER_TEMP/computer-use" fetch -q --depth 1 "$repo" "$ref"
+          git -C "$RUNNER_TEMP/computer-use" checkout -q FETCH_HEAD
+      - run: python -m unittest discover -v -s scripts/tests -p test_computer_use_patches.py
+        env:
+          OPENSKYDIVE_CU_CHECKOUT: ${{ runner.temp }}/computer-use

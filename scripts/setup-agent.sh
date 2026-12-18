@@ -12,7 +12,8 @@ case "$CU_DIR" in /*) ;; *) CU_DIR="$PWD/$CU_DIR" ;; esac  # the same folder aft
 cu_value() { sed -n "s/^$1=//p" "$ROOT/scripts/computer-use.ref"; }
 CU_REPO="$(cu_value repo)"
 CU_REF="$(cu_value ref)"
-POINTER_UNIT="os_adapter/macos/Sources/Control/NativeElementPointerUnit.swift"  # patch-computer-use.sh edits it
+# Applies scripts/computer-use-patches and tells the user's own changes from the patches' (see the script).
+patches() { python3 "$ROOT/scripts/computer_use_patches.py" "$@"; }
 
 command -v uv >/dev/null || { echo "uv is needed: https://docs.astral.sh/uv/"; exit 1; }
 
@@ -39,16 +40,8 @@ own_commits() {
   fetched="$(git -C "$CU_DIR" rev-parse -q --verify FETCH_HEAD)"
   [ -n "$(git -C "$CU_DIR" rev-list -n 1 HEAD --not --remotes --glob=refs/openskydive/setup $fetched)" ]
 }
-# The Swift file differs from the commit checked out by patch-computer-use.sh's edit and nothing else.
-patched_only() {
-  git -C "$CU_DIR" diff --cached --quiet -- "$POINTER_UNIT" &&
-    git -C "$CU_DIR" show "HEAD:$POINTER_UNIT" | "$ROOT/scripts/patch-computer-use.sh" --filter | cmp -s - "$CU_DIR/$POINTER_UNIT"
-}
-own_changes() {
-  [ -n "$(git -C "$CU_DIR" status --porcelain --untracked-files=no -- . ":(exclude)$POINTER_UNIT")" ] && return 0
-  [ -z "$(git -C "$CU_DIR" status --porcelain --untracked-files=no -- "$POINTER_UNIT")" ] && return 1
-  ! patched_only
-}
+# Changes other than the patches an earlier setup applied.
+own_changes() { patches own-changes "$CU_DIR"; }
 # A git worktree's .git is a file, so -e and not -d.
 if [ ! -e "$CU_DIR/.git" ]; then
   if [ -d "$CU_DIR" ] && [ -n "$(ls -A "$CU_DIR")" ]; then
@@ -85,7 +78,7 @@ elif [ "$(git -C "$CU_DIR" rev-parse HEAD)" != "$CU_REF" ]; then
     exit 1
   else
     echo "Moving $CU_DIR to computer-use ${CU_REF:0:7}, the commit openSkydive is tested with."
-    git -C "$CU_DIR" checkout -q -- "$POINTER_UNIT"  # only patch-computer-use.sh's edit; patched again below
+    patches restore "$CU_DIR"  # only the patches' edits; patched again below
     fetch_ref
   fi
 fi
@@ -93,9 +86,8 @@ fi
 
 cd "$ROOT/bridge"
 [ -d .venv ] || uv venv --python 3.12
+patches apply "$CU_DIR"
 uv pip install --python .venv -e ".[dev,mcp]" -e "$CU_DIR[agent]" opentelemetry-exporter-otlp-proto-common
-
-"$ROOT/scripts/patch-computer-use.sh" "$CU_DIR"
 
 # Builds the native helper (Swift on macOS, C# on Windows, AT-SPI on Linux) that sees and uses apps.
 (cd "$CU_DIR" && "$ROOT/bridge/.venv/bin/computer-use-build")

@@ -12,6 +12,13 @@ function CuValue([string]$key) {
 $CuDir = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine((Get-Location).ProviderPath, $CuDir))
 $CuRepo = CuValue "repo"
 $CuRef = CuValue "ref"
+# Applies scripts\computer-use-patches and tells the user's own changes from the patches' (see the script).
+# Python from uv, which setup needs anyway: Windows has no python3 of its own.
+function Patches {
+  uv run -q --no-project --python 3.12 python (Join-Path $PSScriptRoot "computer_use_patches.py") @args
+}
+# Changes other than the patches an earlier setup applied.
+function OwnChanges { Patches own-changes $CuDir | Out-Null; $LASTEXITCODE -eq 0 }
 # Setup marks the commit it checked out, so commits made on top of it are known as the user's own.
 $SetupMark = "refs/openskydive/setup/head"
 function FetchRef {
@@ -50,18 +57,21 @@ if (-not (Test-Path "$CuDir\.git")) {
 } elseif ((git -C $CuDir rev-parse HEAD) -ne $CuRef) {
   if ($PSBoundParameters.ContainsKey("CuDir")) {
     Write-Host "Note: $CuDir is not at computer-use $($CuRef.Substring(0, 7)), the commit openSkydive is tested with; using it as it is."
-  } elseif (git -C $CuDir status --porcelain --untracked-files=no) {
+  } elseif (OwnChanges) {
     throw "$CuDir has changes of its own, so it is not moved to computer-use $($CuRef.Substring(0, 7)). Keep them by passing -CuDir $CuDir; or remove it to start over."
   } elseif (OwnCommits) {
     throw "$CuDir has commits of its own, so it is not moved to computer-use $($CuRef.Substring(0, 7)). Keep them by passing -CuDir $CuDir; or remove it to start over."
   } else {
     Write-Host "Moving $CuDir to computer-use $($CuRef.Substring(0, 7)), the commit openSkydive is tested with."
+    # Only the patches' edits; patched again below.
+    Patches restore $CuDir; if ($LASTEXITCODE) { throw "Undoing the computer-use patches in $CuDir failed." }
     FetchRef
   }
 }
 if ((git -C $CuDir rev-parse HEAD) -eq $CuRef) { git -C $CuDir update-ref $SetupMark HEAD }
 Push-Location "$Root\bridge"
 if (-not (Test-Path .venv)) { uv venv --python 3.12 }
+Patches apply $CuDir; if ($LASTEXITCODE) { throw "Patching computer-use failed; see above." }
 uv pip install --python .venv -e ".[dev,mcp]" -e "$CuDir[agent]" opentelemetry-exporter-otlp-proto-common
 Push-Location $CuDir; & "$Root\bridge\.venv\Scripts\computer-use-build.exe"; Pop-Location
 Pop-Location

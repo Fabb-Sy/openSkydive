@@ -160,16 +160,32 @@ def support_helper(support: Path | None = None) -> Path:
     return (support or SUPPORT) / APP / "Contents" / "MacOS" / EXE
 
 
-def helper_path(system: str | None = None) -> Path:
-    """The helper to run: ``OPENSKYDIVE_SCREEN_STREAM``, else on Linux and Windows a checkout's build, else (in the
-    macOS app) its copy in Application Support, else a checkout's build."""
+def windows_app_helper(module_file: Path | str = __file__) -> Path:
+    """Where the installed Windows app keeps the helper: beside its bridge, ``<app>/bridge/screen-stream-win``
+    (build-exe.ps1 puts it there; the bridge is ``<app>/bridge/openskydive_bridge``)."""
+    return Path(module_file).resolve().parents[1] / "screen-stream-win" / EXE_WINDOWS
+
+
+def linux_app_helper(module_file: Path | str = __file__) -> Path:
+    """Where the installed Linux app keeps the helper: beside its bridge, ``<app>/bridge/screen-stream-linux``
+    (build-linux.sh puts it there; the bridge is ``<app>/bridge/openskydive_bridge``, /usr/lib/openskydive in the
+    .deb)."""
+    return Path(module_file).resolve().parents[1] / "screen-stream-linux" / EXE
+
+
+def helper_path(system: str | None = None, module_file: Path | str = __file__) -> Path:
+    """The helper to run: ``OPENSKYDIVE_SCREEN_STREAM``, else on Linux and Windows the app's own (when this bridge is
+    in the app) or a checkout's build, else (in the macOS app) its copy in Application Support, else a checkout's
+    build."""
     if os.environ.get(ENV):
         return Path(os.environ[ENV])
     system = system or sys.platform
     if system == "linux":
-        return DEFAULT_HELPER_LINUX
+        shipped = linux_app_helper(module_file)
+        return shipped if shipped.is_file() else DEFAULT_HELPER_LINUX
     if system == "win32":
-        return DEFAULT_HELPER_WINDOWS
+        shipped = windows_app_helper(module_file)
+        return shipped if shipped.is_file() else DEFAULT_HELPER_WINDOWS
     return support_helper() if bundled_helper() is not None else DEFAULT_HELPER
 
 
@@ -878,6 +894,19 @@ class ScreenStream:
             if lock & 1 == 0 and struct.unpack_from("<Q", mm, _CONFIRM_AT)[0] == lock:
                 return None if lock == 0 else Confirmed(seq, ns, idle)
         raise ScreenStreamError("could not read the helper's latest confirmation")
+
+    def window_read(self) -> tuple[Window, int] | None:
+        """The tracked window as the helper last saw it and when that read began (``now_ns``; the Linux helper reads
+        it on every event about a top-level window, before every frame and confirmation, and at least every 50 ms),
+        or None when none is tracked."""
+        mm = self._live()
+        if not self.window_id:
+            return None
+        for _ in range(100):
+            seq, x, y, w, h, state, checked = _WINDOW.unpack_from(mm, _WINDOW_AT)
+            if seq & 1 == 0 and struct.unpack_from("<Q", mm, _WINDOW_AT)[0] == seq:
+                return Window(x, y, w, h, state), checked
+        raise ScreenStreamError("could not read the tracked window's place")
 
     def window_change(self) -> str | None:
         """Why the tracked window is not where it was when the stream started (None: it is, or none is tracked)."""

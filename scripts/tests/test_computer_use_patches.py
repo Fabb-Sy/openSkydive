@@ -1,0 +1,233 @@
+"""scripts/computer_use_patches.py: the driver patches apply the same way everywhere, and never silently fail."""
+
+import contextlib
+import io
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPTS))
+import computer_use_patches as cup  # noqa: E402
+
+REF = dict(line.split("=", 1) for line in (SCRIPTS / "computer-use.ref").read_text().splitlines()
+           if line and not line.startswith("#"))["ref"]
+# Set by the tests workflow's driver-patches job to a checkout of the pinned commit.
+PINNED = os.environ.get("OPENSKYDIVE_CU_CHECKOUT")
+
+
+def write(path: Path, text: str) -> None:
+    """LF as written: write_text would make CRLF on Windows, and the stand-in's files are LF, as the driver's are."""
+    path.write_bytes(text.encode())
+
+
+def git(*args: str, cwd: Path) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+class TheRealPatches(unittest.TestCase):
+    def test_there_is_at_least_the_swift_patch(self):
+        self.assertIn("0001-swift-6.3-memberwise-init.patch", [p.name for p in cup.patches()])
+
+    def test_each_patch_says_what_it_is_for_and_when_it_goes(self):
+        for patch in cup.patches():
+            note = patch.read_text().split("diff --git", 1)[0]
+            with self.subTest(patch.name):
+                for field in ("What:", "Default behaviour changed:", "Driver commit:", "Upstream:", "Remove when:"):
+                    self.assertIn(field, note)
+                self.assertIn(REF, note, "a patch names the commit it is made for; regenerate it when the ref moves")
+                self.assertRegex(patch.name, r"^\d{4}-[a-z0-9.-]+\.patch$")
+
+    def test_the_patches_have_unix_line_ends(self):
+        # git apply reads the patch as it is: a CRLF patch would not match the driver's LF files.
+        for patch in cup.patches():
+            with self.subTest(patch.name):
+                self.assertNotIn(b"\r\n", patch.read_bytes())
+
+    @unittest.skipUnless(PINNED, "needs OPENSKYDIVE_CU_CHECKOUT, a checkout of the pinned commit (CI's driver-patches)")
+    def test_every_patch_applies_to_the_pinned_commit(self):
+        checkout = Path(PINNED)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=checkout), REF)
+        with cup.Checkout(checkout) as c:
+            self.assertEqual(c.apply(), [f"{p.name}: applied" for p in cup.patches()])
+            self.assertEqual(c.apply(), [f"{p.name}: already applied" for p in cup.patches()])
+            self.assertFalse(c.own_changes())
+            c.restore()
+        self.assertEqual(git("status", "--porcelain", cwd=checkout), "")
+
+
+class Mechanism(unittest.TestCase):
+    """Against a small stand-in repository and patches of its own."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="cu-patches-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.repo = self.tmp / "cu"
+        self.repo.mkdir()
+        git("init", "-q", cwd=self.repo)
+        git("config", "core.autocrlf", "false", cwd=self.repo)
+        write(self.repo / "a.py", "".join(f"line {n}\n" for n in range(10)))
+        git("add", ".", cwd=self.repo)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one", cwd=self.repo)
+        self.patches = self.tmp / "patches"
+        self.patches.mkdir()
+        self.addCleanup(setattr, cup, "PATCHES", cup.PATCHES)
+        cup.PATCHES = self.patches
+
+    def add_patch(self, name: str, edit) -> None:
+        """A patch made by editing a.py from HEAD, with a note above it as the real ones have."""
+        before = (self.repo / "a.py").read_text()
+        edit(self.repo)
+        diff = git("diff", cwd=self.repo) + "\n"
+        added = git("ls-files", "--others", "--exclude-standard", cwd=self.repo).splitlines()
+        if added:
+            git("add", "-N", *added, cwd=self.repo)
+            diff = git("diff", cwd=self.repo) + "\n"
+            git("reset", "-q", cwd=self.repo)
+            for name_ in added:
+                (self.repo / name_).unlink()
+        write(self.repo / "a.py", before)
+        write(self.patches / name, "What: a test.\n\n" + diff)
+
+    def run_apply(self) -> list:
+        with cup.Checkout(self.repo) as c:
+            return c.apply()
+
+    def own_changes(self) -> bool:
+        with cup.Checkout(self.repo) as c:
+            return c.own_changes()
+
+    def replace_in(self, old: str, new: str):
+        def edit(repo: Path) -> None:
+            p = repo / "a.py"
+            write(p, p.read_text().replace(old, new))
+        return edit
+
+    def test_patches_apply_in_name_order_and_again_as_already_applied(self):
+        self.add_patch("0002-b.patch", self.replace_in("line 8\n", "line eight\n"))
+        self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
+        self.assertEqual(self.run_apply(), ["0001-a.patch: applied", "0002-b.patch: applied"])
+        self.assertIn("line one\n", (self.repo / "a.py").read_text())
+        self.assertIn("line eight\n", (self.repo / "a.py").read_text())
+        self.assertEqual(self.run_apply(), ["0001-a.patch: already applied", "0002-b.patch: already applied"])
+        self.assertFalse(self.own_changes())
+
+    def test_a_patch_that_does_not_apply_is_named_with_gits_reason(self):
+        self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
+        write(self.repo / "a.py", (self.repo / "a.py").read_text().replace("line 1\n", "line uno\n"))
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "upstream changed it", cwd=self.repo)
+        with self.assertRaisesRegex(cup.PatchError, r"0001-a\.patch does not apply to computer-use [0-9a-f]+: .*a\.py"):
+            self.run_apply()
+        self.assertEqual(git("status", "--porcelain", cwd=self.repo), "", "nothing is half-applied")
+
+    def test_a_patch_upstream_already_has_says_to_delete_it(self):
+        self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
+        write(self.repo / "a.py", (self.repo / "a.py").read_text().replace("line 1\n", "line one\n"))
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "upstream took it", cwd=self.repo)
+        with self.assertRaisesRegex(cup.PatchError, r"0001-a\.patch is already in computer-use [0-9a-f]{7}: upstream "
+                                                    r"has this change\. Delete the patch"):
+            self.run_apply()
+
+    def test_a_patch_made_for_another_commit_says_so(self):
+        first = git("rev-parse", "HEAD", cwd=self.repo)
+        self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
+        patch = self.patches / "0001-a.patch"
+        write(patch, f"Driver commit: {first}\n" + patch.read_text())
+        write(self.repo / "a.py", (self.repo / "a.py").read_text().replace("line 1\n", "line(1)\n"))
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "upstream changed it", cwd=self.repo)
+        with self.assertRaisesRegex(cup.PatchError, rf"(?s)0001-a\.patch was made for computer-use {first[:7]}, not "
+                                                    r"computer-use [0-9a-f]{7}.*delete the patch; otherwise make it"):
+            self.run_apply()
+
+    def test_the_command_line_fails_with_the_patch_name(self):
+        write(self.patches / "0001-bad.patch",
+            "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-nothing like this\n+x\n")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(cup.main(["computer_use_patches.py", "apply", str(self.repo)]), 1)
+        self.assertIn("Patching computer-use failed. The patch 0001-bad.patch does not apply", err.getvalue())
+
+    def test_edits_of_the_users_own_are_told_from_the_patches(self):
+        self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
+        self.run_apply()
+        self.assertFalse(self.own_changes())
+        p = self.repo / "a.py"
+        write(p, p.read_text() + "mine\n")
+        self.assertTrue(self.own_changes())
+        with cup.Checkout(self.repo) as c, self.assertRaises(cup.PatchError):
+            c.restore()
+        self.assertIn("mine\n", p.read_text())
+
+    def test_a_staged_change_is_the_users_own(self):
+        self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
+        self.run_apply()
+        git("add", "a.py", cwd=self.repo)
+        self.assertTrue(self.own_changes())
+
+    def test_a_checkout_with_edits_of_its_own_gets_the_patches_beside_them(self):
+        self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
+        p = self.repo / "a.py"
+        write(p, p.read_text() + "mine\n")
+        self.assertEqual(self.run_apply(), ["0001-a.patch: applied"])
+        self.assertEqual(self.run_apply(), ["0001-a.patch: already applied"])
+        self.assertTrue(p.read_text().endswith("mine\n"))
+        self.assertIn("line one\n", p.read_text())
+
+    def test_patches_that_changed_since_the_last_setup_are_undone_and_applied_anew(self):
+        self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
+        self.run_apply()
+        patched = (self.repo / "a.py").read_text()
+        git("checkout", "-q", "--", ".", cwd=self.repo)
+        self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line ONE\n"))  # the next openSkydive's patch
+        write(self.repo / "a.py", patched)
+        self.assertFalse(self.own_changes())
+        self.assertEqual(self.run_apply(), ["0001-a.patch: applied"])
+        self.assertIn("line ONE\n", (self.repo / "a.py").read_text())
+        self.assertNotIn("line one\n", (self.repo / "a.py").read_text())
+
+    def test_a_file_a_patch_adds_is_removed_by_restore(self):
+        def add(repo: Path) -> None:
+            write(repo / "new.py", "new\n")
+        self.add_patch("0001-new.patch", add)
+        self.assertEqual(self.run_apply(), ["0001-new.patch: applied"])
+        self.assertEqual((self.repo / "new.py").read_text(), "new\n")
+        self.assertEqual(self.run_apply(), ["0001-new.patch: already applied"])
+        with cup.Checkout(self.repo) as c:
+            c.restore()
+        self.assertFalse((self.repo / "new.py").exists())
+        self.assertEqual(git("status", "--porcelain", cwd=self.repo), "")
+
+    def test_a_patch_file_with_crlf_line_ends_still_applies(self):
+        # As an openSkydive checkout without .gitattributes' eol=lf would leave it on Windows.
+        self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
+        patch = self.patches / "0001-a.patch"
+        patch.write_bytes(patch.read_bytes().replace(b"\n", b"\r\n"))
+        self.assertEqual(self.run_apply(), ["0001-a.patch: applied"])
+        self.assertEqual(self.run_apply(), ["0001-a.patch: already applied"])
+
+    def test_a_crlf_checkout_is_patched_like_any_other(self):
+        # Git for Windows checks out with core.autocrlf=true by default.
+        self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
+        crlf = self.tmp / "crlf"
+        subprocess.run(["git", "-c", "core.autocrlf=true", "clone", "-q", str(self.repo), str(crlf)], check=True)
+        git("config", "core.autocrlf", "true", cwd=crlf)
+        self.assertIn(b"\r\n", (crlf / "a.py").read_bytes())
+        with cup.Checkout(crlf) as c:
+            self.assertEqual(c.apply(), ["0001-a.patch: applied"])
+            self.assertEqual(c.apply(), ["0001-a.patch: already applied"])
+            self.assertFalse(c.own_changes())
+        text = (crlf / "a.py").read_bytes()
+        self.assertIn(b"line one\r\n", text)
+        self.assertIsNone(re.search(rb"[^\r]\n", text), "line ends stay CRLF")
+        with cup.Checkout(crlf) as c:
+            c.restore()
+        self.assertEqual(git("status", "--porcelain", cwd=crlf), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

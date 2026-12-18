@@ -452,7 +452,8 @@ in Settings → Updates → *Check for updates*.
 - **The screen stream** (the area mode of `watch_and_click`, where its helper is built: macOS, Linux under
   X11, and Windows) keeps the pixels of the one window it clicks in shared memory on your computer while it
   runs. The memory is removed when the stream stops. Nothing of it is sent anywhere. On Linux it asks the X
-  server for that window's pixels and the app in front, and needs no permission. On Windows it captures the
+  server for that window's pixels and the app in front, and needs no permission; the .deb installs it beside the
+  bridge, in `/usr/lib/openSkydive/bridge/screen-stream-linux`. On Windows it captures the
   screen at that window's place with Windows.Graphics.Capture, into a named mapping of your login session that
   other users cannot open, and needs no permission; Windows draws a yellow border around the captured screen
   while it runs.

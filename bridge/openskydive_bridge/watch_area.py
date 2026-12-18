@@ -61,10 +61,11 @@ import base64
 import dataclasses
 import json
 import logging
+import math
 import sys
 import time
 from io import BytesIO
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable
 
 from PIL import Image, ImageDraw
@@ -133,6 +134,11 @@ COVER_SEND_MAX = 0.06
 # read before the loop stops. The Linux driver read a still window in 0.8 s, and in up to 1.3 s under the loop's
 # load: BYPASS_EVERY plus more than twice the slowest read. Elsewhere (macOS, Windows) nothing of this applies.
 BYPASS_EVERY = 3.0
+# A check of a stream frame that saw nothing wrong but finished past MAX_AGE (the check itself took the time: its
+# frame was the newest when it began) is put aside rather than ending the loop: no click goes until a check of a newer
+# frame, begun at once, passes. Its title and words still count: whatever it found ends the loop as before. Only
+# STALE_CHECKS such checks in a row end it (no_picture), so a machine too slow for MAX_AGE still stops.
+STALE_CHECKS = 2
 READ_HOLD = 0.1  # s a held cycle waits for the driver's read before it looks again
 # The driver's read beside the stream is also held against the stream itself (``_cross_checked``): the window's
 # title read from X11 then, and a stream frame looked at while the read ran whose picture is the driver's, block for
@@ -547,6 +553,7 @@ class AreaClicker:
         streamed = False  # Linux with a source: the checks read its frames, the driver read goes on beside them
         scheck: asyncio.Future | None = None  # the check of a source frame (streamed)
         last_scheck = bypass_done = started
+        late_checks = 0  # stream checks in a row put aside for their age alone; while one is, no click goes
         read_frames: list[Look] = []  # the stream frames looked at while the driver's read beside them runs
         part = (0, 0)  # the window's part of a source frame (streamed)
         try:
@@ -593,11 +600,21 @@ class AreaClicker:
                         got = ("no_picture", f"the check of the stream's frame failed ({type(error).__name__})")
                     scheck = None
                     found_why = self._stream_checked(got, window, words, area)
+                    if found_why is not None and isinstance(got, StreamCheck) and got.age > MAX_AGE:
+                        found_why = self._stream_checked(replace(got, age=0.0), window, words, area) or found_why
+                    if (found_why is not None and found_why[0] == "no_picture" and isinstance(got, StreamCheck)
+                            and got.age > MAX_AGE and late_checks + 1 < STALE_CHECKS):
+                        late_checks, found_why = late_checks + 1, None  # its age alone: a newer frame is checked
+                        last_scheck = -math.inf
+                        record["stale_checks"] = record.get("stale_checks", 0) + 1
+                        cycle["stale_check"] = True
+                    elif found_why is None:
+                        late_checks = 0
+                        lines = got.lines
                     if found_why is not None:
                         ended, detail = found_why
                         cycle["by_check"] = "stream"
                         break
-                    lines = got.lines
                 if streamed and self._clock() - bypass_done > BYPASS_LIMIT:
                     ended, detail = "driver_timeout", (f"no read of the window by the driver beside the stream "
                                                        f"finished for {BYPASS_LIMIT:g} s")
@@ -741,6 +758,12 @@ class AreaClicker:
                     break
                 if source is not None and (self._check_late(scheck, last_scheck) if streamed
                                            else self._check_late(check, last_check)):  # dropped at the next cycle's top
+                    continue
+                if streamed and late_checks:  # a check was put aside for its age: no click until a newer one passes
+                    cycle["held_for_check"] = True
+                    await asyncio.sleep(0)
+                    if scheck is not None and not scheck.done():
+                        await self._sleep(READ_HOLD)
                     continue
                 if streamed and (check is not None or (scheck is not None and scheck.done())):
                     # The driver's read runs (the click would wait for it), or a read or check finished during the
@@ -1026,7 +1049,10 @@ class AreaClicker:
         """Why no click may go now because of what is over the area (``covered``, ``cover_unknown``), or None, from
         a source that can tell (``cover``); and when the read that says nothing is over it began, on the loop's clock
         (None: the source does not tell). A source whose frames are its window's own pixels offers it; another window
-        over the area shows in none of them (nor in the driver's picture), so it is asked before every click."""
+        over the area shows in none of them (nor in the driver's picture), so it is asked before every click.
+
+        The source gives the read's age when it answered, somewhere between the call and its return here; taken from
+        the call's start, the read's start can only come out earlier than it was, never later."""
         read = getattr(source, "cover", None)
         if read is None:
             return None, None
@@ -1041,7 +1067,7 @@ class AreaClicker:
             return ("cover_unknown", why or "no answer"), None
         if why is not None:
             return ("covered", why), None
-        return None, now - max(0.0, age)
+        return None, started - max(0.0, age)
 
     def _close_source(self, source: FrameSource) -> None:
         try:

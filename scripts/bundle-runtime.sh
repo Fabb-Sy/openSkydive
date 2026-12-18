@@ -24,7 +24,8 @@ if [ "$(git -C "$CU_DIR" rev-parse HEAD 2>/dev/null)" != "$CU_REF" ]; then
   git -C "$CU_DIR" fetch -q --depth 1 "$CU_REPO" "$CU_REF"
   git -C "$CU_DIR" checkout -q FETCH_HEAD
 fi
-"$ROOT/scripts/patch-computer-use.sh" "$CU_DIR"
+# Applies scripts/computer-use-patches; a patch that does not apply stops the build.
+python3 "$ROOT/scripts/computer_use_patches.py" apply "$CU_DIR"
 
 echo "Building the computer-use wheel (its Swift helper and Rust reader)."
 rm -rf "$BUILD/wheels"

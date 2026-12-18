@@ -53,6 +53,9 @@ request can merge:
 | `bridge` | `pytest` in `bridge` | `bridge/.venv/bin/python -m pytest bridge/tests/test_gate.py -q` |
 | `actionlint` | the workflow files in `.github/workflows` | CI only |
 
+`driver-patches` also checks that the patches in `scripts/computer-use-patches` apply to the pinned computer-use
+commit, on Ubuntu and Windows (see that folder's README.md).
+
 CI does not run on draft pull requests. Mark yours ready for review when you want the checks. Until your first
 pull request is merged, the checks on a pull request from a fork start after a maintainer approves the run.
 

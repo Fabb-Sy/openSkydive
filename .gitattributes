@@ -1,0 +1,2 @@
+# git apply reads a patch as it is: the driver's files are LF in git, so the patches stay LF on Windows checkouts.
+scripts/computer-use-patches/*.patch text eol=lf

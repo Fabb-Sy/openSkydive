@@ -24,6 +24,8 @@ On Linux the helper takes the window by itself only (``MODES``): a frame comes
 when the window's contents change, and a still window is confirmed by the helper's round trips to the X server, so
 ``again`` works there as with a region stream. ``DELIVERY`` is still taken off its frames' times (it only makes them
 older). A window the driver shows shrunk (``picture_scale`` below 1) is not offered there: the helper takes no scale.
+The helper reads whether a window is over the area (``--cover-area``) on every event about a top-level window and at
+least every 50 ms, and the loop asks :meth:`X11WindowStream.cover` before every click, as on macOS.
 
 What it is not: the text in the window (no text recognition here) and the window's title. The loop still reads the
 window from the driver for those, in the background (``watch_area.CHECK_EVERY``).
@@ -39,6 +41,7 @@ there: the helper captures at the screen's pixels only.
 Everything here blocks (a subprocess, a wait on shared memory): the loop calls it through its ``run``.
 """
 
+import math
 import os
 import re
 import subprocess
@@ -225,7 +228,8 @@ class WindowStream:
 
 class CoveredWindowStream(WindowStream):
     """A macOS window stream that also says what is over the area (``frame_source.FrameSource.cover``): the window's
-    own pixels show no other window over it. Only this kind has ``cover``; the loop asks it before every click."""
+    own pixels show no other window over it. This kind and ``X11WindowStream`` have ``cover``; the loop asks it before
+    every click."""
 
     def __init__(self, stream, content: tuple[int, int], *, ask_cover, **kwargs):
         super().__init__(stream, content, **kwargs)
@@ -256,6 +260,43 @@ class CoveredWindowStream(WindowStream):
     @staticmethod
     def _said(read: screen_stream.Cover, age: float) -> tuple[bool, str | None, float]:
         return read.state != screen_stream.COVER_NO_WINDOW, read.why(), age
+
+
+class X11WindowStream(WindowStream):
+    """A Linux window stream that also says, from the helper's newest read, whether a window is over the area
+    (``frame_source.FrameSource.cover``): the window's own pixels show no other window over it. The helper reads the
+    stacking order on every event about a top-level window, before every frame and confirmation, and at least every
+    50 ms; the loop asks before every click, as on macOS."""
+
+    def __init__(self, stream, content: tuple[int, int], *, sleep=time.sleep, **kwargs):
+        super().__init__(stream, content, **kwargs)
+        self._nap = sleep
+
+    def cover(self) -> tuple[bool, str | None, float]:
+        """As ``CoveredWindowStream.cover``: ``(True, None, age)`` nothing is over the area, by a helper read at most
+        ``COVER_GAP`` old; ``(True, why, age)`` a window is; ``(False, why, age)`` it cannot be told: the window is not
+        on screen, the state cannot be read, or no read newer than ``COVER_GAP`` comes within ``COVER_WAIT``."""
+        started = self._now_ns()
+        while True:
+            try:
+                read = self._stream.window_read()
+            except screen_stream.ScreenStreamError as error:
+                return False, f"the window's state could not be read ({type(error).__name__})", 0.0
+            if read is None:
+                return False, "no window is tracked", 0.0
+            window, at = read
+            since = (self._now_ns() - at) / 1e9 if at > 0 else math.inf
+            if 0 <= since <= COVER_GAP:
+                break
+            if (self._now_ns() - started) / 1e9 > COVER_WAIT:
+                return False, f"the helper's newest read of the window was {since:.3f} s old", 0.0
+            self._nap(0.002)
+        if window.state == screen_stream.WINDOW_COVERED:
+            return True, "another window is over the area (a menu, a tooltip or any window above it)", since
+        if window.state == screen_stream.WINDOW_ON_SCREEN:
+            return True, None, since
+        why = screen_stream._STATE_WORDS.get(window.state, "the window's state is unknown")
+        return False, f"{why}, so what is over the area cannot be told", since
 
 
 def x11_title(window_id: int, display=None):
@@ -313,7 +354,8 @@ def open_window_stream(caption: str, title: str, content: tuple[int, int], area=
     """A stream of the window the driver's picture (``caption``, ``title``, ``content``) is of, started; or why not.
     ``mode``: this system's (``MODES``, else ``MODE``) when not given. On macOS ``area`` (``x0, y0, x1, y1`` in the
     picture's pixels; None: the whole window) is where other windows are looked for (:class:`CoveredWindowStream`);
-    the Linux and Windows helpers do not read that, and their streams are as before."""
+    on Linux the helper counts only a window over it as covering (``--cover-area``); the Windows helper does not
+    read it."""
     system = system or sys.platform
     mode = mode or MODES.get(system, MODE)
     windows = system == "win32"
@@ -348,14 +390,27 @@ def open_window_stream(caption: str, title: str, content: tuple[int, int], area=
                 options = {}
                 if system.startswith("linux") and (own := own_app_pid()) is not None:
                     options["own_pid"] = own  # the edge ring's strips are not over the window
+                if system.startswith("linux") and area is not None:  # only a window over the area counts, as on
+                    options["cover_area"] = cover_area(window, scale, area)  # macOS; any window there, ours too
                 stream = module.ScreenStream(region=region, window_id=window["id"], scale=scale,
                                              front_own=OWN_BUNDLE_ID, **options)
         stream.start()
     except (module.ScreenStreamError, OSError, ValueError, subprocess.SubprocessError) as error:  # no permission, no helper, a bad answer
         return f"the screen stream could not start: {error}"
+    if system.startswith("linux") and area is not None:
+        # The area was put in root pixels from where the window list saw the window; the helper keeps it as an
+        # offset from where it found the window when it started. A window that moved in between would have the
+        # helper watch a place beside the area, and the stream's start (window_change's reference) would not show
+        # it: the stream is not used.
+        at = getattr(stream, "start_window", None)
+        if at is None or abs(at.x - window["x"]) > 0.5 or abs(at.y - window["y"]) > 0.5:
+            stream.close()
+            return "the window moved while the screen stream started"
     if system == "darwin":
         window_id = window["id"]
         return CoveredWindowStream(stream, content, ask_cover=lambda: module.read_cover(
             window_id, over, OWN_BUNDLE_ID, timeout=COVER_WAIT, passes=OVERLAY_TITLES))
-    title_of = x11_title(int(window["id"])) if sys.platform.startswith("linux") else None
-    return WindowStream(stream, content, title=title_of)
+    if system.startswith("linux"):
+        return X11WindowStream(stream, content, title=x11_title(int(window["id"])) if sys.platform.startswith("linux")
+                               else None)
+    return WindowStream(stream, content)

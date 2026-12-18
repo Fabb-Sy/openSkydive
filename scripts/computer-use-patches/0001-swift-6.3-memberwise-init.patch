@@ -1,0 +1,22 @@
+What: computer-use 8f79c0b does not compile with Swift 6.3 on macOS. A private stored property makes the struct's
+  memberwise initializer private; this makes it internal. No change in what the helper does.
+Default behaviour changed: no.
+Systems: macOS only uses the file (the Swift helper). On Linux and Windows the file is applied too and never compiled.
+Driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (scripts/computer-use.ref).
+Upstream: issue/PR: TODO (not filed yet).
+Remove when: the pinned commit has the fix upstream, or compiles with the Swift that macOS runners and Xcode ship.
+Was: scripts/patch-computer-use.sh (a sed on macOS only).
+
+diff --git a/os_adapter/macos/Sources/Control/NativeElementPointerUnit.swift b/os_adapter/macos/Sources/Control/NativeElementPointerUnit.swift
+index 73d22f5..4a90a91 100644
+--- a/os_adapter/macos/Sources/Control/NativeElementPointerUnit.swift
++++ b/os_adapter/macos/Sources/Control/NativeElementPointerUnit.swift
+@@ -223,7 +223,7 @@ enum NativeAnchoredWheelHit {
+     var pointerRequirement: NativePointerReadiness.Requirement = .contentReceiver
+     var readsSystemCursor = false
+     var requiresForegroundGeometry = false
+-    private var hitRequirement: HitRequirement = .ordinary
++    var hitRequirement: HitRequirement = .ordinary
+     var scrollAnchorRequired = false
+     var scrollPageHost: AXUIElement? = nil
+     var scrollOrigin: AXUIElement? = nil

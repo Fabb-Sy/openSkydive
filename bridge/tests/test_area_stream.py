@@ -53,6 +53,31 @@ def test_on_linux_the_window_is_found_by_its_read_title_and_size_on_the_whole_sc
     assert "no on-screen window" in match_window([window(title="")], "Board", "", (600, 500), by_app=False)
 
 
+def test_a_chrome_window_the_driver_names_by_its_app_id_is_found_by_the_names_the_windows_helper_lists():
+    """Measured on Windows Server 2025 with computer-use 8f79c0b: the driver names a Chrome window of its own profile
+    by the window's AppUserModelID ("Chrome.<profile>.Default", an --app window "Chrome.<url>.<profile>.Default"), not
+    "Google Chrome". The Windows helper lists that ID among the window's names, so the window is found by it."""
+    driver_app = "Chrome.127.0.0.1_/host.html.osdlocalmoht.Default"
+    chrome = window(app="Google Chrome", title="Blue square test", width=886, height=873) | {
+        "names": ["Google Chrome", "chrome", driver_app]}
+    other_profile = chrome | {"id": 2, "x": 900, "names": ["Google Chrome", "chrome", "Chrome.other.Default"]}
+    assert match_window([chrome, other_profile], driver_app, "Blue square test", (886, 873)) == (chrome, 1.0)
+    # Without the ID (main's helper), no window of that app is listed.
+    plain = chrome | {"names": ["Google Chrome", "chrome"]}
+    assert "none of its windows listed" in match_window([plain], driver_app, "Blue square test", (886, 873))
+
+
+def test_the_windows_helper_lists_each_windows_app_id_and_its_start_name():
+    """The helper adds the window's own AppUserModelID (PKEY_AppUserModel_ID) and Start's name for it to the names."""
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[1] / "native" / "screen-stream-win" / "ScreenStream.cs").read_text()
+    listing = source[source.index("static object ListWindows()"):source.index("static object ListDisplays()")]
+    assert "n = WithAppId(n, h, startNames);" in listing
+    assert '"9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"' in source and "Id = 5" in source  # PKEY_AppUserModel_ID
+    assert "SHGetPropertyStoreForWindow" in source and "1E87508D-89C2-42F0-8A7E-645A0F50CA58" in source  # AppsFolder
+
+
 class Frames:
     def __init__(self, frames, fail=None):
         self.frames, self.fail, self.closed, self.change = list(frames), fail, False, None
@@ -113,8 +138,9 @@ def test_a_stopped_stream_says_why():
 class Module:
     ScreenStreamError = screen_stream.ScreenStreamError
 
-    def __init__(self, windows, offered=None, fail=None):
-        self.windows, self._offered, self.fail, self.started = windows, offered, fail, []
+    def __init__(self, windows, offered=None, fail=None, moved=(0, 0)):
+        self.windows, self._offered, self.fail, self.started, self.moved = windows, offered, fail, [], moved
+        self.streams = []
 
     def offered(self):
         return self._offered
@@ -130,9 +156,15 @@ class Module:
                 if module.fail:
                     raise screen_stream.ScreenRecordingPermission(module.fail)
                 module.started.append(options)
+                if options.get("window_id") is not None:  # where the helper found the window when it started
+                    found = next(w for w in module.windows if w["id"] == options["window_id"])
+                    self.start_window = screen_stream.Window(found["x"] + module.moved[0], found["y"] + module.moved[1],
+                                                             found["width"], found["height"], 0)
                 return self
 
-        return Stream([])
+        stream = Stream([])
+        self.streams.append(stream)
+        return stream
 
 
 def test_the_stream_is_started_on_the_window_at_the_drivers_scale_with_its_area_watched_or_not_at_all(monkeypatch):
@@ -158,10 +190,11 @@ def test_the_stream_is_started_on_the_window_at_the_drivers_scale_with_its_area_
     assert refused.startswith("the screen stream could not start") and "Screen Recording" in refused
 
 
-def test_only_macos_gets_a_stream_that_says_what_is_over_the_area(monkeypatch):
-    """darwin: always a CoveredWindowStream (``cover``), its helper asked to read the windows over the area. Linux and
-    Windows: a plain WindowStream with no ``cover`` and no cover option to their helpers, so ``watch_area`` asks them
-    nothing, as before this change."""
+def test_macos_and_linux_get_a_stream_that_says_what_is_over_the_area_and_windows_does_not(monkeypatch):
+    """darwin: always a CoveredWindowStream (``cover``), its helper asked to read the windows over the area. Linux:
+    an X11WindowStream (``cover``, from the helper's newest read). Windows: a plain WindowStream with no ``cover``, so
+    ``watch_area`` asks it nothing. The Windows helper gets no cover option; the Linux one gets the area alone (``cover_area``: its covered state counts a window over the area
+    only), never a window of ours to let through by name."""
     caption = 'Window 0: "Board", App: Board'
     monkeypatch.setattr(area_stream, "x11_title", lambda window_id: None)  # no X server here
     for system in ("darwin", "linux", "win32"):
@@ -174,9 +207,14 @@ def test_only_macos_gets_a_stream_that_says_what_is_over_the_area(monkeypatch):
             if system == "darwin":
                 assert type(opened) is area_stream.CoveredWindowStream and callable(opened.cover)
                 assert {"cover_area", "cover_own", "cover_pass"} <= set(options)
+            elif system == "linux":
+                assert type(opened) is area_stream.X11WindowStream and callable(opened.cover)
+                covers = {key for key in options if key.startswith("cover")}
+                assert covers == ({"cover_area"} if area else set()), options
             else:
                 assert type(opened) is WindowStream and not hasattr(opened, "cover"), system
-                assert not any(key.startswith("cover") for key in options), (system, options)
+                covers = {key for key in options if key.startswith("cover")}
+                assert covers == ({"cover_area"} if system == "linux" and area else set()), (system, options)
 
 
 def test_the_area_is_watched_in_screen_points_at_the_drivers_scale():
@@ -447,6 +485,37 @@ def test_our_own_process_is_the_bridges_parent_or_the_one_named_and_only_if_it_i
     assert own_app_pid({}, parent=lambda: 1, program=program) is None  # orphaned
 
 
+def test_on_linux_the_helper_is_told_the_area_where_windows_over_it_count_and_without_one_the_whole_window(
+        monkeypatch):
+    monkeypatch.setattr(area_stream, "own_app_pid", lambda: None)
+    monkeypatch.setattr(area_stream.sys, "platform", "linux")
+    caption = 'Window 0: "Board", App: Board'
+    module = Module([window()])
+    open_window_stream(caption, "Board", (600, 500), (100, 50, 300, 250), module=module, system="linux")
+    assert module.started[0]["cover_area"] == (110, 70, 200, 200)  # root pixels, as macOS's in screen points
+    assert not {"cover_own", "cover_pass"} & set(module.started[0])  # no window of ours is let through by name
+    module = Module([window()])
+    open_window_stream(caption, "Board", (600, 500), module=module, system="linux")
+    assert "cover_area" not in module.started[0]  # the helper then counts a window over any of the window
+
+
+@pytest.mark.parametrize("moved", [(30, 0), (0, -1), (0.6, 0)])
+def test_on_linux_a_window_that_moved_while_the_stream_started_gets_no_stream(monkeypatch, moved):
+    # The area went to the helper in root pixels from the window list's place; the helper keeps it from where it found
+    # the window. A move in between would have it watch beside the area, so the stream is not used.
+    monkeypatch.setattr(area_stream, "own_app_pid", lambda: None)
+    monkeypatch.setattr(area_stream.sys, "platform", "linux")
+    caption = 'Window 0: "Board", App: Board'
+    module = Module([window()], moved=moved)
+    why = open_window_stream(caption, "Board", (600, 500), (100, 50, 300, 250), module=module, system="linux")
+    assert why == "the window moved while the screen stream started" and module.streams[0].closed
+    module = Module([window()], moved=(0.4, 0))  # the helper's place in points, the list's in whole pixels
+    assert isinstance(open_window_stream(caption, "Board", (600, 500), (100, 50, 300, 250), module=module,
+                                         system="linux"), WindowStream)
+    module = Module([window()], moved=(30, 0))  # with no area the whole window counts, wherever it is
+    assert isinstance(open_window_stream(caption, "Board", (600, 500), module=module, system="linux"), WindowStream)
+
+
 @pytest.mark.parametrize("own,expected", [(40, {"own_pid": 40}), (None, {})])
 def test_on_linux_the_helper_is_told_our_own_process_and_elsewhere_never(monkeypatch, own, expected):
     monkeypatch.setattr(area_stream, "own_app_pid", lambda: own)
@@ -459,3 +528,51 @@ def test_on_linux_the_helper_is_told_our_own_process_and_elsewhere_never(monkeyp
     monkeypatch.setattr(area_stream.sys, "platform", "darwin")
     open_window_stream(caption, "Board", (600, 500), module=module, system="darwin")
     assert "own_pid" not in module.started[0]
+
+
+class Tracked:
+    """The helper's tracked window: ``reads`` in turn ((state, read's age in s) or an exception), the last kept."""
+
+    def __init__(self, reads, clock):
+        self.reads, self.clock, self.asked = list(reads), clock, 0
+
+    def window_read(self):
+        self.asked += 1
+        said = self.reads[min(self.asked, len(self.reads)) - 1]
+        if isinstance(said, BaseException):
+            raise said
+        state, age = said
+        return screen_stream.Window(10, 20, 600, 500, state), int(self.clock[0] - age * 1e9)
+
+
+def _x11(reads):
+    clock = [10_000_000_000]
+
+    def nap(seconds):
+        clock[0] += int(seconds * 1e9)
+
+    tracked = Tracked(reads, clock)
+    return area_stream.X11WindowStream(tracked, (600, 500), now_ns=lambda: clock[0], sleep=nap), tracked
+
+
+def test_on_linux_the_cover_is_the_helpers_newest_read_of_the_window_and_only_when_it_is_fresh():
+    from openskydive_bridge.area_stream import COVER_GAP, COVER_WAIT
+
+    on, over = screen_stream.WINDOW_ON_SCREEN, screen_stream.WINDOW_COVERED
+    source, _ = _x11([(on, 0.004)])
+    known, why, age = source.cover()
+    assert known and why is None and abs(age - 0.004) < 1e-6  # nothing over the area, and how old that is
+    source, _ = _x11([(over, 0.004)])
+    known, why, _ = source.cover()
+    assert known and "another window is over the area" in why  # the click does not go
+    source, tracked = _x11([(on, COVER_GAP + 0.03), (on, COVER_GAP + 0.03), (over, 0.001)])
+    known, why, _ = source.cover()  # too old to say "nothing": a newer read is waited for, and it says covered
+    assert known and "over the area" in why and tracked.asked == 3
+    source, tracked = _x11([(on, COVER_GAP + 0.03)])
+    known, why, _ = source.cover()  # no newer read within COVER_WAIT: it cannot be told
+    assert not known and "s old" in why and tracked.asked > COVER_WAIT / 0.002 - 2
+    for state, words in ((screen_stream.WINDOW_OFF_SCREEN, "not on screen"), (screen_stream.WINDOW_GONE, "closed")):
+        known, why, _ = _x11([(state, 0.001)])[0].cover()
+        assert not known and words in why and "cannot be told" in why
+    known, why, _ = _x11([screen_stream.ScreenStreamError("torn")])[0].cover()
+    assert not known and "could not be read" in why

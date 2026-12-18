@@ -27,8 +27,16 @@
 //     and on every change of any top-level window (SubstructureNotify on the root), the stacking order is read
 //     (XQueryTree, bottom to top): any viewable InputOutput window above the target's top-level that overlaps it
 //     (override-redirect menus and tooltips included; the compositor's overlay excluded) makes the state
-//     WIN_COVERED, in the header and in the frame's slot. Nothing is confirmed while covered. A stacking order
-//     that cannot be read counts as covered.
+//     WIN_COVERED, in the header and in the frame's slot. So does a viewable InputOnly window there (it draws nothing
+//     but takes the clicks sent where it lies), unless the X server says it is owned by the window manager's process
+//     (X-Resource; the window manager's client is the one root's _NET_SUPPORTING_WM_CHECK names): its screen edges,
+//     hot corners and resize handles. An InputOnly window whose owner cannot be read counts. Nothing is confirmed
+//     while covered. A stacking order that cannot be read counts as covered.
+//     With --cover-area x,y,w,h (root coordinates, X pixels: the area the loop clicks in, as on macOS) only a
+//     window over that part of the target counts, every window as above, openSkydive's own included; the area
+//     moves with the window. It is rounded outwards to whole pixels. An area that is not four finite numbers with
+//     a size above 0, or not wholly inside the window when the stream starts, is not used: the whole window counts,
+//     as without the flag.
 //   * With --own-pid, openSkydive's own click-through strips (the edge ring) are not over the target, and nothing
 //     else is let through: a window above counts as over it unless all of these are read and hold. Its input shape
 //     is empty (SHAPE 1.1: the X server sends it no pointer event, nor any window inside it); its thinner side is at
@@ -53,6 +61,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -194,6 +203,8 @@ typedef struct {
     const char *front_own;
     unsigned long own_pid;  // openSkydive's process: its click-through strips are not over the target (0: none are)
     int without_shape, without_res;  // tests: act as if the X server lacked SHAPE or X-Resource
+    int has_cover;     // --cover-area given and read as four numbers (whether it is used: set_cover_area)
+    double cover[4];   // root coordinates when given: x, y, w, h
 } Options;
 
 static Options opts = {.fps = 60, .slots = 3};
@@ -217,6 +228,9 @@ static void parse_args(int argc, char **argv) {
             if (sscanf(NEXT(), "%lf,%lf,%lf,%lf", &r[0], &r[1], &r[2], &r[3]) != 4 || r[2] <= 0 || r[3] <= 0)
                 fail(2, "usage", "--rect wants x,y,w,h");
             opts.has_rect = 1;
+        } else if (!strcmp(a, "--cover-area")) {
+            double *r = opts.cover;  // not four numbers: not used (the whole window counts), as an unusable area
+            opts.has_cover = sscanf(NEXT(), "%lf,%lf,%lf,%lf", &r[0], &r[1], &r[2], &r[3]) == 4;
         } else if (!strcmp(a, "--window")) opts.window = parse_window(a, NEXT());
         else if (!strcmp(a, "--track-window")) opts.track_window = parse_window(a, NEXT());
         else if (!strcmp(a, "--fps")) opts.fps = atoi(NEXT());
@@ -348,11 +362,12 @@ static int hidden(Window w) {
 typedef struct {
     double x, y, w, h;
     uint64_t state;
+    uint64_t at;  // when the read began (state_of; 0: not read now): the answer is at least this new
 } Bounds;
 
 // The window's bounds in root coordinates and its state; WIN_GONE when the server no longer has it.
 static Bounds bounds_of(Window w) {
-    Bounds b = {0, 0, 0, 0, WIN_GONE};
+    Bounds b = {0, 0, 0, 0, WIN_GONE, 0};
     XWindowAttributes attr;
     unsigned long before = x_errors;
     if (!XGetWindowAttributes(dpy, w, &attr) || x_errors != before) return b;
@@ -379,7 +394,7 @@ static int overlaps(int x, int y, int w, int h, const Bounds *b) {
 #define OWN_MOST 256    // windows in one top-level's tree, at most (openbox's frame has ~80), else it counts
 static int shape_major, res_major;  // the extensions' request codes; 0: not there (or too old), so none is let through
 
-// The extensions the check reads, once: SHAPE 1.1 (input shapes) and X-Resource 1.2 (a client's pid).
+// The extensions the checks read, once: SHAPE 1.1 (input shapes) and X-Resource 1.2 (a client's pid).
 static void open_own_check(void) {
     int event, error, major = 0, minor = 0;
     shape_major = res_major = 0;
@@ -485,6 +500,16 @@ static int own_click_through(Window top, int w, int h) {
     return own;
 }
 
+// Whether `w`, an InputOnly window (it draws nothing, but can take the pointer's clicks), is the window manager's: its
+// owner, as the X server tells it (X-Resource), is the process of the client root's _NET_SUPPORTING_WM_CHECK names.
+// 0 when either owner cannot be read, or there is no window manager: then it counts as over the area.
+static int wm_input_only(Window w) {
+    unsigned long wm[1];
+    if (cardinals(root, atom("_NET_SUPPORTING_WM_CHECK"), wm, 1) != 1 || !wm[0]) return 0;
+    long wm_pid = owner_pid(wm[0]), pid = owner_pid(w);
+    return wm_pid >= 0 && pid == wm_pid;
+}
+
 // Whether a window above `w`, or above any of its ancestors, overlaps `b` (`w`'s bounds, root coordinates); 1 as
 // well when the order cannot be read. Every level is read, up to the root: under a window manager's frame, a
 // virtual root or any other container, a sibling stacked above is over it as much as a top-level is.
@@ -518,9 +543,12 @@ static int covered(Window w, const Bounds *b) {
                 x_errors = was;  // destroyed since the list: gone, so not over it
                 continue;
             }
-            if (a.map_state != IsViewable || a.class == InputOnly) continue;
+            if (a.map_state != IsViewable) continue;
             int aw = a.width + 2 * a.border_width, ah = a.height + 2 * a.border_width;
-            hit = overlaps(px + a.x, py + a.y, aw, ah, b) && !own_click_through(children[i], aw, ah);
+            if (!overlaps(px + a.x, py + a.y, aw, ah, b)) continue;
+            // An InputOnly window shows nothing, but takes the clicks sent where it lies: over the area it counts,
+            // unless it is the window manager's (screen edges, hot corners, its frame's resize handles).
+            hit = a.class == InputOnly ? !wm_input_only(children[i]) : !own_click_through(children[i], aw, ah);
         }
         if (children) XFree(children);
         if (hit || !above) return 1;  // not in its parent's list: the tree changed under us
@@ -529,10 +557,39 @@ static int covered(Window w, const Bounds *b) {
     return 0;
 }
 
-// The window's bounds and state now, covered included.
+// --cover-area, from the window's origin, once it is found usable (set_cover_area); else the whole window counts.
+static int cover_used, cover_dx, cover_dy, cover_w, cover_h;
+
+// Takes --cover-area against the window's bounds when the stream starts: rounded outwards, it must be wholly inside.
+static void set_cover_area(const Bounds *start) {
+    const double *r = opts.cover;
+    if (!opts.has_cover) return;
+    for (int i = 0; i < 4; i++)
+        if (!isfinite(r[i]) || fabs(r[i]) > 1e6) return;
+    if (r[2] <= 0 || r[3] <= 0) return;
+    double x0 = floor(r[0]), y0 = floor(r[1]), x1 = ceil(r[0] + r[2]), y1 = ceil(r[1] + r[3]);
+    if (x0 < start->x || y0 < start->y || x1 > (double)start->x + start->w || y1 > (double)start->y + start->h)
+        return;
+    cover_dx = (int)x0 - start->x;
+    cover_dy = (int)y0 - start->y;
+    cover_w = (int)(x1 - x0);
+    cover_h = (int)(y1 - y0);
+    cover_used = 1;
+}
+
+// The window's bounds and state now, covered included: a window over the area (--cover-area), or over any of it.
 static Bounds state_of(Window w) {
+    uint64_t at = now_ns();
     Bounds b = bounds_of(w);
-    if (b.state == WIN_ON_SCREEN && covered(w, &b)) b.state = WIN_COVERED;
+    Bounds over = b;
+    if (cover_used) {
+        over.x = b.x + cover_dx;
+        over.y = b.y + cover_dy;
+        over.w = cover_w;
+        over.h = cover_h;
+    }
+    if (b.state == WIN_ON_SCREEN && covered(w, &over)) b.state = WIN_COVERED;
+    b.at = at;
     return b;
 }
 
@@ -550,7 +607,7 @@ static size_t slot_offset, slot_stride;
 #define MOST_SIDE 16384  // px a side at most: a slot stays well inside size_t and the reader's 32-bit sizes
 static uint64_t seq, idle_count, frames_seen;
 static int unpublished;
-static Bounds window_now = {0, 0, 0, 0, WIN_NONE};
+static Bounds window_now = {0, 0, 0, 0, WIN_NONE, 0};
 static int notify_fd = -1;
 
 static void make_slots(int w, int h, double rx, double ry, double rw, double rh, uint32_t window_id, uint32_t mode) {
@@ -604,7 +661,7 @@ static void set_window(Bounds b) {
     putf(H_WIN_W, b.w);
     putf(H_WIN_H, b.h);
     put64(H_WIN_STATE, b.state);
-    put64(H_WIN_CHECKED, now_ns());
+    put64(H_WIN_CHECKED, b.at ? b.at : now_ns());  // the bridge reads the cover state's age from it
     fence();
     put64(H_WIN_SEQ, g + 2);
 }
@@ -826,7 +883,7 @@ static void run_window(void) {
         attr.visual->red_mask != 0xFF0000 || attr.visual->green_mask != 0xFF00 || attr.visual->blue_mask != 0xFF)
         fail(2, "window", "window %lu's pixels are not 24-bit BGR (depth %d)", opts.window, attr.depth);
 
-    if (opts.own_pid) open_own_check();
+    open_own_check();  // with or without --own-pid: an InputOnly window's owner is read for the cover too
     XCompositeRedirectWindow(dpy, win, CompositeRedirectAutomatic);  // counted per client: undone when we exit
     XSelectInput(dpy, win, StructureNotifyMask | PropertyChangeMask);
     XSelectInput(dpy, root, SubstructureNotifyMask);  // any top-level mapped, moved, restacked or gone
@@ -858,6 +915,8 @@ static void run_window(void) {
     if (segment.shmaddr == (void *)-1) fail(5, "shm", "shmat failed: %s", strerror(errno));
     if (!attached || x_errors != before) fail(5, "shm", "the X server could not attach the shared image");
 
+    Bounds found = bounds_of(win);
+    set_cover_area(&found);
     Bounds start = state_of(win);
     if (start.state == WIN_COVERED) fail(2, "window", "window %lu is covered by another window", opts.window);
     if (start.state != WIN_ON_SCREEN || start.w != attr.width || start.h != attr.height)
@@ -894,7 +953,8 @@ static void run_window(void) {
         int confirm_due = capturing && !dirty && seq > 0 && sync_ns - last_confirm >= CONFIRM_EVERY_NS;
         if (bounds_event || capture_due || confirm_due || t - last_bounds >= BOUNDS_EVERY_NS) {
             Bounds b = state_of(win);  // read anew before every frame and confirmation: covered is not sticky
-            if (b.state == WIN_GONE) b = (Bounds){window_now.x, window_now.y, window_now.w, window_now.h, WIN_GONE};
+            if (b.state == WIN_GONE)
+                b = (Bounds){window_now.x, window_now.y, window_now.w, window_now.h, WIN_GONE, b.at};
             if (window_now.state == WIN_COVERED && b.state == WIN_ON_SCREEN) dirty = 1;  // uncovered: a fresh frame
             set_window(b);
             last_bounds = t;
@@ -921,7 +981,7 @@ static void run_window(void) {
                 // copy is in the order now (the server takes requests in turn), and goes into this frame's slot.
                 Bounds after = state_of(win);
                 if (after.state == WIN_GONE) after = (Bounds){window_now.x, window_now.y, window_now.w, window_now.h,
-                                                              WIN_GONE};
+                                                              WIN_GONE, after.at};
                 set_window(after);
                 publish(capture_ns, copy_rows, &copy);  // its slot says covered, moved or gone when it is
                 if (clear && after.state == WIN_ON_SCREEN && after.w == start.w && after.h == start.h) {
