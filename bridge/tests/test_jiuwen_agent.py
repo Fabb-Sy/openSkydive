@@ -30,13 +30,34 @@ def test_the_jiuwen_agent_is_the_default_and_classic_runs_the_previous_one(monke
         monkeypatch.setenv("OPENSKYDIVE_AGENT", classic)
         assert type(bridge_main._agent(_args())) is RealAgent
     for unknown in ("fast", "jiuwenx", "classicx"):
-        # A misspelt choice stops the bridge, saying so: it does not run the other agent without a word.
+        # A misspelt choice runs no agent, and each task fails with why (test_a_misspelt_agent_fails_each_task_...).
         monkeypatch.setenv("OPENSKYDIVE_AGENT", unknown)
-        with pytest.raises(SystemExit, match=f"OPENSKYDIVE_AGENT='{unknown}' is not an agent"):
-            bridge_main._agent(_args())
+        refused = bridge_main._agent(_args())
+        assert type(refused) is bridge_main.Refused
+        assert refused.reason.startswith(f"OPENSKYDIVE_AGENT='{unknown}' is not an agent")
     monkeypatch.setenv("OPENSKYDIVE_AGENT", " Jiuwen ")
     assert type(bridge_main._agent(_args())) is JiuwenAgent
     assert chosen({"OPENSKYDIVE_AGENT": "jiuwen"}) and chosen({}) and not chosen({"OPENSKYDIVE_AGENT": "classic"})
+
+
+async def test_a_misspelt_agent_fails_each_task_with_why_and_the_bridge_stays_up(monkeypatch):
+    """(review of #160, F2) The bridge used to exit, and the app showed only "The agent stopped unexpectedly".
+    Through the real Session each task now fails with the variable's own message, and nothing ran."""
+    from .test_session import Overlay
+
+    monkeypatch.setenv("OPENSKYDIVE_AGENT", "jiuwn")
+    overlay = Overlay(bridge_main._agent(_args()), confirm=False)
+    try:
+        for task in ("t1", "t2"):
+            await overlay.start(task=task)
+            await overlay.until("failed", count=1 if task == "t1" else 2)
+        failures = overlay.of("failed")
+        assert [f.fields["task"] for f in failures] == ["t1", "t2"]
+        for failure in failures:
+            assert failure.fields["reason"].startswith("OPENSKYDIVE_AGENT='jiuwn' is not an agent: set it to 'classic'")
+            assert failure.fields["detail"] == "nothing changed"
+    finally:
+        await overlay.session.close()
 
 
 def test_the_demo_ignores_the_choice(monkeypatch):

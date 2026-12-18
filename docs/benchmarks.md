@@ -55,8 +55,8 @@ took over 300 ms, against 0 with it off).
 
 Through the app, two agent loops were measured:
 
-- **Classic loop**: the agent the app used with no `OPENSKYDIVE_AGENT` at the time of these runs (#160, still open, proposes
-  making jiuwen the default and naming this one `OPENSKYDIVE_AGENT=classic`). The cloud model looks at the screen and clicks once per answer.
+- **Classic loop**: the agent the app used with no `OPENSKYDIVE_AGENT` at the time of these runs; since #160 the jiuwen
+  agent is the default and this one runs with `OPENSKYDIVE_AGENT=classic`. The cloud model looks at the screen and clicks once per answer.
 - **jiuwen loop with the local model**: `OPENSKYDIVE_AGENT=jiuwen` with the local model loaded. The cloud model
   calls `watch_and_click` in area mode once; the local model finds and clicks each target.
 

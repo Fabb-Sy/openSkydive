@@ -35,6 +35,22 @@ def _scope(args) -> Scope:
     return EveryApp() if args.private_app is None else OneApp(args.private_app)
 
 
+class Refused:
+    """The agent when OPENSKYDIVE_AGENT names none: each task fails at once with why, which the app shows as the
+    task's reason. Stopping the bridge instead left the app only "The agent stopped unexpectedly"."""
+
+    def __init__(self, reason: str):
+        self.reason = reason
+
+    async def run(self, query, conversation_id, emit, authorize):
+        from .openjiuwen_shapes import AgentFailed
+
+        raise AgentFailed(self.reason)
+
+    async def close(self) -> None:
+        return None
+
+
 def _agent(args):
     if args.fake:
         return FakeAgent(DEMO_SCRIPT, step_delay=args.step_delay)
@@ -43,7 +59,9 @@ def _agent(args):
     try:
         jiuwen = chosen(os.environ)
     except ValueError as error:
-        raise SystemExit(f"openSkydive bridge: {error}") from None
+        # A misspelt choice runs no agent, and says so on every task: it does not run the other agent without a word.
+        print(f"openSkydive bridge: {error}", file=sys.stderr, flush=True)
+        return Refused(str(error))
     if jiuwen:
         return JiuwenAgent(os.environ)
     from .real_agent import RealAgent

@@ -28,6 +28,8 @@ def runtime(reason: str | None) -> doctor.Importer:
     log_config = ModuleType("openjiuwen.core.common.logging.log_config")
     setattr(log_config, "configure_log_config", lambda config: None)
     modules = {"computer_use.paths": paths, log_config.__name__: log_config}
+    for module_name, name in doctor.JIUWEN_BUILD:
+        setattr(modules.setdefault(module_name, ModuleType(module_name)), name, object())
     return lambda name: modules[name] if name in modules else ModuleType(name)
 
 
@@ -116,6 +118,34 @@ def test_modules_that_fail_alike_share_one_error_and_each_error_is_named_once(tm
 @pytest.mark.parametrize("package", ["anthropic", "httpcore", "trafilatura"])
 def test_a_package_imported_only_when_the_model_is_called_is_named(package: str) -> None:
     assert doctor.runtime_problem(missing(package)) == f"ModuleNotFoundError: No module named '{package}' (in {package})"
+
+
+def test_a_name_the_jiuwen_agent_builds_from_that_a_release_moved_is_named() -> None:
+    """(review of #160, F1) openjiuwen is not walked and the installers take its newest release: a release without
+    a name _build imports would load, pass the walk and fail every task. The check names it."""
+    def load(name: str) -> ModuleType:
+        return ModuleType(name) if name == "openjiuwen.harness.factory" else READY(name)
+
+    assert doctor.runtime_problem(load) == (
+        "ImportError: cannot import name 'apply_deep_agent_parts' from 'openjiuwen.harness.factory' (in "
+        "openjiuwen.harness.factory.apply_deep_agent_parts); ImportError: cannot import name 'resolve_deep_agent_parts' "
+        "from 'openjiuwen.harness.factory' (in openjiuwen.harness.factory.resolve_deep_agent_parts)"
+    )
+    assert doctor.runtime_problem(missing("openjiuwen.harness")) == (
+        "ModuleNotFoundError: No module named 'openjiuwen.harness' (in openjiuwen.harness)")
+
+
+def test_the_names_checked_are_the_ones_the_jiuwen_agent_imports_from_openjiuwen_when_it_builds() -> None:
+    import ast
+    import inspect
+    import textwrap
+
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+
+    tree = ast.parse(textwrap.dedent(inspect.getsource(JiuwenAgent._build)))
+    imported = {(node.module, alias.name) for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+                and (node.module or "").startswith("openjiuwen.") for alias in node.names}
+    assert imported == set(doctor.JIUWEN_BUILD)
 
 
 def test_openjiuwen_logs_go_to_the_root_logger_before_the_agent_loads() -> None:
