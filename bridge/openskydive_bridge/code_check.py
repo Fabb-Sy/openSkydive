@@ -14,6 +14,10 @@ is parsed once, and three checks read that one tree:
   around it (``exec``, ``getattr``, private and frame attributes, a module kept in a variable) are refused, each
   with the line and a fix, so the model can correct the code in one go. This is a check on the code's text, as
   good as the list it keeps; the driver's worker is what would end such code for certain (see the pull request).
+  Before those rules, the syntax itself is from a list (``_SYNTAX``): plain statements and expressions. What is not
+  on it (``match``, ``class``, decorators, ``global``, ``async``, ``yield``, ``del``, ``:=``) is refused whatever it
+  does: four reviews in a row (12-18) found a new way past the rules through syntax they did not read (a class
+  pattern's attributes, a metaclass, ``str.format`` fields), so syntax is allowed only when it is listed.
 - ``code_loop``'s loop check: code that clicks in a loop that reads the screen.
 
 Code that does not parse is left to the driver, which answers it itself.
@@ -106,7 +110,34 @@ _NAMES = {
     "breakpoint": "nobody reads the worker's console; print what you need instead",
     "input": "nobody reads the worker's console; print what you need instead",
     "help": "nobody reads the worker's console; print what you need instead",
+    # type(name, bases, namespace) makes a class (a metaclass, review 12-18), and type(x) gives one to call so
+    "type": "compare with isinstance(x, int) instead; classes cannot be made or read here",
 }
+# The syntax computer_use code may use: what 1163 past codes used, and the plain statements and expressions around
+# it. Operators and a name's load or store are allowed by kind (``_listed``). Anything else is refused.
+_SYNTAX = frozenset({
+    ast.Module, ast.Expr, ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Pass, ast.Break, ast.Continue, ast.If,
+    ast.For, ast.While, ast.Try, ast.ExceptHandler, ast.Raise, ast.Assert, ast.With, ast.withitem, ast.Return,
+    ast.Import, ast.ImportFrom, ast.alias, ast.FunctionDef, ast.arguments, ast.arg, ast.Lambda,
+    ast.Name, ast.Attribute, ast.Subscript, ast.Slice, ast.Starred, ast.Call, ast.keyword, ast.Constant,
+    ast.Tuple, ast.List, ast.Dict, ast.Set, ast.BinOp, ast.UnaryOp, ast.BoolOp, ast.Compare, ast.IfExp,
+    ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp, ast.comprehension, ast.JoinedStr,
+    ast.FormattedValue,
+})
+_SYNTAX_NAMES = {
+    "Match": "`match`", "ClassDef": "`class`", "Global": "`global`", "Nonlocal": "`nonlocal`", "Delete": "`del`",
+    "NamedExpr": "`:=`", "Await": "`await`", "AsyncFunctionDef": "`async def`", "AsyncFor": "`async for`",
+    "AsyncWith": "`async with`", "Yield": "`yield`", "YieldFrom": "`yield from`", "TryStar": "`except*`",
+    "TypeAlias": "`type` aliases",
+}
+_SYNTAX_FIX = ("write it with plain statements: assignments, if, for, while, try, with, def without decorators, "
+               "lambda and comprehensions; this syntax is not open to computer_use code")
+_DUNDER_TEXT_FIX = "a name such as __x__ in text reaches past this check; name your own without the underscores"
+# The image formats Image.open may read here: without formats=[...] Pillow guesses from the bytes, and EPS runs
+# Ghostscript (review 12-18).
+_IMAGE_FORMATS = frozenset({"PNG", "JPEG", "GIF", "BMP", "WEBP", "TIFF"})
+_IMAGE_FORMATS_FIX = ("say which formats to read, as Image.open(buf, formats=[\"PNG\"]) for a screenshot; one of "
+                      + ", ".join(sorted(_IMAGE_FORMATS)))
 # Attribute names that reach a thread, another program, native code, a module that sends input, a code object, a
 # frame (and through a frame any module) or a file, whatever object they are read from. With the members of each
 # module listed above, this is what is left for objects whose kind the check cannot know (an earlier call's value).
@@ -138,13 +169,12 @@ SAFE_DUNDERS = frozenset(
         "int float complex bytes reversed missing post_init"
     ).split())
 _NAME_DUNDERS = frozenset({"__name__"})
-# Attributes checked by how they are used, so not to be read any other way (getattr, a match pattern): .save writes
+# Attributes checked by how they are used, so not to be read any other way (getattr): .save writes
 # a file; .format and .format_map read attributes and items by the names in their template.
 _SYNTAX_ONLY = frozenset({"save", "format", "format_map"})
 _FORMATS = ("format", "format_map")
 _FORMAT_FIX = ("build text with an f-string (f\"{x}\") or with a template written in the call whose fields are "
                "plain: \"{} {name}\".format(a, name=b); fields such as {0.x} or {0[k]} read attributes past this check")
-_SCOPE_FIX = ("assign the name where it is used instead; a function cannot change names outside it here")
 _REACH_FIX = ("computer_use code may not start threads or other programs, load native code, or reach the system "
               "past the computer object: what it left running would act after the call with nobody checking. Do "
               "the step through the computer object, one computer_use call at a time")
@@ -383,6 +413,37 @@ def _format_finding(node: ast.Attribute, parent: ast.AST | None) -> _Finding | N
     return _Finding(node.lineno, f"`{ast.unparse(node)}` is not allowed here", _FORMAT_FIX)
 
 
+def _listed(node: ast.AST) -> bool:
+    return type(node) in _SYNTAX or isinstance(
+        node, (ast.operator, ast.unaryop, ast.cmpop, ast.boolop, ast.expr_context))
+
+
+def _syntax_finding(node: ast.AST) -> "_Finding | None":
+    """The finding for syntax outside ``_SYNTAX``, or for the parts of listed syntax that are not open: a decorator,
+    a function named __x__, a text that is a dunder name."""
+    line = getattr(node, "lineno", 1)
+    if not _listed(node):
+        name = type(node).__name__
+        return _Finding(line, f"{_SYNTAX_NAMES.get(name, name)} is not allowed", _SYNTAX_FIX)
+    if isinstance(node, ast.FunctionDef):
+        if node.decorator_list:
+            return _Finding(line, f"the decorator on `{node.name}` is not allowed", _SYNTAX_FIX)
+        if node.name.startswith("__"):
+            return _Finding(line, f"the function name `{node.name}` is not allowed", _DUNDER_FIX)
+    if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith("__") \
+            and node.value.endswith("__") and len(node.value) > 4:
+        return _Finding(line, f"the text `{node.value}` is not allowed", _DUNDER_TEXT_FIX)
+    return None
+
+
+def _image_formats_finding(node: ast.Call) -> "_Finding | None":
+    given = next((keyword.value for keyword in node.keywords if keyword.arg == "formats"), None)
+    if isinstance(given, (ast.List, ast.Tuple)) and given.elts and all(
+            isinstance(item, ast.Constant) and item.value in _IMAGE_FORMATS for item in given.elts):
+        return None
+    return _Finding(node.lineno, "`Image.open(...)` is not told which formats to read", _IMAGE_FORMATS_FIX)
+
+
 def outside_note(tree: ast.AST, known: dict[str, str] | None = None) -> str | None:
     """The note for code that uses what computer_use code may not use here (see the module), else None. ``known``:
     names earlier calls' imports bound (``KNOWN``); this code's own imports are added to it when nothing is found."""
@@ -393,7 +454,15 @@ def outside_note(tree: ast.AST, known: dict[str, str] | None = None) -> str | No
         for child in ast.iter_child_nodes(node):
             parents[id(child)] = node
     reader = _Reader(tree, {**(known or {}), **imported}, parents)
+    inside_refused: set[int] = set()  # syntax inside refused syntax (a match's cases) is not told again
     for node in ast.walk(tree):
+        if id(node) in inside_refused:
+            continue
+        if (finding := _syntax_finding(node)) is not None:
+            found.append(finding)
+            if not _listed(node):
+                inside_refused.update(id(inner) for inner in ast.walk(node))
+            continue
         parent = parents.get(id(node))
         path = reader.of(node) if isinstance(node, (ast.Name, ast.Attribute)) else None
         if isinstance(node, ast.Attribute):
@@ -413,23 +482,6 @@ def outside_note(tree: ast.AST, known: dict[str, str] | None = None) -> str | No
                     found.append(finding)
             elif node.attr == "save" and not (isinstance(parent, ast.Call) and parent.func is node):
                 found.append(_Finding(node.lineno, "`.save` is used as a value", _FILE_FIX.format(what=".save")))
-        elif isinstance(node, ast.MatchClass):
-            # case object(__globals__=g) reads that attribute of the subject as obj.__globals__ would (review 12-18).
-            for name in node.kwd_attrs:
-                finding = _attribute_finding(name, node.lineno)
-                if finding is None and name in _SYNTAX_ONLY:
-                    finding = _Finding(node.lineno, f"`{name}=` in a class pattern is not allowed",
-                                       _FILE_FIX.format(what=".save") if name == "save" else _FORMAT_FIX)
-                if finding is not None:
-                    found.append(finding)
-        elif isinstance(node, (ast.Import, ast.ImportFrom)) and isinstance(_scope(node, parents), ast.ClassDef):
-            # An import in a class body makes the module the class's attribute (K.r.enum ...), past the member rules.
-            found.append(_Finding(node.lineno, "an import inside a class body is not allowed",
-                                  "import at the top of the code and use the module's members there"))
-        elif isinstance(node, (ast.Global, ast.Nonlocal)):
-            # A function that changes a name outside it could swap a checked value (an in-memory file) for another,
-            # also when a later call runs it.
-            found.append(_Finding(node.lineno, f"`{type(node).__name__.lower()}` is not allowed", _SCOPE_FIX))
         elif isinstance(node, ast.Name):
             if isinstance(node.ctx, ast.Load) and node.id in _NAMES and not (
                     node.id == "getattr" and isinstance(parent, ast.Call) and parent.func is node
@@ -445,6 +497,8 @@ def outside_note(tree: ast.AST, known: dict[str, str] | None = None) -> str | No
                 what = ast.unparse(node.func)
                 found.append(_Finding(node.lineno, f"`{what}(...)` is given a file that is not in memory",
                                       _FILE_FIX.format(what=what)))
+            elif callee == "PIL.Image.open" and (finding := _image_formats_finding(node)) is not None:
+                found.append(finding)
         if path is None or not isinstance(node.ctx, ast.Load):
             continue
         used_as_base = isinstance(parent, ast.Attribute) and parent.value is node

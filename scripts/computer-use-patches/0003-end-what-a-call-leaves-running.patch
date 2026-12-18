@@ -12,7 +12,9 @@ What: a computer_use call's code can leave a thread or another program running a
     python.exe is, by the pid the worker sends once before any code runs, taken only as that launcher's child),
     the native helper and what it opened (taken only where it fits: a direct child of the worker leading its own
     session, or macOS's `open` launcher; on Windows a direct child of the worker with the helper's image name),
-    and the console hosts Windows attaches to these.
+    and the console hosts Windows attaches to these. The SDK's processes are told to the session as they start
+    (the helper's `connection` diagnostic, an `owned` one from leftover.own), so a reset during the call that
+    started the helper leaves it to unwind held input.
   - the session ends those processes, resets the worker and says why in the call's result; it says so too when it
     could not list them or could not end one, and a reset that could not end one fails (it was a debug log).
   - POSIX: the worker leads its own process group, and a reset kills the group (before, it killed the worker's
@@ -21,9 +23,9 @@ What: a computer_use call's code can leave a thread or another program running a
     cleanup after a reset, as before.
   - Windows: a reset ends the code's processes in the job (not the native helper, which unwinds held input when
     the worker's end closes its stdin), then the worker. When the worker exits by itself, what its code left in
-    the job is ended the same way, and the wait for the job to empty is bounded (before, a child of the code kept
-    the job open and the reset waiting).
-  - leftover.REVISION, which openSkydive's bridge checks before it uses the driver.
+    the job is ended the same way, before the wait for the job to empty (before, a child of the code kept the job
+    open and native cleanup pending); a process that could not be ended is logged and keeps it pending.
+  - leftover.REVISION (5), which openSkydive's bridge checks before it uses the driver.
 Default behaviour changed: yes, only for code that leaves threads or processes running: its call is marked an
   error and the worker is reset (its Python variables are cleared). A call that leaves nothing behaves as before.
 Systems: macOS (libproc), Linux (/proc), Windows (job listing, Toolhelp parent and image map).
@@ -34,8 +36,10 @@ Order: independent of 0002 (click-and-read-without-waits): no file in common; ap
 Tests added: tests/regression/compatibility/test_worker_job_strays.py (the Windows rule, from the process tree
   measured there; the POSIX listing, with real processes).
 Tests changed: two driver test stand-ins for the native helper (a plain child holding its lifetime pipe) start in
-  a group of their own, as the helper now does: test_cancel_during_send_drain_preserves_pending_native_cleanup and
-  the held-lifetime fixture of tests/fixtures/mcp_worker_errors.py.
+  a group of their own, as the helper now does: test_cancel_during_send_drain_preserves_pending_native_cleanup
+  (which also announces it, as connection.py does) and the held-lifetime fixture of
+  tests/fixtures/mcp_worker_errors.py. The Windows job stand-ins of test_mcp_worker_failures.py list their members
+  (none), as the patched job does.
 Not covered: native threads made through ctypes; the thread count, which only the worker can see (code past
   openSkydive's check could change it); a program that leaves both the worker's process group and its
   descendants (setsid and a double fork, open -a, launchctl, osascript asking another app); on Windows a process
@@ -105,10 +109,10 @@ index 43a49c4..948f488 100644
 +    own(pid)
 diff --git a/interface_adapter/mcp/leftover.py b/interface_adapter/mcp/leftover.py
 new file mode 100644
-index 0000000..0351eb7
+index 0000000..60655a9
 --- /dev/null
 +++ b/interface_adapter/mcp/leftover.py
-@@ -0,0 +1,229 @@
+@@ -0,0 +1,238 @@
 +"""What a call's code left running in the worker after it ended: threads and child processes that are not the
 +driver's own.
 +
@@ -150,7 +154,7 @@ index 0000000..0351eb7
 +
 +# openSkydive's patch 0003, as its bridge checks for it (bridge/openskydive_bridge/driver_patches.py): raised with
 +# each change to the patch that the bridge relies on.
-+REVISION = 4
++REVISION = 5
 +
 +# Processes the SDK itself started from the worker (its native helper, an app launcher): not the code's.
 +OWNED: set[int] = set()
@@ -158,8 +162,17 @@ index 0000000..0351eb7
 +
 +
 +def own(pid: int | None) -> None:
++    """Record a process the SDK started, and tell the session at once (an ``owned`` diagnostic): a reset during
++    the call that started it must not take it for the code's (review 12-18). The session still takes it only
++    where it fits (``posix_strays``)."""
 +    if pid is not None:
 +        OWNED.add(pid)
++        try:
++            from computer_use.diagnostics import diagnostic
++
++            diagnostic({"kind": "owned", "pid": pid})
++        except Exception:  # noqa: BLE001 - the engine without the MCP worker; the call's end still reports it
++            pass
 +
 +
 +def started() -> None:
@@ -374,7 +387,7 @@ index b4c172e..0695738 100644
          messages.send(dict(ready=True))
          await writer.drain()
 diff --git a/interface_adapter/mcp/session.py b/interface_adapter/mcp/session.py
-index 6024dba..5e8cb2c 100644
+index 6024dba..8f02b6e 100644
 --- a/interface_adapter/mcp/session.py
 +++ b/interface_adapter/mcp/session.py
 @@ -6,6 +6,7 @@
@@ -444,7 +457,7 @@ index 6024dba..5e8cb2c 100644
          self._writer = self._reader = None
          self._closed = self._starting = False
          self._start_task = None
-@@ -401,12 +447,22 @@ class ExecutionSession:
+@@ -401,12 +447,21 @@ class ExecutionSession:
  
              def spawned(child, job, listener):
                  self._child = child
@@ -460,15 +473,14 @@ index 6024dba..5e8cb2c 100644
 -                        await job.wait_empty()
 +                        # The worker ended by itself too (os._exit): what its code left in the job ends here, not
 +                        # with the job's close, so the native helper still unwinds held input first.
-+                        self._end_leftovers(child)
-+                        try:
-+                            await asyncio.wait_for(job.wait_empty(), CLEANUP_TIMEOUT_SECONDS)
-+                        except TimeoutError:
-+                            _LOG.warning("The worker's job did not empty; closing it ends what is left.")
++                        problem = self._end_leftovers(child)
++                        if problem is not None:
++                            _LOG.warning("After the worker exited: %s The job stays open until it empties.", problem)
++                        await job.wait_empty()  # a process not ended keeps native cleanup pending, as before
                      finally:
                          job.close()
                          await listener.wait_closed()
-@@ -454,6 +510,7 @@ class ExecutionSession:
+@@ -454,6 +509,7 @@ class ExecutionSession:
                  stderr=asyncio.subprocess.PIPE,
                  pass_fds=(child_socket.fileno(), life_write),
                  env=env,
@@ -476,7 +488,7 @@ index 6024dba..5e8cb2c 100644
              )
          except BaseException:
              parent_value.close()
-@@ -463,6 +520,9 @@ class ExecutionSession:
+@@ -463,6 +519,9 @@ class ExecutionSession:
              child_socket.close()
              os.close(life_write)
          self._child = child
@@ -486,7 +498,7 @@ index 6024dba..5e8cb2c 100644
          worker.attach(child)
          parent_value.setblocking(False)
          self._reader, self._writer = await asyncio.open_connection(sock=parent_value, limit=12 * 1024 * 1024)
-@@ -474,6 +534,7 @@ class ExecutionSession:
+@@ -474,6 +533,7 @@ class ExecutionSession:
          async def exited():
              try:
                  await worker.exited
@@ -494,26 +506,31 @@ index 6024dba..5e8cb2c 100644
                  while await lifetime.read(65536):
                      pass
              finally:
-@@ -529,6 +590,11 @@ class ExecutionSession:
+@@ -529,6 +589,16 @@ class ExecutionSession:
                              _LOG.debug("Worker cleanup or notification did not complete.", exc_info=True)
                  elif "diagnostic" in message:
                      event = message["diagnostic"]
 +                    if isinstance(event, dict) and event.get("kind") == "connection" and type(event.get("pid")) is int:
-+                        self._helpers.add(event["pid"])  # the SDK's native helper (computer_use_engine/native)
++                        # The SDK's native helper (computer_use_engine/native), sent as it starts, so that a reset
++                        # during the call that started it leaves it to unwind held input (review 12-18).
++                        self._helpers.add(event["pid"])
++                        self._owned.add(event["pid"])
++                    if isinstance(event, dict) and event.get("kind") == "owned" and type(event.get("pid")) is int:
++                        self._owned.add(event["pid"])  # another process the SDK started (leftover.own)
 +                    if (isinstance(event, dict) and event.get("kind") == "worker" and type(event.get("pid")) is int
 +                            and self._worker_pid is None):
 +                        self._worker_pid = event["pid"]  # runtime.main's, sent before any code runs; not a later one
                      if isinstance(event, dict):
                          self._journal.record({**event, "executionId": message.get("executionId")})
                          pending = self._pending
-@@ -568,7 +634,28 @@ class ExecutionSession:
+@@ -568,7 +638,28 @@ class ExecutionSession:
                          not is_output(block) for block in message["content"]
                      ):
                          raise ValueError("Execution process returned invalid output.")
 +                    left = message.pop("leftover", None)
 +                    left = left if isinstance(left, dict) else {}
 +                    threads = left.get("threads") if type(left.get("threads")) is int else 0
-+                    self._owned = {pid for pid in left.get("owned", ()) if type(pid) is int and pid > 1}
++                    self._owned |= {pid for pid in left.get("owned", ()) if type(pid) is int and pid > 1}
 +                    stray = self._leftovers(child)  # listed here, from outside the worker (leftover.py)
 +                    notes = []
 +                    if stray is None:
@@ -535,7 +552,7 @@ index 6024dba..5e8cb2c 100644
          except Exception as failure:
              error = failure
          if self._child is not child:
-@@ -683,6 +770,52 @@ class ExecutionSession:
+@@ -683,6 +774,55 @@ class ExecutionSession:
          if not pending["future"].done():
              pending["future"].set_result(result)
  
@@ -554,7 +571,10 @@ index 6024dba..5e8cb2c 100644
 +                return None
 +            from .windows_worker import parents
 +
-+            members, table = job.pids(), parents()  # {pid: (parent, image name)}
++            members = job.pids()
++            if not members:
++                return set()
++            table = parents()  # {pid: (parent, image name)}
 +        except OSError:
 +            _LOG.warning("The worker's processes could not be listed.", exc_info=True)
 +            return None
@@ -588,7 +608,7 @@ index 6024dba..5e8cb2c 100644
      def reset(self, reason="Execution reset requested."):
          if self._resetting is not None:
              return asyncio.shield(self._resetting)
-@@ -705,7 +838,15 @@ class ExecutionSession:
+@@ -705,7 +845,15 @@ class ExecutionSession:
              worker.stop_startup()
          starting = self._start_task
          child, self._child = self._child, None
@@ -604,7 +624,7 @@ index 6024dba..5e8cb2c 100644
              try:
                  child.kill()
              except ProcessLookupError:
-@@ -736,7 +877,7 @@ class ExecutionSession:
+@@ -736,7 +884,7 @@ class ExecutionSession:
                  late_worker.stop_startup()
              if late is not None and late.returncode is None:
                  try:
@@ -613,7 +633,7 @@ index 6024dba..5e8cb2c 100644
                  except ProcessLookupError:
                      _LOG.debug("Worker cleanup or notification did not complete.", exc_info=True)
              if self._writer is not None:
-@@ -764,6 +905,8 @@ class ExecutionSession:
+@@ -764,6 +912,8 @@ class ExecutionSession:
                  failure = "Native cleanup: pending. Capture stop: unknown."
              except Exception as error:
                  failure = str(error)
@@ -739,10 +759,20 @@ index bf001fc..7087afe 100644
          os.write(2, b"ValueError: fixture-private-value\n")
          os._exit(31)
 diff --git a/tests/regression/compatibility/test_mcp_worker_failures.py b/tests/regression/compatibility/test_mcp_worker_failures.py
-index 1dfd74b..f9adb38 100644
+index 1dfd74b..5ff1ddd 100644
 --- a/tests/regression/compatibility/test_mcp_worker_failures.py
 +++ b/tests/regression/compatibility/test_mcp_worker_failures.py
-@@ -466,8 +466,11 @@ class WorkerFailureTests(unittest.IsolatedAsyncioTestCase):
+@@ -300,6 +300,9 @@ class WorkerFailureTests(unittest.IsolatedAsyncioTestCase):
+             def contains(self, pid):
+                 return True
+ 
++            def pids(self):  # as the patched WindowsJob, which lists its members: none to end here
++                return set()
++
+             async def wait_empty(self):
+                 pass
+ 
+@@ -466,8 +469,13 @@ class WorkerFailureTests(unittest.IsolatedAsyncioTestCase):
              try:
                  pending = self.session.execute(
                      "import time, subprocess, sys\n"
@@ -752,9 +782,41 @@ index 1dfd74b..f9adb38 100644
 -                    "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(4,))\n"
 +                    "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(4,), "
 +                    "start_new_session=True)\n"
++                    # and is announced as the SDK's as it starts, as connection.py does (leftover.own).
++                    "from computer_use_mcp.leftover import own\nown(child.pid)\n"
                      "print('native lifetime held')\nwhile True:\n    time.sleep(0.01)",
                  )
                  await asyncio.wait_for(entered.wait(), 3)
+@@ -532,6 +540,9 @@ class WorkerFailureTests(unittest.IsolatedAsyncioTestCase):
+                 self.authenticatedPid = pid
+                 return self.allowed
+ 
++            def pids(self):  # as the patched WindowsJob, which lists its members: none to end here
++                return set()
++
+             async def wait_empty(self):
+                 pass
+ 
+@@ -573,6 +584,9 @@ class WorkerFailureTests(unittest.IsolatedAsyncioTestCase):
+             def contains(self, pid):
+                 raise UnknownStartupError()
+ 
++            def pids(self):  # as the patched WindowsJob, which lists its members: none to end here
++                return set()
++
+             async def wait_empty(self):
+                 pass
+ 
+@@ -602,6 +616,9 @@ class WorkerFailureTests(unittest.IsolatedAsyncioTestCase):
+             def contains(self, pid):
+                 return False
+ 
++            def pids(self):  # as the patched WindowsJob, which lists its members: none to end here
++                return set()
++
+             async def wait_empty(self):
+                 await release.wait()
+ 
 diff --git a/tests/regression/compatibility/test_worker_job_strays.py b/tests/regression/compatibility/test_worker_job_strays.py
 new file mode 100644
 index 0000000..e20f20c

@@ -21,7 +21,7 @@ def _package(monkeypatch, tmp_path, files):
 
 
 def test_a_driver_with_the_patch_is_used(monkeypatch, tmp_path):
-    _package(monkeypatch, tmp_path, {"__init__.py": "", "leftover.py": "import os\n\nREVISION = 4\n"})
+    _package(monkeypatch, tmp_path, {"__init__.py": "", "leftover.py": "import os\n\nREVISION = 5\n"})
     assert driver_patches.missing() == []
     driver_patches.require()
 
@@ -35,7 +35,7 @@ def test_a_driver_without_the_patch_is_refused_with_what_to_do(monkeypatch, tmp_
     assert "scripts/setup-agent.sh" in str(failed.value)
 
 
-@pytest.mark.parametrize("text", ["", "REVISION = 3\n", "# REVISION = 4\n"])
+@pytest.mark.parametrize("text", ["", "REVISION = 4\n", "# REVISION = 5\n"])
 def test_repro_an_older_version_of_the_patch_is_refused(monkeypatch, tmp_path, text):
     """Review 12-18: the check looked for the patch's file only, so a driver with an older 0003 passed."""
     _package(monkeypatch, tmp_path, {"__init__.py": "", "leftover.py": text})
@@ -53,8 +53,8 @@ def test_the_marker_is_the_file_the_patch_adds():
     patch = Path(__file__).parents[2] / "scripts" / "computer-use-patches" / "0003-end-what-a-call-leaves-running.patch"
     text = patch.read_text()
     assert "+++ b/interface_adapter/mcp/leftover.py" in text
-    assert driver_patches.REQUIRED == {patch.name: ("leftover.py", 4)}
-    assert "+REVISION = 4\n" in text  # the patch in the repository is the revision the bridge asks for
+    assert driver_patches.REQUIRED == {patch.name: ("leftover.py", 5)}
+    assert "+REVISION = 5\n" in text  # the patch in the repository is the revision the bridge asks for
 
 
 def test_each_way_to_the_driver_checks_it(monkeypatch):

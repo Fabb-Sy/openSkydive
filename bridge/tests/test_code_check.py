@@ -81,7 +81,7 @@ def test_every_finding_is_told_at_once_in_line_order():
 @pytest.mark.parametrize("code", [
     "import time\ntime.sleep(1)\nprint(app.read().text)",
     "import re\nprint(re.findall(r'\\d+', computer.app('Calculator').read().text))",
-    "import io\nfrom PIL import Image\nimg = Image.open(io.BytesIO(data))\nprint(img.size)",
+    "import io\nfrom PIL import Image\nimg = Image.open(io.BytesIO(data), formats=['PNG'])\nprint(img.size)",
     "import PIL.Image\nprint(PIL.Image.new('RGB', (1, 1)).size)",
     "import json, math, collections, itertools, datetime, random\nprint(json.dumps({'a': math.pi}))",
     "from collections import Counter\nprint(Counter('abc'))",
@@ -89,7 +89,6 @@ def test_every_finding_is_told_at_once_in_line_order():
     "app = computer.app('Calculator')\napp.element(9).click()\nprint(app.read().text)",
     "for i in range(3):\n    app.scroll(direction='down')\n    print(app.read().text)",
     "try:\n    app.element(4).click()\nexcept ComputerUseError as e:\n    print(e)",
-    "class Box:\n    def __init__(self, x):\n        self.x = x\nprint(Box(1).x)",
     "x = '{0} and {name:>{width}}'.format(1, name='n', width=4)",  # the template only places its arguments
     "print_image(captured_image_1)",
 ])
@@ -113,7 +112,6 @@ def test_an_own_tool_called_on_the_sdk_or_by_its_bare_name_is_refused(code, name
 @pytest.mark.parametrize("code", [
     "def locate(text, lines):\n    return [l for l in lines if text in l]\nprint(locate('7', app.read().text.splitlines()))",
     "from re import search as locate\nprint(locate('7', 'x7'))",
-    "class Finder:\n    def locate(self, text):\n        return text\nprint(Finder().locate('7'))",
     "board = Board()\nboard.locate('x')",
     "self.locate('x')",
 ])
@@ -500,6 +498,36 @@ async def test_repro_a_confirmed_reset_forgets_the_earlier_imports_and_a_failed_
     assert check("r = 5\nprint(r)", known=code_check.KNOWN) is None
 
 
+async def test_repro_a_reset_that_outlasts_the_wait_is_told_and_a_late_one_keeps_what_ran_since(monkeypatch):
+    """Review 12-18 (fourth pass): a reset past RESET_WAIT was taken as done (not told, not tried again), and its
+    late confirmation cleared KNOWN of the imports a call made meanwhile, so `r.enum.bltns.exec` then passed."""
+    from openskydive_bridge import code_check, code_loop
+    from openskydive_bridge.code_loop import NOT_CLEARED_SAID
+
+    monkeypatch.setattr(code_loop, "RESET_WAIT", 0.01)
+    late = asyncio.Event()
+    calls = []
+
+    async def reset():
+        calls.append(1)
+        if len(calls) == 1:
+            await late.wait()  # the driver answers the first reset only later
+        return SimpleNamespace(isError=len(calls) > 1)  # and the second not at all (an error)
+
+    worker = Worker(reset)
+    await worker.running(lambda: asyncio.sleep(0))
+    await worker.clear()
+    assert worker.unconfirmed and worker.cleared_note() == NOT_CLEARED_SAID
+    # the next call tries again first (not confirmed either), then runs and imports
+    await worker.running(lambda: asyncio.sleep(0))
+    assert len(calls) == 2
+    assert check("import re as r", known=code_check.KNOWN) is None
+    late.set()
+    await asyncio.sleep(0.02)  # the first reset's confirmation arrives
+    assert code_check.KNOWN == {"r": "re"}
+    assert "`r.enum` is not allowed" in check("r.enum.bltns.exec('1')", known=code_check.KNOWN)
+
+
 async def test_a_worker_without_a_reset_clears_nothing():
     worker = Worker()
     await worker.clear()
@@ -554,19 +582,16 @@ def test_an_earlier_calls_import_is_known_to_a_later_call():
 @pytest.mark.parametrize("code", [
     "x = getattr(obj, 'name', None)",
     "print(hasattr(obj, 'name'))",
-    "if __name__ == '__main__':\n    print(1)",
+    "if __name__ == 'main':\n    print(1)",
     "print(x.__len__(), f.__name__)",
-    "class A:\n    def __init__(self):\n        self.raw = 1\n    def get(self):\n        return self.raw\na = A()\nprint(a.raw)",
     "from PIL import Image\nim = Image.new('RGB', (1, 1))\nprint(im.format, f'{im.format}', im.format == 'PNG')",
     "import io\ndef png(im):\n    buf = io.BytesIO()\n    im.save(buf, 'PNG')\n    return buf.getvalue()",
     "import io\ntry:\n    buf = io.BytesIO(); im.save(buf, format='PNG')\nexcept Exception as e:\n    print(e)",
-    "class B(A):\n    def __init__(self):\n        super().__init__()",
-    "import io\nfrom PIL import Image\nim = Image.open(io.BytesIO(bytes(obs.screenshot)))\n"
+    "import io\nfrom PIL import Image\nim = Image.open(io.BytesIO(bytes(obs.screenshot)), formats=('PNG',))\n"
     "buf = io.BytesIO(); im.crop((1, 2, 3, 4)).save(buf, format='PNG')\nprint_image(buf.getvalue())",
     "import io\nwith io.BytesIO() as b:\n    im.save(b, 'PNG')",
     "import base64, heapq, statistics, struct, dataclasses, typing\nprint(base64.b64encode(b'x'), heapq.nlargest(1, [1]),"
     " statistics.mean([1]), struct.pack('i', 1), typing.cast(int, 1))",
-    "from dataclasses import dataclass\n@dataclass\nclass P:\n    x: int\nprint(P(1))",
     "import json\nprint(json.loads('{}'))",
     "import itertools\nprint(list(itertools.starmap(pow, [(2, 3)])))",
 ])
@@ -598,16 +623,17 @@ def test_what_stays_refused_with_the_new_openings(code, said):
 # that is not the in-memory one it looks like.
 @pytest.mark.parametrize("code, said", [
     # a class pattern reads the attributes it names
-    ("match random.seed:\n    case object(__globals__=g):\n        print(g)", "the attribute `__globals__`"),
-    ("match object:\n    case type(__subclasses__=s):\n        print(s())", "the attribute `__subclasses__`"),
-    ("match computer:\n    case object(_client=c):\n        print(c)", "the private attribute `_client`"),
-    ("match x:\n    case object(system=s):\n        s('true')", "`.system` is not allowed"),
-    ("match t:\n    case str(format=f):\n        f(random.seed)", "`format=` in a class pattern"),
-    ("match im:\n    case object(save=s):\n        s('/tmp/x.png')", "`save=` in a class pattern"),
-    ("class K:\n    __match_args__ = ('__globals__',)", "the name `__match_args__` is not allowed"),
+    ("match random.seed:\n    case object(__globals__=g):\n        print(g)", "`match` is not allowed"),
+    ("match object:\n    case type(__subclasses__=s):\n        print(s())", "`match` is not allowed"),
+    ("match computer:\n    case object(_client=c):\n        print(c)", "`match` is not allowed"),
+    ("match x:\n    case object(system=s):\n        s('true')", "`match` is not allowed"),
+    ("match t:\n    case str(format=f):\n        f(random.seed)", "`match` is not allowed"),
+    ("match im:\n    case object(save=s):\n        s('/tmp/x.png')", "`match` is not allowed"),
+    ("class K:\n    __match_args__ = ('__globals__',)", "`class` is not allowed"),
+    ("__match_args__ = ('__globals__',)", "the name `__match_args__` is not allowed"),
     # an import in a class body is the class's attribute
-    ("class K:\n    import re as r\nK.r.enum.bltns.exec('1')", "an import inside a class body"),
-    ("class K:\n    from PIL import Image\nK.Image.os", "an import inside a class body"),
+    ("class K:\n    import re as r\nK.r.enum.bltns.exec('1')", "`class` is not allowed"),
+    ("class K:\n    from PIL import Image\nK.Image.os", "`class` is not allowed"),
     # a format template reads the attributes and items its fields name
     ("import random\nprint('{0.__globals__[_os].environ}'.format(random.seed))", "is not allowed here"),
     ("print('{0:{1.__globals__}}'.format(1, f))", "is not allowed here"),
@@ -619,7 +645,8 @@ def test_what_stays_refused_with_the_new_openings(code, said):
     ("print(getattr('{0.__globals__}', 'format')(f))", "`getattr` is not allowed"),
     ("getattr(im, 'save')('/tmp/x.png')", "`getattr` is not allowed"),
     # private attributes: which object they are read from cannot be told (A.m(computer) passes it as self)
-    ("class A:\n    def m(self):\n        return self._client\nprint(A.m(computer))", "the private attribute `_client`"),
+    ("class A:\n    def m(self):\n        return self._client\nprint(A.m(computer))", "`class` is not allowed"),
+    ("def m(self):\n    return self._client\nprint(m(computer))", "the private attribute `_client`"),
     ("class A: pass\nself = computer\nprint(self._client)", "the private attribute `_client`"),
     ("class A: pass\nx = A()\nx = computer\nprint(x._client)", "the private attribute `_client`"),
     # the file argument: the in-memory name must be the one bound before, in the same scope, and never rebound
@@ -730,3 +757,50 @@ def test_no_listed_member_reaches_a_module_the_builtins_or_a_way_to_run_text_or_
     assert [path for path, obj in reached if isinstance(obj, types.ModuleType) or id(obj) in banned] == []
     named = {path.rsplit(".", 1)[-1] for path, _ in reached}
     assert sorted(name for name in named if re.search(_FILE_OR_CODE, name) and name not in REVIEWED) == []
+
+
+# Review 12-18 (fourth pass): syntax is allowed only from a list, as each pass found a new way past the rules
+# through syntax they did not read (a metaclass's __instancecheck__ with __match_args__, a dataclass field).
+@pytest.mark.parametrize("code, said", [
+    ("import random\nM = type('M', (type,), {'__instancecheck__': lambda c, o: True})\n"
+     "K = M('K', (), {'__match_args__': ('__globals__',)})\nmatch random.seed:\n    case K(g):\n"
+     "        g['__builtins__']['exec']('1')", "`type` is not allowed"),
+    ("class M(type):\n    def __instancecheck__(cls, o):\n        return True", "`class` is not allowed"),
+    ("import dataclasses\n@dataclasses.dataclass\nclass K:\n    _client: int\nmatch computer:\n    case K(c):\n"
+     "        print(c)", "`class` is not allowed"),
+    ("match x:\n    case [a, *rest]:\n        print(a)", "`match` is not allowed"),
+    ("App = type(computer.app('Finder'))", "`type` is not allowed"),
+    ("t = type\nK = t('K', (), {})", "`type` is not allowed"),
+    ("d = {'__getattr__': 1}", "the text `__getattr__` is not allowed"),
+    ("def __getattr__(name):\n    return name", "the function name `__getattr__` is not allowed"),
+    ("import functools\n@functools.cache\ndef f():\n    return 1", "the decorator on `f` is not allowed"),
+    ("x = [1]\ndel x[0]", "`del` is not allowed"),
+    ("if (n := len(xs)) > 1:\n    print(n)", "`:=` is not allowed"),
+    ("def g():\n    yield 1", "`yield` is not allowed"),
+    ("async def f():\n    await g()", "`async def` is not allowed"),
+    ("try:\n    pass\nexcept* ValueError:\n    pass", "`except*` is not allowed"),
+    ("import io\nfrom PIL import Image\nim = Image.open(io.BytesIO(eps))\nim.load()",
+     "`Image.open(...)` is not told which formats to read"),
+    ("import io\nfrom PIL import Image\nim = Image.open(io.BytesIO(eps), formats=['EPS'])",
+     "`Image.open(...)` is not told which formats to read"),
+    ("import io\nfrom PIL import Image\nim = Image.open(io.BytesIO(eps), formats=fs)",
+     "`Image.open(...)` is not told which formats to read"),
+])
+def test_repro_syntax_outside_the_list_is_refused(code, said):
+    note = check(code, known={})
+    assert note is not None and said in note, note
+
+
+def test_refused_syntax_is_told_once_at_its_own_line():
+    note = check("x = 1\nmatch x:\n    case 1:\n        pass", known={})
+    assert "line 2: `match` is not allowed" in note and "match_case" not in note and note.count("not allowed") == 1
+
+
+@pytest.mark.parametrize("code", [
+    "x = 1\nx += 2\nn: int = 3\nassert x\nwhile x < 9:\n    x += 1\nelse:\n    pass",
+    "s = {1, 2}\nd = {k: v for k, v in [(1, 2)]}\nq = {v for v in s}\nprint(f'{x!r:>{w}}', *s, -x, not x)",
+    "try:\n    raise ValueError('x')\nexcept ValueError as e:\n    print(e)\nfinally:\n    pass",
+    "import io\nfrom PIL import Image\nim = Image.open(io.BytesIO(bytes(o.screenshot)), formats=['PNG', 'JPEG'])",
+])
+def test_listed_syntax_is_let_through(code):
+    assert check(code, known={}) is None

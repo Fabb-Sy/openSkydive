@@ -424,15 +424,23 @@ class Worker:
         self._clearing: asyncio.Future | None = None
         self._soon: asyncio.Future | None = None
         self._cleared = False  # cleared between calls, not yet said with a call's result
-        self.unconfirmed = False  # the last reset was not confirmed by the driver: earlier code may still run
+        self.unconfirmed = False  # the last reset was not confirmed by the driver (yet): earlier code may still run
         self._told_model = self._told_user = True
+        self._started = 0  # calls started in this worker, to tell whether one ran while a reset was under way
 
     def set_reset(self, reset: Callable[[], Awaitable[Any]] | None) -> None:
         self._reset = reset
 
     async def reset(self) -> Any:
         """The driver's reset, as ``limited`` asks for it: a worker it reset is fresh, and the imports earlier calls
-        made are gone from it (code_check.KNOWN); one it did not confirm is said (``cleared_note``, ``told``)."""
+        made are gone from it (code_check.KNOWN); one it did not confirm is said (``cleared_note``, ``told``).
+
+        The reset counts as not confirmed from the moment it is asked for, so one that outlasts the bridge's wait
+        (``RESET_WAIT``) is said and tried again before the next call, as a failed one is (review 12-18: it was
+        neither). A confirmation that comes after a call started meanwhile keeps KNOWN: that call's imports are in
+        it, and the worker they were made in was not the one reset."""
+        started = self._started
+        self.unconfirmed, self._told_model, self._told_user = True, False, False
         try:
             result = await self._reset()
         except BaseException:
@@ -441,15 +449,17 @@ class Worker:
         if getattr(result, "isError", None) is True:
             self._not_confirmed()
             return result
-        from .code_check import KNOWN  # code_check imports this module
+        if self._started == started:
+            from .code_check import KNOWN  # code_check imports this module
 
-        KNOWN.clear()
-        self.fresh, self.unconfirmed = True, False
+            KNOWN.clear()
+            self.fresh = True
+        self.unconfirmed = False
         return result
 
-    def _not_confirmed(self) -> None:
+    @staticmethod
+    def _not_confirmed() -> None:
         _LOG.warning("The driver did not confirm a reset of its worker: code of an earlier call may still run.")
-        self.unconfirmed, self._told_model, self._told_user = True, False, False
 
     @property
     def resets(self) -> Callable[[], Awaitable[Any]] | None:
@@ -463,6 +473,7 @@ class Worker:
         if self.unconfirmed and not self.calls:
             await self.clear(again=True)  # the last reset failed: try once more before code runs in that worker
         self.calls += 1
+        self._started += 1
         self.fresh = False
         try:
             return await start()

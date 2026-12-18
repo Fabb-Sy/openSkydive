@@ -35,7 +35,7 @@ app = computer.app("Google Chrome")
 end = time.time() + 75
 while time.time() < end:
     shot = app.read(view="image")
-    img = Image.open(io.BytesIO(bytes(shot.screenshot)))
+    img = Image.open(io.BytesIO(bytes(shot.screenshot)), formats=['PNG'])
     for x, y in [(i, j) for i in range(0, img.width, 8) for j in range(0, img.height, 8)]:
         if img.getpixel((x, y))[:3] == (0, 0, 255):
             app.click(at=(x, y))
