@@ -232,3 +232,67 @@ def test_only_openSkydives_click_through_overlays_are_left_out_and_they_are_the_
         assert title in titles and title not in OVERLAY_TITLES
     assert re.search(r'title\("openSkydive ring"\)[\s\S]{0,800}?keep_click_through\(&strip\)', app)
     assert re.search(r'let ink = ink\.as_ref\(\)\.window\(\);[\s\S]{0,200}?keep_click_through\(&ink\)', app)
+
+
+def test_a_still_frame_is_handed_out_again_only_on_the_streams_own_recent_confirmation_of_it():
+    """``again``: only the helper's record of a complete or idle ScreenCaptureKit callback for this very frame, at most
+    CONFIRM_GAP old, the window where it was; timed at that callback, less DELIVERY."""
+    from openskydive_bridge.area_stream import CONFIRM_GAP
+
+    now = [1_250_000_000]
+    frames = Frames([frame((600, 500), seq=4)])
+    frames.confirmed = lambda: frames.latest
+    frames.latest = screen_stream.Confirmed(4, 1_230_000_000, 7)  # 20 ms before now
+    source = WindowStream(frames, (600, 500), now_ns=lambda: now[0], monotonic=lambda: 100.0)
+    assert source.again(4) is None  # nothing handed out yet
+    shot = source.next(0, 0.1)
+    again = source.again(4)
+    assert again.image is shot.image and again.seq == 4 and abs(again.got_at - (100.0 - 0.02 - DELIVERY)) < 1e-9
+    assert source.again(3) is None  # not the newest handed out
+    frames.latest = screen_stream.Confirmed(5, 1_240_000_000, 7)  # a newer frame came: the screen changed
+    assert source.again(4) is None
+    frames.latest = screen_stream.Confirmed(4, now[0] - int((CONFIRM_GAP + 0.01) * 1e9), 7)  # callbacks stopped
+    assert source.again(4) is None
+    frames.latest = None  # no callback yet
+    assert source.again(4) is None
+    frames.latest = screen_stream.Confirmed(4, 1_240_000_000, 7)
+    frames.change = "the window moved"
+    assert source.again(4) is None
+    frames.change = None
+    assert source.again(4) is not None
+
+    def broken():
+        raise screen_stream.ScreenStreamError("closed")
+
+    frames.confirmed = broken
+    assert source.again(4) is None
+    del frames.confirmed  # a stream that keeps no confirmations
+    assert source.again(4) is None
+
+
+def test_the_app_in_front_comes_from_the_helper_only_while_its_answer_is_current():
+    """``front``: as foreground.MacForeground.front (the pid; None for openSkydive's own bar or none), from the
+    helper's read if at most FRONT_GAP old; otherwise not known, and the loop asks the system."""
+    from openskydive_bridge.area_stream import FRONT_GAP
+
+    now = 2_000_000_000
+    frames = Frames([])
+    source = WindowStream(frames, (600, 500), now_ns=lambda: now, monotonic=lambda: 100.0)
+    assert source.front() == (False, None)  # a stream that does not publish it
+    frames.front = lambda: frames.latest
+    frames.latest = None
+    assert source.front() == (False, None)  # no read yet
+    frames.latest = screen_stream.FrontApp(77, now - 20_000_000, False)
+    assert source.front() == (True, 77)
+    frames.latest = screen_stream.FrontApp(77, now - 20_000_000, True)
+    assert source.front() == (True, None)  # openSkydive's own bar: None, as MacForeground gives
+    frames.latest = screen_stream.FrontApp(0, now - 20_000_000, False)
+    assert source.front() == (True, None)  # no app in front
+    frames.latest = screen_stream.FrontApp(77, now - int((FRONT_GAP + 0.01) * 1e9), False)
+    assert source.front() == (False, None)  # the helper stopped reading it
+
+    def broken():
+        raise screen_stream.ScreenStreamError("closed")
+
+    frames.front = broken
+    assert source.front() == (False, None)
