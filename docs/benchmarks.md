@@ -10,8 +10,9 @@ machine and the model. A number not measured is not given. Raw results and recor
 | Local model desktop checks | [`qa/local-model/`](../qa/local-model/README.md) | the local model's window reading, locating and `watch_and_click`, and when it must stop | yes | no | no |
 | Live tasks (calculator, form) | [`qa/live/`](../qa/live/README.md) | small real tasks against a baseline, classic agent loop | yes | no | no |
 | Comparison demo | [`qa/demo/`](../qa/demo/README.md) | the same tasks on the classic agent loop, the jiuwen agent and jiuwen with the local model | yes | yes | yes |
+| Replay bench | [`qa/replay/`](../qa/replay/README.md) | the area loop on replayed screens, and how fast a pause from a voice stops it; draws each run's clock row. No desktop, driver or cloud model | yes | not run yet | not run yet |
 
-All of them take the mouse and the front window while they run: keep your hands off the desk. Each one has a
+All of them except the replay bench take the mouse and the front window while they run: keep your hands off the desk. Each one has a
 `--dry-run` or self-test that touches nothing on the desktop.
 
 ## Blue-square click benchmark
