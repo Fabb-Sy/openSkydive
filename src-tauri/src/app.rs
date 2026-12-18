@@ -893,11 +893,15 @@ fn show_click_through(win: &Window) -> tauri::Result<()> {
 fn pass_every_click(win: &Window) {
     let again = win.clone();
     let queued = win.run_on_main_thread(move || {
-        use gtk::prelude::WidgetExt;
-        match again.gtk_window().ok().and_then(|gtk| gtk.window()) {
-            Some(window) => window.input_shape_combine_region(&gtk::cairo::Region::create(), 0, 0),
-            None => eprintln!("openSkydive: {} has no X window to give an empty input shape", again.label()),
-        }
+        // At idle priority: after the show and tao's click-through, queued before this on the main loop, so that
+        // neither runs after it (tao's would put its 1 by 1 px shape back).
+        gtk::glib::idle_add_local_once(move || {
+            use gtk::prelude::WidgetExt;
+            match again.gtk_window().ok().and_then(|gtk| gtk.window()) {
+                Some(window) => window.input_shape_combine_region(&gtk::cairo::Region::create(), 0, 0),
+                None => eprintln!("openSkydive: {} has no X window to give an empty input shape", again.label()),
+            }
+        });
     });
     if let Err(error) = queued {
         eprintln!("openSkydive: could not give {} an empty input shape: {error}", win.label());
