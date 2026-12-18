@@ -168,9 +168,11 @@ def text_at(found: dict, frame: Frame, x: float, y: float) -> Checked:
                    "the target before clicking.", "text", label)
 
 
-def text_checker(call: Call, authorize: Authorize,
-                 timeout: float = CHECK_TIMEOUT) -> Callable[[str, Frame, int, int], Awaitable[Checked]]:
-    """The check as locate takes it: asked about as any read, then one driver call (at most ``timeout`` s)."""
+def text_checker(call: Call, authorize: Authorize, timeout: float = CHECK_TIMEOUT,
+                 recognize=None) -> Callable[[str, Frame, int, int], Awaitable[Checked]]:
+    """The check as locate takes it: asked about as any read, then one driver call (at most ``timeout`` s).
+
+    ``recognize`` (``screen_text.recognizer``) reads the text where the driver gives none (Linux)."""
 
     async def check(app: str, frame: Frame, x: int, y: int) -> Checked:
         mark = new_mark()
@@ -187,6 +189,11 @@ def text_checker(call: Call, authorize: Authorize,
         found = None if getattr(result, "isError", False) else parse(result, mark)
         if found is None:
             return Checked("Not checked: the driver did not say what text is in the window.", "unchecked")
+        from .screen_text import filled
+
+        found = await filled(found, result, recognize)
+        if isinstance(found, str):
+            return Checked(f"Not checked: {found}.", "unchecked")
         return text_at(found, frame, x, y)
 
     return check

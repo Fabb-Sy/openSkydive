@@ -6,8 +6,8 @@ module (``locate``), which is tested without it.
 ``local_tools`` is what the agent adds: nothing at all (no tool, no prompt text) when this
 machine has no local model backend, so the agent then asks the model exactly as without them.
 ``watch_and_click`` is added only where the desktop's idle time can be read (it must stop for the
-user's input), where the driver has text recognition (macOS, Windows: it tells one control from
-another by its text), and not on the CPU (a picture is about 2 s old when the model has answered).
+user's input), where the window's text can be read (the driver's on macOS and Windows; on Linux,
+``screen_text``'s RapidOCR when installed: it tells one control from another by its text), and not on the CPU (a picture is about 2 s old when the model has answered).
 Its ``region`` (the area mode) is offered only where the app in front can be read (``front``): that
 mode must stop when another app comes to the front, and cannot run without it.
 """
@@ -21,7 +21,7 @@ from typing import Any, Callable, Mapping
 from openjiuwen.core.foundation.tool import Tool, ToolCard
 from openjiuwen.core.foundation.tool.schema import ToolOutput
 
-from . import watch_click
+from . import screen_text, watch_click
 from .desk_input import desk_input
 from .hands_off import desktop_idle
 from .locate import PROMPT_SECTION, TOOL, TOOL_DESCRIPTION, TOOL_SCHEMA, Found, Locate, min_score, point_binder
@@ -149,13 +149,17 @@ def local_tools(env: Mapping[str, str], call: Callable[[str, dict], Any], author
         return [], ""
     preload(env, backend)
     frames = DeliveredFrames(call, authorize)
+    system = system or sys.platform
+    recognize = screen_text.recognizer(system)  # Linux: the driver has no text recognition of its own
     locate = Locate(frames, backend, min_score=min_score(env), bind=point_binder(call, authorize),
-                    check=text_checker(call, authorize))
+                    check=text_checker(call, authorize, recognize=recognize))
     tools, prompt = [LocateTool(locate, lambda found: record(TOOL, found.record))], PROMPT_SECTION
     if step is None or holds is None:
         return tools, prompt
-    if (system or sys.platform) not in ("darwin", "win32"):
-        log.info("watch_and_click is not offered: the driver has no text recognition here")
+    if system not in ("darwin", "win32") and recognize is None:
+        why = screen_text.unavailable(system)
+        log.info("watch_and_click is not offered: the driver has no text recognition here"
+                 + (f", and {why}" if system.startswith("linux") and why else ""))
         return tools, prompt
     if cpu_named(env):
         log.info("watch_and_click is not offered: on the CPU a picture is about 2 s old before the model answers")
@@ -165,7 +169,7 @@ def local_tools(env: Mapping[str, str], call: Callable[[str, dict], Any], author
         log.info("watch_and_click is not offered: the desktop's idle time cannot be read here")
         return tools, prompt
     desk = desk_input(system) if front is not None else None
-    loop = WatchAndClick(TextFrames(call, look or authorize), backend, reported(step), authorize, watch=watch, holds=holds,
+    loop = WatchAndClick(TextFrames(call, look or authorize, recognize=recognize), backend, reported(step), authorize, watch=watch, holds=holds,
                          min_score=min_score(env), front=front, revoke=revoke or (lambda agreement: None),
                          user_moved=user_moved, desk=desk, hands_busy=hands_busy, hands_free=hands_free,
                          frames=area_frames(), on_cycle=lambda line: record(CYCLE_EVENT, line))

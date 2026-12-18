@@ -136,8 +136,8 @@ bridge's log says it when the agent starts.
 description even when it is not there, and its score does not tell (on two machines, targets
 that were not there scored 0.65 to 0.92, as high as those that were). So the answer also says what
 text the picture shows under the point (the driver's text recognition: macOS Vision, Windows
-OCR), for the agent's model to judge, or that it could not check (no text there, or no text
-recognition, as on Linux). With no text right under the point, the nearest line within 24 px is
+OCR; on Linux the bridge's own, RapidOCR, when installed: see below), for the agent's model to judge,
+or that it could not check (no text there, or no text recognition, as on Linux without RapidOCR). With no text right under the point, the nearest line within 24 px is
 given with its distance: the model's point often lands on a button's edge.
 
 Only a score below 0.1 (`OPENSKYDIVE_LOCATE_MIN_SCORE`) is answered "not found": that is a picture
@@ -173,13 +173,21 @@ more to download), and is offered when all of these hold:
   `OPENSKYDIVE_LOCATE=off` turns both off.
 - The model is not on the CPU: with `OPENSKYDIVE_LOCATE_DEVICE=cpu` it is not offered (a picture is
   about 2 s old before the model answers).
-- The driver has text recognition: macOS and Windows. Not on Linux.
+- The window's text can be read: the driver's text recognition on macOS and Windows. On Linux the driver
+  has none; the bridge reads it itself with RapidOCR, when the `local-ocr` extra is installed:
+  `uv pip install --python bridge/.venv -e "bridge[local-ocr]"` (RapidOCR with ONNX Runtime on the CPU and
+  OpenCV; its models come inside the package, so nothing is downloaded when it runs).
+  Without it the log says "watch_and_click is not offered: the driver has no text recognition here, and
+  RapidOCR is not installed …". A recognition that fails or takes over 10 s fails the look that needed
+  it (the loop ends), never reads as a window without words.
 - The desktop's idle time can be read, so that it can stop when you use the mouse or keyboard.
 
 Its area mode (`region`) also needs:
 
-- the app in front to be readable (macOS; Windows: the foreground window's process);
-- the pointer and the input by kind to be readable (macOS; Windows: the pointer and the left button);
+- the app in front to be readable (macOS; Windows: the foreground window's process; Linux under X11:
+  the active window's `_NET_WM_PID`);
+- the pointer and the input by kind to be readable (macOS; Windows: the pointer and the left button;
+  Linux under X11: the pointer and the left button, and keys, the wheel and the other buttons by XInput2);
 - an overlay that shows the question's picture. This app's overlay says so with every task (`ui:
   ["confirm_picture"]`); a task started without it (`qa/live/bridge_task.py`, an older overlay) gets
   "Not run: the overlay in use cannot show the area's picture".
@@ -329,8 +337,11 @@ the window and the point from the click's own code:
   window the driver shows scaled down, each click reads the driver's picture (0.2–0.6 s), which mostly
   stops the area mode as too slow. It gives no "screen unchanged" signal, so a still page is read from the
   driver too. Built and checked only offline so far.
-- **Linux: off**, both modes. No text recognition in the driver, and the area mode's checks for pop-ups
-  over the area are not verified there.
+- **Linux: only with RapidOCR, and not yet run on a Linux desktop with a GPU.** Under X11 only (no Wayland).
+  The checks are the same code as on macOS and are tested offline with Linux's driver answers
+  (`test_watch_area_linux.py`); the screen stream's covered-window check is tested under Xvfb. RapidOCR reads
+  a scaled picture, so small text may be missed where macOS Vision reads it, and it adds its time (on the CPU)
+  to each look of the control mode.
 - **The control mode does not ask the overlay to step aside**; only the area mode does. A click at a
   point the bar covers would land on the bar, so keep the bar off the control.
 - **The driver's pointer overlay** can cover the area while it clicks, and may slow closely spaced clicks;
@@ -348,7 +359,7 @@ the window and the point from the click's own code:
 | --- | --- | --- |
 | macOS | On | On |
 | Windows | On where the idle time can be read; not yet checked on a Windows machine | Offered where the app in front and the pointer can be read; not yet checked on a Windows machine |
-| Linux | Off: no text recognition | Off |
+| Linux (X11) | On with the `local-ocr` extra; not yet checked on a Linux desktop | Offered with the `local-ocr` extra, the app in front and the input by kind; not yet checked on a Linux desktop |
 
 ### The screen stream (macOS)
 
@@ -416,7 +427,8 @@ reason is not tried again until the bridge restarts. The load time is written to
   runs out of time is cancelled, and the driver's names from before (`osd_locate_N` from earlier answers) are
   gone; using one then fails with a NameError, never clicks elsewhere. After a check that failed, the answer
   gives the point as numbers only.
-- **Linux has no text recognition** in the driver, so the check under the point says "unchecked" there.
+- **Linux has no text recognition** in the driver: the check under the point says "unchecked" there unless
+  the `local-ocr` extra is installed (RapidOCR, see `watch_and_click` above).
 - **Windows**: where symbolic links cannot be made and the Hugging Face cache is on another drive, staging the
   files fails ("not available"). Windows text recognition for the check is not yet verified on real hardware,
   nor PyTorch on MPS.

@@ -54,7 +54,8 @@ CONFIRM_GAP = 0.1
 # asks the system itself (``foreground``), as without a stream. The helper reads Launch Services anew every 10 ms
 # (the source lsappinfo reads); the per-click lsappinfo read it replaces took ~14 ms on the desktop.
 FRONT_GAP = 0.05
-def match_window(windows: list[dict], app: str, title: str, content: tuple[int, int]) -> tuple[dict, float] | str:
+def match_window(windows: list[dict], app: str, title: str, content: tuple[int, int],
+                 by_app: bool = True) -> tuple[dict, float] | str:
     """The one normal on-screen window of ``app`` with ``title`` whose size gives the driver's picture ``content``
     (at the scale the driver shrinks large windows by), and that scale; or why there is not exactly one.
 
@@ -63,12 +64,18 @@ def match_window(windows: list[dict], app: str, title: str, content: tuple[int, 
     past the loop's check of the first frame against the driver's picture.
 
     A window may list other names of its app (``names``: the Windows helper gives the program's description, product
-    and file name, since the driver names an app by its Start menu entry); any of them matches."""
+    and file name, since the driver names an app by its Start menu entry); any of them matches.
+
+    ``by_app=False`` (Linux): the driver's app name ("Google Chrome for Testing", from the app's desktop entry) is
+    not the X11 class the helper lists ("Chromium-browser"), so the window is found by its title, which must be
+    read and the same, and its size alone, still exactly one on the whole screen."""
     found = []
     for window in windows:
         if window.get("layer", 0) != 0 or not window.get("on_screen", True):
             continue
-        if not _names(window, app) or window.get("title") not in (title, ""):
+        if by_app and (not _names(window, app) or window.get("title") not in (title, "")):
+            continue
+        if not by_app and (not title or window.get("title") != title):
             continue
         size = (float(window.get("width", 0)), float(window.get("height", 0)))
         if min(size) <= 0:
@@ -78,6 +85,9 @@ def match_window(windows: list[dict], app: str, title: str, content: tuple[int, 
             found.append((window, scale))
     if len(found) == 1:
         return found[0]
+    if not by_app:
+        return (f"{len(found)} windows with that title and size are on screen" if found
+                else f"no on-screen window with that title and size ({content[0]}x{content[1]})")
     return (f"{len(found)} windows of {app} with that title and size are on screen" if found
             else f"no on-screen window of {app} with that title and size ({_sizes(windows, app)} for "
                  f"{content[0]}x{content[1]})")
@@ -197,7 +207,7 @@ def open_window_stream(caption: str, title: str, content: tuple[int, int], *, mo
     if app is None:
         return "the driver's picture does not name its app"
     try:
-        found = match_window(module.list_windows(), app, title, content)
+        found = match_window(module.list_windows(), app, title, content, by_app=not sys.platform.startswith("linux"))
         if isinstance(found, str):
             return found
         window, scale = found

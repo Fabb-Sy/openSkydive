@@ -197,7 +197,8 @@ async def play(game, aim=None, *, think=THINK_S, max_clicks=200, max_seconds=30,
     tool = WatchAndClick(game.read, Pointer(game, aim, think), step, authorize, watch=Hands(),
                          holds=lambda: authorizer.holds, run=inline, clock=game.clock, sleep=game.clock.sleep,
                          front=lambda: 1, revoke=authorizer.revoke, preview=preview, desk=StillDesk(),
-                         hands_busy=authorizer.hands_busy, hands_free=authorizer.hands_free)
+                         hands_busy=authorizer.hands_busy, hands_free=authorizer.hands_free,
+                         system="darwin")  # the scene's window has its buttons top left, away from the area
     done = await tool({"app": APP, "target": "the lit cell", "region": list(AREA), "max_clicks": max_clicks,
                        "max_seconds": max_seconds})
     return Played(done, game, questions, agreements, authorizer, seen_during, confirms)

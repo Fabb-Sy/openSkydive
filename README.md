@@ -446,6 +446,9 @@ in Settings → Updates → *Check for updates*.
 - **Notes for one app** stay on your computer and go to the model provider only with a request for that app.
   In Private mode only the shared app's notes are sent.
 - **History** stays on your computer and keeps no screenshots. Private mode writes nothing to it.
+- **Text recognition on Linux** (`watch_and_click` and `locate`'s check, with the `local-ocr` extra) runs on your
+  computer (RapidOCR); the window pictures it reads are not sent anywhere by it. The text it finds is used as the
+  driver's own recognition is on macOS and Windows: in the answers the agent's model gets.
 - **The screen stream** (the area mode of `watch_and_click`, where its helper is built: macOS, Linux under
   X11, and Windows) keeps the pixels of the one window it clicks in shared memory on your computer while it
   runs. The memory is removed when the stream stops. Nothing of it is sent anywhere. On Linux it asks the X

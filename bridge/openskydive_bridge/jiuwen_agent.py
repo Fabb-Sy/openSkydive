@@ -103,12 +103,16 @@ def with_driver_env(config, extra: dict[str, str]):
 
 def area_possible(env, system: str | None = None) -> bool:
     """Where watch_and_click's area mode may be offered, as far as can be told before the driver starts: a local
-    model that is not on the CPU, on macOS or Windows (``jiuwen_local_tools.local_tools`` checks the rest)."""
+    model that is not on the CPU, on macOS or Windows, or on Linux with text recognition of its own
+    (``screen_text``; ``jiuwen_local_tools.local_tools`` checks the rest)."""
     import sys
 
     from .locate_model import Unavailable, choose, cpu_named
+    from .screen_text import unavailable
 
-    if (system or sys.platform) not in ("darwin", "win32") or cpu_named(env):
+    system = system or sys.platform
+    readable = system in ("darwin", "win32") or (system.startswith("linux") and unavailable(system) is None)
+    if not readable or cpu_named(env):
         return False
     return not isinstance(choose(env), Unavailable)
 
