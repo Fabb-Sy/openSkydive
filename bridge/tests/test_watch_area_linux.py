@@ -635,3 +635,42 @@ def test_on_linux_a_title_that_cannot_be_read_as_the_drivers_read_ends_stops_it(
     done = go(streamed(desk, stream))
     assert done.ended == "sources_disagree" and "title could not be read (X11Error)" in done.text
     assert len(desk.log) == desk.failed_at
+
+
+class CoverTellingStream(TitledStream):
+    """A Linux stream that says before each click what is over the area (``area_stream.X11WindowStream.cover``):
+    ``covers`` in turn ((known, why, age)), the last kept."""
+
+    def __init__(self, desk, frames, covers, **kwargs):
+        super().__init__(desk, frames, **kwargs)
+        self.covers, self.asked = list(covers), 0
+
+    def cover(self):
+        self.asked += 1
+        return self.covers[min(self.asked, len(self.covers)) - 1]
+
+
+def test_on_linux_with_a_stream_the_cover_is_read_before_every_click_and_a_window_over_the_area_stops_it():
+    over = "another window is over the area (a menu, a tooltip or any window above it)"
+    desk = ClockedDesk([{"lit": (2, 3)}], click_takes=0.3)
+    stream = CoverTellingStream(desk, [{"lit": (2, 3)}] + moving(30, start=3), [(True, None, 0.01)] * 3
+                                + [(True, over, 0.0)])
+    done = go(streamed(desk, stream))
+    assert done.ended == "covered" and over in done.text and stream.closed
+    assert done.clicks == 3 and len(desk.click_times) == 3 and stream.asked == 4  # asked before every click
+    assert "cover_ms" in done.record["cycles"][-1]
+
+
+def test_on_linux_a_window_that_came_over_the_area_after_the_helpers_read_and_before_the_click_gets_no_click():
+    """The helper's newest read said nothing was over the area, but began longer than COVER_SEND_MAX before the
+    click: a window that came over since then would not show in it. The loop asks again; the newer read sees the
+    window, and that click is not sent."""
+    from openskydive_bridge.watch_area import COVER_SEND_MAX
+
+    over = "another window is over the area (a menu, a tooltip or any window above it)"
+    desk = ClockedDesk([{"lit": (2, 3)}], click_takes=0.3)
+    stream = CoverTellingStream(desk, [{"lit": (2, 3)}] + moving(30, start=3),
+                                [(True, None, 0.01)] * 2 + [(True, None, COVER_SEND_MAX + 0.02), (True, over, 0.0)])
+    done = go(streamed(desk, stream))
+    assert done.ended == "covered" and done.clicks == 2 and len(desk.click_times) == 2
+    assert done.record["cycles"][-1].get("cover_again") and stream.asked == 4

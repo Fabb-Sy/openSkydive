@@ -190,10 +190,10 @@ def test_the_stream_is_started_on_the_window_at_the_drivers_scale_with_its_area_
     assert refused.startswith("the screen stream could not start") and "Screen Recording" in refused
 
 
-def test_only_macos_gets_a_stream_that_says_what_is_over_the_area(monkeypatch):
-    """darwin: always a CoveredWindowStream (``cover``), its helper asked to read the windows over the area. Linux and
-    Windows: a plain WindowStream with no ``cover``, so ``watch_area`` asks them nothing. The Windows helper gets no
-    cover option; the Linux one gets the area alone (``cover_area``: its covered state counts a window over the area
+def test_macos_and_linux_get_a_stream_that_says_what_is_over_the_area_and_windows_does_not(monkeypatch):
+    """darwin: always a CoveredWindowStream (``cover``), its helper asked to read the windows over the area. Linux:
+    an X11WindowStream (``cover``, from the helper's newest read). Windows: a plain WindowStream with no ``cover``, so
+    ``watch_area`` asks it nothing. The Windows helper gets no cover option; the Linux one gets the area alone (``cover_area``: its covered state counts a window over the area
     only), never a window of ours to let through by name."""
     caption = 'Window 0: "Board", App: Board'
     monkeypatch.setattr(area_stream, "x11_title", lambda window_id: None)  # no X server here
@@ -207,6 +207,10 @@ def test_only_macos_gets_a_stream_that_says_what_is_over_the_area(monkeypatch):
             if system == "darwin":
                 assert type(opened) is area_stream.CoveredWindowStream and callable(opened.cover)
                 assert {"cover_area", "cover_own", "cover_pass"} <= set(options)
+            elif system == "linux":
+                assert type(opened) is area_stream.X11WindowStream and callable(opened.cover)
+                covers = {key for key in options if key.startswith("cover")}
+                assert covers == ({"cover_area"} if area else set()), options
             else:
                 assert type(opened) is WindowStream and not hasattr(opened, "cover"), system
                 covers = {key for key in options if key.startswith("cover")}
@@ -524,3 +528,51 @@ def test_on_linux_the_helper_is_told_our_own_process_and_elsewhere_never(monkeyp
     monkeypatch.setattr(area_stream.sys, "platform", "darwin")
     open_window_stream(caption, "Board", (600, 500), module=module, system="darwin")
     assert "own_pid" not in module.started[0]
+
+
+class Tracked:
+    """The helper's tracked window: ``reads`` in turn ((state, read's age in s) or an exception), the last kept."""
+
+    def __init__(self, reads, clock):
+        self.reads, self.clock, self.asked = list(reads), clock, 0
+
+    def window_read(self):
+        self.asked += 1
+        said = self.reads[min(self.asked, len(self.reads)) - 1]
+        if isinstance(said, BaseException):
+            raise said
+        state, age = said
+        return screen_stream.Window(10, 20, 600, 500, state), int(self.clock[0] - age * 1e9)
+
+
+def _x11(reads):
+    clock = [10_000_000_000]
+
+    def nap(seconds):
+        clock[0] += int(seconds * 1e9)
+
+    tracked = Tracked(reads, clock)
+    return area_stream.X11WindowStream(tracked, (600, 500), now_ns=lambda: clock[0], sleep=nap), tracked
+
+
+def test_on_linux_the_cover_is_the_helpers_newest_read_of_the_window_and_only_when_it_is_fresh():
+    from openskydive_bridge.area_stream import COVER_GAP, COVER_WAIT
+
+    on, over = screen_stream.WINDOW_ON_SCREEN, screen_stream.WINDOW_COVERED
+    source, _ = _x11([(on, 0.004)])
+    known, why, age = source.cover()
+    assert known and why is None and abs(age - 0.004) < 1e-6  # nothing over the area, and how old that is
+    source, _ = _x11([(over, 0.004)])
+    known, why, _ = source.cover()
+    assert known and "another window is over the area" in why  # the click does not go
+    source, tracked = _x11([(on, COVER_GAP + 0.03), (on, COVER_GAP + 0.03), (over, 0.001)])
+    known, why, _ = source.cover()  # too old to say "nothing": a newer read is waited for, and it says covered
+    assert known and "over the area" in why and tracked.asked == 3
+    source, tracked = _x11([(on, COVER_GAP + 0.03)])
+    known, why, _ = source.cover()  # no newer read within COVER_WAIT: it cannot be told
+    assert not known and "s old" in why and tracked.asked > COVER_WAIT / 0.002 - 2
+    for state, words in ((screen_stream.WINDOW_OFF_SCREEN, "not on screen"), (screen_stream.WINDOW_GONE, "closed")):
+        known, why, _ = _x11([(state, 0.001)])[0].cover()
+        assert not known and words in why and "cannot be told" in why
+    known, why, _ = _x11([screen_stream.ScreenStreamError("torn")])[0].cover()
+    assert not known and "could not be read" in why

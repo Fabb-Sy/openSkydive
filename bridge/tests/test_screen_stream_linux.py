@@ -561,3 +561,26 @@ def test_an_area_the_helper_cannot_read_leaves_the_whole_window_counting(target)
     finally:
         popup.kill()
         popup.wait()
+
+
+def test_the_cover_before_a_click_is_the_helpers_fresh_read_and_sees_a_window_come_over_the_area(target):
+    from openskydive_bridge.area_stream import COVER_GAP, X11WindowStream
+
+    with ss.ScreenStream(window_id=target["id"], cover_area=AREA) as stream:
+        source = X11WindowStream(stream, (300, 200))
+        for _ in range(20):  # still: the helper's reads (confirmations, every 50 ms at most) keep it fresh
+            known, why, age = source.cover()
+            assert known and why is None and 0 <= age <= COVER_GAP
+            time.sleep(0.01)
+        popup, hide = _popup(170, 190)  # over the area; mapped (and synced) when this returns
+        try:
+            mapped = time.monotonic()
+            assert _until(lambda: source.cover()[1] is not None, limit=1.0)
+            print(f"covered seen {1000 * (time.monotonic() - mapped):.1f} ms after the window was mapped")
+            known, why, _ = source.cover()
+            assert known and "over the area" in why
+            assert hide() == "unmapped"
+            assert _until(lambda: source.cover()[1] is None)  # gone again: nothing over the area
+        finally:
+            popup.kill()
+            popup.wait()

@@ -359,11 +359,12 @@ static int hidden(Window w) {
 typedef struct {
     double x, y, w, h;
     uint64_t state;
+    uint64_t at;  // when the read began (state_of; 0: not read now): the answer is at least this new
 } Bounds;
 
 // The window's bounds in root coordinates and its state; WIN_GONE when the server no longer has it.
 static Bounds bounds_of(Window w) {
-    Bounds b = {0, 0, 0, 0, WIN_GONE};
+    Bounds b = {0, 0, 0, 0, WIN_GONE, 0};
     XWindowAttributes attr;
     unsigned long before = x_errors;
     if (!XGetWindowAttributes(dpy, w, &attr) || x_errors != before) return b;
@@ -562,6 +563,7 @@ static void set_cover_area(const Bounds *start) {
 
 // The window's bounds and state now, covered included: a window over the area (--cover-area), or over any of it.
 static Bounds state_of(Window w) {
+    uint64_t at = now_ns();
     Bounds b = bounds_of(w);
     Bounds over = b;
     if (cover_used) {
@@ -571,6 +573,7 @@ static Bounds state_of(Window w) {
         over.h = cover_h;
     }
     if (b.state == WIN_ON_SCREEN && covered(w, &over)) b.state = WIN_COVERED;
+    b.at = at;
     return b;
 }
 
@@ -588,7 +591,7 @@ static size_t slot_offset, slot_stride;
 #define MOST_SIDE 16384  // px a side at most: a slot stays well inside size_t and the reader's 32-bit sizes
 static uint64_t seq, idle_count, frames_seen;
 static int unpublished;
-static Bounds window_now = {0, 0, 0, 0, WIN_NONE};
+static Bounds window_now = {0, 0, 0, 0, WIN_NONE, 0};
 static int notify_fd = -1;
 
 static void make_slots(int w, int h, double rx, double ry, double rw, double rh, uint32_t window_id, uint32_t mode) {
@@ -642,7 +645,7 @@ static void set_window(Bounds b) {
     putf(H_WIN_W, b.w);
     putf(H_WIN_H, b.h);
     put64(H_WIN_STATE, b.state);
-    put64(H_WIN_CHECKED, now_ns());
+    put64(H_WIN_CHECKED, b.at ? b.at : now_ns());  // the bridge reads the cover state's age from it
     fence();
     put64(H_WIN_SEQ, g + 2);
 }
@@ -934,7 +937,8 @@ static void run_window(void) {
         int confirm_due = capturing && !dirty && seq > 0 && sync_ns - last_confirm >= CONFIRM_EVERY_NS;
         if (bounds_event || capture_due || confirm_due || t - last_bounds >= BOUNDS_EVERY_NS) {
             Bounds b = state_of(win);  // read anew before every frame and confirmation: covered is not sticky
-            if (b.state == WIN_GONE) b = (Bounds){window_now.x, window_now.y, window_now.w, window_now.h, WIN_GONE};
+            if (b.state == WIN_GONE)
+                b = (Bounds){window_now.x, window_now.y, window_now.w, window_now.h, WIN_GONE, b.at};
             if (window_now.state == WIN_COVERED && b.state == WIN_ON_SCREEN) dirty = 1;  // uncovered: a fresh frame
             set_window(b);
             last_bounds = t;
@@ -961,7 +965,7 @@ static void run_window(void) {
                 // copy is in the order now (the server takes requests in turn), and goes into this frame's slot.
                 Bounds after = state_of(win);
                 if (after.state == WIN_GONE) after = (Bounds){window_now.x, window_now.y, window_now.w, window_now.h,
-                                                              WIN_GONE};
+                                                              WIN_GONE, after.at};
                 set_window(after);
                 publish(capture_ns, copy_rows, &copy);  // its slot says covered, moved or gone when it is
                 if (clear && after.state == WIN_ON_SCREEN && after.w == start.w && after.h == start.h) {

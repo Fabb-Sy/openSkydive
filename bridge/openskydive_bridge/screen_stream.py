@@ -879,6 +879,19 @@ class ScreenStream:
                 return None if lock == 0 else Confirmed(seq, ns, idle)
         raise ScreenStreamError("could not read the helper's latest confirmation")
 
+    def window_read(self) -> tuple[Window, int] | None:
+        """The tracked window as the helper last saw it and when that read began (``now_ns``; the Linux helper reads
+        it on every event about a top-level window, before every frame and confirmation, and at least every 50 ms),
+        or None when none is tracked."""
+        mm = self._live()
+        if not self.window_id:
+            return None
+        for _ in range(100):
+            seq, x, y, w, h, state, checked = _WINDOW.unpack_from(mm, _WINDOW_AT)
+            if seq & 1 == 0 and struct.unpack_from("<Q", mm, _WINDOW_AT)[0] == seq:
+                return Window(x, y, w, h, state), checked
+        raise ScreenStreamError("could not read the tracked window's place")
+
     def window_change(self) -> str | None:
         """Why the tracked window is not where it was when the stream started (None: it is, or none is tracked)."""
         return window_change(self.start_window, self.window())
