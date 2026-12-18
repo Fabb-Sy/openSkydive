@@ -212,6 +212,60 @@ def test_on_linux_a_stream_check_whose_frame_is_older_than_max_age_when_read_fai
     assert done.ended == "no_picture" and "s old" in done.text
 
 
+class OnceSlowStream(TitledStream):
+    """Its ``slow``-th text check takes past MAX_AGE (the machine was busy), every other one 0.1 s; ``ends`` keeps,
+    for each check, when its text was read and whether it was the slow one."""
+
+    def __init__(self, desk, frames, slow=(2,), **kwargs):
+        super().__init__(desk, frames, **kwargs)
+        self.slow, self.ends = set(slow), []
+
+    def recognize(self, image):
+        late = self.recognised + 1 in self.slow
+        self.ocr_takes = MAX_AGE + 0.2 if late else 0.1
+        out = super().recognize(image)
+        self.ends.append((self.desk.now, late))
+        return out
+
+
+class ClockedDesk(LinuxDesk):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.click_times = []
+
+    async def step(self, name, arguments):
+        self.click_times.append(self.now)
+        return await super().step(name, arguments)
+
+
+def test_on_linux_one_stream_check_late_for_its_age_alone_is_put_aside_and_no_click_goes_until_a_newer_one_passes():
+    desk = ClockedDesk([{"lit": (2, 3)}], click_takes=0.3)
+    stream = OnceSlowStream(desk, [{"lit": (2, 3)}] + moving(60, start=3))
+    done = go(streamed(desk, stream), most=20)
+    assert done.clicks == 20 and done.ended == "limit_clicks"  # it went on
+    assert done.record["stale_checks"] == 1
+    late_at = next(t for t, late in stream.ends if late)
+    passed_at = next(t for t, late in stream.ends if t > late_at and not late)  # the newer frame's check
+    assert not [t for t in desk.click_times if late_at < t < passed_at]
+    assert [t for t in desk.click_times if t > passed_at]  # and clicks again once it passed
+
+
+def test_on_linux_stream_checks_late_in_a_row_still_end_it():
+    desk = LinuxDesk([{"lit": (2, 3)}], click_takes=0.3)
+    stream = OnceSlowStream(desk, [{"lit": (2, 3)}] + moving(60, start=3), slow=(2, 3))
+    done = go(streamed(desk, stream))
+    assert done.ended == "no_picture" and "s old" in done.text and done.record["stale_checks"] == 1
+
+
+def test_on_linux_a_late_stream_check_that_read_new_words_ends_it_though_it_is_late():
+    desk = LinuxDesk([{"lit": (2, 3)}], click_takes=0.3)
+    stream = OnceSlowStream(desk, [{"lit": (2, 3)}] + moving(4, start=3)
+                            + [{**scene, "lines": (("Game over", 260, 260),)} for scene in moving(30, start=7)],
+                            slow=range(2, 40))
+    done = go(streamed(desk, stream))
+    assert done.ended == "new_text" and "game over" in done.text and "stale_checks" not in done.record
+
+
 def test_on_linux_a_stream_check_that_fails_is_never_a_pass():
     desk = LinuxDesk([{"lit": (2, 3)}], click_takes=0.3)
     stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(30, start=3))
