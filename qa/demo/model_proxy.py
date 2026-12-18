@@ -2,8 +2,9 @@
 
 python model_proxy.py PORT LOGFILE MODEL [PIN]
 
-The bridge is pointed here as provider custom (OPENSKYDIVE_API_BASE=http://127.0.0.1:PORT/api/v1), which is the
-same OpenAI-compatible client the bridge uses for its default provider openrouter. Every request is forwarded to
+The bridge runs with its default provider openrouter, that provider's address replaced by this proxy
+(QA_OPENROUTER_BASE=http://127.0.0.1:PORT/api/v1, see qa/live/anthropic_proxy.py), so it sends the request it sends
+for a person, prompt-cache marks included. Every request is forwarded to
 https://openrouter.ai unchanged except for two routing and accounting fields, added only when the request has none:
   provider: {"order": [PIN], "allow_fallbacks": false}   so every call is served by the same upstream (PIN, e.g.
                                                           anthropic); without PIN OpenRouter picks one per call
@@ -16,6 +17,8 @@ stream, req_bytes, status, usage, chars) plus:
   served_by    the upstream OpenRouter says served it
   model_ok     resp_model is MODEL (or MODEL with a -YYYYMMDD snapshot suffix) and, with PIN, served_by is PIN
   cached       usage.prompt_tokens_details.cached_tokens (None when the response does not say)
+  cache_write  usage.prompt_tokens_details.cache_write_tokens (None when the response does not say)
+  marks        how many cache_control marks the request carried (the body itself is not stored)
   tools        the names of the tools the model called in this response (computer_use, run_plan, locate, ...)
 Headers (the key included) pass through and are never logged; request bodies are not stored.
 """
@@ -30,6 +33,15 @@ lock = threading.Lock()
 
 def model_matches(want: str, got: str | None) -> bool:
     return bool(got) and (got == want or re.fullmatch(re.escape(want) + r"-\d{8}", got) is not None)
+
+
+def cache_marks(value) -> int:
+    """How many cache_control marks a request body carries, anywhere in it."""
+    if isinstance(value, dict):
+        return ("cache_control" in value) + sum(cache_marks(v) for v in value.values())
+    if isinstance(value, list):
+        return sum(cache_marks(v) for v in value)
+    return 0
 
 
 def summarize(body: bytes, ctype: str) -> dict:
@@ -59,7 +71,8 @@ def summarize(body: bytes, ctype: str) -> dict:
     except Exception as ex:  # keep the proxy alive
         out["parse_error"] = repr(ex)[:200]
     details = (usage or {}).get("prompt_tokens_details") or {}
-    out.update(chars=kinds, usage=usage, resp_model=model, served_by=served, cached=details.get("cached_tokens"), tools=tools)
+    out.update(chars=kinds, usage=usage, resp_model=model, served_by=served, cached=details.get("cached_tokens"),
+               cache_write=details.get("cache_write_tokens"), tools=tools)
     return out
 
 
@@ -78,7 +91,7 @@ def handler(want: str, pin: str | None, log: str):
             try: req = json.loads(body)
             except ValueError: req = {}
             rec = dict(start=t0, path=self.path, model=req.get("model"), stream=bool(req.get("stream")),
-                       tag=self.headers.get("x-bench-tag"))
+                       tag=self.headers.get("x-bench-tag"), marks=cache_marks(req))
             if isinstance(req, dict) and req.get("model") != want:
                 msg = json.dumps({"error": {"message": f"demo proxy: model {req.get('model')!r} is not {want!r}"}}).encode()
                 self.send_response(400); self.send_header("Content-Type", "application/json")

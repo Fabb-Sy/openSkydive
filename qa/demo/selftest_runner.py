@@ -117,17 +117,18 @@ def switches():
             os.environ[run_demo.KEY_VARIABLE] = saved
     check("OPENSKYDIVE_AGENT" not in envs["default"], "env: default has no OPENSKYDIVE_AGENT")
     check("OPENSKYDIVE_AGENT" not in pre18 and pre18.get("OPENSKYDIVE_MODEL") == "m", "env: default@pre18 is the default agent")
-    check(all(e.get("OPENSKYDIVE_PROVIDER") == "custom" and e.get("OPENSKYDIVE_API_BASE") == "http://127.0.0.1:4000/api/v1"
-              and e.get("OPENSKYDIVE_API_KEY") == "placeholder-not-a-key" and run_demo.KEY_VARIABLE not in e
-              and "ANTHROPIC_API_KEY" not in e for e in envs.values()),
-          "env: provider custom at the demo proxy, the OpenRouter key as OPENSKYDIVE_API_KEY, no other key passed on")
+    check(all(e.get("OPENSKYDIVE_PROVIDER") == "openrouter" and e.get("QA_OPENROUTER_BASE") == "http://127.0.0.1:4000/api/v1"
+              and e.get(run_demo.KEY_VARIABLE) == "placeholder-not-a-key" and "OPENSKYDIVE_API_BASE" not in e
+              and "OPENSKYDIVE_API_KEY" not in e and "ANTHROPIC_API_KEY" not in e for e in envs.values()),
+          "env: provider openrouter with its address replaced by the demo proxy, so the bridge marks the prompt for "
+          "caching as it does for a person; no other key passed on")
     check(envs["jiuwen"].get("OPENSKYDIVE_AGENT") == "jiuwen" and envs["jiuwen"].get("OPENSKYDIVE_LOCATE") == "off",
           "env: jiuwen = fast path with the local model off")
     check(envs["jiuwen+local"].get("OPENSKYDIVE_AGENT") == "jiuwen" and "OPENSKYDIVE_LOCATE" not in envs["jiuwen+local"],
           "env: jiuwen+local leaves the local model on")
     check(envs["jiuwen+local"].get("OPENSKYDIVE_LOCATE_PRELOAD") == "1" and "OPENSKYDIVE_LOCATE_PRELOAD" not in envs["jiuwen"],
           "env: jiuwen+local preloads the model, jiuwen does not")
-    same = {k for k in ("OPENSKYDIVE_PROVIDER", "OPENSKYDIVE_API_BASE", "OPENSKYDIVE_MODEL")
+    same = {k for k in ("OPENSKYDIVE_PROVIDER", "QA_OPENROUTER_BASE", "OPENSKYDIVE_MODEL")
             if len({e.get(k) for e in envs.values()}) == 1}
     check(len(same) == 3, "env: all three use the same provider, endpoint (the demo proxy) and model")
 
@@ -177,7 +178,8 @@ def proxy():
                           {"index": 0, "function": {"name": "run_plan", "arguments": ""}}]}}]},
                       {**answer, "choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{}"}}]}}]},
                       {**answer, "choices": [{"delta": {}}], "usage": {"prompt_tokens": 1000, "completion_tokens": 5,
-                                                                      "prompt_tokens_details": {"cached_tokens": 800}}}]
+                                                                      "prompt_tokens_details": {"cached_tokens": 800,
+                                                                                                "cache_write_tokens": 150}}}]
             data = b"".join(b"data: " + json.dumps(c).encode() + b"\n\n" for c in chunks) + b"data: [DONE]\n\n"
             self.send_response(200); self.send_header("Content-Type", "text/event-stream")
             self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
@@ -200,7 +202,9 @@ def proxy():
 
             def call(model):
                 req = urllib.request.Request(f"http://127.0.0.1:{port}/api/v1/chat/completions", method="POST",
-                                             data=json.dumps({"model": model, "stream": True, "messages": []}).encode(),
+                                             data=json.dumps({"model": model, "stream": True, "messages": [
+                                                 {"role": "user", "content": [{"type": "text", "text": "hi",
+                                                  "cache_control": {"type": "ephemeral"}}]}]}).encode(),
                                              headers={"Content-Type": "application/json", "Authorization": "Bearer x"})
                 try:
                     with urllib.request.urlopen(req, timeout=10) as r:
@@ -217,8 +221,10 @@ def proxy():
             check(run_demo.model_check(log, t0, time.time()) is None, "proxy: the right model and upstream pass the check")
             rec = json.loads(log.read_text().splitlines()[-1])
             check(rec.get("tools") == ["run_plan"], "proxy: logs the tool the model called, once per call", str(rec.get("tools")))
-            check(rec.get("resp_model") == want and rec.get("served_by") == "Anthropic" and rec.get("cached") == 800,
-                  "proxy: logs the answering model, the upstream and the cached tokens", str(rec))
+            check(rec.get("resp_model") == want and rec.get("served_by") == "Anthropic" and rec.get("cached") == 800
+                  and rec.get("cache_write") == 150 and rec.get("marks") == 1,
+                  "proxy: logs the answering model, the upstream, the cache marks sent and the cache read and written",
+                  str(rec))
             check("Bearer" not in log.read_text(), "proxy: the key is not logged")
 
             t1 = time.time(); answer["model"] = "anthropic/claude-sonnet-5.5"
