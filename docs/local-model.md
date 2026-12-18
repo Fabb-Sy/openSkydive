@@ -195,7 +195,7 @@ Its area mode (`region`) also needs:
 The bridge's log says which when the agent starts: "watch_and_click is not offered: …" with the
 reason, or "watch_and_click is offered without `region`: …".
 
-Limits for both modes: `max_seconds` (default 30, at most 120) and `max_clicks` (default 200, at most
+Limits for both modes: `max_seconds` (default 30, at most 120) and `max_clicks` (default 600, at most
 1000), and a `target` of at most 80 characters.
 
 ### The two modes

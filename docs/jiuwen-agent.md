@@ -86,7 +86,7 @@ Linux. The bridge's log says when it is not offered, and why.
   and this app's overlay to show the question's picture.
 
 It asks you every time it starts, even with confirmations off (the area mode with a picture of the area).
-Default limits 30 s and 200 clicks, at most 120 s and 1000.
+Default limits 30 s and 600 clicks, at most 120 s and 1000.
 
 **To stop it**: in the area mode, press **Esc** once or move the mouse (the pill says so; while it clicks,
 the bar lets clicks through and cannot be clicked). In the control mode, Esc Esc, Stop, or using the mouse or

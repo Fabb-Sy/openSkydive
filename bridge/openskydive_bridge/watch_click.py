@@ -66,7 +66,9 @@ TOOL = "watch_and_click"
 MAX_SECONDS = 120.0
 MAX_CLICKS = 1000
 DEFAULT_SECONDS = 30.0
-DEFAULT_CLICKS = 200
+# Enough for the longest run (MAX_SECONDS) at the area mode's measured speed (221 a minute through the app on Linux,
+# 442 in 120 s), so a run the model makes longer ends at its time, not at a count it copied from this text.
+DEFAULT_CLICKS = 600
 TARGET_LIMIT = 80  # characters of the description
 # Input this close to one of the loop's own clicks is the loop's. Each click's span is timed
 # around the driver call that sends it, so only the idle reading's own lag needs room.

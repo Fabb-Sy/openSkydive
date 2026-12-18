@@ -652,3 +652,12 @@ async def test_your_input_from_0_6_s_after_the_yes_stops_the_control_mode_with_a
     assert GRACE == 0.5 and done.ended == "user_input"
     assert len(after) <= WORST_EXTRA_CLICKS, (len(after), round(now[0] - yes[0], 2))
     assert len(sent) - len(after) >= 2  # its own clicks before that were not taken for yours
+
+
+def test_the_default_click_count_outlasts_the_longest_run_at_the_area_modes_speed():
+    # 221 a minute through the app on Linux (and a model that sets max_seconds copies the default count it reads):
+    # with the default a run ends at its time, still at a finite count below the cap.
+    assert watch_click.MAX_SECONDS / 60 * 221 < watch_click.DEFAULT_CLICKS <= watch_click.MAX_CLICKS
+    parsed = watch_click._arguments({"app": "Board", "target": "the lit cell", "max_seconds": 90})
+    assert parsed[3] == watch_click.DEFAULT_CLICKS and parsed[2] == 90.0
+    assert watch_click._arguments({"app": "Board", "target": "x", "max_clicks": 5000})[3] == watch_click.MAX_CLICKS
