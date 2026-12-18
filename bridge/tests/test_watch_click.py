@@ -904,3 +904,32 @@ async def test_on_windows_the_control_mode_takes_the_control_and_clicks_as_on_ma
     desk = Desk()
     done = await loop(desk, system="win32", watch=Hands(after=1))({"app": "Wizard", "target": "Next", "max_clicks": 5})
     assert done.ended == "user_input" and done.clicks == 1
+
+
+# --- limits the model makes up ----------------------------------------------------------------------------------
+
+def test_the_limits_are_described_as_the_users_to_give_and_the_region_in_the_windows_own_pixels():
+    from openskydive_bridge.watch_click import ONLY_ASKED, offered
+
+    for region in (True, False):
+        schema, _, section = offered(region)
+        for key in ("max_seconds", "max_clicks"):
+            assert ONLY_ASKED in schema["properties"][key]["description"]
+        assert "only when\nthe user asked for a limit" in section
+    schema, _, section = offered(True)
+    assert "not the screen's" in schema["properties"]["region"]["description"]
+    assert "(the screenshot whose caption names the window), not the screen's" in section.replace("\n", " ")
+
+
+@pytest.mark.parametrize("arguments, ended, told", [
+    ({"app": "A", "target": "t", "max_clicks": 200}, "limit_clicks", "max_clicks=200"),
+    ('{"app": "A", "target": "t", "max_seconds": 12.5}', "limit_seconds", "max_seconds=12.5"),
+    ({"app": "A", "target": "t"}, "limit_clicks", None),  # the default ended it: nothing the model made up
+    ({"app": "A", "target": "t", "max_clicks": 200}, "limit_seconds", None),  # its count did not end it
+    ({"app": "A", "target": "t", "max_clicks": 200}, "absent", None),
+    ("not json", "limit_clicks", None),
+])
+def test_a_limit_is_told_back_only_when_the_model_gave_it_and_the_run_ended_there(arguments, ended, told):
+    from openskydive_bridge.watch_click import _given_limit
+
+    assert _given_limit(arguments, ended) == told

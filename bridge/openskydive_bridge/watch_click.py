@@ -85,6 +85,12 @@ FRONT_UNKNOWN = ("after the first click the app in front could not be read, so a
                  "could not be told")
 AREA_SLACK = 8  # px around the control's box that its clicks may land in (the bridge holds them to it)
 
+# Models copied a count of their own into max_clicks (200, then 1000 in every blue-square run), and a run ended at a
+# number nobody asked for; the defaults already fit the longest run, so a limit is the user's to give.
+ONLY_ASKED = "Leave it out unless the user asked for a limit: the default fits the longest run."
+REGION_PIXELS = ("in the pixels of that window's own picture (the screenshot whose caption names the window), not "
+                 "the screen's")
+
 TOOL_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -94,12 +100,12 @@ TOOL_SCHEMA = {
         "target": {"type": "string", "description": f"The control to click each time, e.g. 'the + button' "
                                                     f"(at most {TARGET_LIMIT} characters)."},
         "max_seconds": {"type": "number", "description": f"At most this long; default {DEFAULT_SECONDS:g}, "
-                                                          f"at most {MAX_SECONDS:g}."},
+                                                          f"at most {MAX_SECONDS:g}. {ONLY_ASKED}"},
         "max_clicks": {"type": "integer", "description": f"At most this many clicks; default {DEFAULT_CLICKS}, "
-                                                         f"at most {MAX_CLICKS}."},
+                                                         f"at most {MAX_CLICKS}. {ONLY_ASKED}"},
         "region": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4,
                    "description": "Only for a target with no text that shows somewhere new each time (a game's lit "
-                                  "cell): [x0, y0, x1, y1] in the window picture's pixels, the whole part where it can show: all "
+                                  f"cell): [x0, y0, x1, y1] {REGION_PIXELS}, the whole part where it can show: all "
                                   "of the grid or game area, edges included, not only where it is now (at least 112 "
                                   "px each way, at most 60% of the window). Every click stays inside; a target that "
                                   "shows outside it ends the clicking."},
@@ -141,10 +147,11 @@ again and again in the same place, checking before each click that it is still t
 Not for one click, and not for a target that moves. It is a tool of its own: call it directly, never inside computer_use code. The user is asked once, with the control it
 found. It stops at `max_seconds` (default {DEFAULT_SECONDS:g}, at most {MAX_SECONDS:g}) or `max_clicks` (default
 {DEFAULT_CLICKS}, at most {MAX_CLICKS}), when the user uses the mouse or keyboard, and when the control
-changes or moves: read the app then, rather than starting it again.
+changes or moves: read the app then, rather than starting it again. Give `max_seconds` or `max_clicks` only when
+the user asked for a limit.
 """
-REGION_SECTION = """For a target with no text that shows somewhere new each time (a game's lit cell), give `region=[x0, y0, x1, y1]`:
-the whole part of the window it can show in: all of the grid or game area, its last row and column included, not
+REGION_SECTION = f"""For a target with no text that shows somewhere new each time (a game's lit cell), give `region=[x0, y0, x1, y1]`
+{REGION_PIXELS}: the whole part of the window it can show in: all of the grid or game area, its last row and column included, not
 only where the target is now, since a target that shows outside the region ends the clicking (at least 112 px each
 way, at most 60% of the window). It then clicks blocks of
 the same colour and size as the first one found, only inside that part, and stops when the window around it
@@ -162,7 +169,8 @@ characters), again and again in the same place, checking before each click that 
 Not for one click, and without `region` not for a target that moves. The user is asked once, with the control it
 found. It stops at `max_seconds` (default {DEFAULT_SECONDS:g}, at most {MAX_SECONDS:g}) or `max_clicks` (default
 {DEFAULT_CLICKS}, at most {MAX_CLICKS}), when the user uses the mouse or keyboard, and when the control
-changes or moves: read the app then, rather than starting it again.
+changes or moves: read the app then, rather than starting it again. Give `max_seconds` or `max_clicks` only when
+the user asked for a limit.
 """
 # Said after a control-mode run that ended on a changed or moved control, where `region` is offered.
 MOVED_HINT = (" If the target shows somewhere new each time (a game's moving cell), call watch_and_click again "
@@ -352,6 +360,14 @@ class WatchAndClick:
         return self._record_now
 
     async def __call__(self, arguments: object) -> Clicked:
+        done = await self._call(arguments)
+        given = _given_limit(arguments, done.ended)
+        if given is not None:
+            done.text += (f" It stopped at the {given} you gave; give one only when the user asked for a limit, and "
+                          f"otherwise leave it out: the default fits the longest run.")
+        return done
+
+    async def _call(self, arguments: object) -> Clicked:
         self._record_now = self._area.last_record = None
         read = _arguments(arguments)
         if isinstance(read, str):
@@ -701,6 +717,23 @@ def _close(source: FrameSource) -> None:
         source.close()
     except Exception:  # noqa: BLE001 - the helper ends with its own exit
         pass
+
+
+def _given_limit(arguments: object, ended: str) -> str | None:
+    """The limit the model set itself and the run ended at (``max_clicks=200``), or None: told back, so the model
+    learns a count it made up cut the run short, rather than taking the end for the target's."""
+    key = {"limit_clicks": "max_clicks", "limit_seconds": "max_seconds"}.get(ended)
+    if key is None:
+        return None
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except ValueError:
+            return None
+    if not isinstance(arguments, dict) or key not in arguments:
+        return None
+    value = arguments[key]
+    return f"{key}={value:g}" if isinstance(value, (int, float)) and not isinstance(value, bool) else key
 
 
 def _arguments(arguments: object) -> tuple[str | int, str, float, int, object] | str:

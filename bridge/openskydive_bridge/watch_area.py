@@ -381,6 +381,22 @@ def placed(area: tuple[int, int, int, int], content: tuple[int, int]) -> str:
 CYCLE_CODES = ("source", "miss", "front_from", "result", "error")
 
 
+# Why codes that say the target may lie past the area's edge: the model pointed past it, or the point's block runs
+# over it. Models gave a region a column short, or in the screen's pixels (blue-square runs, 12-18), and the loop
+# ended with only "did not show"; the answer now says the region may be the cause. Nothing is clicked past it.
+CUT_CODES = ("model_outside_area", "past_edge")
+
+
+def cut_hint(detail: object, area: tuple[int, int, int, int] | None, content: tuple[int, int] | None) -> str:
+    """What the answer adds when ``detail`` says the target may lie past the area's edge: the area used, the window
+    picture's size, and to give the whole grid in that picture's pixels. Else ""."""
+    if getattr(detail, "code", None) not in CUT_CODES or area is None or content is None:
+        return ""
+    return (f" The region [{area[0]}, {area[1]}, {area[2]}, {area[3]}] may cut off part of the grid, or be in other "
+            f"pixels than the window's {content[0]}x{content[1]} px picture: look at the window again and give its "
+            f"whole grid or game area, last row and column included, in that picture's pixels.")
+
+
 def cycle_line(n: int, cycle: dict) -> dict:
     """What the run log gets of one cycle, as it ends: its number, its numbers and timings, and the codes above.
     Anything else is left out, so no window text can reach the log through a cycle."""
@@ -479,11 +495,11 @@ class AreaClicker:
                         f"over the area, and there is none here: {record['frames']}.", ended="unsafe", record=record)
         found = await self._point(looked, area, target, first)
         if isinstance(found, tuple) and isinstance(found[0], str):
-            return self._ended(found, record)
+            return self._ended(found, record, area, looked.content)
         x, y = found
         block = agreed(looked.image, x, y, area, looked.lines)
         if isinstance(block, str):
-            return self._ended(("not_a_block", block), record)
+            return self._ended(("not_a_block", block), record, area, looked.content)
         scale = model_scale(area, looked.content)
         if min(block.size) * scale < MIN_TARGET_IN_INPUT:
             return self._ended(("bad_area", f"the target, {block.size[0]}x{block.size[1]} px, is too small for the "
@@ -922,7 +938,8 @@ class AreaClicker:
         if ages:
             record["read_to_click_ms"] = sorted(ages)
         text = f"Clicked {quoted(target)} {clicks} times in {elapsed:.1f} s inside the area; stopped: {WHY[ended]}"
-        return Done(text + (f" ({detail})." if detail else "."), clicks, ended, record)
+        return Done(text + (f" ({detail})." if detail else ".") + cut_hint(detail, area, asked.content), clicks,
+                    ended, record)
 
     def _tell(self, record: dict) -> None:
         """Gives on_cycle the cycles that are over and it has not had; a failing on_cycle never stops the loop."""
@@ -1127,10 +1144,11 @@ class AreaClicker:
             pass
         return None
 
-    def _ended(self, found: tuple, record: dict) -> Done:
+    def _ended(self, found: tuple, record: dict, area=None, content=None) -> Done:
         ended, detail = found
         record.update(clicks=0, ended=ended)
-        return Done(f"Not run: {WHY[ended]} ({detail}).", ended=ended, record=record)
+        return Done(f"Not run: {WHY[ended]} ({detail})." + cut_hint(detail, area, content), ended=ended,
+                    record=record)
 
     async def _look(self, app, window: int | None, cycle: dict, settle: bool = True) -> Look | tuple[str, str]:
         started = self._clock()
@@ -1170,7 +1188,7 @@ class AreaClicker:
             return "absent", Why(f"nothing stood out (score {point.confidence:.2f})", "low_score")
         x, y = round(point.x) + view[0], round(point.y) + view[1]
         if not (area[0] <= x < area[2] and area[1] <= y < area[3]):
-            return "absent", Why("the model pointed outside the area", "model_outside_area")
+            return "absent", Why(f"the model pointed outside the area, at ({x}, {y})", "model_outside_area")
         return x, y
 
 

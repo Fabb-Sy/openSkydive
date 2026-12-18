@@ -99,12 +99,28 @@ def agreed(image, x: int, y: int, area: Box, lines) -> Block | Why:
     width, height = area[2] - area[0], area[3] - area[1]
     block = grow(image, x, y, area)
     if isinstance(block, str):
-        return block
+        return PAST_EDGE if getattr(block, "code", None) == "too_large" else block  # grown up to the area's edge
     w, h = block.size
     if w * h > MAX_SHARE * width * height:
         return Why("the block at the point fills too much of the area to be a target", "too_large")
     why = _not_solid(block, lines)
     return why if why is not None else block
+
+
+# The block at the point runs over the area's edge: it may be a target the area cuts off (a region a column short).
+# Only the reason differs from "too_large"; it is not clicked either way.
+PAST_EDGE = Why("the block of the point's colour runs past the area's edge", "past_edge")
+
+
+def _past_edge(image, x: int, y: int, area: Box, kept: Block) -> Why | None:
+    """``PAST_EDGE`` when the block at (x, y) grew too large only because the area cut it: grown without the area,
+    it is a block of the agreed size that crosses the area's edge. Else None."""
+    whole = grow(image, x, y, _reach(kept, x, y, (0, 0, image.width, image.height)))
+    if isinstance(whole, str) or _other_size(whole, kept):
+        return None
+    box = whole.box
+    inside = area[0] <= box[0] and area[1] <= box[1] and box[2] <= area[2] and box[3] <= area[3]
+    return None if inside else PAST_EDGE
 
 
 def _reach(kept: Block, x: int, y: int, within: Box) -> Box:
@@ -126,7 +142,7 @@ def matches(image, x: int, y: int, area: Box, kept: Block, lines) -> Block | Why
     w, h = kept.size
     block = grow(image, x, y, _reach(kept, x, y, area))
     if isinstance(block, str):
-        return block
+        return _past_edge(image, x, y, area, kept) or block
     if any(abs(a - b) > COLOUR for a, b in zip(block.colour, kept.colour)):
         return Why(f"the colour there (#{bytes(block.colour).hex()}) is not the agreed one (#{bytes(kept.colour).hex()})",
                    "other_colour")
