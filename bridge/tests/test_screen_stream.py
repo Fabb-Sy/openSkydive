@@ -1083,3 +1083,23 @@ def test_the_windows_helper_never_publishes_a_capture_time_after_arrival():
     taken = source.index("long capture = frame.SystemRelativeTime.Ticks * 100;")
     published = source.index("slots.Publish(capture, arrival", taken)
     assert "capture = Math.Min(capture, arrival);" in source[taken:published]
+
+
+def test_shared_memory_of_another_layout_or_shorter_than_the_header_is_refused_as_a_layout():
+    """``ScreenStreamLayout`` (not a plain start failure): on Linux the area mode then does not run (area_stream)."""
+
+    def header(magic=ss.MAGIC, version=ss.VERSION, size=None):
+        mm = bytearray(size if size is not None else max(ss._HEAD.size, ss._RULES_AT + 8))
+        fields = (magic, version, 4, 2, 16, 0, 3, 0, 512, 32, 0.0, 0.0, 4.0, 2.0, 1.0, 1.0, 0, 0, 0, 7, 1)
+        if len(mm) >= ss._HEAD.size:
+            ss._HEAD.pack_into(mm, 0, *fields)
+        stream = ss.ScreenStream.__new__(ss.ScreenStream)
+        stream._mm = mm
+        stream._map_header()
+        return stream
+
+    assert header().window_id == 7 and header().mode == "window"  # this layout reads
+    for options in ({"magic": 0x12345678}, {"version": ss.VERSION + 1}, {"size": ss._HEAD.size - 1}, {"size": 0},
+                    {"size": ss._RULES_AT + 7}):
+        with pytest.raises(ss.ScreenStreamLayout):
+            header(**options)

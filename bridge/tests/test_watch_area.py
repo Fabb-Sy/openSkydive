@@ -958,10 +958,11 @@ def test_on_a_still_screen_the_newest_frame_is_used_again_only_where_the_source_
     assert clicked(desk) == [at(2, 3), at(4, 4), at(4, 4), at(6, 6)]
 
 
-def test_a_still_screen_is_read_from_the_driver_and_a_stopped_stream_leaves_the_driver_every_cycle():
+@pytest.mark.parametrize("system", ["darwin", "win32"])  # on Linux it ends: test_watch_area_linux
+def test_a_still_screen_is_read_from_the_driver_and_a_stopped_stream_leaves_the_driver_every_cycle(system):
     desk = StreamDesk([{"lit": (2, 3)}] * 2 + [{"lit": (6, 6)}, {"lit": (1, 1)}, {"lit": (0, 5)}])
     stream = Stream(desk, [{"lit": (2, 3)}, {"lit": (4, 4)}, None, "the screen stream stopped: gone"])
-    done = go(loop(desk, frames=stream.open, system="darwin"), most=5)  # off Linux: a lost stream ends it there
+    done = go(loop(desk, frames=stream.open, system=system), most=5)
     assert clicked(desk) == [at(2, 3), at(4, 4), at(6, 6), at(1, 1), at(0, 5)]
     cycles = done.record["cycles"]
     assert cycles[2].get("still") is True and "source" not in cycles[2]  # read from the driver
@@ -1036,10 +1037,12 @@ class CheckDesk(StreamDesk):
         return await super().read(app, window)
 
 
-def test_a_background_read_past_its_deadline_leaves_the_driver_every_cycle_before_any_more_frame_clicks():
+@pytest.mark.parametrize("system", ["darwin"])  # on Linux it ends (test_watch_area_linux); on Windows this fake's
+def test_a_background_read_past_its_deadline_leaves_the_driver_every_cycle_before_any_more_frame_clicks(system):
+    # stalled read is not the background one (QUICK_CHECK_SYSTEMS), so it does not show this there
     desk = CheckDesk([{"lit": (2, 3)}] * 2 + moving(20, start=1), "stall", click_takes=0.3)
     stream = Stream(desk, [{"lit": (2, 3)}] + moving(40, start=3))
-    done = go(loop(desk, frames=stream.open, system="darwin"), most=12)  # off Linux: a lost stream ends it there
+    done = go(loop(desk, frames=stream.open, system=system), most=12)
     assert "took over 1 s" in done.record["frames_stopped"] and stream.closed and done.clicks == 12
     cycles = done.record["cycles"]
     late = next(i for i, c in enumerate(cycles) if "source" not in c and i > 0)
@@ -1064,7 +1067,8 @@ def test_a_background_read_that_raises_ends_it_with_why():
     assert stream.closed
 
 
-def test_a_frame_source_that_raises_is_dropped_and_closed():
+@pytest.mark.parametrize("system", ["darwin", "win32"])  # on Linux it ends: test_watch_area_linux
+def test_a_frame_source_that_raises_is_dropped_and_closed(system):
     class Raising(Stream):
         def __init__(self, *args, fail="window_change", **options):
             super().__init__(*args, **options)
@@ -1084,7 +1088,7 @@ def test_a_frame_source_that_raises_is_dropped_and_closed():
     for fail, where in (("window_change", "frames_stopped"), ("next", "frames_stopped")):
         desk = StreamDesk([{"lit": (2, 3)}] * 2 + moving(6, start=3))
         stream = Raising(desk, [{"lit": (2, 3)}] + moving(6, start=5), fail=fail)
-        done = go(loop(desk, frames=stream.open, system="darwin"), most=4)  # off Linux: a lost stream ends it there
+        done = go(loop(desk, frames=stream.open, system=system), most=4)
         assert "failed (OSError)" in done.record[where] and stream.closed and done.clicks == 4, fail
     # Failing on its first frame: not used, and closed.
     desk = StreamDesk([{"lit": (2, 3)}] * 2 + moving(6, start=3))

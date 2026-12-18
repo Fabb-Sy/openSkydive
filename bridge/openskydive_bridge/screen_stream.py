@@ -813,6 +813,9 @@ class ScreenStream:
         return self._failure
 
     def _map_header(self):
+        if len(self._mm) < max(_HEAD.size, _RULES_AT + 8):  # shorter than the header: not this layout either
+            raise ScreenStreamLayout(f"the screen stream helper's shared memory is {len(self._mm)} bytes, shorter "
+                                     "than the header this bridge reads")
         head = _HEAD.unpack_from(self._mm, 0)
         magic, version, self.width, self.height, row, _fmt, self.slots, self.display_id = head[:8]
         if magic != MAGIC or version != VERSION:
