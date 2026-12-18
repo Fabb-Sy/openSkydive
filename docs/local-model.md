@@ -405,7 +405,9 @@ the screen stream and RapidOCR, **the checks read the stream instead, and the dr
 - Every 3 s the driver's own picture is read as well, a second source: its title, size, surroundings and
   words are held to the same agreement. One read that fails ends the loop, and so do 6 s without a finished
   read. No click is sent while it runs: the driver takes one call at a time, so a click sent then waited for
-  the read, landed late, and hid a pointer move of yours.
+  the read, landed late, and hid a pointer move of yours. The read is also held against the stream: the
+  window's title then, a stream frame from while it ran with the same picture block for block, and the same
+  words in the area. A stream that keeps vouching for an old picture finds no such frame, and the loop stops.
 - A stream frame that records another window over the target ends the loop: the driver's picture there shows
   the window's own pixels under the cover, so the loop never goes on with the driver instead.
 
