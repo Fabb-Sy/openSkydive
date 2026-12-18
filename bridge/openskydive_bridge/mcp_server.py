@@ -171,7 +171,8 @@ def build_server(remote: RemoteControl, tool_set: frozenset[str]) -> FastMCP:
         Gives the task id, its phase (working, waiting_for_user, paused, done,
         failed, stopped, lost, or idle when nothing has run), the titles of the
         steps so far, and the summary or failure. "waiting_for_user" means the user
-        has a question to answer in the overlay; "waiting_for" says which.
+        has a question to answer in the overlay; "waiting_for" says which. Of a task
+        the user started in openSkydive, only its id and phase are given.
         """
         return await remote.task_status()
 

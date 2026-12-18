@@ -495,3 +495,25 @@ async def test_a_step_after_the_user_stopped_reports_only_where_the_task_is():
             "task": "app-1", "outcome": "stopped_by_user", "phase": "stopped",
         }
         await remote.close()
+
+
+async def test_a_task_the_person_started_shows_where_it_stands_and_nothing_the_app_left_out():
+    # Of a task the person started in the overlay, the app sends remote clients only its phase.
+    async with FakeApp() as app:
+        remote = control(app)
+        assert await remote.task_status() == {"phase": "idle"}
+        await app.emit("thinking", task="local-1")
+        await app.emit("confirm", task="local-1")
+        await until(lambda: remote.state.current and remote.state.current.phase == "waiting_for_user")
+        assert await remote.task_status() == {"task": "local-1", "phase": "waiting_for_user", "steps": []}
+        await app.emit("paused", task="local-1", resumable=True)
+        await until(lambda: remote.state.current.phase == "paused")
+        assert await remote.task_status() == {"task": "local-1", "phase": "paused", "steps": []}
+        await app.emit("failed", task="local-1")
+        await until(lambda: remote.state.current.phase == "failed")
+        assert await remote.task_status() == {"task": "local-1", "phase": "failed", "steps": []}
+        await app.emit("thinking", task="local-2")
+        await app.emit("done", task="local-2")
+        await until(lambda: remote.state.current.id == "local-2" and remote.state.current.phase == "done")
+        assert await remote.task_status() == {"task": "local-2", "phase": "done", "steps": []}
+        await remote.close()

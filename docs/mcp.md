@@ -76,5 +76,7 @@ The agent can use openSkydive in two ways:
 `task_status` and `stop` work for both. When driving, `act` takes a step title and computer-use Python code,
 such as `computer.app('Mail').read()`. Each step shows in the overlay like your own, risky ones wait for your
 Allow or Skip, using the mouse pauses it, and Esc Esc stops it: the agent's waiting `act` then returns
-`stopped_by_user`. Only one task runs at a time, whoever started it. `--tools drive` or `--tools handoff`
+`stopped_by_user`. Only one task runs at a time, whoever started it. Of a task you started in openSkydive, a
+connected agent sees only its id and phase in `task_status` (working, waiting for you, paused, over), not its
+steps, question, summary or failure, and it can stop it. `--tools drive` or `--tools handoff`
 after the command offers only one way.

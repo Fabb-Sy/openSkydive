@@ -1,6 +1,7 @@
 //! Lets other agents (through the MCP server) start and watch tasks in the running app.
 //! Listens on 127.0.0.1 only, and only clients that know the token written to a private file may talk.
 
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::Path;
@@ -81,28 +82,53 @@ pub fn reply_id(line: &str) -> Option<String> {
     value.get("id")?.as_str().map(str::to_string)
 }
 
-/// A bridge line as remote clients get it: a `confirm` loses its `preview` and `screen_text`, the picture of
-/// the person's window and the text read from it, which only the overlay may show. A line that is not JSON
-/// but names either is not sent at all (`None`): what it holds cannot be told apart. Every other line is
-/// unchanged.
-pub fn for_remote(line: &str) -> Option<std::borrow::Cow<'_, str>> {
-    let Ok(parsed) = serde_json::from_str::<Value>(line) else {
-        let names_the_window = line.contains("\"preview\"") || line.contains("\"screen_text\"");
-        return (!names_the_window).then_some(line.into());
+/// Every task event carries these.
+const LIFECYCLE: &[&str] = &["dir", "type", "task"];
+
+/// What a remote client may learn of an event, by its type and whether a remote client started the task. For
+/// its own task it gets what it needs to follow that task: step titles, the question it waits on, the result.
+/// For a task the person started themselves it gets only where that task stands, so `task_status` and `stop`
+/// still work. Coordinates on the screen, the picture and text of the person's window, what was heard, keys and
+/// area agreements reach no remote client. `None`: the event is not sent at all.
+fn remote_fields(kind: &str, own: bool) -> Option<&'static [&'static str]> {
+    Some(match (kind, own) {
+        ("thinking" | "resumed" | "stopped", _) | ("confirm" | "done" | "failed", false) => LIFECYCLE,
+        ("step", true) => &["dir", "type", "task", "n", "title", "dry"],
+        ("guide", true) => &["dir", "type", "task", "n", "total", "title"],
+        ("confirm", true) => &["dir", "type", "task", "id", "question"],
+        ("paused", true) => &["dir", "type", "task", "reason", "resumable"],
+        ("paused", false) => &["dir", "type", "task", "resumable"],
+        ("done", true) => &["dir", "type", "task", "summary", "steps"],
+        ("failed", true) => &["dir", "type", "task", "reason", "detail"],
+        _ => return None,
+    })
+}
+
+/// A bridge line as remote clients get it: a task event cut down to `remote_fields`, where `own` says whether a
+/// remote client started that task. Anything else (a line that is not a task event, or an event no remote
+/// client needs) is not sent (`None`).
+pub fn for_remote(line: &str, own: impl Fn(&str) -> bool) -> Option<String> {
+    let Ok(Value::Object(event)) = serde_json::from_str::<Value>(line) else {
+        return None;
     };
-    let Value::Object(mut event) = parsed else {
-        return Some(line.into());
-    };
-    if event.get("type").and_then(Value::as_str) != Some("confirm") {
-        return Some(line.into());
+    if event.get("dir").and_then(Value::as_str) != Some("event") {
+        return None;
     }
-    // What the question shows of the user's window: its picture and the text read from it.
-    let picture = event.remove("preview").is_some();
-    let words = event.remove("screen_text").is_some();
-    if !picture && !words {
-        return Some(line.into());
+    let kind = event.get("type").and_then(Value::as_str)?;
+    let task = event.get("task").and_then(Value::as_str)?;
+    let kept = remote_fields(kind, own(task))?;
+    let sent: serde_json::Map<String, Value> =
+        event.into_iter().filter(|(name, _)| kept.contains(&name.as_str())).collect();
+    Some(Value::Object(sent).to_string())
+}
+
+/// The task a command line from the overlay starts or continues (`start`, `drive` or `follow_up`), if any.
+pub fn task_taken_up(line: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(line).ok()?;
+    if !["start", "drive", "follow_up"].contains(&value.get("type")?.as_str()?) {
+        return None;
     }
-    Some(Value::Object(event).to_string().into())
+    value.get("task")?.as_str().map(str::to_string)
 }
 
 const MODES: [&str; 3] = ["act", "dry", "guide"];
@@ -234,7 +260,12 @@ pub struct RemoteHub {
     port: u16,
     clients: Clients,
     closed: Arc<AtomicBool>,
+    /// The latest tasks a remote client started, which their events are followed for in full.
+    own: Mutex<VecDeque<String>>,
 }
+
+/// How many tasks a remote client started are remembered.
+const OWN_TASKS: usize = 20;
 
 impl RemoteHub {
     pub fn start(
@@ -260,17 +291,33 @@ impl RemoteHub {
                 thread::spawn(move || hub.serve(stream));
             }
         });
-        Ok(Self { port, clients, closed })
+        Ok(Self { port, clients, closed, own: Mutex::default() })
     }
 
     pub fn port(&self) -> u16 {
         self.port
     }
 
-    /// Sends a line from the bridge to every client as `for_remote` makes it: without what only the overlay
-    /// may show, and not at all when that cannot be taken out.
+    /// Marks a task as started by a remote client, or, when the person started or continued it in the overlay,
+    /// as theirs.
+    pub fn started(&self, task: &str, by_remote: bool) {
+        let mut own = self.own.lock().unwrap();
+        own.retain(|known| known != task);
+        if by_remote {
+            own.push_back(task.to_string());
+            while own.len() > OWN_TASKS {
+                own.pop_front();
+            }
+        }
+    }
+
+    /// Sends a line from the bridge to every client as `for_remote` makes it, and nothing when it makes none.
     pub fn relay(&self, line: &str) {
-        if let Some(sent) = for_remote(line) {
+        let sent = {
+            let own = self.own.lock().unwrap();
+            for_remote(line, |task| own.iter().any(|known| known == task))
+        };
+        if let Some(sent) = sent {
             self.broadcast(&sent);
         }
     }
@@ -360,76 +407,185 @@ mod tests {
 
     const WAIT: Duration = Duration::from_secs(5);
 
-    #[test]
-    fn a_confirm_reaches_remote_clients_without_its_picture_and_with_everything_else() {
-        let line = r#"{"dir":"event","type":"confirm","task":"t1","id":"c2","question":"Click inside the area?","allow":"Allow","preview":"data:image/png;base64,iVBORw0KGgo=","screen_text":["Cell 3"],"target":"the lit cell"}"#;
-        let sent: Value = serde_json::from_str(&for_remote(line).unwrap()).unwrap();
-        let mut expected: Value = serde_json::from_str(line).unwrap();
-        expected.as_object_mut().unwrap().remove("preview");
-        expected.as_object_mut().unwrap().remove("screen_text");
-        assert_eq!(sent, expected);
-        assert!(sent.get("preview").is_none() && sent.get("screen_text").is_none());
-        let text = for_remote(line).unwrap();
-        assert!(!text.contains("base64") && !text.contains("Cell 3"));
-        assert_eq!(sent["target"], "the lit cell");
+    fn mine(task: &str) -> bool {
+        task == "t1"
+    }
+
+    fn remote_view(line: &str) -> Option<Value> {
+        for_remote(line, mine).map(|sent| serde_json::from_str(&sent).unwrap())
     }
 
     #[test]
-    fn every_other_line_reaches_remote_clients_byte_for_byte() {
+    fn a_confirm_on_a_remote_clients_own_task_keeps_only_its_question() {
+        let line = r#"{"dir":"event","type":"confirm","task":"t1","id":"c2","question":"Click inside the area?","allow":"Allow","preview":"data:image/png;base64,iVBORw0KGgo=","screen_text":["Cell 3"],"target":"the lit cell"}"#;
+        assert_eq!(
+            remote_view(line),
+            Some(serde_json::json!({"dir":"event","type":"confirm","task":"t1","id":"c2","question":"Click inside the area?"}))
+        );
+        let text = for_remote(line, mine).unwrap();
+        assert!(!text.contains("base64") && !text.contains("Cell 3") && !text.contains("the lit cell"));
+    }
+
+    #[test]
+    fn a_guide_on_a_remote_clients_own_task_has_no_place_on_the_screen() {
+        let line = r#"{"dir":"event","type":"guide","task":"t1","n":1,"total":2,"title":"Click Export, top right","shape":"circle","x":1088,"y":295,"w":116,"h":56,"label":"1 · Click here"}"#;
+        assert_eq!(
+            remote_view(line),
+            Some(serde_json::json!({"dir":"event","type":"guide","task":"t1","n":1,"total":2,"title":"Click Export, top right"}))
+        );
+    }
+
+    #[test]
+    fn a_remote_client_follows_its_own_task_with_titles_reasons_and_result() {
+        for (line, expected) in [
+            (
+                r#"{"dir":"event","type":"step","task":"t1","n":1,"title":"Open File menu","dry":false,"preview":"x"}"#,
+                serde_json::json!({"dir":"event","type":"step","task":"t1","n":1,"title":"Open File menu","dry":false}),
+            ),
+            (
+                r#"{"dir":"event","type":"paused","task":"t1","reason":"You are using the window","resumable":true}"#,
+                serde_json::json!({"dir":"event","type":"paused","task":"t1","reason":"You are using the window","resumable":true}),
+            ),
+            (
+                r#"{"dir":"event","type":"done","task":"t1","summary":"Saved it","steps":3}"#,
+                serde_json::json!({"dir":"event","type":"done","task":"t1","summary":"Saved it","steps":3}),
+            ),
+            (
+                r#"{"dir":"event","type":"failed","task":"t1","reason":"No Export","detail":"nothing changed"}"#,
+                serde_json::json!({"dir":"event","type":"failed","task":"t1","reason":"No Export","detail":"nothing changed"}),
+            ),
+            (r#"{"dir":"event",  "type":"thinking","task":"t1"}"#, serde_json::json!({"dir":"event","type":"thinking","task":"t1"})),
+        ] {
+            assert_eq!(remote_view(line), Some(expected), "{line}");
+        }
+    }
+
+    #[test]
+    fn of_a_task_the_person_started_a_remote_client_learns_only_where_it_stands() {
+        for (line, expected) in [
+            (r#"{"dir":"event","type":"thinking","task":"t9"}"#, Some(serde_json::json!({"dir":"event","type":"thinking","task":"t9"}))),
+            (r#"{"dir":"event","type":"step","task":"t9","n":1,"title":"Reply to Mara","dry":false}"#, None),
+            (r#"{"dir":"event","type":"guide","task":"t9","n":1,"total":2,"title":"Click Export","x":1,"y":2,"w":3,"h":4}"#, None),
+            (
+                r#"{"dir":"event","type":"confirm","task":"t9","id":"c1","question":"Send this reply to Mara?","allow":"Send"}"#,
+                Some(serde_json::json!({"dir":"event","type":"confirm","task":"t9"})),
+            ),
+            (
+                r#"{"dir":"event","type":"paused","task":"t9","reason":"You are using Mail","resumable":true}"#,
+                Some(serde_json::json!({"dir":"event","type":"paused","task":"t9","resumable":true})),
+            ),
+            (r#"{"dir":"event","type":"resumed","task":"t9"}"#, Some(serde_json::json!({"dir":"event","type":"resumed","task":"t9"}))),
+            (
+                r#"{"dir":"event","type":"done","task":"t9","summary":"Sent the reply to Mara","steps":4}"#,
+                Some(serde_json::json!({"dir":"event","type":"done","task":"t9"})),
+            ),
+            (
+                r#"{"dir":"event","type":"failed","task":"t9","reason":"Couldn't open /Users/mara/x.pdf","detail":"d"}"#,
+                Some(serde_json::json!({"dir":"event","type":"failed","task":"t9"})),
+            ),
+            (r#"{"dir":"event","type":"stopped","task":"t9"}"#, Some(serde_json::json!({"dir":"event","type":"stopped","task":"t9"}))),
+        ] {
+            assert_eq!(remote_view(line), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn what_was_heard_keys_area_agreements_and_anything_not_a_task_event_reach_no_remote_client() {
+        for task in ["t1", "t9"] {
+            for line in [
+                format!(r#"{{"dir":"event","type":"heard","task":"{task}","text":"Export this report","final":true}}"#),
+                format!(r#"{{"dir":"event","type":"keys","task":"{task}","active":true}}"#),
+                format!(r#"{{"dir":"event","type":"hands","task":"{task}","state":"busy","agreement":"a1","until_ms":1}}"#),
+                format!(r#"{{"dir":"event","type":"hands","task":"{task}","state":"free","agreement":"a1"}}"#),
+                format!(r#"{{"dir":"event","type":"undone","task":"{task}","summary":"Moved 3 files back"}}"#),
+                format!(r#"{{"dir":"event","type":"steer","task":"{task}","state":"taken"}}"#),
+                format!(r#"{{"dir":"reply","type":"step","task":"{task}","id":"s1","content":[]}}"#),
+                format!(r#"{{"type":"confirm","task":"{task}","question":"Send?"}}"#),
+            ] {
+                assert_eq!(for_remote(&line, mine), None, "{line}");
+            }
+        }
         for line in [
-            r#"{"dir":"event","type":"confirm","task":"t1","id":"c1","question":"Send this reply to Mara?","allow":"Send"}"#,
-            r#"{"dir":"event","type":"step","task":"t1","n":1,"title":"Open File menu","dry":false,"preview":"x"}"#,
-            r#"{"dir":"event",  "type":"thinking","task":"t1"}"#,
+            r#"{"dir":"event","type":"thinking"}"#,
+            r#"{"dir":"event","type":"confirm","task":"t1","preview":"data:image/png;base64,iVBOR"#,
             r#"["confirm",{"preview":"x"}]"#,
             "not json",
             "",
         ] {
-            assert_eq!(for_remote(line).as_deref(), Some(line));
+            assert_eq!(for_remote(line, mine), None, "{line}");
         }
     }
 
     #[test]
-    fn a_line_that_is_not_json_but_names_the_picture_or_the_windows_text_is_not_sent() {
-        for line in [
-            r#"{"dir":"event","type":"confirm","task":"t1","id":"c2","preview":"data:image/jpeg;base64,/9j/AAAA"#,
-            r#"{"dir":"event","type":"confirm","preview":"data:image/png;base64,iVBOR",}"#,
-            r#"{"dir":"event","type":"confirm","screen_text":["Cell 3"]"#,
-            r#"garbage "preview" garbage"#,
-        ] {
-            assert!(serde_json::from_str::<Value>(line).is_err(), "{line}");
-            assert_eq!(for_remote(line), None, "{line}");
+    fn no_fixture_event_reaches_a_remote_client_with_a_picture_a_place_or_what_was_heard() {
+        const FIXTURES: &str = include_str!("../../protocol/fixtures.jsonl");
+        const NEVER: [&str; 11] =
+            ["preview", "screen_text", "target", "x", "y", "w", "h", "shape", "label", "text", "agreement"];
+        let mut sent = 0;
+        for line in FIXTURES.lines() {
+            for own in [true, false] {
+                let Some(remote) = for_remote(line, |_| own) else { continue };
+                sent += 1;
+                let remote: Value = serde_json::from_str(&remote).unwrap();
+                let kind = remote["type"].as_str().unwrap();
+                let allowed = remote_fields(kind, own).unwrap();
+                for name in remote.as_object().unwrap().keys() {
+                    assert!(allowed.contains(&name.as_str()) && !NEVER.contains(&name.as_str()), "{name} in {line}");
+                }
+            }
         }
-        assert_eq!(for_remote("{broken").as_deref(), Some("{broken"));
+        assert!(sent > 10);
     }
 
     #[test]
-    fn the_hub_relays_bridge_lines_as_for_remote_makes_them() {
+    fn the_hub_relays_a_task_in_full_only_while_a_remote_client_owns_it() {
         let hub = RemoteHub::start("secret".into(), |_, _| {}).unwrap();
         let (_stream, mut reader) = connect(hub.port(), "secret");
         let mut hello = String::new();
         reader.read_line(&mut hello).unwrap();
-        let confirm = r#"{"dir":"event","type":"confirm","task":"t1","id":"c2","question":"Click?","allow":"Allow","preview":"data:image/png;base64,iVBORw0KGgo=","screen_text":["Cell 3"],"target":"the lit cell"}"#;
-        hub.relay(confirm);
-        hub.relay(r#"{"dir":"event","type":"confirm","preview":"data:image/png;base64,iVBOR"#);
-        hub.relay(r#"{"dir":"event","type":"thinking","task":"t1"}"#);
-        let mut line = String::new();
-        reader.read_line(&mut line).unwrap();
-        assert_eq!(line.trim(), for_remote(confirm).unwrap());
-        assert!(!line.contains("base64") && !line.contains("Cell 3") && line.contains("the lit cell"));
-        // The broken line with a picture never reached the client: the next line is the one after it.
-        line.clear();
-        reader.read_line(&mut line).unwrap();
-        assert_eq!(line.trim(), r#"{"dir":"event","type":"thinking","task":"t1"}"#);
+        let step = |task: &str| format!(r#"{{"dir":"event","type":"step","task":"{task}","n":1,"title":"Reply to Mara","dry":false}}"#);
+        let done = |task: &str| format!(r#"{{"dir":"event","type":"done","task":"{task}","summary":"Sent it"}}"#);
+        hub.relay(&step("t1"));
+        hub.started("t1", true);
+        hub.relay(&step("t1"));
+        hub.relay(r#"{"dir":"event","type":"heard","task":"t1","text":"Export","final":true}"#);
+        // The person continued the task in the overlay: from then on it is theirs.
+        hub.started("t1", false);
+        hub.relay(&step("t1"));
+        hub.relay(&done("t1"));
+        let mut lines = Vec::new();
+        for _ in 0..2 {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            lines.push(serde_json::from_str::<Value>(line.trim()).unwrap());
+        }
+        assert_eq!(
+            lines,
+            [
+                serde_json::json!({"dir":"event","type":"step","task":"t1","n":1,"title":"Reply to Mara","dry":false}),
+                serde_json::json!({"dir":"event","type":"done","task":"t1"}),
+            ]
+        );
     }
 
     #[test]
-    fn hands_events_reach_remote_clients_unchanged() {
-        for line in [
-            r#"{"dir":"event","type":"hands","task":"t1","state":"busy","agreement":"a1","until_ms":1765900000000}"#,
-            r#"{"dir":"event","type":"hands","task":"t1","state":"free","agreement":"a1"}"#,
-        ] {
-            assert_eq!(for_remote(line).as_deref(), Some(line));
+    fn the_hub_remembers_only_the_latest_remote_tasks() {
+        let hub = RemoteHub::start("secret".into(), |_, _| {}).unwrap();
+        for n in 0..=OWN_TASKS {
+            hub.started(&format!("r{n}"), true);
         }
+        let own = hub.own.lock().unwrap();
+        assert_eq!(own.len(), OWN_TASKS);
+        assert!(!own.contains(&"r0".to_string()) && own.contains(&format!("r{OWN_TASKS}")));
+    }
+
+    #[test]
+    fn a_start_a_drive_or_a_follow_up_names_the_task_it_takes_up() {
+        assert_eq!(task_taken_up(r#"{"dir":"command","type":"start","task":"t1","text":"x","mode":"act"}"#).as_deref(), Some("t1"));
+        assert_eq!(task_taken_up(r#"{"dir":"command","type":"drive","task":"t2","text":"x","mode":"act"}"#).as_deref(), Some("t2"));
+        assert_eq!(task_taken_up(r#"{"dir":"command","type":"follow_up","task":"t3","text":"x"}"#).as_deref(), Some("t3"));
+        assert_eq!(task_taken_up(r#"{"dir":"command","type":"stop","task":"t1"}"#), None);
+        assert_eq!(task_taken_up("not json"), None);
     }
 
     #[test]

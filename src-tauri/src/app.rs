@@ -199,6 +199,13 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
         eprintln!("openSkydive: dropped a hands_ready from the overlay's page");
         return;
     };
+    // A task another agent started is followed in full by remote clients; one the person started or continued
+    // here is theirs, and remote clients learn only where it stands.
+    if let Some(task) = remote::task_taken_up(&command.line) {
+        if let Some(hub) = core.remote.lock().unwrap().as_ref() {
+            hub.started(&task, command.remote.is_some());
+        }
+    }
     let line = with_app_notes(&core, command.line);
     let _ = core.commands.lock().unwrap().send(line);
     if let Some((task, reply)) = command.remote {
@@ -1413,7 +1420,7 @@ pub fn run() {
                     return;
                 }
                 if let Some(hub) = sink_handle.state::<Core>().remote.lock().unwrap().as_ref() {
-                    // The overlay alone may show a confirm's picture of the person's window.
+                    // Cut down to what remote clients may learn; see remote::for_remote.
                     hub.relay(&line);
                 }
                 if hands::concerns(&line) {

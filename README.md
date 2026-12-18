@@ -483,6 +483,12 @@ in Settings → Updates → *Check for updates*.
   screen at that window's place with Windows.Graphics.Capture, into a named mapping of your login session that
   other users cannot open, and needs no permission; Windows draws a yellow border around the captured screen
   while it runs.
+- **Other agents through MCP** (off until you turn on *Let other agents use openSkydive (MCP)*) talk to the app
+  through a socket on 127.0.0.1. Whatever they get also goes to their own model provider. Of a task an agent
+  started, it gets the step titles, the question a step waits on, why the task paused, and the summary or failure;
+  when it drives, also the screenshots and text its own steps return. Of a task you started yourself, it learns
+  only that the task is working, waiting for you, paused or over. No agent gets the picture or window text shown
+  with a question, where a guide mark sits on your screen, what voice heard, or the keys you use.
 - **The update check** is one GET request to `api.github.com` for the latest release, at launch and once a
   day, with a generic user agent and nothing else about you. Turn it off in Settings → Updates.
 - **Start at login** is in Settings → Appearance and is off by default. Turning it on adds a login item for your
