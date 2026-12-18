@@ -832,7 +832,7 @@ class CoveringStream(Stream):
 def test_with_a_stream_of_the_windows_own_pixels_nothing_is_clicked_while_another_window_is_over_the_area():
     over = "another window is over the area (window 900 of process 901)"
     desk = StreamDesk([{"lit": (2, 3)}])
-    stream = CoveringStream(desk, [{"lit": (2, 3)}] + moving(6, start=3), [(True, None)] * 2 + [(True, over)])
+    stream = CoveringStream(desk, [{"lit": (2, 3)}] + moving(6, start=3), [(True, None, 0.01)] * 2 + [(True, over, 0.0)])
     done = go(loop(desk, frames=stream.open))
     assert done.ended == "covered" and over in done.text and stream.closed
     assert done.clicks == 2 and len(clicked(desk)) == 2 and stream.asked == 3  # asked before every click
@@ -841,13 +841,33 @@ def test_with_a_stream_of_the_windows_own_pixels_nothing_is_clicked_while_anothe
 
 
 def test_with_a_stream_of_the_windows_own_pixels_a_cover_that_cannot_be_told_stops_before_the_click():
-    for said, why in (((False, "the windows over the area could not be read (TimeoutExpired)"), "TimeoutExpired"),
-                      ((False, None), "no answer"), (RuntimeError("helper gone"), "RuntimeError")):
+    for said, why in (((False, "the windows over the area could not be read (TimeoutExpired)", 0.0), "TimeoutExpired"),
+                      ((False, None, 0.0), "no answer"), (RuntimeError("helper gone"), "RuntimeError"),
+                      ((False, "the window was not on screen, so what is over the area cannot be told", 0.0),
+                       "not on screen")):
         desk = StreamDesk([{"lit": (2, 3)}])
         stream = CoveringStream(desk, [{"lit": (2, 3)}] + moving(4, start=3), [said])
         done = go(loop(desk, frames=stream.open))
         assert done.ended == "cover_unknown" and why in done.text and done.clicks == 0 and not clicked(desk), said
         assert "could not be read" in WHY["cover_unknown"]
+
+
+def test_a_cover_read_too_old_for_the_click_is_asked_again_and_never_clicked_on():
+    """From the start of the read that says nothing is over the area to the send: at most COVER_SEND_MAX. An older
+    answer is asked once more; if that is too old as well, nothing is clicked."""
+    from openskydive_bridge.watch_area import COVER_SEND_MAX
+
+    old, fresh = COVER_SEND_MAX + 0.02, 0.01
+    desk = StreamDesk([{"lit": (2, 3)}])
+    stream = CoveringStream(desk, [{"lit": (2, 3)}] + moving(4, start=3), [(True, None, old), (True, None, fresh)])
+    done = go(loop(desk, frames=stream.open), most=2)
+    assert done.clicks == 2 and done.record["cycles"][0].get("cover_again") and stream.asked == 3
+    assert all(c["cover_age_ms"] <= COVER_SEND_MAX * 1000 for c in done.record["cycles"] if "read_to_click_ms" in c)
+    desk = StreamDesk([{"lit": (2, 3)}])
+    stream = CoveringStream(desk, [{"lit": (2, 3)}] + moving(4, start=3), [(True, None, old)])
+    done = go(loop(desk, frames=stream.open))
+    assert done.ended == "cover_unknown" and "old at the click" in done.text and done.clicks == 0
+    assert not clicked(desk) and stream.asked == 2
 
 
 def test_without_a_frame_source_nothing_is_asked_about_windows_over_the_area():

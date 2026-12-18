@@ -113,6 +113,12 @@ CHECK_EVERY = 1.0
 # s a background driver read may take: longer, and the source is dropped and the driver read every cycle (a click
 # is never sent while the text and title checks are older than CHECK_EVERY + CHECK_DEADLINE + one cycle).
 CHECK_DEADLINE = 1.0
+# s at most from the start of the read that says nothing is over the area (a frame source's ``cover``) to sending
+# the click. The helper reads every 10 ms and a read up to ``area_stream.COVER_GAP`` (50 ms) old is taken; 10 ms more
+# is for the bridge's last steps before the send (a few hundred µs on the desktop) and the thread that asks. Past it
+# the source is asked once more, and if that answer is too old as well no click goes. What comes over the area after
+# the send, while the driver dispatches it, is the driver's hit test's to refuse.
+COVER_SEND_MAX = 0.06
 WORST_EXTRA_CLICKS = 1  # clicks sent after your input began, at most
 
 
@@ -649,8 +655,15 @@ class AreaClicker:
                 if note is not None:
                     ended, detail = "held", note
                     break
+                cover_at = None  # when the read that says nothing is over the area began (the loop's clock)
                 if source is not None:  # last before the click: nothing over the area its frames cannot show
-                    why = await self._cover_now(source, cycle)
+                    why, cover_at = await self._cover_now(source, cycle)
+                    if why is None and cover_at is not None and self._clock() - cover_at > COVER_SEND_MAX:
+                        cycle["cover_again"] = True
+                        why, cover_at = await self._cover_now(source, cycle)
+                        if why is None and self._clock() - cover_at > COVER_SEND_MAX:
+                            why = ("cover_unknown", f"the read of the windows over the area was "
+                                                    f"{self._clock() - cover_at:.3f} s old at the click")
                     if why is not None:
                         ended, detail = why
                         break
@@ -664,6 +677,12 @@ class AreaClicker:
                 if stop is not None:
                     ended, detail = stop
                     break
+                if cover_at is not None:  # the last look at how old "nothing over the area" is
+                    cycle["cover_age_ms"] = round((self._clock() - cover_at) * 1000, 1)
+                    if self._clock() - cover_at > COVER_SEND_MAX:
+                        ended, detail = "cover_unknown", (f"the read of the windows over the area was "
+                                                          f"{self._clock() - cover_at:.3f} s old at the click")
+                        break
                 cycle["read_to_click_ms"] = round(age * 1000, 1)  # only clicks that are sent
                 stage("sent")
                 stale = 0
@@ -818,22 +837,26 @@ class AreaClicker:
         cycle["front_from"] = "system"
         return self._front()
 
-    async def _cover_now(self, source: FrameSource, cycle: dict) -> tuple[str, str] | None:
+    async def _cover_now(self, source: FrameSource, cycle: dict) -> tuple[tuple[str, str] | None, float | None]:
         """Why no click may go now because of what is over the area (``covered``, ``cover_unknown``), or None, from
-        a source that can tell (``cover``). A source whose frames are its window's own pixels offers it; another window
+        a source that can tell (``cover``); and when the read that says nothing is over it began, on the loop's clock
+        (None: the source does not tell). A source whose frames are its window's own pixels offers it; another window
         over the area shows in none of them (nor in the driver's picture), so it is asked before every click."""
         read = getattr(source, "cover", None)
         if read is None:
-            return None
+            return None, None
         started = self._clock()
         try:
-            known, why = await self._run(read)
+            known, why, age = await self._run(read)
         except Exception as error:  # noqa: BLE001 - unknown is not "nothing over it"
-            known, why = False, f"the frame source failed ({type(error).__name__})"
-        cycle["cover_ms"] = round((self._clock() - started) * 1000, 1)
+            known, why, age = False, f"the frame source failed ({type(error).__name__})", 0.0
+        now = self._clock()
+        cycle["cover_ms"] = round((now - started) * 1000, 1)
         if not known:
-            return "cover_unknown", why or "no answer"
-        return None if why is None else ("covered", why)
+            return ("cover_unknown", why or "no answer"), None
+        if why is not None:
+            return ("covered", why), None
+        return None, now - max(0.0, age)
 
     def _close_source(self, source: FrameSource) -> None:
         try:

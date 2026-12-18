@@ -43,7 +43,8 @@ class FrameSource(Protocol):
     # A source without it is read anew from the driver on a still screen. (``watch_area`` asks with getattr.)
     # Optional: ``front() -> (known, pid)``, the app in front as ``foreground`` reads it, where the source can tell it
     # cheaply and currently; ``known`` False: the loop asks the system itself.
-    # Optional: ``cover() -> (known, why)``, whether another window is over the area now (``why`` None: nothing is).
+    # Optional: ``cover() -> (known, why, age)``, whether another window is over the area (``why`` None: nothing is),
+    # and how many s ago the read that says so began.
     # A source whose frames are the window's own pixels (another window over it does not show) must offer it: the
     # loop asks before every click and stops when one is over it (``covered``) or it cannot be told
     # (``cover_unknown``). A source without it: the frames' pixels alone, as the driver's.

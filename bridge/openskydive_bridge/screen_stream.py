@@ -83,8 +83,9 @@ _STATE_WORDS = {
     WINDOW_GONE: "the window was closed",
 }
 
-# Cover states (``cover_area``): nothing over the area; a window over it; the area not all on one display.
-COVER_CLEAR, COVER_COVERED, COVER_OFF_DISPLAY = 1, 2, 3
+# Cover states (``cover_area``): nothing over the area; a window over it; the area not all on one display; the
+# window not on screen around the read (minimized, hidden, closed: what is in front of it says nothing).
+COVER_CLEAR, COVER_COVERED, COVER_OFF_DISPLAY, COVER_NO_WINDOW = 1, 2, 3, 4
 
 _SLICE = 0.25  # the longest wait_newer blocks before it looks whether the stream was closed
 
@@ -182,8 +183,9 @@ class Cover:
     """The windows over an area as the helper read them at ``ns`` (:func:`now_ns` clock; when the read began).
 
     ``state`` is ``COVER_CLEAR`` (no window in front of the tracked one overlaps the area), ``COVER_COVERED``
-    (``count`` do; ``window`` and ``pid`` name the front-most) or ``COVER_OFF_DISPLAY`` (the area is not all on one
-    display). Every window counts, whatever its transparency, except openSkydive's own (``cover_own``)."""
+    (``count`` do; ``window`` and ``pid`` name the front-most), ``COVER_OFF_DISPLAY`` (the area is not all on one
+    display) or ``COVER_NO_WINDOW`` (the window was not on screen: nothing can be told). Every window counts, whatever
+    its transparency, except openSkydive's click-through overlays (``cover_own`` and ``cover_pass``)."""
 
     state: int
     ns: int
@@ -197,6 +199,8 @@ class Cover:
             return None
         if self.state == COVER_OFF_DISPLAY:
             return "the area is not all on one display"
+        if self.state == COVER_NO_WINDOW:
+            return "the window was not on screen, so what is over the area cannot be told"
         if self.state == COVER_COVERED:
             more = f" and {self.count - 1} more" if self.count > 1 else ""
             return f"another window is over the area (window {self.window} of process {self.pid}{more})"
@@ -341,13 +345,15 @@ def find_window(windows: list[dict], app: str, size: tuple[float, float] | None 
 
 
 def read_cover(window_id: int, area: Rect, own: str | None = None, helper: Path | None = None,
-               timeout: float = 10.0) -> Cover:
+               timeout: float = 10.0, passes: tuple[str, ...] = ()) -> Cover:
     """One read of the windows over ``area`` (screen points) in front of window ``window_id``, by the helper's
     one-shot ``--list-cover``: what a running stream publishes, asked of the system now (no Screen Recording needed).
     Raises :class:`ScreenStreamError` (or ``subprocess.TimeoutExpired``) when there is no answer."""
     args = ["--list-cover", str(int(window_id)), "--cover-area", ",".join(repr(float(v)) for v in area)]
     if own:
         args += ["--cover-own", own]
+    for title in passes:
+        args += ["--cover-pass", title]
     started = now_ns()
     try:
         said = _list(args, helper, timeout)
@@ -387,7 +393,7 @@ class ScreenStream:
                  scale: float | None = None, cursor: bool = False, slots: int = 3,
                  helper: Path | str | None = None, synthetic: tuple[int, int] | None = None,
                  start_timeout: float = 10.0, extra_args: list[str] | None = None, front_own: str | None = None,
-                 cover_area: Rect | None = None, cover_own: str | None = None):
+                 cover_area: Rect | None = None, cover_own: str | None = None, cover_pass: tuple[str, ...] = ()):
         if region is None and window_id is None and synthetic is None:
             raise ValueError("give a region, a window, or both")
         self._helper = Path(helper) if helper is not None else helper_path()
@@ -408,6 +414,8 @@ class ScreenStream:
             args += ["--cover-area", ",".join(repr(float(v)) for v in cover_area)]
             if cover_own:
                 args += ["--cover-own", cover_own]
+            for title in cover_pass:  # openSkydive's click-through overlays: a click goes through them
+                args += ["--cover-pass", title]
         if synthetic is not None:
             args += ["--synthetic", f"{synthetic[0]}x{synthetic[1]}"]
         self._args = args + list(extra_args or [])

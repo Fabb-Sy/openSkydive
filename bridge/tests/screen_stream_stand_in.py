@@ -67,6 +67,7 @@ def main():
     # as the helper: the windows over --cover-area, published each tick
     p.add_argument("--cover-area")
     p.add_argument("--cover-own")
+    p.add_argument("--cover-pass", action="append", default=[])
     p.add_argument("--cover-script", default="")
     p.add_argument("--cover-once", action="store_true")
     a = p.parse_args()

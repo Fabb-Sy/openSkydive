@@ -14,7 +14,8 @@ desktop. Either tracks the window's place: a frame taken after it moved or chang
 
 What a window's own pixels cannot show is another window over the area. The helper reads that from the window list
 every 10 ms (``screen_stream.Cover``: every window in front of this one that overlaps the area counts, transparent or
-not, except openSkydive's own; and whether the area is all on one display), and the loop asks :meth:`WindowStream.cover`
+not, except openSkydive's click-through overlays; whether the area is all on one display; whether the window was on
+screen at all), and the loop asks :meth:`WindowStream.cover`
 before every click. A read older than ``COVER_GAP`` is not taken for "nothing over it": the system is asked once more
 (``screen_stream.read_cover``), and with no answer within ``COVER_WAIT`` the loop stops.
 
@@ -49,6 +50,9 @@ FRONT_GAP = 0.05
 # longer than COVER_WAIT s stops the loop. The helper reads the window list anew every 10 ms (~0.2 ms a read).
 COVER_GAP = 0.05
 COVER_WAIT = 0.5
+# openSkydive's own windows a click goes through (src-tauri/src/app.rs: the edge ring's strips and the guide ink, both
+# kept click-through): the only windows over the area that do not count. Its bar, questions and mascot take clicks.
+OVERLAY_TITLES = ("openSkydive ring", "openSkydive ink")
 def match_window(windows: list[dict], app: str, title: str, content: tuple[int, int]) -> tuple[dict, float] | str:
     """The one normal on-screen window of ``app`` with ``title`` whose size gives the driver's picture ``content``
     (at the scale the driver shrinks large windows by), and that scale; or why there is not exactly one.
@@ -158,26 +162,33 @@ class WindowStream:
             return False, None
         return True, (None if latest.own or latest.pid <= 0 else latest.pid)
 
-    def cover(self) -> tuple[bool, str | None]:
-        """Whether another window is over the area now: ``(True, None)`` nothing is (a read at most ``COVER_GAP`` old,
-        or the system asked now); ``(True, why)`` one is, or the area is not all on one display; ``(False, why)``
-        it cannot be told (no fresh read from the helper, and no answer from the system within ``COVER_WAIT``)."""
+    def cover(self) -> tuple[bool, str | None, float]:
+        """Whether another window is over the area, and how old that answer is (s since its read began):
+        ``(True, None, age)`` nothing is (a helper read at most ``COVER_GAP`` old, or the system asked now);
+        ``(True, why, age)`` one is, or the area is not all on one display; ``(False, why, age)`` it cannot be told:
+        the window was not on screen, or there is no fresh read from the helper and no answer from the system within
+        ``COVER_WAIT``."""
         read = getattr(self._stream, "cover", None)
         try:
             latest = read() if read is not None else None
-        except screen_stream.ScreenStreamError:
+        except screen_stream.ScreenStreamError:  # unreadable (a torn read, a closed stream): the system is asked
             latest = None
         if latest is not None:
             since = (self._now_ns() - latest.ns) / 1e9
             if 0 <= since <= COVER_GAP:
-                return True, latest.why()
+                return self._said(latest, since)
         if self._ask_cover is None:
-            return False, "the windows over the area were not read"
+            return False, "the windows over the area were not read", 0.0
+        started = self._now_ns()
         try:
             asked = self._ask_cover()
         except (screen_stream.ScreenStreamError, OSError, subprocess.SubprocessError) as error:
-            return False, f"the windows over the area could not be read ({type(error).__name__})"
-        return True, asked.why()
+            return False, f"the windows over the area could not be read ({type(error).__name__})", 0.0
+        return self._said(asked, max(0.0, (self._now_ns() - started) / 1e9))
+
+    @staticmethod
+    def _said(read: screen_stream.Cover, age: float) -> tuple[bool, str | None, float]:
+        return read.state != screen_stream.COVER_NO_WINDOW, read.why(), age
 
     def window_change(self) -> str | None:
         return self._stream.window_change()
@@ -216,10 +227,10 @@ def open_window_stream(caption: str, title: str, content: tuple[int, int], area=
 
         over = cover_area(window, scale, area)
         stream = module.ScreenStream(region=region, window_id=window["id"], scale=scale, front_own=OWN_BUNDLE_ID,
-                                     cover_area=over, cover_own=OWN_BUNDLE_ID)
+                                     cover_area=over, cover_own=OWN_BUNDLE_ID, cover_pass=OVERLAY_TITLES)
         stream.start()
     except (module.ScreenStreamError, OSError, ValueError, subprocess.SubprocessError) as error:  # no permission, no helper, a bad answer
         return f"the screen stream could not start: {error}"
     window_id = window["id"]
-    return WindowStream(stream, content, ask_cover=lambda: module.read_cover(window_id, over, OWN_BUNDLE_ID,
-                                                                             timeout=COVER_WAIT))
+    return WindowStream(stream, content, ask_cover=lambda: module.read_cover(
+        window_id, over, OWN_BUNDLE_ID, timeout=COVER_WAIT, passes=OVERLAY_TITLES))
