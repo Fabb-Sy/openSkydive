@@ -9,6 +9,7 @@ Run with the bridge's venv, from anywhere:  bridge/.venv/bin/python qa/local-mod
 
 import argparse
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -25,8 +26,16 @@ ROOT = HERE.parent.parent
 sys.path.insert(0, str(ROOT / "bridge"))
 
 PAGES = HERE / "pages"
-CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+LINUX = sys.platform.startswith("linux")
+# Linux (X11): OSD_CHROME, else google-chrome or chromium on PATH (as qa/demo/demo_platform.py finds the browser).
+CHROME = (os.environ.get("OSD_CHROME") or shutil.which("google-chrome") or shutil.which("chromium")
+          or shutil.which("chromium-browser") or "chrome") if LINUX else \
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 CHROME_APP = "Google Chrome"
+# Linux: the driver gets a window's tree only with the renderer's accessibility on; no keyring wait; no info bar;
+# OSD_CHROME_NO_SANDBOX=1 where Ubuntu 24.04 blocks the sandbox for an unprivileged user (the pages are local).
+LINUX_FLAGS = ["--force-renderer-accessibility", "--password-store=basic", "--disable-infobars"] + (
+    ["--no-sandbox", "--test-type"] if os.environ.get("OSD_CHROME_NO_SANDBOX") == "1" else [])
 
 
 def arguments(description: str, extra=None) -> argparse.Namespace:
@@ -186,8 +195,9 @@ class ChromeWindow:
             [CHROME, f"--user-data-dir={self.profile}", f"--app={url}", "--no-first-run",
              "--no-default-browser-check", "--lang=en-US", "--disable-features=Translate",
              f"--window-position={position[0]},{position[1]}",
-             f"--window-size={size[0]},{size[1]}"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+             f"--window-size={size[0]},{size[1]}", *(LINUX_FLAGS if LINUX else [])],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env={**os.environ, "ACCESSIBILITY_ENABLED": "1"} if LINUX else None)
 
     def close(self):
         self.process.terminate()
@@ -202,7 +212,13 @@ IDS_MARK = "OSD-WINDOW-IDS"
 
 
 def titled_code(title: str) -> str:
-    """The app ids of the Chrome windows on screen whose title is exactly this one; only those are printed."""
+    """The app ids of the Chrome windows on screen whose title is exactly this one; only those are printed.
+
+    Linux: the driver lists windows by app on macOS only; there an app's entry names its one window
+    ("1 window 'TITLE'"), and the check's throwaway profile has exactly the page's window."""
+    if LINUX:
+        return (f"print({IDS_MARK!r}, [a.id for a in computer.list_apps() "
+                f"if {('1 window ' + repr(title))!r} in repr(a)])")
     return (f"print({IDS_MARK!r}, [w.app_id for w in computer.list_windows(app_name={json.dumps(CHROME_APP)}).windows "
             f"if w.title == {json.dumps(title)}])")
 

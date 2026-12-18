@@ -6,7 +6,7 @@ machine and the model. A number not measured is not given. Raw results and recor
 
 | Test | Where | What it measures | macOS | Windows | Linux |
 |---|---|---|---|---|---|
-| Blue-square click benchmark | [`qa/live/click_bench/`](../qa/live/click_bench/) | hits a minute, reaction time and accuracy of the local model's area mode | yes | no | no |
+| Blue-square click benchmark | [`qa/live/click_bench/`](../qa/live/click_bench/) | hits a minute, reaction time and accuracy of the local model's area mode | yes | no | `--mode area` under X11, not run yet |
 | Local model desktop checks | [`qa/local-model/`](../qa/local-model/README.md) | the local model's window reading, locating and `watch_and_click`, and when it must stop | yes | no | no |
 | Live tasks (calculator, form) | [`qa/live/`](../qa/live/README.md) | small real tasks against a baseline, default agent | yes | no | no |
 | Comparison demo | [`qa/demo/`](../qa/demo/README.md) | the same tasks on the default agent, the jiuwen agent and jiuwen with the local model | yes | yes | yes |
