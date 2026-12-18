@@ -41,7 +41,10 @@ in a shell profile:
 Differences you may notice: the classic agent rewrites earlier screenshots and text before every model call and,
 near the model's context window, has the model summarise the conversation; the jiuwen agent compacts once, before
 the first model call of each instruction, so its prompt cache holds better, and a long task carries more of what it
-saw. The classic agent keeps no run log.
+saw. It has nothing that summarises or cuts the conversation within a task: a task long enough to reach the model's
+context window ends with the provider's error ("prompt too long" or similar) where the classic agent would have
+summarised and gone on. How many steps that takes for a usual model has not been measured yet. The classic agent
+keeps no run log.
 
 What it sends to the model provider is what the classic agent sends: your task, and the screenshots and
 accessibility text of the app it works in. `run_plan`'s answer to the model holds the app's accessibility

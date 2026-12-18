@@ -196,10 +196,20 @@ import run  # noqa: E402
 
 os.environ["ANTHROPIC_API_KEY"], saved_key = "k-test", os.environ.get("ANTHROPIC_API_KEY")
 e_custom, e_anth = run.agent_env("default", "m", 9), run.agent_env("default:anthropic", "m", 9)
+e_jiuwen = run.agent_env("jiuwen", "m", 9)
+try:
+    run.agent_env("fast", "m", 9)
+    fast_refused = False
+except SystemExit:
+    fast_refused = True
 if saved_key is None:
     del os.environ["ANTHROPIC_API_KEY"]
 else:
     os.environ["ANTHROPIC_API_KEY"] = saved_key
+checks["run: default and default:anthropic are the classic agent (the baseline's), jiuwen the bridge's default; "
+       "fast is refused for calc and form (the bridge stops on it)"] = (
+    e_custom["OPENSKYDIVE_AGENT"] == "classic" and e_anth["OPENSKYDIVE_AGENT"] == "classic"
+    and e_jiuwen["OPENSKYDIVE_AGENT"] == "jiuwen" and e_jiuwen["OPENSKYDIVE_PROVIDER"] == "custom" and fast_refused)
 checks["run: default goes OpenAI-compatible through the proxy; default:anthropic uses provider anthropic, "
        "its address replaced by the proxy only through QA_ANTHROPIC_BASE"] = (
     e_custom["OPENSKYDIVE_PROVIDER"] == "custom" and e_custom["OPENSKYDIVE_API_BASE"] == "http://127.0.0.1:9/v1/"

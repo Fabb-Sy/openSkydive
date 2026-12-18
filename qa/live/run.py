@@ -3,7 +3,7 @@
 
   python3 qa/live/run.py                         # preflight, then every task, then the summary
   python3 qa/live/run.py --preflight-only        # only check the preconditions
-  python3 qa/live/run.py --tasks calc --agents fast --warm 3 --model claude-sonnet-5-5
+  python3 qa/live/run.py --tasks calc --agents default,jiuwen --warm 3 --model claude-sonnet-5-5
 
 Uses the real screen, mouse and keyboard. See qa/live/README.md for preconditions and outputs.
 Standard library only; it drives the repository's bridge venv (bridge/.venv) as a subprocess.
@@ -20,6 +20,8 @@ NO_AX = "accessibility permission unavailable"
 # with this reason, and only the default agent's calc and form tasks run.
 FAST = (REPO / "agent" / "openskydive").is_dir()
 NO_FAST = "this checkout has no agent/ (the fast agent and the click benchmark are not part of it)"
+# The bridge has no fast agent (it stops on OPENSKYDIVE_AGENT=fast): calc and form run only on its own agents.
+NO_FAST_TASKS = "calc and form run on the bridge's agents (default, default:anthropic, jiuwen), not on the fast agent"
 
 PROBE = r"""
 import json, os, subprocess
@@ -133,12 +135,17 @@ def agent_env(agent, model, port):
     for k in ("OPENSKYDIVE_AGENT", "OPENSKYDIVE_API_BASE", "OPENSKYDIVE_API_KEY", "ANTHROPIC_BASE_URL", "OPENROUTER_API_KEY",
               "QA_ANTHROPIC_BASE"):
         env.pop(k, None)
-    if agent == "default:anthropic":  # the default agent with provider anthropic (its Anthropic client, prompt caching)
-        env.update(OPENSKYDIVE_PROVIDER="anthropic", ANTHROPIC_API_KEY=key, QA_ANTHROPIC_BASE=f"http://127.0.0.1:{port}")
-    elif agent == "default":  # openJiuwen computer-use, OpenAI-compatible endpoint, through the recording proxy
-        env.update(OPENSKYDIVE_PROVIDER="custom", OPENSKYDIVE_API_BASE=f"http://127.0.0.1:{port}/v1/", OPENSKYDIVE_API_KEY=key)
-    else:  # the PR #6 fast agent, Anthropic SDK, through the recording proxy
-        env.update(OPENSKYDIVE_AGENT="fast", OPENSKYDIVE_PROVIDER="anthropic", ANTHROPIC_BASE_URL=f"http://127.0.0.1:{port}")
+    # "default" is the agent the baseline was recorded with: computer-use's own, the classic agent since the jiuwen
+    # agent became the bridge's default. "jiuwen" is that default.
+    if agent == "default:anthropic":  # the classic agent with provider anthropic (its Anthropic client, prompt caching)
+        env.update(OPENSKYDIVE_AGENT="classic", OPENSKYDIVE_PROVIDER="anthropic", ANTHROPIC_API_KEY=key,
+                   QA_ANTHROPIC_BASE=f"http://127.0.0.1:{port}")
+    elif agent in ("default", "jiuwen"):  # OpenAI-compatible endpoint, through the recording proxy
+        env.update(OPENSKYDIVE_AGENT="classic" if agent == "default" else "jiuwen", OPENSKYDIVE_PROVIDER="custom",
+                   OPENSKYDIVE_API_BASE=f"http://127.0.0.1:{port}/v1/", OPENSKYDIVE_API_KEY=key)
+    else:
+        # The PR #6 fast agent lives in agent/, not in this bridge, which stops on OPENSKYDIVE_AGENT=fast.
+        raise SystemExit(f"agent {agent!r}: {NO_FAST_TASKS}")
     return env
 
 
@@ -178,9 +185,10 @@ def at_least_one(text):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tasks", default="click,calc,form" if FAST else "calc,form")
-    ap.add_argument("--agents", default="default,fast" if FAST else "default",
-                    help="for calc and form: default (provider custom, OpenAI-compatible), default:anthropic "
-                         "(provider anthropic, its Anthropic client with prompt caching), fast (needs agent/)")
+    ap.add_argument("--agents", default="default",
+                    help="for calc and form: default (the classic agent, provider custom, OpenAI-compatible), "
+                         "default:anthropic (the classic agent with provider anthropic, its Anthropic client with prompt "
+                         "caching), jiuwen (the bridge's default agent, provider custom)")
     ap.add_argument("--model", default="claude-sonnet-5-5", help="the same cloud model for both agents")
     ap.add_argument("--warm", type=at_least_one, default=3, help="warm runs after the one cold run, per config (at least 1)")
     ap.add_argument("--engine", default="gui-actor-mlx", help="local click engine for the click benchmark")
@@ -201,9 +209,11 @@ def main():
                     "event (agent/native/dist/SkydiveInput.app) next to each run; product code is unchanged")
     a = ap.parse_args()
     tasks = a.tasks.split(","); agents = a.agents.split(",")
-    unknown = [t for t in tasks if t not in ("click", "calc", "form")] + [x for x in agents if x not in ("default", "default:anthropic", "fast")]
+    unknown = [t for t in tasks if t not in ("click", "calc", "form")] + [x for x in agents if x not in ("default", "default:anthropic", "jiuwen", "fast")]
     if unknown:
-        ap.error(f"unknown task or agent: {', '.join(unknown)} (tasks: click, calc, form; agents: default, default:anthropic, fast)")
+        ap.error(f"unknown task or agent: {', '.join(unknown)} (tasks: click, calc, form; agents: default, default:anthropic, jiuwen, fast)")
+    if "fast" in agents and any(t in ("calc", "form") for t in tasks):
+        ap.error(f"agent fast: {NO_FAST_TASKS}; give it only the click task")
     out = Path(a.out)
     if (out / "meta.json").exists() or (out / "tasks" / "runs.jsonl").exists() or any(out.glob("click/*")):
         ap.error(f"{out} already holds a run's results, which would be counted with this one; name a new --out")

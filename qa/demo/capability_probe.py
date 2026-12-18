@@ -2,7 +2,8 @@
 
 Run by run_demo.py with the bridge's python, in the checkout's bridge/ folder and with the configuration's
 environment, so it asks the same functions the bridge asks when it builds its agent:
-  agent      jiuwen_agent.chosen(env): "jiuwen" or "default" (a bridge without the module: "default")
+  agent      jiuwen_agent.chosen(env): "jiuwen", or "default" for computer-use's own agent (OPENSKYDIVE_AGENT=classic
+             since the jiuwen agent became the default; a bridge without the module: "default")
   run_plan   the jiuwen tools' run_plan tool is there (jiuwen_tools.TOOL)
   locate     locate_model.choose(env): the backend it would load, or why there is none (weights included)
   watch      run_demo.WATCH["probe"] (argv[1], Python source that sets `offered`): the continuous-click tool

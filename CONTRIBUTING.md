@@ -74,7 +74,7 @@ permissions and a few cents of credit. It is optional; say in the pull request w
 | Pause, resume and stop | `bridge/openskydive_bridge/arbiter.py`, `hands_off.py` |
 | Private mode: which apps the agent may use | `bridge/openskydive_bridge/scope.py` |
 | Models and providers | `bridge/openskydive_bridge/model_config.py` |
-| The agents | `real_agent.py` (default), `jiuwen_agent.py` (opt-in), `fake_agent.py` (`--demo` and tests) |
+| The agents | `jiuwen_agent.py` (default), `real_agent.py` (classic, `OPENSKYDIVE_AGENT=classic`), `fake_agent.py` (`--demo` and tests) |
 | The MCP server | `bridge/openskydive_bridge/mcp_server.py` |
 | Keys kept out of text and logs | `bridge/openskydive_bridge/redact.py` |
 | The contract every part tests against | `protocol/fixtures.jsonl` |

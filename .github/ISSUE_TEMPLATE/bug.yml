@@ -36,8 +36,8 @@ body:
     id: model
     attributes:
       label: Which model, mode and agent?
-      description: From Settings → Models. Mode is Act, Dry run or Guide. Say if Private mode was on or OPENSKYDIVE_AGENT=jiuwen was set.
-      placeholder: openrouter/anthropic/claude-haiku-5.5, Act, default agent
+      description: From Settings → Models. Mode is Act, Dry run or Guide. Say if Private mode was on or OPENSKYDIVE_AGENT=classic was set.
+      placeholder: openrouter/anthropic/claude-haiku-5.5, Act, default (jiuwen) agent
   - type: textarea
     id: steps
     attributes:

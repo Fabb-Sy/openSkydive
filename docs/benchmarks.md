@@ -8,8 +8,8 @@ machine and the model. A number not measured is not given. Raw results and recor
 |---|---|---|---|---|---|
 | Blue-square click benchmark | [`qa/live/click_bench/`](../qa/live/click_bench/) | hits a minute, reaction time and accuracy: through the app with a cloud model, or the local model's area mode alone | yes | yes | yes, under X11 |
 | Local model desktop checks | [`qa/local-model/`](../qa/local-model/README.md) | the local model's window reading, locating and `watch_and_click`, and when it must stop | yes | no | no |
-| Live tasks (calculator, form) | [`qa/live/`](../qa/live/README.md) | small real tasks against a baseline, classic agent loop | yes | no | no |
-| Comparison demo | [`qa/demo/`](../qa/demo/README.md) | the same tasks on the classic agent loop, the jiuwen agent and jiuwen with the local model | yes | yes | yes |
+| Live tasks (calculator, form) | [`qa/live/`](../qa/live/README.md) | small real tasks against a baseline, classic agent (`default`) and jiuwen agent | yes | no | no |
+| Comparison demo | [`qa/demo/`](../qa/demo/README.md) | the same tasks on the classic agent, the jiuwen agent and jiuwen with the local model | yes | yes | yes |
 | Replay bench | [`qa/replay/`](../qa/replay/README.md) | the area loop on replayed screens, and how fast a pause from a voice stops it; draws each run's clock row. No desktop, driver or cloud model | yes | not run yet | not run yet |
 
 All of them except the replay bench take the mouse and the front window while they run: keep your hands off the desk. Each one has a
@@ -118,7 +118,7 @@ needs, is in [its README](../qa/local-model/README.md). macOS.
 
 ## Live tasks: calculator and form
 
-**What it measures.** [`qa/live/run.py`](../qa/live/README.md): the classic agent loop does two small real tasks
+**What it measures.** [`qa/live/run.py`](../qa/live/README.md): an agent (`default`, the classic agent the baseline was recorded with; or `jiuwen`) does two small real tasks
 (Calculator, and a form page served by [`form_page.py`](../qa/live/form_page.py)), 1 cold and 3 warm runs each, and
 the result is judged against [`baseline.json`](../qa/live/baseline.json). How to run it, the preconditions and the
 baseline are in [its README](../qa/live/README.md). macOS.
@@ -130,7 +130,7 @@ checkout:
 
 | Set-up | What it is |
 |---|---|
-| `default` | no `OPENSKYDIVE_AGENT`: the classic agent loop in the runs below (#160, still open, proposes making jiuwen the default) |
+| `default` | computer-use's own agent: the default until the jiuwen agent became it, now `OPENSKYDIVE_AGENT=classic` (a bridge from before that: no `OPENSKYDIVE_AGENT`). Results before then were taken with it under the same name |
 | `jiuwen` | `OPENSKYDIVE_AGENT=jiuwen`, with `run_plan`; the local model off (`OPENSKYDIVE_LOCATE=off`) |
 | `jiuwen+local` | the jiuwen agent with the local model: `locate` and `watch_and_click` |
 
