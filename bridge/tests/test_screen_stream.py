@@ -418,10 +418,11 @@ def test_the_setting_comes_first_then_the_apps_copy_then_the_checkout(tmp_path, 
     assert ss.helper_path() == tmp_path / "mine"
     monkeypatch.delenv(ss.ENV)
     monkeypatch.setattr(ss, "bundled_helper", lambda: tmp_path / "app-helper")
-    assert ss.helper_path() == ss.support_helper()
+    assert ss.helper_path("darwin") == ss.support_helper()
     assert ss.support_helper().parts[-6:-3] == ("Application Support", "openSkydive", ss.APP)
+    assert ss.helper_path("linux") == ss.DEFAULT_HELPER_LINUX  # no app copy there: the checkout's build
     monkeypatch.setattr(ss, "bundled_helper", lambda: None)
-    assert ss.helper_path() == ss.DEFAULT_HELPER
+    assert ss.helper_path("darwin") == ss.DEFAULT_HELPER
 
 
 def _bundle(root, body=b"v1"):
