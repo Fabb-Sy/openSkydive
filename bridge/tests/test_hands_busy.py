@@ -509,6 +509,10 @@ def test_the_pointer_tolerance_is_the_strictest_until_measured():
     assert POINTER_TOLERANCE == 0
 
 
-def test_desk_input_is_none_where_it_cannot_be_read():
+def test_desk_input_is_none_where_it_cannot_be_read(monkeypatch):
+    monkeypatch.delenv("DISPLAY", raising=False)  # Linux with no X display, or a Wayland session
+    assert desk_input("linux") is None
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
     assert desk_input("linux") is None
     assert desk_input("freebsd") is None

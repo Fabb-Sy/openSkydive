@@ -35,11 +35,15 @@ export interface HistoryItem {
   outcome: string;
   summary: string;
   steps: number;
+  /** How long the task took. Absent on entries written before durations were kept. */
+  durationMs?: number | null;
 }
 
 export interface KeyStatus {
   variable: string | null;
   found: boolean;
+  /** True when the Demo model is chosen: it needs no key and no permissions. */
+  demo?: boolean;
 }
 
 export interface UpdateStatus {
