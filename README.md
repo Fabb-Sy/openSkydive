@@ -52,8 +52,9 @@ openSkydive is a small glass overlay at the top of your screen. Press **⌥Space
 say or type a task, and an agent clicks and types through your apps to do it. The pill shows each step as it
 happens. **Esc Esc** stops it at any time.
 
-The agent is [openJiuwen computer-use](https://github.com/openJiuwen-ai/computer-use). It reads each app's
-accessibility tree and screenshots, then clicks and types through its own native drivers. You pick the model.
+The agent is openSkydive's own (v2), built on openJiuwen's `DeepAgent` and the native drivers of
+[openJiuwen computer-use](https://github.com/openJiuwen-ai/computer-use). It reads each app's accessibility tree
+and screenshots, then clicks and types through those drivers. You pick the model.
 Its harness is described in [Towards Hyper Agents for Long-Horizon Computer Use](https://arxiv.org/abs/2611.36988)
 (Yu et al., 2026).
 
@@ -336,15 +337,20 @@ or more characters, with a digit, after `Bearer`, after `sk-`, or after a name s
 
 ### The agent, and the local model (opt-in)
 
-Tasks run with the jiuwen agent, assembled on openJiuwen's `DeepAgent`. It uses the agent computer-use ships
-(`computer_use`) with the same model settings, keys, modes, Private mode and checks, takes a new instruction in the
-middle of a task without starting it over, and adds `run_plan`, which carries out several steps in one app in one
-model call, each with its own check. `OPENSKYDIVE_AGENT=classic` runs the previous default agent instead
-([how to set it for the app](docs/jiuwen-agent.md#the-classic-agent)).
+Tasks run with the jiuwen agent (v2), assembled on openJiuwen's `DeepAgent`. It takes a new instruction in the
+middle of a task without starting it over, and besides `computer_use` (a few lines of code against the driver)
+it has `run_plan`, which carries out several steps in one app in one model call, each with its own check. The
+agent openSkydive used before (v1, the classic agent) is one setting away:
+[what it is, how to switch back, and when](docs/jiuwen-agent.md#the-classic-agent-v1). On the same tasks v2
+succeeded about as often as v1 with fewer model calls, and on a 40-ticket inbox took about half the time on
+Linux and Windows (a few runs each: a direction, not a measurement). With the local model it clicked about 140 to
+220 targets a minute in the click test, where v1 managed 11 to 16 ([Benchmarks](docs/benchmarks.md#results-at-a-glance)).
 
 With a vision model that runs on this computer (GUI-Actor-2B, off by default, about 4.5 GB, not shipped), the
-jiuwen agent can also find a described target such as "the third star" in a window (`locate`), and click the
-same kind of target again and again (`watch_and_click`). On macOS, clicking a target that moves inside an area
+agent can also find a described target such as "the third star" in a window (`locate`), and click the
+same kind of target again and again (`watch_and_click`). Today the local model helps with that repeated clicking
+only: in everyday tasks the cloud model has not called it in any test so far, so it does not make them faster
+yet; that is planned for a later version. On macOS, clicking a target that moves inside an area
 uses the screen stream, a small native program that keeps the newest frame of the window in shared memory for the
 local model. It writes no file and records no video; it asks for Screen Recording because macOS puts reading the
 screen's pixels under that permission. The macOS app for Apple silicon includes the screen stream (the first time
@@ -356,7 +362,7 @@ The Windows and Linux installers include neither the model's files nor PyTorch, 
 installed app's own runtime, then the same download. The Windows steps were run on an installed app; the Linux
 steps have not been verified yet.
 
-[The jiuwen agent, `locate` and `watch_and_click`](docs/jiuwen-agent.md) · [The local model's settings and limits](docs/local-model.md)
+[The agent (v2), the classic agent (v1), `locate` and `watch_and_click`](docs/jiuwen-agent.md) · [The local model's settings and limits](docs/local-model.md)
 
 ## Appearance
 
@@ -452,7 +458,7 @@ in Settings → Updates → *Check for updates*.
 - **Notes for one app** stay on your computer and go to the model provider only with a request for that app.
   In Private mode only the shared app's notes are sent.
 - **History** stays on your computer and keeps no screenshots. Private mode writes nothing to it.
-- **Run logs** of the jiuwen agent stay on your computer: one JSONL file per task, the latest 20, in the `runs` folder of
+- **Run logs** of the agent stay on your computer: one JSONL file per task, the latest 20, in the `runs` folder of
   openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings and step kinds, not your task, window titles, trees or code; typed
   text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off.
 - **Text recognition on Linux** (`watch_and_click` and `locate`'s check, with the `local-ocr` extra) runs on your

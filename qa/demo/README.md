@@ -7,9 +7,9 @@ That is what the comparison is about, and `selftest.mjs` proves it for every pag
 
 | Configuration (`--agents`) | What it is |
 | --- | --- |
-| `default` | computer-use's own agent, the default until the jiuwen agent became it (`OPENSKYDIVE_AGENT=classic`; unset for a `--src` bridge from before then): screenshots, and the cloud model gives coordinates. Nothing is turned off; this is its best way to do these tasks |
-| `jiuwen` | `OPENSKYDIVE_AGENT=jiuwen`, `OPENSKYDIVE_LOCATE=off`: the fast path (`run_plan`), no local model |
-| `jiuwen+local` | `OPENSKYDIVE_AGENT=jiuwen` with the local model on: `locate` and `watch_and_click` (no switch of its own: it comes with `locate`) |
+| `default` | v1, the classic agent ([what it is](../../docs/jiuwen-agent.md#the-classic-agent-v1)): `OPENSKYDIVE_AGENT=classic`; unset for a `--src` bridge from before v2 became the default. The name is from when it was the default: screenshots, and the cloud model gives coordinates. Nothing is turned off; this is its best way to do these tasks |
+| `jiuwen` | v2, the default agent (`OPENSKYDIVE_AGENT=jiuwen`), with `OPENSKYDIVE_LOCATE=off`: the fast path (`run_plan`), no local model |
+| `jiuwen+local` | v2 with the local model on: `locate` and `watch_and_click` (no switch of its own: it comes with `locate`). In every run so far the cloud model never called either on these tasks, so this set-up has measured v2, not the local model |
 | `fake`, `fake:sloppy` | offline only: a scripted agent drives the page in a headless Chrome, doing the task right or making one typical mistake |
 
 All three real configurations run the same bridge commit, the head of `origin/main` fetched when the suite starts
@@ -86,8 +86,8 @@ The key is `OPENROUTER_API_KEY`, read from the environment only.
 
 Before it takes the desktop the runner checks the key's presence, the bridge python and Chrome, and asks each
 configuration's bridge, in that configuration's environment, what it would offer (`capability_probe.py`: the same
-functions the bridge calls when it builds its agent; no desktop, no model): `default` must be the classic agent;
-`jiuwen` the jiuwen agent with `run_plan` and `locate` off; `jiuwen+local` the jiuwen agent with `run_plan`,
+functions the bridge calls when it builds its agent; no desktop, no model): `default` must be v1, the classic agent;
+`jiuwen` v2 with `run_plan` and `locate` off; `jiuwen+local` v2 with `run_plan`,
 `locate` offered (backend and weights there) and the continuous-click tool. A configuration that would not show what
 it is meant to stops the suite before anything runs; the report prints each probe. During the runs, a `jiuwen+local`
 bridge that logs "locate is not offered" voids that run and stops the suite.
@@ -132,7 +132,7 @@ with the cold run only.
 - Prompt caching: the bridge's OpenAI-compatible client sends no cache markers, so expect few or no cached tokens;
   the report states what the responses said.
 - A label after `@` runs the same agent under another name, for another commit: `--agents default@pre18 --src
-  default@pre18=2fcaf06` is the default agent before #18 (its bridge takes the same commands and events; it was
+  default@pre18=2fcaf06` is v1 before #18 (its bridge takes the same commands and events; it was
   set up with an unpinned computer-use checkout, and runs here with the one installed now).
 - Separate sessions merge into one table: `python3 qa/demo/summarize_demo.py DIR1 DIR2 --out MERGED`. Every row
   names its session (UTC start), bridge commit and model. A configuration run on the same item in two sessions
@@ -149,7 +149,7 @@ commit and how it relates to the first one's.
 
 Every run has a time
 limit (export 150 s, whiteboard 300 s, inbox 360 s, calc 180 s); a run that reaches it is a failure,
-reported with how far it got (完成比例). Desk time: the default agent took 4.6 minutes for one pass of these four
+reported with how far it got (完成比例). Desk time: v1 took 4.6 minutes for one pass of these four
 items (pre-#18 commit, 2026-12-16, load average 9); `tonight` is about 10–15 minutes, `demo` about 20–30.
 
 Before it takes the desktop it checks, and stops otherwise: Google Chrome has quit, no other check or bridge is
