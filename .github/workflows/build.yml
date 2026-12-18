@@ -142,6 +142,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # gh release create --draft neither refuses a tag that has a release nor deletes a draft after a failed
+          # upload, so a second run for the same tag would add a second draft.
+          if err=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft 2>&1 >/dev/null); then
+            echo "A release for $GITHUB_REF_NAME already exists. If it is a draft that an earlier run left, delete it on the Releases page and run this job again." >&2
+            exit 1
+          elif [ "$err" != "release not found" ]; then
+            echo "Could not check for a release for $GITHUB_REF_NAME. gh said: $err" >&2
+            exit 1
+          fi
           cp artifacts/macos-dmg/*.dmg openSkydive-macOS.dmg
           cp artifacts/windows-exe/*-setup.exe openSkydive-Windows-setup.exe
           cp artifacts/linux-deb/*.deb openSkydive-Linux.deb
