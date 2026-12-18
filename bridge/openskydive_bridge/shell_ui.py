@@ -13,8 +13,10 @@ target. Two checks tell it, and a check that cannot answer refuses the click:
 * **The overview** (GNOME, or a session that does not say which desktop it is): GNOME Shell's own
   ``OverviewActive`` property, read over the session D-Bus with ``gdbus`` (allowed without GNOME's unsafe mode; a
   ``gdbus`` process per click). True, no answer within ``DBUS_WAIT``, or any other error: no click. No GNOME Shell
-  on the bus (``ServiceUnknown``, as on GNOME Flashback, which names GNOME too): there is no overview to be open,
-  and the pointer check still runs. A desktop that names itself and not GNOME (KDE, Xfce...) is not asked.
+  on the bus (``ServiceUnknown``) means no overview only on GNOME Flashback, which names itself
+  (``GNOME-Flashback:GNOME``) and runs no GNOME Shell; the pointer check still runs there. Anywhere else it refuses:
+  the bus asked may not be the desktop's (one GLib autolaunched, a stale address, ``dbus-run-session``, ``ssh -X``).
+  A desktop that names itself and not GNOME (KDE, Xfce...) is not asked.
   This runs inside the cover read, so it counts in that read's age (``COVER_SEND_MAX``): a slow answer makes the
   read too old, and the click does not go.
 
@@ -25,6 +27,7 @@ Nothing here needs a permission or leaves the computer: the local X server and t
 """
 
 import os
+import re
 import subprocess
 from typing import Callable, Mapping
 
@@ -36,15 +39,25 @@ TAKEN = (f"{PREFIX} menu, overview, switcher or lock screen may be open: another
 OVERVIEW = f"{PREFIX} Activities overview is open"
 
 NO_SHELL = ("org.freedesktop.DBus.Error.ServiceUnknown", "org.freedesktop.DBus.Error.NameHasNoOwner")
+_ERROR = re.compile(r"^Error: GDBus\.Error:([A-Za-z0-9_.]+): ")  # gdbus's own line; the error's name, nothing quoted
 _GET = ["gdbus", "call", "--session", "--dest", "org.gnome.Shell", "--object-path", "/org/gnome/Shell", "--method",
         "org.freedesktop.DBus.Properties.Get", "org.gnome.Shell", "OverviewActive"]
+
+
+def _desktops(env: Mapping[str, str] | None) -> list[str]:
+    env = os.environ if env is None else env
+    return [part.strip().casefold() for part in env.get("XDG_CURRENT_DESKTOP", "").split(":") if part.strip()]
+
+
+def flashback(env: Mapping[str, str] | None = None) -> bool:
+    """Whether the session names itself GNOME Flashback (``GNOME-Flashback:GNOME``): GNOME without GNOME Shell."""
+    return "gnome-flashback" in _desktops(env)
 
 
 def gnome(env: Mapping[str, str] | None = None) -> bool | None:
     """Whether this session's desktop is GNOME (``XDG_CURRENT_DESKTOP``, e.g. ``ubuntu:GNOME``); None when the
     session does not say (unset or empty): then GNOME Shell is asked as on GNOME."""
-    env = os.environ if env is None else env
-    parts = [part.strip().casefold() for part in env.get("XDG_CURRENT_DESKTOP", "").split(":") if part.strip()]
+    parts = _desktops(env)
     return ("gnome" in parts) if parts else None
 
 
@@ -53,9 +66,10 @@ class ShellCheck:
     quicker one last, nearest the click). Each: ``None`` nothing open, ``(True, why)`` the shell's UI is open,
     ``(False, why)`` it cannot be told."""
 
-    def __init__(self, display, *, on_gnome: bool | None, run: Callable = subprocess.run):
+    def __init__(self, display, *, on_gnome: bool | None, flashback: bool = False, run: Callable = subprocess.run):
         self._display = display  # an x11.Display, or None: then the pointer cannot be asked
         self._gnome = on_gnome
+        self._flashback = flashback  # only then does no GNOME Shell on the bus mean no overview
         self._run = run
 
     def overview(self) -> tuple[bool, str] | None:
@@ -66,8 +80,10 @@ class ShellCheck:
         except (OSError, subprocess.SubprocessError) as error:
             return False, f"GNOME Shell could not be asked whether its overview is open ({type(error).__name__})"
         said = (done.stdout or "").strip()
-        if done.returncode != 0 and any(name in (done.stderr or "") for name in NO_SHELL):
-            return None  # no GNOME Shell on this bus: no overview (the pointer check still runs)
+        if done.returncode != 0 and self._flashback:
+            named = _ERROR.match((done.stderr or "").strip())
+            if named and named.group(1) in NO_SHELL:
+                return None  # GNOME Flashback runs no GNOME Shell: no overview (the pointer check still runs)
         if done.returncode != 0 or said not in ("(<true>,)", "(<false>,)"):
             return False, "GNOME Shell did not say whether its overview is open"
         return (True, OVERVIEW) if said == "(<true>,)" else None
@@ -94,4 +110,4 @@ def open_check(env: Mapping[str, str] | None = None) -> ShellCheck:
     cannot be told."""
     from . import x11
 
-    return ShellCheck(x11.open_display(), on_gnome=gnome(env))
+    return ShellCheck(x11.open_display(), on_gnome=gnome(env), flashback=flashback(env))

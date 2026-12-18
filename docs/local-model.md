@@ -541,9 +541,11 @@ does not see them. Two more checks, in both modes, just before every click (with
   read over the session D-Bus with a `gdbus` process per click (so `gdbus`, from GLib, must be installed). It
   waits at most 0.3 s, and its time counts in the cover read's age: an answer slower than about 0.05 s makes the
   read too old (0.06 s), the read is asked once more, and if it is slow again the click does not go
-  (`cover_unknown`). With no GNOME Shell on the bus (as on GNOME Flashback, which names GNOME too) there is no
-  overview to be open, and only the pointer check runs. A desktop that names itself and not GNOME (KDE, Xfce...)
-  is not asked.
+  (`cover_unknown`). With no GNOME Shell on the bus, only GNOME Flashback (`XDG_CURRENT_DESKTOP` names
+  `GNOME-Flashback`) is taken to have no overview, and only the pointer check runs there. Anywhere else the click
+  does not go (`cover_unknown`): the bus asked may not be the desktop's own (one GLib started for this process, a
+  stale address, `dbus-run-session` or `ssh -X`). A desktop that names itself and not GNOME (KDE, Xfce...) is not
+  asked.
 
 An answer that cannot be had (no X display, an X error, no `gdbus`, no answer from GNOME Shell) ends the run with
 `cover_unknown`: the click does not go. On GNOME 46 on Xorg (a VM), the pointer was held in the overview (opened

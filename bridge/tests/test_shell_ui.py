@@ -55,7 +55,7 @@ def test_the_pointer_is_asked_for_on_the_root_and_let_go_at_once():
 
 def test_gnome_is_told_by_xdg_current_desktop_and_a_session_that_does_not_say_is_not_told_apart():
     assert shell_ui.gnome({"XDG_CURRENT_DESKTOP": "ubuntu:GNOME"}) and shell_ui.gnome({"XDG_CURRENT_DESKTOP": "GNOME"})
-    assert shell_ui.gnome({"XDG_CURRENT_DESKTOP": "GNOME-Flashback:GNOME"})  # no GNOME Shell there: see below
+    assert shell_ui.gnome({"XDG_CURRENT_DESKTOP": "GNOME-Flashback:GNOME"})  # no GNOME Shell there: see flashback()
     for desktop in ("KDE", "XFCE", "X-Cinnamon", "GNOME-Flashback-ish"):
         assert shell_ui.gnome({"XDG_CURRENT_DESKTOP": desktop}) is False, desktop
     for env in ({}, {"XDG_CURRENT_DESKTOP": ""}, {"XDG_CURRENT_DESKTOP": " : "}):
@@ -110,15 +110,33 @@ def test_off_gnome_the_overview_is_not_asked_and_a_session_that_does_not_say_is_
         assert not known and "overview" in why
 
 
-def test_no_gnome_shell_on_the_bus_means_no_overview_and_any_other_error_refuses():
-    # GNOME Flashback names GNOME but runs no GNOME Shell: org.gnome.Shell has no owner, so no overview can be open.
+def test_no_gnome_shell_on_the_bus_means_no_overview_only_on_gnome_flashback_and_refuses_elsewhere():
+    # GNOME Flashback names itself and runs no GNOME Shell: org.gnome.Shell has no owner, so no overview can be open.
+    # Anywhere else the bus asked may be the wrong one (autolaunched, a stale address, dbus-run-session, ssh -X):
+    # GNOME Shell missing there says nothing about the real desktop, so no click.
     for name in shell_ui.NO_SHELL:
+        error = f"Error: GDBus.Error:{name}: The name org.gnome.Shell was not provided"
+        run, _ = gdbus("", code=1, error=error)
+        assert shell_ui.ShellCheck(Pointer(), on_gnome=True, flashback=True, run=run).overview() is None
         for on_gnome in (True, None):
-            run, _ = gdbus("", code=1, error=f"Error: GDBus.Error:{name}: The name org.gnome.Shell was not provided")
-            assert shell_ui.ShellCheck(Pointer(), on_gnome=on_gnome, run=run).overview() is None
-    run, _ = gdbus("", code=1, error="Error: GDBus.Error:org.freedesktop.DBus.Error.AccessDenied: no")
-    known, why = shell_ui.ShellCheck(Pointer(), on_gnome=True, run=run).overview()
-    assert not known
+            run, _ = gdbus("", code=1, error=error)
+            known, why = shell_ui.ShellCheck(Pointer(), on_gnome=on_gnome, run=run).overview()
+            assert not known and "overview" in why, (name, on_gnome)
+    # Only the error's own name counts, not the name quoted anywhere in the text.
+    quoted = f"Error: GDBus.Error:org.freedesktop.DBus.Error.AccessDenied: not {shell_ui.NO_SHELL[0]}"
+    for error in (quoted, "Error: GDBus.Error:org.freedesktop.DBus.Error.AccessDenied: no",
+                  f"{shell_ui.NO_SHELL[0]}"):
+        run, _ = gdbus("", code=1, error=error)
+        known, why = shell_ui.ShellCheck(Pointer(), on_gnome=True, flashback=True, run=run).overview()
+        assert not known, error
+
+
+def test_gnome_flashback_is_told_only_by_its_own_name():
+    assert shell_ui.flashback({"XDG_CURRENT_DESKTOP": "GNOME-Flashback:GNOME"})
+    assert shell_ui.flashback({"XDG_CURRENT_DESKTOP": "gnome-flashback"})
+    for env in ({}, {"XDG_CURRENT_DESKTOP": "GNOME"}, {"XDG_CURRENT_DESKTOP": "ubuntu:GNOME"},
+                {"XDG_CURRENT_DESKTOP": "GNOME-Flashback-ish"}, {"XDG_CURRENT_DESKTOP": "KDE"}):
+        assert not shell_ui.flashback(env), env
 
 
 def test_the_pointer_held_by_another_refuses_and_an_unknown_answer_refuses():
