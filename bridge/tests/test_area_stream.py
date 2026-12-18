@@ -531,18 +531,19 @@ def test_on_linux_the_helper_is_told_our_own_process_and_elsewhere_never(monkeyp
 
 
 class Tracked:
-    """The helper's tracked window: ``reads`` in turn ((state, read's age in s) or an exception), the last kept."""
+    """The helper's tracked window: ``reads`` in turn ((state, read's age in s[, window over it, its kind]) or an
+    exception), the last kept."""
 
     def __init__(self, reads, clock):
         self.reads, self.clock, self.asked = list(reads), clock, 0
 
-    def window_read(self):
+    def window_read_by(self):
         self.asked += 1
         said = self.reads[min(self.asked, len(self.reads)) - 1]
         if isinstance(said, BaseException):
             raise said
-        state, age = said
-        return screen_stream.Window(10, 20, 600, 500, state), int(self.clock[0] - age * 1e9)
+        state, age, by, kind = (*said, 0, 0) if len(said) == 2 else said
+        return screen_stream.Window(10, 20, 600, 500, state), int(self.clock[0] - age * 1e9), by, kind
 
 
 def _x11(reads):
@@ -576,3 +577,15 @@ def test_on_linux_the_cover_is_the_helpers_newest_read_of_the_window_and_only_wh
         assert not known and words in why and "cannot be told" in why
     known, why, _ = _x11([screen_stream.ScreenStreamError("torn")])[0].cover()
     assert not known and "could not be read" in why
+
+
+def test_on_linux_the_cover_names_the_window_over_the_area_and_whether_it_is_input_only():
+    over = screen_stream.WINDOW_COVERED
+    cases = [((over, 0.0, 0x1a00003, screen_stream.WINDOW_BY_INPUT_ONLY), "window 0x1a00003, InputOnly"),
+             ((over, 0.0, 0x2c00001, screen_stream.WINDOW_BY_INPUT_OUTPUT), "window 0x2c00001: a menu"),
+             ((over, 0.0, 0, screen_stream.WINDOW_BY_UNREAD), "could not be read, so it counts as covered"),
+             ((over, 0.0), "a menu, a tooltip or any window above it")]  # a helper that names none
+    for read, words in cases:
+        stream, _ = _x11([read])
+        known, why, _age = stream.cover()
+        assert known and words in why, why
