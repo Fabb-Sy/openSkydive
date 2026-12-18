@@ -725,6 +725,18 @@ def test_a_copy_that_does_not_verify_is_not_used(tmp_path):
     assert not target.exists() and _left_over(target) == []
 
 
+def test_a_copy_changed_after_it_was_copied_is_not_used(tmp_path):
+    source = _bundle(tmp_path / "app")
+    target = ss.support_helper(tmp_path / "support")
+
+    def swapped_then_signed(bundle):  # another program put in the copy, signed so that it verifies
+        (bundle / "Contents" / "MacOS" / ss.EXE).write_bytes(b"#!/bin/sh\necho other\n")
+
+    why = _install(source, target, verify=swapped_then_signed)
+    assert why.endswith("cannot be used: it changed after it was copied")
+    assert not target.exists() and _left_over(target) == []
+
+
 def test_an_old_copy_stays_when_the_new_one_does_not_verify(tmp_path):
     source = _bundle(tmp_path / "app")
     target = ss.support_helper(tmp_path / "support")
@@ -818,8 +830,13 @@ def test_running_means_this_executable_not_a_command_line_that_names_it(tmp_path
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="the process list is read through macOS libproc")
-def test_the_process_list_has_this_python():
-    assert os.path.realpath(sys.executable) in {os.path.realpath(p) for p in ss._process_paths()}
+def test_the_process_list_has_a_program_started_here():
+    sleeper = subprocess.Popen(["/bin/sleep", "30"])
+    try:
+        assert "/bin/sleep" in {os.path.realpath(p) for p in ss._process_paths()}
+    finally:
+        sleeper.kill()
+        sleeper.wait()
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="codesign and ditto are macOS only")

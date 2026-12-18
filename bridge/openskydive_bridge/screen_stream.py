@@ -261,6 +261,8 @@ def install_helper(source: Path, target: Path, running=_running, verify=_verify,
         why = verify(tmp)
         if why:
             return f"the screen stream helper copied to {dst} cannot be used: {why}"
+        if not _same_tree(src, tmp):  # changed after the copy: the signature check alone would let it through
+            return f"the screen stream helper copied to {dst} cannot be used: it changed after it was copied"
         try:
             os.rename(dst, old)
         except FileNotFoundError:  # none yet, or another start moved it aside meanwhile

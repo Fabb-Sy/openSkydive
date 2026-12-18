@@ -378,10 +378,13 @@ It is macOS only. **The macOS app** (`scripts/build-dmg.sh`, the DMG) has it ins
 (`openSkydive.app/Contents/Helpers/OpenSkydiveScreenStream.app`). The first time the area mode needs it, the bridge
 copies it to `~/Library/Application Support/openSkydive/` and runs that copy: inside the app, macOS counts it as
 part of openSkydive for Screen Recording, and the app's own signature changes with every update. The copy is
-run only while it has the same files and bytes as the helper inside the app, and a new copy's signature and
-identifier are checked first, so another program signed with the same identifier is not run from there. It is
+started only when it has the same files and bytes as the helper inside the app, and a new copy's signature and
+identifier are checked first, so a program put there that only carries the same identifier is not started. It is
 replaced when an update brings a different one, never while it is running; a different copy that is running is
-not used. **A checkout** builds it from source, once:
+not used. Limits of this check: the helper is started by its path a moment after the check, and a program running
+as you could also start its own copy with that identifier, so it does not stand against such a program; the
+comparison covers file contents and links, not permissions, extended attributes or empty folders; and
+`OPENSKYDIVE_SCREEN_STREAM` (below) skips it. **A checkout** builds it from source, once:
 
 ```sh
 scripts/build-screen-stream.sh     # needs the Command Line Tools (xcode-select --install)
