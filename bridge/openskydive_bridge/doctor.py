@@ -14,7 +14,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from openskydive_bridge.failure import reason_for
-from openskydive_bridge.model_config import ANTHROPIC_CLIENT, CUSTOM_BASE_VARIABLE, ConfigError, MissingKey, ModelSettings, from_env
+from openskydive_bridge.model_config import ANTHROPIC_CLIENT, CUSTOM_BASE_VARIABLE, PROVIDER_VARIABLE, ConfigError, MissingKey, ModelSettings, from_env
 from openskydive_bridge.real_agent import OPENJIUWEN_LOGS
 from openskydive_bridge.redact import Redactor, scrub_tree
 
@@ -32,10 +32,12 @@ WALKED = (
 )
 # A package's __main__ is its program: importing computer_use_mcp.__main__ starts the MCP server on stdin.
 ENTRY_POINT = "__main__"
-# Packages that code on a model call's path imports only inside a function, so the walk never loads them:
+# Packages that code on an agent turn's path imports only inside a function, so the walk never loads them:
 # - anthropic: openJiuwen's Anthropic client, which provider anthropic uses (model_config.ANTHROPIC_CLIENT).
 # - httpcore: httpx imports it when it builds a client, for every provider.
-CALL_TIME_PACKAGES = ("anthropic", "httpcore")
+# - trafilatura: openJiuwen's context engine imports it by name in a try when it compresses HTML; without it the
+#   compression is skipped and nothing fails.
+CALL_TIME_PACKAGES = ("anthropic", "httpcore", "trafilatura")
 PING_TIMEOUT = 20.0
 PING_MAX_TOKENS = 16
 
@@ -164,6 +166,9 @@ def _is_chat_answer(answer: bytes, messages_api: bool = False) -> bool:
 
 def probe(ping: bool, env: Mapping[str, str], load: Importer, send: Sender) -> Probe:
     runtime = runtime_problem(load)
+    # Demo is scripted: no model settings to resolve and nothing to ping.
+    if (env.get(PROVIDER_VARIABLE) or "").strip().lower() == "demo":
+        return Probe(runtime=runtime, model=None, ping=None)
     try:
         settings = from_env(env)
     except MissingKey as error:

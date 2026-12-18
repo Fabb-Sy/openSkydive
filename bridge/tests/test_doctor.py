@@ -111,9 +111,9 @@ def test_modules_that_fail_alike_share_one_error_and_each_error_is_named_once(tm
     )
 
 
-# The walk never loads these: openJiuwen's Anthropic client imports anthropic, and httpx imports httpcore, inside
-# the functions a model call runs.
-@pytest.mark.parametrize("package", ["anthropic", "httpcore"])
+# The walk never loads these: openJiuwen's Anthropic client imports anthropic, httpx imports httpcore, and openJiuwen's
+# HTML compression imports trafilatura, inside the functions an agent turn runs.
+@pytest.mark.parametrize("package", ["anthropic", "httpcore", "trafilatura"])
 def test_a_package_imported_only_when_the_model_is_called_is_named(package: str) -> None:
     assert doctor.runtime_problem(missing(package)) == f"ModuleNotFoundError: No module named '{package}' (in {package})"
 
@@ -198,6 +198,11 @@ def test_the_walk_names_a_package_that_is_not_there() -> None:
 def test_a_helper_that_cannot_run_gives_its_reason() -> None:
     result = probe(False, OPENROUTER, runtime("the helper is not signed"), never)
     assert result.runtime == "The agent's native helper is not usable: the helper is not signed"
+
+
+def test_demo_needs_no_key_and_is_never_pinged() -> None:
+    env = {"OPENSKYDIVE_PROVIDER": "demo", "OPENSKYDIVE_MODEL": "scripted"}
+    assert probe(True, env, READY, never) == Probe(runtime=None, model=None, ping=None)
 
 
 def test_an_unknown_provider_is_a_model_problem() -> None:

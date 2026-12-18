@@ -60,8 +60,17 @@ if [ "$mlx" = 1 ]; then
   uv pip uninstall -q --python "$RUNTIME/bin/python3" --break-system-packages \
     datasets pyarrow xxhash multiprocess dill opencv-python mlx-audio scipy miniaudio
 fi
+# left-out-unless-mlx.txt names what the MLX backend needs, so it stays where that backend is bundled.
+left_out=("$ROOT/scripts/left-out-packages.txt")
+[ "$mlx" = 1 ] || left_out+=("$ROOT/scripts/left-out-unless-mlx.txt")
+uv pip uninstall --python "$RUNTIME/bin/python3" --break-system-packages "${left_out[@]/#/-r}"
+# Deletes what nothing the app runs reads: test suites, pip, headers, Tcl/Tk and more (see the script). On macOS
+# this runs before build-dmg.sh signs the app.
+"$RUNTIME/bin/python3" -B -s "$ROOT/scripts/prune_runtime.py" "$RUNTIME"
 # Hash-checked bytecode stays valid after copies reset file times, so Python never rewrites it in the app.
 "$RUNTIME/bin/python3" -m compileall -q -f -j 0 --invalidation-mode unchecked-hash "$RUNTIME/lib"
 
+PYTHONPATH="$ROOT/bridge" "$RUNTIME/bin/python3" -B -s "$ROOT/scripts/check_left_out.py" \
+  "${left_out[@]}" "$RUNTIME/lib/python3.12/site-packages"
 PYTHONPATH="$ROOT/bridge" "$RUNTIME/bin/python3" -B -s "$ROOT/scripts/check_runtime.py"
 echo "Runtime: $RUNTIME ($(du -sh "$RUNTIME" | cut -f1))"
