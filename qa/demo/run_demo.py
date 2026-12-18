@@ -431,9 +431,11 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
 
 
 def knows_classic(checkout: Path) -> bool:
-    """Whether the bridge in this checkout takes OPENSKYDIVE_AGENT=classic (older ones stop on it)."""
-    source = Path(checkout) / "bridge" / "openskydive_bridge" / "jiuwen_agent.py"
-    return source.is_file() and 'CLASSIC = "classic"' in source.read_text(encoding="utf-8")
+    """Whether the bridge in this checkout takes OPENSKYDIVE_AGENT=classic (older ones stop on it). The name lived in
+    jiuwen_agent.py until #175 moved it to agent_choice.py; reading only the first ran `default` as jiuwen since."""
+    package = Path(checkout) / "bridge" / "openskydive_bridge"
+    return any((package / name).is_file() and 'CLASSIC = "classic"' in (package / name).read_text(encoding="utf-8")
+               for name in ("agent_choice.py", "jiuwen_agent.py"))
 
 
 def agent_env(agent: str, model: str, port: int, src: Path | None = None, watch: bool = True) -> dict:
