@@ -184,7 +184,7 @@ class RealAgent:
         self._worker.set_reset(lambda: toolkit.connection.call(RESET_TOOL, {}))
         toolkit.call = lambda name, inputs: self._limited_call(refreshed, name, inputs)
 
-    async def _limited_call(self, call, name: str, inputs: Any) -> Any:
+    async def _limited_call(self, call, name: str, inputs: Any, plan_step: bool = False) -> Any:
         """The model's computer_use call, through ``call``: cancelled at code_loop's limit or when the run is paused
         or stopped, the driver's worker then reset (``reset``), and the model told so in the tool's own failure
         shape."""
@@ -193,7 +193,8 @@ class RealAgent:
         code = inputs.get("code") if isinstance(inputs, dict) else None
         outcome = await limited(lambda: self._worker.running(lambda: call(name, inputs)),
                                 code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
-                                offers_watch=self._offers_watch, reset=self._worker.resets)
+                                offers_watch=self._offers_watch, reset=self._worker.resets,
+                                plan_step=plan_step)
         if not isinstance(outcome, Cut):
             return _with_note(outcome, self._worker.cleared_note())
         from openjiuwen.core.foundation.tool.schema import ToolOutput

@@ -1,14 +1,15 @@
 [← openSkydive](../README.md)
 
-# The jiuwen agent (opt-in)
+# The jiuwen agent (the default)
 
-Set `OPENSKYDIVE_AGENT=jiuwen` to run tasks with an agent assembled on openJiuwen's `DeepAgent` instead of
-the default one. Unset, or set to `default`, the default agent runs as before. Any other value stops the
-bridge with an error that names the variable, so a misspelling never runs an agent you did not pick.
+Tasks run with an agent assembled on openJiuwen's `DeepAgent`. It became the default in place of the agent
+computer-use ships, which is still there as the classic agent. Unset, or set to `jiuwen` or `default`,
+`OPENSKYDIVE_AGENT` runs the jiuwen agent. Any other value than `classic` stops the bridge with an error that names
+the variable, so a misspelling never runs an agent you did not pick.
 
-It uses the same model settings, keys, modes, Private mode and checks as the default agent, and has two tools:
+It uses the same model settings, keys, modes, Private mode and checks as the classic agent, and has two tools:
 
-- `computer_use`, the default agent's tool, unchanged;
+- `computer_use`, the classic agent's tool, unchanged;
 - `run_plan`, which carries out several steps in one app in one model call: clicks, typing, keys,
   scrolls and waits, each by an element of the app's tree. Each step can carry a check, such as a text that
   must be in the tree afterwards. The plan stops at the first check that fails, at a dialog or sheet that
@@ -16,10 +17,37 @@ It uses the same model settings, keys, modes, Private mode and checks as the def
   would ask about, a shortcut not known to be harmless, keys it cannot read, typing into whatever has the focus)
   is asked about first. In a dry run and in Guide mode each step is shown in turn and none runs.
 
-These tools are only on the jiuwen agent; the default agent does not have `run_plan`. Making the jiuwen
-agent the default is a separate step, for later.
+These tools are only on the jiuwen agent; the classic agent does not have `run_plan`.
 
-What it sends to the model provider is what the default agent sends: your task, and the screenshots and
+A new instruction while a task runs (a follow-up typed or said in the bar) is read at the agent's next model call,
+in the same run: the step in progress ends first (at most 15 s for a step that sends input), the steps the model
+had planned after it do not run, and a plan stops at its next step. The classic agent stops the task and starts
+it again with the new instruction instead.
+
+## The classic agent
+
+`OPENSKYDIVE_AGENT=classic` runs the agent that was the default before: computer-use's `ComputerUseAgent`, with
+`computer_use` alone, the same checks, and a task stopped and started again for a new instruction. The bridge reads
+the variable when it starts. An app opened from the Dock, the Start menu or a launcher does not see a variable set
+in a shell profile:
+
+- macOS: `launchctl setenv OPENSKYDIVE_AGENT classic`, then quit and open openSkydive
+  (`launchctl unsetenv OPENSKYDIVE_AGENT` to go back; it lasts until you log out);
+- Windows: Settings → System → About → Advanced system settings → Environment Variables, a user variable
+  `OPENSKYDIVE_AGENT` with the value `classic`, then quit and open openSkydive;
+- Linux: a line `OPENSKYDIVE_AGENT=classic` in a file in `~/.config/environment.d/`, then log out and in;
+- from a checkout: `OPENSKYDIVE_AGENT=classic scripts/start.sh`.
+
+Differences you may notice: the classic agent trims earlier screenshots and text before every model call; the
+jiuwen agent does it once, before the first model call of each instruction, so its prompt cache holds better and its
+conversation grows faster within one instruction: on the qa/demo tasks (139 runs, Haiku 5.5) by about 2,400 tokens
+a model call (median; at most 5,400), against 1,500 for the classic agent. One instruction makes at most 40 model
+calls, so it ends at about 110,000 to 230,000 tokens: inside the 1,000,000-token window of Haiku 5.5 and Sonnet 5.5,
+but a model with a window of 128,000 tokens or so can reach it, and the task then ends with the provider's error.
+Neither agent summarises the conversation before 80% of a 1,000,000-token window. The classic agent keeps no run
+log.
+
+What it sends to the model provider is what the classic agent sends: your task, and the screenshots and
 accessibility text of the app it works in. `run_plan`'s answer to the model holds the app's accessibility
 text after the plan and, when a check fails, up to three short lines of what the app shows instead, with
 keys held in the bridge's environment replaced.
@@ -37,7 +65,7 @@ The jiuwen agent can also find a described target ("the third star") in an app's
 that runs on this computer, GUI-Actor-2B, and click it there. It is off by default: openSkydive does not ship
 the model or its runtime, and the bridge never downloads anything. It turns on when all three are there:
 
-1. **The jiuwen agent**: `OPENSKYDIVE_AGENT=jiuwen` (above).
+1. **The jiuwen agent**: the default (not `OPENSKYDIVE_AGENT=classic`).
 2. **A backend** in the bridge's environment, after `scripts/start.sh` has set it up once. On Apple silicon:
 
    ```bash
@@ -45,7 +73,9 @@ the model or its runtime, and the bridge never downloads anything. It turns on w
    ```
 
    On Linux or Windows with an NVIDIA card it is PyTorch instead (`bridge[local-torch]`, after the CUDA build of
-   `torch` and `torchvision`): see [docs/local-model.md](local-model.md#1-install-a-backend-into-the-bridges-environment).
+   `torch` and `torchvision`): see [docs/local-model.md](local-model.md#1-install-a-backend-into-the-bridges-environment-in-a-checkout).
+   For the installed Windows or Linux app, PyTorch goes into the app's own runtime instead: see
+   [With the installed app](local-model.md#with-the-installed-app).
    About 780 MB.
 3. **The model's files**, about 4.5 GB, at the pinned revision, into the Hugging Face cache
    (`~/.cache/huggingface/hub`):

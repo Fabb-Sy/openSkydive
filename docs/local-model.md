@@ -1,6 +1,6 @@
 # The local model (`locate`, `watch_and_click`)
 
-With `OPENSKYDIVE_AGENT=jiuwen`, the agent can find a described target ("the third star") in an
+The jiuwen agent (the default) can find a described target ("the third star") in an
 app's window with a vision model that runs on this machine: GUI-Actor-2B
 (`microsoft/GUI-Actor-2B-Qwen2-VL`). The bridge offers the `locate` tool only when a backend for
 that model is installed here. Otherwise it offers nothing extra, and the agent works from the
@@ -8,9 +8,50 @@ app's tree as before. Where it can also stop for your mouse and keyboard, the sa
 `watch_and_click`, repeated clicking on one control or inside an area you agree to (see
 [below](#watch_and_click-repeated-clicking-off-by-default)); it needs nothing more to download.
 
-The bridge never downloads the model. To use it:
+The bridge never downloads the model. To use it, you need two things: a backend that runs the model (on
+Windows and Linux, PyTorch), and the model's files. Only the local model uses PyTorch, so the steps for both
+are together below.
 
-## 1. Install a backend into the bridge's environment
+## With the installed app
+
+No installer includes the model's files, and only the macOS app for Apple silicon includes a backend. Add what
+is missing to the runtime that came with the app, not to a checkout's `bridge/.venv`:
+
+| Installed app | Runtime | Steps |
+| --- | --- | --- |
+| macOS, Apple silicon (the DMG) | inside the app, with the MLX backend | only [step 2](#2-download-the-files-about-45-gb-at-the-pinned-revision) |
+| Windows (`build-exe.ps1`'s installer, installed for the current user) | `%LOCALAPPDATA%\openSkydive\bridge\runtime\python.exe` | PyTorch as below, then step 2 |
+| Linux (`build-linux.sh`'s `.deb`) | `/usr/lib/openSkydive/bridge/runtime/bin/python3` | PyTorch as below (not verified), then step 2 |
+
+**Windows, with an NVIDIA card.** In PowerShell, with [uv](https://docs.astral.sh/uv/) installed:
+
+```powershell
+$py = "$env:LOCALAPPDATA\openSkydive\bridge\runtime\python.exe"
+uv pip install --python $py --break-system-packages --extra-index-url https://download.pytorch.org/whl/cu128 --index-strategy unsafe-best-match "torch==2.11.0+cu128" "torchvision==0.26.0+cu128" "transformers==5.27.1" "safetensors==0.8.0"
+```
+
+This is the command that was run on 2026-12-18 on Windows Server 2025 with an NVIDIA A100, into an app installed
+from main `85cf2ce` with `/S`. The app's folder grew from 441 MB to 4.7 GB. With the model's files downloaded as in
+step 2, the installed app offered `locate` and `watch_and_click`, and the model loaded in 20.6 s. `cu128` is the
+CUDA 12.8 build. For another card or driver, take the index URL from pytorch.org and keep `torch` and
+`torchvision` from the same one. Uninstalling the app removes its folder, and these packages with it. Whether an
+update of the app keeps them has not been checked.
+
+**Linux, with an NVIDIA card (not verified).** Nobody has yet installed PyTorch into an installed `.deb` and run
+the model from it. By analogy with Windows, it would be:
+
+```bash
+sudo uv pip install --python /usr/lib/openSkydive/bridge/runtime/bin/python3 --break-system-packages --extra-index-url https://download.pytorch.org/whl/cu128 --index-strategy unsafe-best-match "torch==2.11.0+cu128" "torchvision==0.26.0+cu128" "transformers==5.27.1" "safetensors==0.8.0"
+```
+
+The runtime is under `/usr`, so this writes files that the package manager does not know about. Removing or
+upgrading the package may leave them behind or remove them. Until this is checked, a checkout with
+`bridge/.venv` (step 1) is the tested way on Linux.
+
+The PyTorch backend on Linux and Windows still needs the model's files from step 2; step 3 says what the bridge
+checks. The rest of this page applies to the installed app too.
+
+## 1. Install a backend into the bridge's environment (in a checkout)
 
 Neither is installed by default. Pick one:
 
@@ -31,7 +72,8 @@ torch. A CUDA build of torch on Linux or Windows is several GB more (not measure
 backend in its runtime, and the screen stream helper that `watch_and_click`'s area mode reads frames from
 (below). It does not include the model's files: download them as in step 2, and the installed app finds
 them in the same place. The other installers (`--universal`, `build-linux.sh`, `build-exe.ps1`) bundle no
-backend, so they do not offer `locate` until one is added to their environment.
+backend, so they do not offer `locate` until one is added to their runtime: see
+[With the installed app](#with-the-installed-app).
 
 Install `torchvision` from the same place as `torch`: the model's processor needs it, and a
 `torchvision` from elsewhere can replace your `torch` with another build. PyTorch needs
@@ -111,7 +153,7 @@ cd bridge && .venv/bin/python -c "import os; from openskydive_bridge.locate_mode
 ```
 
 It checks what the agent checks when it starts (a backend, the 11 files with their sizes, the settings below)
-and loads nothing. "locate is offered" means the jiuwen agent (`OPENSKYDIVE_AGENT=jiuwen`) offers the tool;
+and loads nothing. "locate is offered" means the jiuwen agent (the default; not with `OPENSKYDIVE_AGENT=classic`) offers the tool;
 otherwise the line gives the reason, the same line the bridge's log has when the agent starts. A file that
 fails its SHA-256 check is only found at the first call, which then answers "not available" with the reason.
 It does not say whether `watch_and_click` is offered: that needs more (see "Turning it on" below), and the
@@ -169,7 +211,7 @@ only local tool that holds your mouse for a stretch of clicks.
 There is no switch of its own. It comes with `locate`, on the same model and the same files (nothing
 more to download), and is offered when all of these hold:
 
-- `locate` is offered (`OPENSKYDIVE_AGENT=jiuwen`, a backend and the files: sections 1 to 4 above).
+- `locate` is offered (the jiuwen agent, a backend and the files: sections 1 to 4 above).
   `OPENSKYDIVE_LOCATE=off` turns both off.
 - The model is not on the CPU: with `OPENSKYDIVE_LOCATE_DEVICE=cpu` it is not offered (a picture is
   about 2 s old before the model answers).
@@ -406,7 +448,7 @@ requirement names only the identifier); going back asks again. Neither move has 
 
 Without it the bridge's log says "the screen stream helper is not built … run scripts/build-screen-stream.sh",
 and the area mode uses the driver for every look as above; the same happens if it cannot start (no
-permission). The control mode does not use it. Windows and Linux have no screen stream yet.
+permission). On macOS and Windows the control mode does not use it. On Linux neither mode runs without the stream (below).
 
 ### The area mode's checks on Linux
 
@@ -436,7 +478,27 @@ the screen stream and RapidOCR, **the checks read the stream instead, and the dr
   `_NET_WM_PID`, which any X client can set, is not used. The app gives its strips (and the ink) an empty input
   shape on Linux; tao's click-through left the top-left pixel taking clicks.
 
-macOS and Windows are unchanged, and so is Linux without the stream or RapidOCR.
+**On Linux `watch_and_click` clicks only with the screen stream, in both modes.** The driver's picture there is
+the window's own pixels, even where another window covers them, and only the stream tells a window over the area
+or the control. In the area mode the stream gives the pictures and the cover check; in the control mode the
+pictures still come from the driver, and the stream is asked before every click whether a window is over the
+control (its box with the 8 px slack) and whether the window moved, with the same 0.06 s limit as the area mode.
+Instead of clicking without that check, `watch_and_click` does not run, and nothing is clicked, when:
+
+- no helper is built or offered. This is checked before you are asked. The answer says why without the helper's
+  path: in a checkout "not built: run scripts/build-screen-stream.sh, then restart openSkydive", in the installed
+  app "missing from this installation: reinstall openSkydive", and when it is there now but was not when
+  openSkydive started, "restart openSkydive to use it" (the bridge looks for it once, when it starts);
+- the stream cannot be opened or used: no window in the helper's list matches the driver's, the helper does not
+  answer or fails to start, the window moved before the helper started, no first frame came (in the area mode, also
+  a first frame that does not agree with the driver's picture), or the helper is older than the bridge (other cover
+  rules, another shared memory layout). A failed open is tried once more, with the same checks, before it ends:
+  a compositor's fade or the question's own window can make the first try fail. The control mode opens the
+  stream before it asks you, the area mode after your yes;
+- a stream in use stops during the run (the helper ended, its check came too late, or it could not be read).
+
+Each ends with `unsafe` and says why. macOS and Windows are unchanged (without the stream, the driver every
+cycle). Without RapidOCR (the `local-ocr` extra), Linux does not offer `watch_and_click` at all.
 
 ## Memory
 

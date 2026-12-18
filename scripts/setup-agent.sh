@@ -41,7 +41,13 @@ own_commits() {
   [ -n "$(git -C "$CU_DIR" rev-list -n 1 HEAD --not --remotes --glob=refs/openskydive/setup $fetched)" ]
 }
 # Changes other than the patches an earlier setup applied.
-own_changes() { patches own-changes "$CU_DIR"; }
+# 2: it cannot be told, which is no answer: setup stops rather than move or keep the checkout on a guess.
+own_changes() {
+  local found=0
+  patches own-changes "$CU_DIR" || found=$?
+  [ "$found" -le 1 ] || { echo "Setup stops: $CU_DIR is neither moved nor patched." >&2; exit 1; }
+  return "$found"
+}
 # A git worktree's .git is a file, so -e and not -d.
 if [ ! -e "$CU_DIR/.git" ]; then
   if [ -d "$CU_DIR" ] && [ -n "$(ls -A "$CU_DIR")" ]; then

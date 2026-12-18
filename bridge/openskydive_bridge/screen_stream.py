@@ -102,6 +102,9 @@ _COVER_AT = 248
 _WINDOW_BY = struct.Struct("<2Q")  # Linux: the window over the area and its kind (WINDOW_BY_*), under windowSeq, at 296
 _WINDOW_BY_AT = 296
 WINDOW_BY_NONE, WINDOW_BY_INPUT_OUTPUT, WINDOW_BY_INPUT_ONLY, WINDOW_BY_UNREAD = 0, 1, 2, 3
+_RULES_AT = 312  # Linux: the cover rules the helper follows (its RULES); 0 from a helper older than them
+LINUX_RULES = 1  # the rules this bridge was written for: InputOnly windows, the window over the area named, the stamp
+_WINDOW_STAMP_AT = 320  # Linux: the window's state and when its read began, one word: time_ns << 3 | state
 _SLOT = struct.Struct("<6Q4dQ")  # gen, seq, display, publish, arrival, pts, window x, y, w, h, state
 
 # Tracked window states.
@@ -342,6 +345,11 @@ class ScreenStreamError(RuntimeError):
 
 class ScreenStreamUnavailable(ScreenStreamError):
     """Not macOS, or the helper is not built."""
+
+
+class ScreenStreamLayout(ScreenStreamError):
+    """The helper's shared memory is not the layout this bridge reads (its magic or version): a helper from
+    another build, whose words cannot be trusted."""
 
 
 class ScreenRecordingPermission(ScreenStreamError, PermissionError):
@@ -805,10 +813,13 @@ class ScreenStream:
         return self._failure
 
     def _map_header(self):
+        if len(self._mm) < max(_HEAD.size, _RULES_AT + 8):  # shorter than the header: not this layout either
+            raise ScreenStreamLayout(f"the screen stream helper's shared memory is {len(self._mm)} bytes, shorter "
+                                     "than the header this bridge reads")
         head = _HEAD.unpack_from(self._mm, 0)
         magic, version, self.width, self.height, row, _fmt, self.slots, self.display_id = head[:8]
         if magic != MAGIC or version != VERSION:
-            raise ScreenStreamError("the screen stream helper's shared memory is not the layout this bridge reads")
+            raise ScreenStreamLayout("the screen stream helper's shared memory is not the layout this bridge reads")
         if row != self.width * 4:
             raise ScreenStreamError("unexpected row stride")
         self._slot_offset, self._slot_stride = head[8], head[9]
@@ -816,6 +827,7 @@ class ScreenStream:
         self.scale: tuple[float, float] = (head[14], head[15])
         self.window_id: int = head[19]
         self.mode = "window" if head[20] == 1 else "region"
+        self.rules: int = struct.unpack_from("<Q", self._mm, _RULES_AT)[0]
         self._size = self.width * self.height * 4
 
     def close(self) -> None:
@@ -904,6 +916,18 @@ class ScreenStream:
         or None when none is tracked."""
         read = self.window_read_by()
         return None if read is None else read[:2]
+
+    def window_stamp(self) -> tuple[int, int] | None:
+        """The tracked window's state and when that read began (``now_ns``), from the Linux helper's one-word stamp,
+        or None when none is tracked or the helper has written none yet. The word is loaded in one go (an aligned
+        8-byte read; the helper stores it at once), so the two belong together without the window lock, whose
+        reads here have no memory barrier between them."""
+        mm = self._live()
+        if not self.window_id:
+            return None
+        with memoryview(mm) as view, view[_WINDOW_STAMP_AT:_WINDOW_STAMP_AT + 8] as part, part.cast("Q") as words:
+            word = words[0]  # every view let go: the mapping can still be closed
+        return None if word == 0 else (word & 7, word >> 3)
 
     def window_read_by(self) -> tuple[Window, int, int, int] | None:
         """:meth:`window_read`, and from the same read (Linux) the window over the area when it is covered and its

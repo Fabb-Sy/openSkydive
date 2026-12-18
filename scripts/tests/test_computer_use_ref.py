@@ -296,5 +296,15 @@ class SetupFollowsTheRef(unittest.TestCase):
         self.assertIn("    var hitRequirement", self.unit_text(self.default_dir))
 
 
+    def test_own_changes_that_cannot_be_told_stop_setup_before_it_moves_anything(self):
+        subprocess.run(["git", "clone", "-q", str(self.upstream), str(self.default_dir)], check=True)
+        tool = self.root / "scripts" / "computer_use_patches.py"
+        tool.write_text("import sys\nsys.exit(2 if sys.argv[1] == 'own-changes' else 0)\n")
+        r = self.setup()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("Setup stops", r.stderr)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=self.default_dir), self.v2)
+
+
 if __name__ == "__main__":
     unittest.main()

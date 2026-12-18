@@ -7,8 +7,10 @@ on every system; these hold that nothing in it is lost where the text comes from
 """
 
 import asyncio
+import sys
 import base64
 import re
+from pathlib import Path
 from types import SimpleNamespace
 
 from openskydive_bridge.frame_source import WindowChanged
@@ -352,12 +354,41 @@ def test_on_linux_a_driver_that_stops_answering_beside_the_stream_stops_it_withi
     assert desk.sent_at and max(desk.sent_at) <= desk.stalled_at
 
 
-def test_on_linux_a_stream_that_stops_leaves_the_driver_every_cycle_with_its_own_checks():
+def test_on_linux_a_stream_that_stops_mid_task_ends_it_and_the_driver_is_not_read_instead():
+    # The driver's picture there is the window's own pixels under any other window: no cover check would be left.
     desk = LinuxDesk([{"lit": (2, 3)}] + moving(8, start=3), click_takes=0.3)
     stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(3, start=3) + ["the screen stream stopped: gone"])
     done = go(streamed(desk, stream), most=6)
-    assert done.clicks == 6 and done.record["frames_stopped"] == "the screen stream stopped: gone"
-    assert [c.get("source", "driver") for c in done.record["cycles"]][-1] == "driver"
+    assert done.ended == "unsafe" and "the screen stream stopped: gone" in done.text and stream.closed
+    assert 0 < done.clicks < 6 and all(c.get("source") == "frames" for c in done.record["cycles"]
+                                       if "read_to_click_ms" in c)
+
+
+def test_on_macos_and_windows_a_stream_that_stops_leaves_the_driver_every_cycle_with_its_own_checks():
+    for system in ("darwin", "win32"):
+        desk = LinuxDesk([{"lit": (2, 3)}] + moving(8, start=3), click_takes=0.3)
+        stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(3, start=3) + ["the screen stream stopped: gone"])
+        done = go(streamed(desk, stream, system=system), most=6)
+        assert done.clicks == 6 and done.record["frames_stopped"] == "the screen stream stopped: gone", system
+        assert [c.get("source", "driver") for c in done.record["cycles"]][-1] == "driver", system
+
+
+class FailingChangeStream(TitledStream):
+    """A source whose window check raises after a few calls (a helper that died between frames)."""
+
+    def window_change(self):
+        if self.calls >= 3:
+            raise OSError("the helper is gone")
+        return None
+
+
+def test_on_linux_a_window_check_that_fails_mid_task_ends_it_without_the_driver():
+    desk = LinuxDesk([{"lit": (2, 3)}] + moving(8, start=3), click_takes=0.3)
+    stream = FailingChangeStream(desk, [{"lit": (2, 3)}] + moving(8, start=3))
+    done = go(streamed(desk, stream), most=8)
+    assert done.ended == "unsafe" and "the frame source failed (OSError)" in done.text and stream.closed
+    assert 0 < done.clicks < 8 and all(c.get("source") == "frames" for c in done.record["cycles"]
+                                       if "read_to_click_ms" in c)
 
 
 class SlowModel(Model):
@@ -368,7 +399,7 @@ class SlowModel(Model):
         return super().locate(image, description)
 
 
-def test_a_stream_check_late_past_the_deadline_drops_the_stream_and_holds_the_click():
+def test_on_linux_a_stream_check_late_past_the_deadline_drops_the_stream_and_ends_it():
     desk = LinuxDesk([{"lit": (2, 3)}] + moving(30, start=3), click_takes=0.02)
     stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(40, start=3))
 
@@ -394,8 +425,9 @@ def test_a_stream_check_late_past_the_deadline_drops_the_stream_and_holds_the_cl
     asked = began[0] - 0.35  # the check is asked for at the cycle's look, and begins to read after the model
     assert frames_sent and max(frames_sent) <= asked + CHECK_DEADLINE  # none from a frame once it was late
     assert done.record["frames_stopped"] == (f"the background check of the stream of the window took over "
-                                             f"{CHECK_DEADLINE:g} s, so the driver is read every cycle")
-    assert done.clicks == 14 and stream.closed
+                                             f"{CHECK_DEADLINE:g} s")
+    assert done.ended == "unsafe" and done.clicks < 14 and stream.closed  # the driver does not take over on Linux
+    assert all(c.get("source") == "frames" for c in done.record["cycles"] if "read_to_click_ms" in c)
 
 
 def test_on_macos_and_windows_a_stream_that_reads_titles_changes_nothing():
@@ -674,3 +706,91 @@ def test_on_linux_a_window_that_came_over_the_area_after_the_helpers_read_and_be
     done = go(streamed(desk, stream))
     assert done.ended == "covered" and done.clicks == 2 and len(desk.click_times) == 2
     assert done.record["cycles"][-1].get("cover_again") and stream.asked == 4
+
+
+def test_on_linux_a_stream_refused_for_its_helpers_cover_rules_ends_the_area_mode_without_the_driver():
+    # The driver's picture is the window's own pixels: read every cycle instead, a window over the area would not
+    # show and the clicks would go on. A helper that follows other cover rules (area_stream) ends it.
+    from openskydive_bridge.frame_source import Refused
+
+    desk = LinuxDesk(moving(10))
+    opened = []
+
+    def refuse(*args):
+        opened.append(args)
+        return Refused("the screen stream helper follows cover rules 0, this bridge needs 1: rebuild it")
+
+    done = go(loop(desk, frames=refuse, system="linux"))
+    assert opened and done.ended == "unsafe" and done.clicks == 0 and clicked(desk) == []
+    assert "cover rules 0" in done.text and "over the area" in done.text
+    # Off Linux, a plain "not used" reason still leaves the driver every cycle.
+    desk = LinuxDesk(moving(4))
+    done = go(loop(desk, frames=lambda *args: "the screen stream could not start: no helper", system="darwin"))
+    assert done.ended != "unsafe" and done.clicks > 0
+
+
+# --- On Linux the area mode clicks only with the screen stream: every way of not having it ends it -----------------
+
+def test_on_linux_without_a_frame_source_the_area_mode_does_not_run_and_says_how_to_get_one(monkeypatch, tmp_path):
+    from openskydive_bridge import screen_stream
+
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
+    monkeypatch.delenv(screen_stream.ENV, raising=False)
+    monkeypatch.setattr(screen_stream, "helper_path", lambda system=None: tmp_path / "nowhere" / "helper")
+    desk = LinuxDesk(moving(6))
+    done = go(loop(desk, system="linux"), most=3)  # in a checkout: how to build it, and to restart
+    assert done.ended == "unsafe" and done.clicks == 0 and clicked(desk) == []
+    assert "clicks only with the screen stream" in done.text and "scripts/build-screen-stream.sh" in done.text
+    assert "restart openSkydive" in done.text and str(tmp_path) not in done.text  # no path of this machine
+    assert all(keywords.get("probe") for *_, keywords in desk.asked)  # ends before the question to you
+    installed = tmp_path / "usr" / "lib" / "openSkydive" / "bridge" / "openskydive_bridge" / "screen_stream.py"
+    monkeypatch.setattr(screen_stream, "__file__", str(installed))  # the .deb's bridge: no native sources beside it
+    done = go(loop(LinuxDesk(moving(6)), system="linux"), most=3)
+    assert done.ended == "unsafe" and "reinstall openSkydive" in done.text and "scripts/" not in done.text
+    monkeypatch.setattr(screen_stream, "helper_path", lambda system=None: Path(sys.executable))  # there since
+    done = go(loop(LinuxDesk(moving(6)), system="linux"), most=3)
+    assert done.ended == "unsafe" and "restart openSkydive to use it" in done.text
+
+
+def test_on_linux_a_stream_that_cannot_be_opened_or_used_ends_it_before_any_click():
+    from openskydive_bridge.watch_area import OPEN_AGAIN
+
+    def raising(*args):
+        raise RuntimeError("no helper process")
+
+    cases = [
+        (lambda *args: "no window in the screen stream's list matches the driver's", "no window"),  # no match
+        (lambda *args: "the screen stream could not start: the helper did not answer in 2 s", "did not answer"),
+        (lambda *args: "the window moved before the helper started", "moved before"),
+        (raising, "could not open (RuntimeError)"),
+    ]
+    for opener, words in cases:
+        desk = LinuxDesk(moving(6))
+        done = go(loop(desk, frames=opener, system="linux"), most=3)
+        assert done.ended == "unsafe" and done.clicks == 0 and clicked(desk) == [], words
+        assert words in done.text and OPEN_AGAIN in done.text, done.text
+    # A first frame that does not agree with the driver's picture: the stream is closed and nothing is clicked.
+    desk = LinuxDesk([{"lit": (2, 3)}] * 2 + moving(4, start=3))
+    stream = Stream(desk, [{"lit": None}])
+    done = go(loop(desk, frames=stream.open, system="linux"), most=3)
+    assert done.ended == "unsafe" and done.clicks == 0 and stream.closed
+    assert "does not show in the source" in done.text  # the first try's reason, as the second's differs
+    assert done.record["frames_first"].startswith("not used")
+
+
+def test_on_linux_a_first_open_that_fails_is_tried_once_more_with_the_same_checks():
+    desk = LinuxDesk([{"lit": (2, 3)}] + moving(8, start=3), click_takes=0.3)
+    stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(8, start=3))
+    tries = []
+
+    def opener(*args):
+        tries.append(args)
+        return "the window moved before the helper started" if len(tries) == 1 else stream.open(*args)
+
+    desk.follow = stream
+    done = go(loop(desk, frames=opener, read=Reader(desk, stream.recognize), system="linux"), most=4)
+    assert len(tries) == 2 and tries[0] == tries[1] and done.clicks == 4
+    assert done.record["frames_first"] == "the window moved before the helper started"
+    assert done.record["frames"] == "used"

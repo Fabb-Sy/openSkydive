@@ -27,6 +27,29 @@ EXPECT_KINDS = ("tree_text", "screen_change", "region_change", "none")
 DIRECTIONS = ("up", "down", "left", "right")
 MAX_STEPS = 12
 MAX_WAIT = 10.0
+# The most characters one type step may type. A step that sends input is cut at code_loop.INPUT_CALL_LIMIT (15 s), and
+# a cut step has typed only part of its text; 200 characters leave 75 ms a character. Not measured on a desktop: the
+# driver's typing speed per system is not known here (review of #159, N2).
+MAX_TYPE_CHARS = 200
+
+
+def type_length(text: str) -> int:
+    """How long a type step's text is against MAX_TYPE_CHARS: in UTF-16 units, so an emoji or another character outside
+    the Basic Multilingual Plane counts as two, as a driver that sends one key event per UTF-16 unit types it."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def has_lone_surrogate(text: str) -> bool:
+    """Whether the text holds half of a UTF-16 pair on its own (JSON "\\ud800"): no character, nothing to type."""
+    return any(0xD800 <= ord(c) <= 0xDFFF for c in text)
+
+
+LONE_SURROGATE = "type text holds a lone UTF-16 surrogate (half of an emoji's pair), which is no character"
+
+
+def too_long(number: int, text: str) -> str:
+    return (f"step {number} types {type_length(text)} characters, more than one step may type ({MAX_TYPE_CHARS}): "
+            "split it into several type steps, in order")
 MAX_PAGES = 10.0
 
 STEP_SCHEMA = {
@@ -42,7 +65,8 @@ STEP_SCHEMA = {
             "type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
             "description": "Instead of `element`: a point in the app's latest screenshot, in its pixels.",
         },
-        "text": {"type": "string", "description": "type: one line of text. key: a key or chord such as 'cmd+a'."},
+        "text": {"type": "string", "description": f"type: one line of text, at most {MAX_TYPE_CHARS} characters (more "
+                                                   "in several type steps). key: a key or chord such as 'cmd+a'."},
         "direction": {"type": "string", "enum": list(DIRECTIONS)},
         "pages": {"type": "number", "description": f"scroll: pages, at most {MAX_PAGES:g}; default 1."},
         "seconds": {"type": "number", "description": f"wait: seconds, at most {MAX_WAIT:g}."},
@@ -709,6 +733,11 @@ def read_step(data: object, tree: str | None) -> Step:
         raise InvalidStep(f"{kind} needs text")
     if kind == "type" and any(ord(c) < 32 for c in data["text"]):
         raise InvalidStep("type text must be one line; press Return with a key step")
+    if kind == "type" and has_lone_surrogate(data["text"]):
+        raise InvalidStep(LONE_SURROGATE + ": send the whole character")
+    if kind == "type" and type_length(data["text"]) > MAX_TYPE_CHARS:
+        raise InvalidStep(f"type text is {type_length(data['text'])} characters, more than one step may type "
+                          f"({MAX_TYPE_CHARS}): split it into several type steps, in order")
     if kind == "scroll" and direction not in DIRECTIONS:
         raise InvalidStep(f"scroll needs direction, one of {list(DIRECTIONS)}")
     pages = _number(data, "pages") or 1.0
@@ -820,7 +849,8 @@ def unchecked_then_focus(before: list[Step], step: Step) -> bool:
 
 
 def read_plan(data: object, tree: str | None) -> Plan:
-    """The plan in a tool input: every step is checked; the valid ones before the first invalid one run."""
+    """The plan in a tool input: every step is checked; the valid ones before the first invalid one run, except that a
+    type step longer than MAX_TYPE_CHARS anywhere in the plan stops all of it."""
     if isinstance(data, str):
         try:
             data = json.loads(data)
@@ -836,6 +866,15 @@ def read_plan(data: object, tree: str | None) -> Plan:
         raise InvalidStep(f"steps must be a list of 1 to {MAX_STEPS} steps")
     done = data.get("done") is True
     summary = data.get("summary") if isinstance(data.get("summary"), str) else ""
+    # The length of a type step's text does not depend on the screen, so it is checked for every step before any runs:
+    # a plan with one step too long types nothing, rather than its first steps and then not the rest.
+    for number, item in enumerate(raw, 1):
+        if not (isinstance(item, dict) and item.get("kind") == "type" and isinstance(item.get("text"), str)):
+            continue
+        if has_lone_surrogate(item["text"]):
+            raise InvalidStep(f"step {number}: {LONE_SURROGATE}: send the whole character; nothing was run")
+        if type_length(item["text"]) > MAX_TYPE_CHARS:
+            raise InvalidStep(f"{too_long(number, item['text'])}; nothing was run")
     steps, cut = [], ""
     for number, item in enumerate(raw, 1):
         try:

@@ -70,8 +70,9 @@ from typing import Any, Awaitable, Callable
 
 from PIL import Image, ImageDraw
 
+from . import driver_options
 from .authorizer import MORE_TEXT, PREVIEW_LIMIT, Agreement, fit_screen_text, fit_target, sent_scrub
-from .frame_source import FrameSource, Opener, WindowChanged
+from .frame_source import FrameSource, Opener, Refused, WindowChanged, missing
 from .color_block import Block, Why, agreed, changed, find, matches
 from .desk_input import AreaInput
 from .locate import MIN_REGION, locate_with
@@ -154,8 +155,11 @@ READ_FRAMES = 32  # stream frames kept while one driver read runs
 # checks is unchanged: the window's title and size, the window around the area against the picture agreed to, the
 # words in the area, each from the driver's own picture, beside the frame source's checks of every frame. What
 # changes is only when the picture is taken: it may be taken before the loop's last click has painted, so what that
-# click changed in the title or the area's words is seen by the next read, at most CHECK_EVERY later. What anything
-# else changed is not waited for in either case. The driver's per-cycle reads (no frame source) still wait. On macOS
+# click changed in the title or the area's words is seen by the next read, up to CHECK_EVERY plus one read later
+# (about 1.36 s on the A100, 12-18: 2 or 3 more clicks at 133 a minute; the frames' own checks of every frame go
+# on meanwhile). On Windows this read checks the title and the words by itself: the comparison with the stream's
+# frames taken during the read (``_cross_checked``) is Linux's only. What anything else changed is not waited for
+# in either case. The driver's per-cycle reads (no frame source) still wait. On macOS
 # and Linux the driver has no such wait (it ignores settle), so it is not passed there.
 QUICK_CHECK_SYSTEMS = ("win32",)
 BYPASS_LIMIT = BYPASS_EVERY + 3.0
@@ -219,6 +223,10 @@ Read = Callable[..., Awaitable[tuple[Frame, dict] | str]]
 Authorize = Callable[..., Awaitable[str | None]]
 Call = Callable[[str, dict], Awaitable[Any]]
 
+OPEN_AGAIN = ("If it names the helper as missing or older, reinstall openSkydive (in a checkout: "
+              "scripts/build-screen-stream.sh) and restart it; else keep the window in front and still, and ask "
+              "again.")
+
 WHY = {
     "limit_seconds": "the time limit",
     "limit_clicks": "the click limit",
@@ -246,6 +254,7 @@ WHY = {
     "bad_area": "the area cannot be used",
     "no_preview": "the question could not show the area",
     "sources_disagree": "the screen stream and the driver's picture of the window disagree",
+    "unsafe": "nothing here can tell whether a window is over the area",
 }
 
 
@@ -421,8 +430,8 @@ class AreaClicker:
 
     def _quick_check(self) -> bool:
         """Whether the background driver read leaves out the driver's wait for the last input to paint
-        (``QUICK_CHECK_SYSTEMS``)."""
-        return (self._system or sys.platform) in QUICK_CHECK_SYSTEMS
+        (``QUICK_CHECK_SYSTEMS``, where the driver takes it: ``driver_options``)."""
+        return (self._system or sys.platform) in QUICK_CHECK_SYSTEMS and driver_options.supported()
 
     def _streamed(self, source) -> bool:
         """Whether the title and text checks come from ``source``'s frames (``BYPASS_LIMIT``): Linux, a source that
@@ -463,6 +472,10 @@ class AreaClicker:
         if touches(area, buttons_corner(looked.content, looked.scale, self._system)):
             return self._ended(("bad_area", "`region` must leave out the window's own close, minimize and zoom "
                                             "buttons in its corner"), record)
+        if self._linux() and self._frames is None:  # nothing would tell a window over the area (_lost)
+            record.update(clicks=0, ended="unsafe", frames=self._no_stream())
+            return Done(f"Not run: on Linux the area mode clicks only with the screen stream, which tells a window "
+                        f"over the area, and there is none here: {record['frames']}.", ended="unsafe", record=record)
         found = await self._point(looked, area, target, first)
         if isinstance(found, tuple) and isinstance(found[0], str):
             return self._ended(found, record)
@@ -638,10 +651,13 @@ class AreaClicker:
                 if source is not None and (self._check_late(scheck, last_scheck) if streamed
                                            else self._check_late(check, last_check)):
                     record["frames_stopped"] = (f"the background {'check of the stream' if streamed else 'read'} of "
-                                                f"the window took over {CHECK_DEADLINE:g} s, so the driver is read "
-                                                "every cycle")
+                                                f"the window took over {CHECK_DEADLINE:g} s"
+                                                + ("" if self._linux() else ", so the driver is read every cycle"))
                     check = self._drop_check(check)
                     source = self._close_source(source)
+                    if (lost := self._lost(record)) is not None:
+                        ended, detail = lost
+                        break
                 looked = None
                 if source is not None:
                     try:
@@ -649,6 +665,9 @@ class AreaClicker:
                     except Exception as error:  # noqa: BLE001 - unknown is not unchanged: stop using the source
                         record["frames_stopped"] = f"the frame source failed ({type(error).__name__})"
                         source, why = self._close_source(source), None
+                        if (lost := self._lost(record)) is not None:
+                            ended, detail = lost
+                            break
                     if why is not None:
                         ended, detail = "window_changed", why
                         break
@@ -661,6 +680,9 @@ class AreaClicker:
                         record["frames_stopped"] = looked
                         source = self._close_source(source)
                         looked = None
+                        if (lost := self._lost(record)) is not None:
+                            ended, detail = lost
+                            break
                     elif looked is not None:
                         seen_seq = looked.seq
                 if source is None and streamed:  # the driver every cycle from here: its own reads are the checks
@@ -684,6 +706,17 @@ class AreaClicker:
                     reference = looked.grid
                     if self._frames is not None:
                         opened = await self._open_source(looked, window, area, block, reference, record)
+                        if opened is None and self._linux():  # once more, with the same checks: a compositor's
+                            record["frames_first"] = record.get("frames")  # fade or the question's own window
+                            opened = await self._open_source(looked, window, area, block, reference, record)
+                        if isinstance(opened, Refused):  # not the driver instead: it cannot see what covers
+                            ended, detail = "unsafe", str(opened)
+                            break
+                        if opened is None and self._linux():  # the same: the driver's pixels do not show covers
+                            ended, detail = "unsafe", (f"on Linux the area mode clicks only with the screen stream, "
+                                                       f"and it could not be used ({_tries(record)}). "
+                                                       f"{OPEN_AGAIN}")
+                            break
                         if opened is not None:
                             source, seen_seq, backdrop = opened
                             last_check = self._clock()
@@ -970,10 +1003,10 @@ class AreaClicker:
         return StreamCheck(_visual_lines(visual), title, age)
 
     async def _open_source(self, looked: Look, window, area, block: Block, reference: Grid,
-                           record: dict) -> tuple[FrameSource, int, Any] | None:
+                           record: dict) -> tuple[FrameSource, int, Any] | Refused | None:
         """The window's frame source, once its first frame agrees with the driver's picture ``looked`` (the window
-        around the area, the agreed block in it); else None, with why in the run log (the driver every cycle). A
-        source that is not used is closed, whatever happened."""
+        around the area, the agreed block in it); else None, with why in the run log (the driver every cycle), or
+        the opener's ``Refused`` (the loop ends). A source that is not used is closed, whatever happened."""
         started = self._clock()
         try:
             part, backdrop = _window_part(looked)
@@ -982,7 +1015,7 @@ class AreaClicker:
             opened = f"the frame source could not open ({type(error).__name__})"
         if isinstance(opened, str):
             record["frames"] = opened
-            return None
+            return opened if isinstance(opened, Refused) else None
         why: str | None = "it was not checked"
         try:
             shot = await self._run(opened.next, -1, FIRST_FRAME_WAIT)
@@ -1062,28 +1095,23 @@ class AreaClicker:
         return self._front()
 
     async def _cover_now(self, source: FrameSource, cycle: dict) -> tuple[tuple[str, str] | None, float | None]:
-        """Why no click may go now because of what is over the area (``covered``, ``cover_unknown``), or None, from
-        a source that can tell (``cover``); and when the read that says nothing is over it began, on the loop's clock
-        (None: the source does not tell). A source whose frames are its window's own pixels offers it; another window
-        over the area shows in none of them (nor in the driver's picture), so it is asked before every click.
+        """``cover_now`` with this loop's thread runner and clock."""
+        return await cover_now(source, self._run, self._clock, cycle)
 
-        The source gives the read's age when it answered, somewhere between the call and its return here; taken from
-        the call's start, the read's start can only come out earlier than it was, never later."""
-        read = getattr(source, "cover", None)
-        if read is None:
-            return None, None
-        started = self._clock()
-        try:
-            known, why, age = await self._run(read)
-        except Exception as error:  # noqa: BLE001 - unknown is not "nothing over it"
-            known, why, age = False, f"the frame source failed ({type(error).__name__})", 0.0
-        now = self._clock()
-        cycle["cover_ms"] = round((now - started) * 1000, 1)
-        if not known:
-            return ("cover_unknown", why or "no answer"), None
-        if why is not None:
-            return ("covered", why), None
-        return None, started - max(0.0, age)
+    def _linux(self) -> bool:
+        return (self._system or sys.platform).startswith("linux")
+
+    def _no_stream(self) -> str:
+        """Why this Linux machine has no screen stream, with how to get one (``frame_source.missing``)."""
+        return missing("linux")
+
+    def _lost(self, record: dict) -> tuple[str, str] | None:
+        """On Linux, why a source that was in use and stopped ends the loop: the driver's picture there is the
+        window's own pixels even under another window, so reading it instead would click with no cover check.
+        Elsewhere None: the driver every cycle, its pixels show what covers the window."""
+        if not self._linux():
+            return None
+        return "unsafe", f"the screen stream stopped ({record.get('frames_stopped')}) and it is not read again"
 
     def _close_source(self, source: FrameSource) -> None:
         try:
@@ -1147,6 +1175,37 @@ def _visual_lines(visual: dict) -> tuple:
         lines.append((_norm(line["text"]), (int(rect["x"]), int(rect["y"]), int(rect["x"] + rect["width"] + 0.999),
                                             int(rect["y"] + rect["height"] + 0.999))))
     return tuple(lines)
+
+
+async def cover_now(source: FrameSource, run, clock, cycle: dict) -> tuple[tuple[str, str] | None, float | None]:
+    """Why no click may go now because of what is over the area (``covered``, ``cover_unknown``), or None, from
+    a source that can tell (``cover``); and when the read that says nothing is over it began, on the loop's clock
+    (None: the source does not tell). A source whose frames are its window's own pixels offers it; another window
+    over the area shows in none of them (nor in the driver's picture), so it is asked before every click.
+
+    The source gives the read's age when it answered, somewhere between the call and its return here; taken from
+    the call's start, the read's start can only come out earlier than it was, never later."""
+    read = getattr(source, "cover", None)
+    if read is None:
+        return None, None
+    started = clock()
+    try:
+        known, why, age = await run(read)
+    except Exception as error:  # noqa: BLE001 - unknown is not "nothing over it"
+        known, why, age = False, f"the frame source failed ({type(error).__name__})", 0.0
+    now = clock()
+    cycle["cover_ms"] = round((now - started) * 1000, 1)
+    if not known:
+        return ("cover_unknown", why or "no answer"), None
+    if why is not None:
+        return ("covered", why), None
+    return None, started - max(0.0, age)
+
+
+def _tries(record: dict) -> str:
+    """Why the stream could not be used, and why it could not the first time when that was another reason."""
+    first, last = record.get("frames_first"), record.get("frames")
+    return f"{last}; the first try: {first}" if first and first != last else str(last)
 
 
 def _window_part(looked: Look) -> tuple[tuple[int, int], Any]:

@@ -586,6 +586,34 @@ def test_the_cover_before_a_click_is_the_helpers_fresh_read_and_sees_a_window_co
             popup.wait()
 
 
+def test_the_helper_says_its_cover_rules_and_stamps_the_state_with_its_time_in_one_word(target):
+    with ss.ScreenStream(window_id=target["id"], cover_area=AREA) as stream:
+        assert stream.rules == ss.LINUX_RULES
+        for _ in range(50):
+            stamp = stream.window_stamp()
+            window, at = stream.window_read()
+            if stamp == (window.state, at):  # else the helper wrote in between: read again
+                break
+        else:
+            raise AssertionError(f"the stamp {stamp} never matched the window read {window}, {at}")
+        assert stamp[0] == ss.WINDOW_ON_SCREEN and stamp[1] > 0
+
+
+def test_a_window_moved_after_the_stream_started_has_no_cover_answer_until_it_is_back(target):
+    from openskydive_bridge.area_stream import X11WindowStream
+
+    if not shutil.which("xdotool"):
+        pytest.skip("needs xdotool")
+    with ss.ScreenStream(window_id=target["id"], cover_area=AREA) as stream:
+        source = X11WindowStream(stream, (300, 200))
+        assert source.cover()[:2] == (True, None)
+        moved = subprocess.run(["xdotool", "windowmove", str(target["id"]), "140", "100"], capture_output=True)
+        if moved.returncode != 0:
+            pytest.skip("xdotool could not move the window")
+        assert _until(lambda: not source.cover()[0], limit=1.0)
+        assert "not where it was agreed" in source.cover()[1]
+
+
 # -- InputOnly windows: they draw nothing but take the clicks sent where they lie -------------------------------------
 
 INPUT_ONLY = r"""
@@ -630,7 +658,11 @@ if "frame" in opts:  # as a window manager does: the target (100,100 300x200) in
     frame = X.XCreateSimpleWindow(dpy, root, 100, 100, 300, 200, 0, 0, 0)
     X.XChangeWindowAttributes(dpy, frame, 1 << 9, ctypes.byref(over))
     X.XAddToSaveSet(dpy, target)  # back to root when this client goes
-    X.XReparentWindow(dpy, target, frame, 0, 0)
+    inner = frame
+    for _ in range(int(opts.get("depth", 1)) - 1):  # windows of its own between the frame and the target
+        inner = X.XCreateSimpleWindow(dpy, inner, 0, 0, 300, 200, 0, 0, 0)
+        X.XMapWindow(dpy, inner)
+    X.XReparentWindow(dpy, target, inner, 0, 0)
     X.XMapWindow(dpy, frame)
 if "wm" in flags:  # this client claims to be the window manager, as one does: root's _NET_SUPPORTING_WM_CHECK
     check = X.XCreateSimpleWindow(dpy, root, -10, -10, 1, 1, 0, 0, 0)
@@ -643,6 +675,8 @@ if "focus" in flags:  # as GTK's focus window: 1x1 InputOnly at -1,-1 inside a t
     X.XChangeWindowAttributes(dpy, parent, 1 << 9, ctypes.byref(over))
     x, y, w, h = -1, -1, 1, 1
 win = X.XCreateWindow(dpy, parent, x, y, w, h, 0, 0, 2, None, 1 << 9, ctypes.byref(over))  # InputOnly
+for _ in range(int(opts.get("kids", 0))):  # InputOnly windows of its own inside it
+    X.XCreateWindow(dpy, win, 0, 0, 1, 1, 0, 0, 2, None, 0, None)
 X.XMapRaised(dpy, win)
 if parent != root:
     X.XMapRaised(dpy, parent)
@@ -753,3 +787,21 @@ def test_an_input_only_window_whose_owner_cannot_be_read_counts(bare_server):
 
 def test_with_no_window_manager_every_input_only_window_over_the_area_counts(bare_server):
     assert _covered_by(bare_server, AREA, (170, 190, 40, 30))
+
+
+def test_the_window_managers_input_only_window_with_more_windows_inside_than_are_read_counts(bare_server):
+    # Up to OWN_MOST (256) windows of the tree are read; with more, not every owner is known, so it counts.
+    # 255 inside and itself: 256 windows, all read; one more and the tree is not all read.
+    assert not _covered_by(bare_server, AREA, (170, 190, 40, 30, "wm", "frame", "kids=255"))
+    assert _covered_by(bare_server, AREA, (170, 190, 40, 30, "wm", "frame", "kids=256"))
+
+
+def test_a_target_more_levels_below_its_frame_than_are_read_has_every_input_only_window_count(bare_server):
+    # The frame is found by walking up at most OWN_MOST levels; deeper, the window manager is not told.
+    # depth=255: the target and 255 windows up to the frame, 256 reads; one level more is past the cap.
+    assert not _covered_by(bare_server, AREA, (170, 190, 40, 30, "wm", "frame", "depth=255"))
+    assert _covered_by(bare_server, AREA, (170, 190, 40, 30, "wm", "frame", "depth=256"))
+
+
+def test_a_target_nested_deeper_than_are_read_has_every_input_only_window_count(bare_server):
+    assert _covered_by(bare_server, AREA, (170, 190, 40, 30, "wm", "frame", "depth=300"))  # past OWN_MOST (256)

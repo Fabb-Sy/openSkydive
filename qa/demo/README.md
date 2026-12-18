@@ -7,7 +7,7 @@ That is what the comparison is about, and `selftest.mjs` proves it for every pag
 
 | Configuration (`--agents`) | What it is |
 | --- | --- |
-| `default` | the default agent as it ships: screenshots, and the cloud model gives coordinates. Nothing is turned off; this is its best way to do these tasks |
+| `default` | computer-use's own agent, the default until the jiuwen agent became it (`OPENSKYDIVE_AGENT=classic`; unset for a `--src` bridge from before then): screenshots, and the cloud model gives coordinates. Nothing is turned off; this is its best way to do these tasks |
 | `jiuwen` | `OPENSKYDIVE_AGENT=jiuwen`, `OPENSKYDIVE_LOCATE=off`: the fast path (`run_plan`), no local model |
 | `jiuwen+local` | `OPENSKYDIVE_AGENT=jiuwen` with the local model on: `locate` and `watch_and_click` (no switch of its own: it comes with `locate`) |
 | `fake`, `fake:sloppy` | offline only: a scripted agent drives the page in a headless Chrome, doing the task right or making one typical mistake |
@@ -86,7 +86,7 @@ The key is `OPENROUTER_API_KEY`, read from the environment only.
 
 Before it takes the desktop the runner checks the key's presence, the bridge python and Chrome, and asks each
 configuration's bridge, in that configuration's environment, what it would offer (`capability_probe.py`: the same
-functions the bridge calls when it builds its agent; no desktop, no model): `default` must be the default agent;
+functions the bridge calls when it builds its agent; no desktop, no model): `default` must be the classic agent;
 `jiuwen` the jiuwen agent with `run_plan` and `locate` off; `jiuwen+local` the jiuwen agent with `run_plan`,
 `locate` offered (backend and weights there) and the continuous-click tool. A configuration that would not show what
 it is meant to stops the suite before anything runs; the report prints each probe. During the runs, a `jiuwen+local`

@@ -6,6 +6,7 @@ import pytest
 from PIL import Image
 
 from openskydive_bridge import area_stream, screen_stream
+from openskydive_bridge.frame_source import Refused
 from openskydive_bridge.area_stream import DELIVERY, WindowStream, app_of, match_window, open_window_stream
 
 
@@ -137,9 +138,11 @@ def test_a_stopped_stream_says_why():
 
 class Module:
     ScreenStreamError = screen_stream.ScreenStreamError
+    LINUX_RULES = screen_stream.LINUX_RULES
 
-    def __init__(self, windows, offered=None, fail=None, moved=(0, 0)):
+    def __init__(self, windows, offered=None, fail=None, moved=(0, 0), rules=screen_stream.LINUX_RULES):
         self.windows, self._offered, self.fail, self.started, self.moved = windows, offered, fail, [], moved
+        self.rules = rules
         self.streams = []
 
     def offered(self):
@@ -153,9 +156,12 @@ class Module:
 
         class Stream(Frames):
             def start(self):
+                if isinstance(module.fail, BaseException):
+                    raise module.fail
                 if module.fail:
                     raise screen_stream.ScreenRecordingPermission(module.fail)
                 module.started.append(options)
+                self.rules = module.rules
                 if options.get("window_id") is not None:  # where the helper found the window when it started
                     found = next(w for w in module.windows if w["id"] == options["window_id"])
                     self.start_window = screen_stream.Window(found["x"] + module.moved[0], found["y"] + module.moved[1],
@@ -534,8 +540,13 @@ class Tracked:
     """The helper's tracked window: ``reads`` in turn ((state, read's age in s[, window over it, its kind]) or an
     exception), the last kept."""
 
+    mode = "window"
+    start_window = screen_stream.Window(10, 20, 600, 500, screen_stream.WINDOW_ON_SCREEN)
+
     def __init__(self, reads, clock):
-        self.reads, self.clock, self.asked = list(reads), clock, 0
+        self.reads, self.clock, self.asked, self.place = list(reads), clock, 0, (10, 20, 600, 500)
+        self.torn = 0  # reads whose stamp says another state than the locked read
+        self.later = 0  # reads whose stamp is a newer write (same state, another time) than the locked read
 
     def window_read_by(self):
         self.asked += 1
@@ -543,7 +554,19 @@ class Tracked:
         if isinstance(said, BaseException):
             raise said
         state, age, by, kind = (*said, 0, 0) if len(said) == 2 else said
-        return screen_stream.Window(10, 20, 600, 500, state), int(self.clock[0] - age * 1e9), by, kind
+        self.stamp = (state, int(self.clock[0] - age * 1e9))
+        if self.torn:
+            self.torn -= 1
+            self.stamp = (screen_stream.WINDOW_ON_SCREEN if state != screen_stream.WINDOW_ON_SCREEN
+                          else screen_stream.WINDOW_COVERED, self.stamp[1])
+        at = self.stamp[1]
+        if self.later:
+            self.later -= 1
+            self.stamp = (self.stamp[0], at + 1_000_000)  # 1 ms newer: the place read is from the write before
+        return screen_stream.Window(*self.place, state), at, by, kind
+
+    def window_stamp(self):
+        return self.stamp
 
 
 def _x11(reads):
@@ -589,3 +612,56 @@ def test_on_linux_the_cover_names_the_window_over_the_area_and_whether_it_is_inp
         stream, _ = _x11([read])
         known, why, _age = stream.cover()
         assert known and words in why, why
+
+
+def test_on_linux_an_older_helper_whose_cover_rules_are_not_this_bridges_gets_no_stream(monkeypatch):
+    monkeypatch.setattr(area_stream, "own_app_pid", lambda: None)
+    monkeypatch.setattr(area_stream.sys, "platform", "linux")
+    caption = 'Window 0: "Board", App: Board'
+    for rules in (0, screen_stream.LINUX_RULES + 1):
+        module = Module([window()], rules=rules)
+        why = open_window_stream(caption, "Board", (600, 500), (100, 50, 300, 250), module=module, system="linux")
+        assert isinstance(why, Refused) and "cover rules" in why and module.streams[0].closed, why
+    module = Module([window()], rules=0)  # macOS has no such rules
+    assert not isinstance(open_window_stream(caption, "Board", (600, 500), module=module, system="darwin"), str)
+
+
+def test_on_linux_a_stream_that_is_not_of_one_window_says_nothing_about_the_area():
+    stream, tracked = _x11([(screen_stream.WINDOW_ON_SCREEN, 0.0)])
+    tracked.mode = "region"
+    known, why, _ = stream.cover()
+    assert not known and "not of one window" in why and tracked.asked == 0
+
+
+def test_on_linux_the_cover_is_not_told_when_the_window_moved_or_changed_size_since_the_stream_started():
+    for place in ((11, 20, 600, 500), (10, 20, 600, 501)):
+        stream, tracked = _x11([(screen_stream.WINDOW_ON_SCREEN, 0.0)])
+        tracked.place = place
+        known, why, _ = stream.cover()
+        assert not known and "not where it was agreed" in why, why
+    stream, tracked = _x11([(screen_stream.WINDOW_ON_SCREEN, 0.0)])
+    tracked.start_window = None
+    assert stream.cover()[0] is False
+
+
+def test_on_linux_a_locked_read_whose_state_is_not_the_stamps_is_read_again():
+    stream, tracked = _x11([(screen_stream.WINDOW_COVERED, 0.0)])
+    tracked.torn = 2  # the stamp says on screen twice: neither read is used
+    known, why, _ = stream.cover()
+    assert known and "over the area" in why and tracked.asked == 3
+
+
+def test_on_linux_a_locked_read_from_another_write_than_the_stamp_is_read_again_even_with_the_same_state():
+    stream, tracked = _x11([(screen_stream.WINDOW_ON_SCREEN, 0.01)])  # 10 ms old: fresh, and the newer stamp too
+    tracked.later = 2  # the window may have moved between the two writes: its place is not taken from the older
+    known, why, _ = stream.cover()
+    assert known and why is None and tracked.asked == 3
+
+
+def test_on_linux_a_helper_whose_shared_memory_is_another_layout_ends_the_area_mode(monkeypatch):
+    monkeypatch.setattr(area_stream, "own_app_pid", lambda: None)
+    caption = 'Window 0: "Board", App: Board'
+    for system, refused in (("linux", True), ("darwin", False)):
+        module = Module([window()], fail=screen_stream.ScreenStreamLayout("not the layout this bridge reads"))
+        why = open_window_stream(caption, "Board", (600, 500), (100, 50, 300, 250), module=module, system=system)
+        assert isinstance(why, str) and "not the layout" in why and isinstance(why, Refused) is refused, why

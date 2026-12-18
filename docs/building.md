@@ -55,6 +55,17 @@ installs them with it. `libxss1` lets the agent see that the mouse or keyboard w
 the agent does not pause for the user. `libxi6` tells your keys, wheel and other buttons apart by kind for the area
 mode of `watch_and_click`.
 
+To check a built `.deb` as a user gets it, run `scripts/check-linux-install.sh` on a machine where you have sudo and
+an X display, and that you do not mind changing: it installs the package with apt, checks the installed app (the
+screen stream helper, the runtime, a first frame from the stream, `openskydive --doctor`, the app starting), and
+removes it again. It asks for your password twice. It passes when it ends with "Installed, checked and removed".
+
+```bash
+DISPLAY=:0 scripts/check-linux-install.sh src-tauri/target/release/bundle/deb/openSkydive_0.1.0_arm64.deb
+```
+
+The nightly build runs it on x86_64, on ubuntu-24.04 (the `linux-deb-install` job). No arm64 machine runs it yet.
+
 `.github/workflows/build.yml` builds the installers for all three systems on GitHub
 every night from `main`, and on demand with `gh workflow run build.yml --ref <branch>`. It attaches them to the
 run as artifacts. Pushing a `v*` tag also publishes them as a GitHub Release, named

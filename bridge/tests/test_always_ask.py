@@ -471,16 +471,28 @@ async def test_code_from_the_model_may_not_leave_out_the_read_after_a_click():
                  'o = "observe"\ncomputer.click(**{o: "none"}, at=(10, 20))',
                  'app = computer.app("Wizard")\napp.element(3).click(observe="none")',
                  'computer.app("Wizard").read(view="image", settle="none")',
-                 'computer.app("Wizard").read(**{"settle": "none"})'):
+                 'computer.app("Wizard").read(**{"settle": "none"})',
+                 # Keys built at run time (review of #156): refused without reading what they build.
+                 'computer.click(**{"observe ".strip(): "none"}, at=(10, 20))',
+                 'computer.click(**{"obs" + "erve": "none"}, at=(10, 20))',
+                 'computer.click(**{"OBSERVE".lower(): "none"}, at=(10, 20))',
+                 'k = "evresbo"[::-1]\ncomputer.click(**{k: "none"}, at=(10, 20))',
+                 'computer.app("Wizard").read(**{"settle ".rstrip(): "none"})',
+                 'options = dict(at=(10, 20))\ncomputer.click(**options)',
+                 'getattr(computer, "cl" + "ick")(**{"obs" + "erve": "none"}, at=(10, 20))'):
         assert await authorizer("Click", code) == BRIDGE_ONLY_NOTE, code
     # Words that only contain it, and the SDK's own move_and_observe, are not the option.
     assert await authorizer("Look", 'print("I observe the window")') is None
     assert await authorizer("Look", 'computer.app("Wizard").read(view="image")') is None
+    # ** with written-out keys, and ** into anything else, are as before.
+    assert await authorizer("Look", 'computer.app("Wizard").read(**{"view": "image"})') is None
+    assert await authorizer("Look", 'o = {"a": 1}\nprint(dict(**o))') is None
 
 
 def test_the_loops_click_says_observe_none_only_where_it_is_quick(monkeypatch):
-    from openskydive_bridge import watch_click
+    from openskydive_bridge import driver_options, watch_click
 
+    monkeypatch.setattr(driver_options, "supported", lambda: True)
     monkeypatch.setattr(watch_click, "QUICK_CLICK", False)
     assert watch_click.click_code("Wizard", 1, 2, 3) == 'computer.click(target=computer.app("Wizard").point((1, 2), window=3))'
     monkeypatch.setattr(watch_click, "QUICK_CLICK", True)

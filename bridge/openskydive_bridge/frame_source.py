@@ -24,6 +24,13 @@ class WindowChanged(str):
     the window's own pixels even where another window covers them, so reading it instead would not see the cover."""
 
 
+class Refused(str):
+    """An opener's word that the area mode must not run at all, not merely without a source: the loop ends
+    (``unsafe``) instead of reading the driver. On Linux the driver's picture is the window's own pixels even where
+    another window covers them, and only the source tells covers; a helper whose cover rules are not the bridge's
+    (``area_stream``) is such a case."""
+
+
 @dataclass(frozen=True)
 class Shot:
     """One frame, mapped to the driver picture: ``image`` (RGB) is the window's part of the picture at the driver
@@ -67,6 +74,38 @@ class FrameSource(Protocol):
 # (driver picture's caption, window title, the window's part of the picture in px, the agreed area in its px:
 # x0, y0, x1, y1) -> a source, or why there is none
 Opener = Callable[[str, str, tuple[int, int], tuple[int, int, int, int]], "FrameSource | str"]
+
+
+def missing(system: str | None = None) -> str:
+    """Why this machine has no screen stream, in words for the person and the model (no file path), with how to
+    get one. The bridge decides whether it has one when it starts, so a helper built or installed since needs a
+    restart of openSkydive."""
+    import os
+    import sys
+    from pathlib import Path
+
+    system = system or sys.platform
+    try:
+        from . import screen_stream
+
+        if system.startswith("linux"):
+            from .x11 import session_problem
+
+            problem = session_problem()
+            if problem is not None:
+                return f"the screen stream works on X11 only, and this is {problem}"
+        if os.environ.get(screen_stream.ENV):
+            if not os.access(screen_stream.helper_path(system), os.X_OK):
+                return f"the helper {screen_stream.ENV} names cannot be run"
+        elif not os.access(screen_stream.helper_path(system), os.X_OK):
+            checkout = (Path(screen_stream.__file__).resolve().parents[1] / "native").is_dir()
+            if checkout:
+                return ("the screen stream helper is not built: run scripts/build-screen-stream.sh, then restart "
+                        "openSkydive")
+            return "the screen stream helper is missing from this installation: reinstall openSkydive"
+    except Exception as error:  # noqa: BLE001 - only the words depend on it
+        return f"the screen stream could not be checked ({type(error).__name__})"
+    return "the screen stream helper was not there when openSkydive started: restart openSkydive to use it"
 
 
 def opener(system: str | None = None) -> tuple[Opener | None, str]:

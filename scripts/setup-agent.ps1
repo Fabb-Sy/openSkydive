@@ -18,7 +18,12 @@ function Patches {
   uv run -q --no-project --python 3.12 python (Join-Path $PSScriptRoot "computer_use_patches.py") @args
 }
 # Changes other than the patches an earlier setup applied.
-function OwnChanges { Patches own-changes $CuDir | Out-Null; $LASTEXITCODE -eq 0 }
+# Exit code 2: it cannot be told, which is no answer: setup stops rather than move or keep the checkout on a guess.
+function OwnChanges {
+  Patches own-changes $CuDir | Out-Null
+  if ($LASTEXITCODE -gt 1) { throw "Setup stops: $CuDir is neither moved nor patched." }
+  $LASTEXITCODE -eq 0
+}
 # Setup marks the commit it checked out, so commits made on top of it are known as the user's own.
 $SetupMark = "refs/openskydive/setup/head"
 function FetchRef {

@@ -114,9 +114,15 @@ def loop(desk, model=None, **kwargs):
     kwargs.setdefault("front", lambda: 5)
     kwargs.setdefault("holds", lambda: 0)
     kwargs.setdefault("sleep", nap)
+    kwargs.setdefault("system", "darwin")  # on Linux it also needs a screen stream (the tests at the end)
     if "clock" in kwargs:
         desk.clock = kwargs["clock"]
     return WatchAndClick(desk.read, model or Model(desk), desk.step, desk.authorize, run=inline, **kwargs)
+
+
+def DarwinClicker(*args, **kwargs):  # noqa: N802 - WatchAndClick, as macOS unless a test names a system
+    kwargs.setdefault("system", "darwin")  # on Linux it also needs a screen stream (the tests at the end)
+    return WatchAndClick(*args, **kwargs)
 
 
 def clicks(desk):
@@ -150,7 +156,7 @@ async def test_private_mode_or_a_dry_run_refuses_before_anything_is_read():
         desk.asked.append(keywords)
         return "Not run: Private mode shares only one app"
 
-    tool = WatchAndClick(desk.read, Model(desk), desk.step, refuse, run=inline, watch=Hands(), holds=lambda: 0)
+    tool = DarwinClicker(desk.read, Model(desk), desk.step, refuse, run=inline, watch=Hands(), holds=lambda: 0)
     done = await tool({"app": "Wizard", "target": "Next"})
     assert done.ended == "refused" and desk.log == [] and desk.asked == [{"probe": True}]
 
@@ -304,7 +310,7 @@ async def test_a_click_that_never_finishes_ends_it(monkeypatch):
     async def hang(name, arguments):
         await asyncio.sleep(10)
 
-    tool = WatchAndClick(desk.read, Model(desk), hang, desk.authorize, run=inline, watch=Hands(), holds=lambda: 0,
+    tool = DarwinClicker(desk.read, Model(desk), hang, desk.authorize, run=inline, watch=Hands(), holds=lambda: 0,
                          sleep=nap)
     done = await tool({"app": "Wizard", "target": "Next"})
     assert done.ended == "driver_timeout"
@@ -433,7 +439,7 @@ async def test_with_the_bridges_authorizer_it_asks_once_and_no_click_is_taken_fo
         authorizer.step_ended("tool_result", GLOBAL)
         return SimpleNamespace(isError=False, content=[])
 
-    tool = WatchAndClick(desk.read, Model(desk), step, authorizer, run=inline, watch=Hands(), holds=lambda: 0,
+    tool = DarwinClicker(desk.read, Model(desk), step, authorizer, run=inline, watch=Hands(), holds=lambda: 0,
                          sleep=nap, front=lambda: 5)
     done = await tool({"app": "Wizard", "target": "Next", "max_clicks": 4})
     assert done.clicks == 4 and len(questions) == 1
@@ -525,7 +531,7 @@ async def test_with_the_real_authorizer_the_agreement_is_revoked_when_the_loop_e
         revoked.append(agreement)
         authorizer.revoke(agreement)
 
-    tool = WatchAndClick(desk.read, Model(desk, points=[POINT]), step, authorize, run=inline, watch=Hands(),
+    tool = DarwinClicker(desk.read, Model(desk, points=[POINT]), step, authorize, run=inline, watch=Hands(),
                          holds=lambda: 0, sleep=nap, front=lambda: 5, revoke=revoke)
     done = await tool({"app": "Wizard", "target": "Next", "max_clicks": 5})
     token = tokens[0]
@@ -545,7 +551,7 @@ async def test_your_input_pauses_the_bridges_run_through_the_real_authorizer():
         return SimpleNamespace(isError=False, content=[])
 
     before = arbiter.epoch
-    tool = WatchAndClick(desk.read, Model(desk), step, authorizer, run=inline, watch=Hands(after=1),
+    tool = DarwinClicker(desk.read, Model(desk), step, authorizer, run=inline, watch=Hands(after=1),
                          holds=lambda: authorizer.holds, sleep=nap, front=lambda: 5, user_moved=authorizer.user_moved)
     done = await tool({"app": "Wizard", "target": "Next"})
     assert done.ended == "user_input" and done.clicks == 1
@@ -661,3 +667,140 @@ def test_the_default_click_count_outlasts_the_longest_run_at_the_area_modes_spee
     parsed = watch_click._arguments({"app": "Board", "target": "the lit cell", "max_seconds": 90})
     assert parsed[3] == watch_click.DEFAULT_CLICKS and parsed[2] == 90.0
     assert watch_click._arguments({"app": "Board", "target": "x", "max_clicks": 5000})[3] == watch_click.MAX_CLICKS
+
+
+# --- On Linux the control mode clicks only with the screen stream, and asks it before every click ------------------
+
+class CoverSource:
+    """A frame source as the control mode uses it on Linux: a first frame, then ``cover`` and ``window_change``."""
+
+    def __init__(self, covered_after=None, known=True, moved_after=None, first=SimpleNamespace(seq=1), during=None):
+        self.covered_after, self.known, self.moved_after, self.first = covered_after, known, moved_after, first
+        self.during = during  # called inside the n-th cover read: what comes while it runs
+        self.covers = self.changes = 0
+        self.closed = False
+
+    def next(self, after, wait):
+        return self.first
+
+    def cover(self):
+        self.covers += 1
+        if self.during is not None:
+            self.during(self.covers)
+        if not self.known:
+            return False, "the helper's read is 0.300 s old", 0.0
+        if self.covered_after is not None and self.covers > self.covered_after:
+            return True, "another window is over the area (window 0x2c00001: a menu)", 0.0
+        return True, None, 0.0
+
+    def window_change(self):
+        self.changes += 1
+        return "moved" if self.moved_after is not None and self.changes > self.moved_after else None
+
+    def close(self):
+        self.closed = True
+
+
+def opening(*sources):
+    """An opener that hands out ``sources`` in turn (a string: why not), and the calls it had."""
+    calls, given = [], list(sources)
+
+    def opener(*args):
+        calls.append(args)
+        return given.pop(0) if len(given) > 1 else given[0]
+
+    return opener, calls
+
+
+async def test_on_linux_the_control_mode_without_a_screen_stream_does_not_run():
+    desk = Desk()
+    done = await loop(desk, system="linux")({"app": "Wizard", "target": "Next", "max_clicks": 3})
+    assert done.ended == "unsafe" and done.clicks == 0 and desk.log == ["probe"]  # not even a look, nor a question
+    assert "clicks only with the screen stream" in done.text and done.record["frames"]
+
+
+async def test_on_linux_the_control_mode_asks_the_stream_about_a_window_over_the_control_before_every_click():
+    desk = Desk()
+    source = CoverSource()
+    opener, calls = opening(source)
+    done = await loop(desk, system="linux", frames=opener)({"app": "Wizard", "target": "Next", "max_clicks": 3})
+    assert done.clicks == 3 and done.ended == "limit_clicks" and source.covers == 3 and source.changes == 3
+    assert source.closed and len(calls) == 1
+    caption, title, part, area = calls[0]  # the control with its slack, in the picture's pixels, in the picture
+    assert area[0] <= POINT[0] <= area[2] and area[1] <= POINT[1] <= area[3]
+    assert 0 <= area[0] and 0 <= area[1] and area[2] <= part[0] and area[3] <= part[1]
+    assert all("cover_age_ms" in c for c in done.record["cycles"])
+
+
+async def test_on_linux_a_window_over_the_control_or_an_unreadable_cover_or_a_moved_window_ends_it():
+    for source, ended, clicked in ((CoverSource(covered_after=2), "covered", 2),
+                                   (CoverSource(known=False), "cover_unknown", 0),
+                                   (CoverSource(moved_after=1), "window_changed", 1)):
+        desk = Desk()
+        opener, _ = opening(source)
+        done = await loop(desk, system="linux", frames=opener)({"app": "Wizard", "target": "Next", "max_clicks": 5})
+        assert done.ended == ended and done.clicks == clicked == len(clicks(desk)) and source.closed, ended
+
+
+async def test_on_linux_a_stream_that_cannot_be_had_is_tried_once_more_then_nothing_is_asked():
+    from openskydive_bridge.frame_source import Refused
+    from openskydive_bridge.watch_area import OPEN_AGAIN
+
+    desk = Desk()
+    opener, calls = opening("the screen stream could not start: the helper did not answer in 2 s",
+                            "no window in the screen stream's list matches the driver's")
+    done = await loop(desk, system="linux", frames=opener)({"app": "Wizard", "target": "Next", "max_clicks": 3})
+    assert done.ended == "unsafe" and done.clicks == 0 and "ask" not in desk.log and len(calls) == 2
+    assert "matches the driver's" in done.text and "did not answer" in done.text and OPEN_AGAIN in done.text
+    nothing = CoverSource(first=None)  # no first frame: closed, and the second try is the same
+    opener, calls = opening(nothing)
+    done = await loop(Desk(), system="linux", frames=opener)({"app": "Wizard", "target": "Next", "max_clicks": 3})
+    assert done.ended == "unsafe" and "no frame came" in done.text and nothing.closed and len(calls) == 2
+    source = CoverSource()  # a first try that fails and a second that works: it runs
+    opener, calls = opening("the window moved before the helper started", source)
+    done = await loop(Desk(), system="linux", frames=opener)({"app": "Wizard", "target": "Next", "max_clicks": 2})
+    assert done.clicks == 2 and len(calls) == 2 and done.record["frames_first"].startswith("the window moved")
+    opener, calls = opening(Refused("the screen stream helper follows cover rules 0, this bridge needs 1"))
+    done = await loop(Desk(), system="linux", frames=opener)({"app": "Wizard", "target": "Next", "max_clicks": 2})
+    assert done.ended == "unsafe" and "cover rules 0" in done.text and len(calls) == 1  # refused: not again
+
+
+async def test_off_linux_the_control_mode_opens_no_stream():
+    for system in ("darwin", "win32"):
+        desk = Desk()
+        opener, calls = opening(CoverSource())
+        done = await loop(desk, system=system, frames=opener)({"app": "Wizard", "target": "Next", "max_clicks": 2})
+        assert done.clicks == 2 and calls == [], system
+
+
+def holds(held, now, late):
+    if late[0]:
+        now[0] += late[0]
+        late[0] = 0
+    return held[0]
+
+
+async def test_on_linux_a_pause_your_input_the_time_limit_or_an_old_picture_during_the_cover_read_sends_no_click():
+    from openskydive_bridge.watch_click import MAX_AGE
+
+    for what in ("pause", "input", "time", "age"):
+        now, held, hands, late = [100.0], [0], Hands(), [0.0]
+
+        def during(n, what=what, now=now, held=held, hands=hands, late=late):
+            if what == "age" and n >= 2:  # time passes just after each read from the second on (in the
+                late[0] = MAX_AGE + 0.1  # first question after it): read again once, then too slow
+            elif what == "time" and n == 2:  # just after the second read the 1 s limit is reached; the picture,
+                late[0] = MAX_AGE  # exactly MAX_AGE old, is not yet too old
+            elif n == 2:  # while the second click's cover read runs
+                if what == "pause":
+                    held[0] = 1
+                elif what == "input":
+                    hands.after = 0
+
+        opener, _ = opening(CoverSource(during=during))
+        desk = Desk()
+        done = await loop(desk, system="linux", frames=opener, clock=lambda now=now: now[0], watch=hands,
+                          holds=lambda held=held, now=now, late=late: holds(held, now, late))(
+            {"app": "Wizard", "target": "Next", "max_clicks": 5, "max_seconds": 1 if what == "time" else 30})
+        ended = {"pause": "paused", "input": "user_input", "time": "limit_seconds", "age": "too_slow"}[what]
+        assert done.ended == ended and done.clicks == 1 == len(clicks(desk)), (what, done.ended, done.clicks)

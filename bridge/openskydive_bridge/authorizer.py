@@ -179,16 +179,37 @@ def _number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+# The driver methods that take a BRIDGE_ONLY option (Computer.click, App.read).
+_TAKES_BRIDGE_ONLY = frozenset({"click", "read"})
+
+
+def _literal_keys(value: ast.AST) -> bool:
+    """A ``**`` argument whose keys are all written out as strings: ``**{"a": 1}``."""
+    return isinstance(value, ast.Dict) and all(isinstance(key, ast.Constant) and isinstance(key.value, str)
+                                               for key in value.keys)
+
+
 def uses_bridge_only(code: str) -> bool:
-    """Whether the code names a ``BRIDGE_ONLY`` option: as a keyword, or as a string (``**{"observe": ...}``,
-    ``getattr``). Best effort, as code_loop's checks are; what it misses only leaves out a read after a click."""
+    """Whether the code may pass a ``BRIDGE_ONLY`` option: it names one (a keyword, or a string such as
+    ``**{"observe": ...}`` or ``getattr``'s), or it calls ``click`` or ``read``, or something not named, with
+    ``**`` keys that are not written out (``**{k: ...}``, ``**{"obs" + "erve": ...}``, ``**options``). Best
+    effort, as code_loop's checks are (an alias of ``click`` called with built keys is not found); what it misses
+    leaves out the read after a click, or the wait before a picture, and every check before the click stays."""
     try:
         tree = ast.parse(code)
     except (SyntaxError, ValueError):
         return False  # the driver does not run it either
-    return any((isinstance(node, ast.keyword) and node.arg in BRIDGE_ONLY)
-               or (isinstance(node, ast.Constant) and node.value in BRIDGE_ONLY)
-               for node in ast.walk(tree))
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.keyword) and node.arg in BRIDGE_ONLY) or (
+                isinstance(node, ast.Constant) and node.value in BRIDGE_ONLY):
+            return True
+        if isinstance(node, ast.Call):
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else None
+            if (name is None or name in _TAKES_BRIDGE_ONLY) and any(
+                    k.arg is None and not _literal_keys(k.value) for k in node.keywords):
+                return True
+    return False
 
 
 def _no_read_after(keywords: list) -> bool:

@@ -58,3 +58,13 @@ def _driver_patched(monkeypatch, request):
     test_driver_patches.py's to test."""
     if request.node.get_closest_marker("driver_patches") is None:
         monkeypatch.setattr("openskydive_bridge.driver_patches.REQUIRED", {})
+
+
+@pytest.fixture(autouse=True)
+def _driver_without_quick_options(monkeypatch):
+    """Tests run as with a driver that lacks patch 0002's options, whatever is installed and on whatever system: on
+    Windows with the patched driver, the loop's clicks and background reads would carry them, and the tests' code
+    shapes and stand-in reads are the plain ones. Tests of the options set ``driver_options.supported`` themselves."""
+    from openskydive_bridge import driver_options
+
+    monkeypatch.setattr(driver_options, "supported", lambda: False)

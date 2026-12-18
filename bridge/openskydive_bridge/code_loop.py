@@ -290,6 +290,32 @@ def limit_note(seconds: float, offers_watch: bool, was_reset: bool = True) -> st
             + " To wait longer, wait in several shorter calls. " + (WATCH_HINT if offers_watch else STEP_HINT))
 
 
+# A run_plan step is one click, key, typing or wait that run_plan wrote, not the model's code: the notes for a cut step
+# keep the model on run_plan rather than send it to computer_use calls (review of #159, N1).
+PLAN_TYPE_HINT = ("A type step cut short may have typed only part of its text: read the field before typing again, "
+                  "and send long text in several type steps.")
+
+
+def types_text(code: str) -> bool:
+    """Whether a run_plan step's code types text (plan_steps.step_code writes ``.type_text(...)`` for a type step)."""
+    return ".type_text(" in (code or "")
+
+
+def _type_hint(code: str) -> str:
+    return " " + PLAN_TYPE_HINT if types_text(code) else ""
+
+
+def plan_limit_note(seconds: float, was_reset: bool = True, code: str = "") -> str:
+    return (f"Stopped after {seconds:g} s: one run_plan step may not run longer ({INPUT_CALL_LIMIT:g} s for a step "
+            f"that sends input, {READ_CALL_LIMIT:g} s for the rest). " + (RESET_SAID if was_reset else NOT_RESET_SAID)
+            + _type_hint(code) + " The rest of the plan did not run: send it again from this step, in a new plan.")
+
+
+def plan_paused_note(was_reset: bool = True, code: str = "") -> str:
+    return ("Stopped: the user paused the task while this run_plan step ran. " + (RESET_SAID if was_reset else NOT_RESET_SAID)
+            + _type_hint(code) + " Once the task goes on, send the rest of the plan again from this step.")
+
+
 def paused_note(was_reset: bool = True) -> str:
     return ("Stopped: the user paused the task while this call ran. " + (RESET_SAID if was_reset else NOT_RESET_SAID)
             + " Do so once the task goes on.")
@@ -333,13 +359,14 @@ async def _cancel_and_reset(call: asyncio.Future, reset: Callable[[], Awaitable[
 
 
 async def limited(start: Callable[[], Awaitable[Any]], code: str, held: Callable[[], Awaitable[Any]] | None,
-                  *, offers_watch: bool = False, reset: Callable[[], Awaitable[Any]] | None = None) -> Any:
+                  *, offers_watch: bool = False, reset: Callable[[], Awaitable[Any]] | None = None,
+                  plan_step: bool = False) -> Any:
     """The call's own result, or a ``Cut`` when it ran past its limit or ``held()`` came first.
 
     ``held`` waits for the run's next pause or stop (``Authorizer.held``, which says which: "pause" or "stop");
     None where nothing can pause the run. ``reset`` makes the driver kill the worker running the call; it is asked
     for whenever the call is cancelled here, a cancellation of this call (a stop) included, also one that comes
-    while a cut is being wound up.
+    while a cut is being wound up. ``plan_step``: the call is a run_plan step, and its notes say so.
     """
     limit = INPUT_CALL_LIMIT if may_send_input(code) else READ_CALL_LIMIT
     call = asyncio.ensure_future(start())
@@ -362,8 +389,10 @@ async def limited(start: Callable[[], Awaitable[Any]], code: str, held: Callable
         return call.result()  # it ended on its own meanwhile, or failed: as it was
     was_reset = stopping.result()
     if hold is not None and hold in done:
-        return Cut(STOPPED_NOTE if hold.result() == "stop" else paused_note(was_reset))
-    return Cut(limit_note(limit, offers_watch, was_reset))
+        if hold.result() == "stop":
+            return Cut(STOPPED_NOTE)
+        return Cut(plan_paused_note(was_reset, code) if plan_step else paused_note(was_reset))
+    return Cut(plan_limit_note(limit, was_reset, code) if plan_step else limit_note(limit, offers_watch, was_reset))
 
 
 class Worker:

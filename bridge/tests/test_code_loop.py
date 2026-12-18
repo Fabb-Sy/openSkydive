@@ -14,7 +14,9 @@ from openskydive_bridge import code_loop
 from openskydive_bridge.arbiter import Arbiter, pause_button, resume_button, stop
 from openskydive_bridge.code_loop import (
     PAUSED_NOTE,
+    STEP_HINT,
     STOPPED_NOTE,
+    WATCH_HINT,
     Cut,
     limited,
     loop_note,
@@ -564,3 +566,24 @@ def test_a_read_and_a_click_repeated_without_a_loop_statement_are_found(code):
 ])
 def test_a_read_and_a_click_that_run_once_are_not_found(code):
     assert not watches_and_clicks(code)
+
+
+async def test_a_cut_run_plan_step_is_told_as_a_step_and_keeps_the_model_on_run_plan(short):
+    """(review of #159, N1) The computer_use wording sends the model to separate computer_use calls; a run_plan step's
+    note says the rest of the plan did not run and to send the plan again, and only a cut type step adds that its
+    typing may be partial."""
+    typing = 'computer.app("TextEdit").type_text("Hello")'
+    out = await limited(Calls(5), typing, None, reset=Resets(), plan_step=True)
+    assert isinstance(out, Cut) and "one run_plan step may not run longer" in out.note
+    assert "send it again from this step, in a new plan" in out.note and "typed only part of its text" in out.note
+    out = await limited(Calls(5), BLIND, None, reset=Resets(), plan_step=True)
+    assert isinstance(out, Cut) and "one run_plan step may not run longer" in out.note
+    assert "typed only part of its text" not in out.note
+    assert STEP_HINT not in out.note and WATCH_HINT not in out.note
+    arbiter = Arbiter()
+    running = asyncio.ensure_future(limited(Calls(5), BLIND, arbiter.held, reset=Resets(), plan_step=True))
+    await asyncio.sleep(0.02)
+    arbiter.signal(pause_button("Paused"))
+    out = await running
+    assert out.note.startswith("Stopped: the user paused the task while this run_plan step ran.")
+    assert "send the rest of the plan again from this step" in out.note

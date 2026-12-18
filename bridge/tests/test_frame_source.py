@@ -19,6 +19,7 @@ def test_on_linux_the_window_is_taken_by_itself(monkeypatch):
 
     class Module:
         ScreenStreamError = screen_stream.ScreenStreamError
+        LINUX_RULES = screen_stream.LINUX_RULES
 
         @staticmethod
         def offered():
@@ -29,6 +30,8 @@ def test_on_linux_the_window_is_taken_by_itself(monkeypatch):
             return [{"id": 7, "app": "XTerm", "title": "t", "x": 1, "y": 2, "width": 80, "height": 40}]
 
         class ScreenStream:
+            rules = screen_stream.LINUX_RULES  # the helper's cover rules, as the bridge needs them on Linux
+
             def __init__(self, **kw):
                 opened.append(kw)
 

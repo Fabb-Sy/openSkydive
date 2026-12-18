@@ -49,6 +49,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Protocol
 
+from . import driver_options
 from .authorizer import Agreement
 from .hands_off import HandsOff
 from .locate import MIN_SCORE, locate_with
@@ -60,7 +61,9 @@ from .plan_steps import app_handle
 from .point_check import check_code, new_mark, parse
 from .screen_text import Recognizer, filled
 from .same_control import Control, buttons_corner, control, differs, quoted, seen, touches
-from .watch_area import GRACE, AreaClicker, area_preview
+from .frame_source import FrameSource, Refused, missing
+from .watch_area import (COVER_SEND_MAX, FIRST_FRAME_WAIT, GRACE, OPEN_AGAIN, AreaClicker, _tries, area_preview,
+                         cover_now)
 from .window_frames import Frame, frame_from_result, unusable, window_of
 
 TOOL = "watch_and_click"
@@ -232,9 +235,10 @@ QUICK_CLICK = sys.platform == "win32"
 
 def click_code(app: str | int, x: float, y: float, window: int | None = None) -> str:
     """The one click the agreement covers: at (x, y) of the picture of ``window`` (none: only for the probe).
-    Where ``QUICK_CLICK``, with ``observe="none"``: the Authorizer lets that through only for this loop's clicks."""
+    Where ``QUICK_CLICK`` and the driver takes it (``driver_options``), with ``observe="none"``: the Authorizer
+    lets that through only for this loop's clicks."""
     which = "" if window is None else f", window={int(window)}"
-    quick = ', observe="none"' if QUICK_CLICK else ""
+    quick = ', observe="none"' if QUICK_CLICK and driver_options.supported() else ""
     return f"computer.click(target={app_handle(app)}.point(({x:g}, {y:g}){which}){quick})"
 
 
@@ -316,8 +320,10 @@ class WatchAndClick:
         frames=None,
         on_cycle: Callable[[dict], None] | None = None,
     ):
-        """``desk``, ``hands_busy``, ``hands_free``, ``frames`` and ``on_cycle`` are for the area mode alone
-        (``AreaClicker``)."""
+        """``desk``, ``hands_busy``, ``hands_free`` and ``on_cycle`` are for the area mode alone (``AreaClicker``).
+        ``frames`` opens a window's frame source (``frame_source.Opener``): the area mode's pictures and cover
+        check, and on Linux the control mode's cover check before every click (it does not run without one)."""
+        self._frames = frames
         self._read = read
         self._backend = backend
         self._step = step
@@ -367,6 +373,12 @@ class WatchAndClick:
         if note is not None:  # Private mode, dry run, guide: nothing is read or run for a click that cannot happen
             record.update(clicks=0, ended="refused")
             return Clicked(note, ended="refused", record=record)
+        linux = (self._system or sys.platform).startswith("linux")
+        if linux and self._frames is None:  # the driver's picture there shows the window's pixels under a cover
+            record.update(clicks=0, ended="unsafe", frames=missing("linux"))
+            return Clicked(f"Not run: on Linux watch_and_click clicks only with the screen stream, which tells a "
+                           f"window over the control, and there is none here: {record['frames']}.", ended="unsafe",
+                           record=record)
         first: dict = {}
         record["first"] = first
         found = await self._look(app, target, first)
@@ -381,6 +393,24 @@ class WatchAndClick:
         allowed = (box[0] - AREA_SLACK, box[1] - AREA_SLACK, box[2] + AREA_SLACK, box[3] + AREA_SLACK)
         if touches(allowed, buttons_corner(view.content, view.scale, self._system)):
             return self._ended(("buttons", "it is at the window's own close, minimize and zoom buttons"), record)
+        source = None
+        if linux:  # before you are asked: a stream that cannot be had asks nothing
+            source = await self._open_cover(view, window, allowed, record)
+            if isinstance(source, str):
+                record.update(clicks=0, ended="unsafe")
+                detail = source if isinstance(source, Refused) else f"{_tries(record)}. {OPEN_AGAIN}"
+                return Clicked(f"Not run: on Linux watch_and_click clicks only with the screen stream, which tells a "
+                               f"window over the control, and it could not be used ({detail})", ended="unsafe",
+                               record=record)
+        try:
+            return await self._agreed(app, target, x, y, view, window, asked, allowed, seconds, most, record, source)
+        finally:
+            if source is not None:
+                _close(source)
+
+    async def _agreed(self, app, target, x, y, view, window, asked, allowed, seconds, most, record,
+                      source) -> Clicked:
+        """The question, then the loop (``source``: Linux's cover check, else None)."""
         # The agreement: the bridge holds every click to this control's box (with AREA_SLACK), this app, the count and
         # the time, and keeps it until a pause, a stop, a new instruction, the loop's end or the task's.
         token = Agreement(app, allowed, most, float("inf"), self._clock, window=window[0])
@@ -401,11 +431,12 @@ class WatchAndClick:
         token.until = started + seconds
         try:
             return await self._control(app, target, asked, (window, view.content), token, holds, started, seconds,
-                                       most, record)
+                                       most, record, source)
         finally:
             self._revoke(token)
 
-    async def _control(self, app, target, asked, window, token, holds, started, seconds, most, record) -> Clicked:
+    async def _control(self, app, target, asked, window, token, holds, started, seconds, most, record,
+                       source: FrameSource | None = None) -> Clicked:
         (number, title), size = window
         clicks, ended, detail, stale = 0, "", "", 0
         kept: Control | None = None
@@ -449,7 +480,7 @@ class WatchAndClick:
                         ended, detail = "changed", why
                         break
                 ended, detail = await self._click(app, target, view.frame, x, y, cycle, holds, started + seconds,
-                                                  token, number)
+                                                  token, number, source)
                 if ended == "stale":
                     stale += 1
                     if stale < 2:
@@ -509,8 +540,61 @@ class WatchAndClick:
             return "not_found", f"score {point.confidence:.2f}, below the {self._min_score:g} it needs"
         return view, round(point.x), round(point.y), which
 
+    async def _open_cover(self, view, window, box, record: dict) -> FrameSource | str:
+        """Linux: a frame source of the window, its helper told to count a window over the control (``box`` with
+        AREA_SLACK, in the picture's pixels) as covering, once its first frame came; else why not (a ``Refused`` as
+        it came). One more try after a failure, with the same checks: no threshold is eased."""
+        width, height = view.content
+        margins = getattr(view.frame, "margins", None) or (0, 0)
+        part = (min(width, view.image.width - margins[0]), min(height, view.image.height - margins[1]))
+        area = (max(0, box[0]), max(0, box[1]), min(part[0], box[2]), min(part[1], box[3]))
+        why = ""
+        for attempt in range(2):
+            try:
+                opened = await self._run(self._frames, view.frame.caption, window[1], part, area)
+            except Exception as error:  # noqa: BLE001 - no source: it does not run
+                opened = f"the frame source could not open ({type(error).__name__})"
+            if isinstance(opened, Refused):
+                record["frames"] = str(opened)
+                return opened
+            if isinstance(opened, str):
+                why = opened
+            else:
+                try:
+                    shot = await self._run(opened.next, -1, FIRST_FRAME_WAIT)
+                    why = "no frame came" if shot is None else shot if isinstance(shot, str) else ""
+                except Exception as error:  # noqa: BLE001 - a source that fails is not used
+                    why = f"it failed ({type(error).__name__})"
+                if not why:
+                    record["frames"] = "cover check"
+                    return opened
+                _close(opened)
+            record["frames_first" if attempt == 0 else "frames"] = why
+        return why
+
+    async def _cover_ok(self, source: FrameSource, cycle: dict) -> tuple[str, str] | None:
+        """Linux, last before a click: why it may not go (the window moved or went, a window over the control, or
+        that cannot be read fresh enough), else None. As the area mode's (COVER_SEND_MAX, asked once more)."""
+        try:
+            moved = source.window_change()
+        except Exception as error:  # noqa: BLE001 - unknown is not unchanged
+            return "unsafe", f"the screen stream stopped (the frame source failed ({type(error).__name__}))"
+        if moved is not None:
+            return "window_changed", moved
+        why, cover_at = await cover_now(source, self._run, self._clock, cycle)
+        if why is None and cover_at is not None and self._clock() - cover_at > COVER_SEND_MAX:
+            cycle["cover_again"] = True
+            why, cover_at = await cover_now(source, self._run, self._clock, cycle)
+        if why is None and (cover_at is None or self._clock() - cover_at > COVER_SEND_MAX):
+            why = ("cover_unknown", "the read of the windows over the control was too old at the click"
+                   if cover_at is not None else "the screen stream does not tell what is over the control")
+        if why is None:
+            cycle["cover_at"] = cover_at
+        return why
+
     async def _click(self, app: str, target: str, frame: Frame, x: int, y: int, cycle: dict, holds: int,
-                     until: float, token: Agreement, window: int) -> tuple[str, str]:
+                     until: float, token: Agreement, window: int, source: FrameSource | None = None
+                     ) -> tuple[str, str]:
         """One click, through the bridge with the agreement; an end reason and its detail when it must stop instead."""
         if self._last_click is not None:
             wait = self._last_click + MIN_GAP - self._clock()
@@ -537,6 +621,25 @@ class WatchAndClick:
         note = await self._authorize(title, code, repeat=token)
         if note is not None:
             return "held", note
+        if source is not None:
+            why = await self._cover_ok(source, cycle)
+            if why is not None:
+                return why
+            # The cover read can take up to COVER_WAIT: what may have come meanwhile, as the area mode's _stop.
+            if self._holds() != holds:
+                return "paused", ""
+            if self._watch.user_active():
+                return "user_input", ""
+            now = self._clock()
+            if now >= until:
+                return "limit_seconds", ""
+            age = now - frame.taken_at
+            if age > MAX_AGE:
+                return "stale", f"the picture was {age:.1f} s old when the click would have gone"
+            cover_age = self._clock() - cycle["cover_at"]
+            cycle["cover_age_ms"] = round(cover_age * 1000, 1)
+            if cover_age > COVER_SEND_MAX:
+                return "cover_unknown", f"the read of the windows over the control was {cover_age:.3f} s old"
         self._watch.acting()
         started = self._last_click = self._clock()
         try:
@@ -574,7 +677,17 @@ _WHY = {
     "changed_while_asked": "the control changed while you were asked, so nothing was clicked",
     "changed": "the control changed or moved",
     "edge": "the target is too near the window's edge to keep its look",
+    "unsafe": "nothing here can tell whether a window is over the control",
+    "covered": "something came over the control",
+    "cover_unknown": "whether another window was over the control could not be read",
 }
+
+
+def _close(source: FrameSource) -> None:
+    try:
+        source.close()
+    except Exception:  # noqa: BLE001 - the helper ends with its own exit
+        pass
 
 
 def _arguments(arguments: object) -> tuple[str | int, str, float, int, object] | str:

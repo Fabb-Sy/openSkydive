@@ -6,7 +6,7 @@ touch the mouse or keyboard while it runs (the preflight prints the estimated sc
 ```sh
 python3 qa/live/run.py --preflight-only   # check the preconditions only
 python3 qa/live/run.py --smoke-only       # preconditions + smoke check (~20 s, no cloud, clicks Calculator's AC once)
-python3 qa/live/run.py                    # calc and form with the default agent, 1 cold + 3 warm runs each
+python3 qa/live/run.py                    # calc and form with the classic agent (`default`), 1 cold + 3 warm runs each
 python3 qa/live/selftest.py               # offline check of the reset, success and verdict rules (no screen, no cloud)
 python3 qa/live/e2e.py                    # two checks through the app's own window (needs the debug app)
 ```
@@ -42,12 +42,16 @@ two checks that need `openskydive` importable. Where `agent/` is present they ru
 
 ### Agent values
 
-- `default`: the default agent with provider `custom`, Anthropic's OpenAI-compatible endpoint through the
+- `default`: the classic agent (`OPENSKYDIVE_AGENT=classic`, computer-use's own, the bridge's default until the
+  jiuwen agent became it) with provider `custom`, Anthropic's OpenAI-compatible endpoint through the
   recording proxy (no prompt caching). The baseline's configs use this one.
-- `default:anthropic`: the default agent with provider `anthropic`, so the bridge uses openJiuwen's Anthropic
+- `default:anthropic`: the classic agent with provider `anthropic`, so the bridge uses openJiuwen's Anthropic
   client with prompt caching; `anthropic_proxy.py` points that provider's address at the recording proxy for
   the run (QA only). `summary.json` then shows each run's `cache_read_tok` and `cache_write_tok`.
-- `fast`: the fast agent, only where `agent/` is present.
+- `jiuwen`: the jiuwen agent, the bridge's default, with provider `custom` through the recording proxy. No baseline
+  of its own yet: compare it with `default` in the same run.
+- `fast`: the fast agent, only where `agent/` is present, and only for the `click` task: the bridge has no fast
+  agent, so `calc` and `form` refuse it.
 
 ## Preconditions (checked by the preflight; it stops on any)
 
@@ -55,7 +59,7 @@ two checks that need `openskydive` importable. Where `agent/` is present they ru
 - `bridge/.venv` with this repository's `bridge` installed editable and the openJiuwen computer-use agent
   (`scripts/setup-agent.sh`). It must import this repository's `bridge/` unchanged; the preflight compares
   them. Do not rerun `scripts/setup-agent.sh` on a working setup: it rebuilds the driver, which then needs new
-  grants. The venv must not carry a driver-redirect `.pth`: the default agent drives the desktop from an MCP
+  grants. The venv must not carry a driver-redirect `.pth`: the bridge's agents drive the desktop from an MCP
   child with a minimal environment, and the preflight stops if that child would resolve another driver.
 - Accessibility and Screen & System Audio Recording for the driver (`Jiuwen CUA.app`, at the path the
   preflight prints; it checks both). The suite always uses the driver as installed (`BENCH_GRANTED_DRIVER=0`).
@@ -70,8 +74,8 @@ it, and is refused together with `--smoke-only`; `bridge/.venv/bin/python qa/liv
 
 | Check | For | What it proves |
 | --- | --- | --- |
-| `driver@mcp-env` | default agent | the driver as its MCP child reaches it (minimal environment): Accessibility and Screen Recording. Without Screen Recording nothing fails, the agent works blind from the tree and the form task takes ~4x longer |
-| `calc-click` | default agent | input through the driver takes effect: the key 7 makes the display read 7, then Calculator's All Clear clicked by element makes it read 0 |
+| `driver@mcp-env` | default, jiuwen | the driver as its MCP child reaches it (minimal environment): Accessibility and Screen Recording. Without Screen Recording nothing fails, the agent works blind from the tree and the form task takes ~4x longer |
+| `calc-click` | default, jiuwen | input through the driver takes effect: the key 7 makes the display read 7, then Calculator's All Clear clicked by element makes it read 0 |
 | `driver`, `capture`, `input-tap`, `click-model` | fast agent | see `smoke.py`; skipped without `agent/` |
 
 Agents map to checks in `smoke.AGENT_CHECKS`; an agent value without a line there gets the shared driver checks
@@ -102,7 +106,7 @@ succeed), their times are not.
 ## End-to-end checks
 
 `qa/live/e2e.py` drives the real app the way a person does: the debug build (`npx tauri build --debug --no-bundle`)
-starts its own bridge and the default agent, with a throwaway `OPENSKYDIVE_HOME` (never the real settings or
+starts its own bridge and the bridge's default agent (jiuwen), with a throwaway `OPENSKYDIVE_HOME` (never the real settings or
 keychain), provider `custom` through the recording proxy, microphone off. No voice.
 
 - `ui-text`: type the Calculator request into the app's input, press Return; passes when the app shows the task

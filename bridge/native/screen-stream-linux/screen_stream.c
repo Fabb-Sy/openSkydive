@@ -100,6 +100,11 @@
 
 #define MAGIC 0x5353534Fu  // "OSSS"
 #define VERSION 2u
+// The Linux cover rules this helper follows (H_RULES): the bridge refuses a helper whose rules are not the ones it
+// was written for (an older helper left in the build or the package would apply older rules, unnoticed).
+//   1: InputOnly windows count unless the window manager's (told by the target's frame), the window over the area
+//      named (H_WIN_BY, H_WIN_BY_KIND), the state and its time in one word (H_WIN_STAMP).
+#define RULES 1u
 #define FOURCC_BGRA 0x42475241u
 #define SLOT_TABLE 512
 #define SLOT_META 96
@@ -113,7 +118,10 @@ enum {  // header field offsets
     H_WIN_CHECKED = 176, H_CONFIRM_SEQ = 184, H_CONFIRMED_SEQ = 192, H_CONFIRMED_NS = 200, H_IDLE = 208,
     H_FRONT_SEQ = 216, H_FRONT_PID = 224, H_FRONT_NS = 232, H_FRONT_FLAGS = 240,
     // 248-295: the macOS helper's windows over the area. Linux: the window over it, under H_WIN_SEQ (set_window).
-    H_WIN_BY = 296, H_WIN_BY_KIND = 304,
+    H_WIN_BY = 296, H_WIN_BY_KIND = 304, H_RULES = 312,
+    // The window's state and when its read began, in one aligned 64-bit word (time_ns << 3 | state), stored at
+    // once: a reader that loads it in one go has a state and its time that belong together, with no lock.
+    H_WIN_STAMP = 320,
 };
 enum {  // per-slot meta offsets
     S_GEN = 0, S_SEQ = 8, S_DISPLAY_NS = 16, S_PUBLISH_NS = 24, S_ARRIVAL_NS = 32, S_PTS_NS = 40,
@@ -699,6 +707,7 @@ static void make_slots(int w, int h, double rx, double ry, double rw, double rh,
     memset(base, 0, PAGE);
     put32(H_MAGIC, MAGIC);
     put32(H_VERSION, VERSION);
+    put64(H_RULES, RULES);
     put32(H_WIDTH, (uint32_t)w);
     put32(H_HEIGHT, (uint32_t)h);
     put32(H_BPR, (uint32_t)bytes_per_row);
@@ -729,9 +738,11 @@ static void set_window(Bounds b) {
     putf(H_WIN_W, b.w);
     putf(H_WIN_H, b.h);
     put64(H_WIN_STATE, b.state);
-    put64(H_WIN_CHECKED, b.at ? b.at : now_ns());  // the bridge reads the cover state's age from it
+    uint64_t at = b.at ? b.at : now_ns();
+    put64(H_WIN_CHECKED, at);  // as H_WIN_STAMP's time
     put64(H_WIN_BY, b.by);
     put64(H_WIN_BY_KIND, b.by_kind);
+    __atomic_store_n((uint64_t *)(base + H_WIN_STAMP), at << 3 | (b.state & 7), __ATOMIC_RELEASE);
     fence();
     put64(H_WIN_SEQ, g + 2);
 }
