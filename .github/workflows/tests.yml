@@ -150,11 +150,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: X11 development files, Xvfb, openbox, xterm, xdotool
+      - name: X11 development files, Xvfb, openbox, xterm, xdotool, xwininfo (x11-utils)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq build-essential pkg-config libx11-dev libxext-dev libxcomposite-dev \
-            libxdamage-dev xvfb openbox xterm xdotool
+            libxdamage-dev xvfb openbox xterm xdotool x11-utils
       - run: python -m pip install --quiet -e ".[dev]" numpy
       - run: scripts/build-screen-stream.sh
         working-directory: .
