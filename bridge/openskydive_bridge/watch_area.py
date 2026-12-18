@@ -1234,10 +1234,17 @@ def _tries(record: dict) -> str:
     return _no_paths(f"{last}; the first try: {first}" if first and first != last else str(last))
 
 
+# A Windows path (a drive or a UNC share): its folders may hold spaces, its last part ends at a space.
+_WINDOWS_PATH = r"(?:\b[A-Za-z]:[\\/]|\\\\)(?:[^\\/\n;,()'\"\[\]]+[\\/])*[^\\/\s;,()'\"\[\]]*"
+
+
 def _no_paths(text: str) -> str:
-    """``text`` with every absolute path left out (the helper's, from ``offered`` or an OSError's words)."""
-    text = re.sub(r"\s*[\(\[]\s*'?(?:/|~/)[^)\]]*[\)\]]", "", text)  # "(/usr/lib/...)", "[helper /x, exit 1]"
-    return re.sub(r"(?<![\w.~/-])'?(?:/|~/)[^\s'\",;)\]]+'?", "a file", text)
+    """``text`` with every absolute path left out (the helper's, from ``offered`` or an OSError's words), on any
+    system; a URL stays."""
+    # "(/usr/lib/...)", "[helper /x, exit 1]", "(C:\\...)"
+    text = re.sub(r"\s*[\(\[]\s*'?(?:/|~/|[A-Za-z]:[\\/]|\\\\)[^)\]]*[\)\]]", "", text)
+    text = re.sub(rf"'?{_WINDOWS_PATH}'?", "a file", text)
+    return re.sub(r"(?<![\w.~/:\\-])'?(?:/|~/)[^\s'\",;)\]]+'?", "a file", text)  # not a URL's "://"
 
 
 def _window_part(looked: Look) -> tuple[tuple[int, int], Any]:

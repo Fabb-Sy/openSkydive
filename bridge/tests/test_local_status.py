@@ -45,7 +45,7 @@ def test_without_the_screen_stream_windows_reads_every_cycle_and_linux_has_no_ar
     assert found["watch_and_click"] is True
     assert found["stream"] == (r"the area mode reads the window every cycle, more slowly: "
                                r"the screen stream helper is not built (~\osk\screen-stream-win\helper.exe)")
-    assert stream_effect("linux", "no X11").startswith("the area mode (region) is not offered: ")
+    assert stream_effect("linux", "no X11").startswith("the area mode (region) does not run: ")
 
 
 def test_linux_without_text_recognition_offers_locate_only(monkeypatch) -> None:
@@ -69,6 +69,23 @@ def test_a_users_folder_becomes_home_whatever_its_spaces_and_slashes() -> None:
     assert without_paths("(/Users/someone)", nowhere) == "(~)"
     assert without_paths(r"in D:\Data\me\x and E:\data\me\y", r"D:\Data\me") == r"in ~\x and …\y"
     assert without_paths("in /srv/me/x", "/srv/me") == "in ~/x"
+
+
+def test_a_users_folder_with_a_comma_an_apostrophe_or_brackets_in_its_name_is_left_out_whole() -> None:
+    nowhere = "/nobody"
+    assert without_paths("/Users/o'brien/x/model.bin missing", nowhere) == "~/x/model.bin missing"
+    assert without_paths("in /home/smith, john/.cache/x now", nowhere) == "in ~/.cache/x now"
+    assert without_paths(r"in C:\Users\Ann (Work)\x\m.bin now", nowhere) == r"in ~\x\m.bin now"
+    assert without_paths("in /home/o'brien now", nowhere) == "in ~ now"
+    assert without_paths("in /Users/a,b now", nowhere) == "in ~ now"
+    assert without_paths("(/Users/someone), then", nowhere) == "(~), then"
+
+
+def test_a_url_with_home_or_users_in_it_stays() -> None:
+    for url in ("https://example.com/home/x/page", "https://example.com/Users/x/page"):
+        assert without_paths(f"see {url} now", "/nobody") == f"see {url} now"
+    assert without_paths("see https://example.com/home/me/page now", "/home/me") == (
+        "see https://example.com/home/me/page now")
 
 
 def test_other_folders_keep_their_last_part_and_urls_stay() -> None:

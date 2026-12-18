@@ -945,3 +945,16 @@ async def test_on_linux_the_desktops_own_ui_over_the_control_ends_it_without_the
     done = await loop(desk, system="linux", frames=opener)({"app": "Wizard", "target": "Next", "max_clicks": 3})
     assert done.ended == "covered" and done.clicks == 0 and clicks(desk) == []
     assert "overview" in done.text and "openSkydive's own bar" not in done.text
+
+
+@pytest.mark.parametrize("said, left", [
+    ("see https://example.com/help/stream for how", "see https://example.com/help/stream for how"),
+    (r"the helper C:\Program Files\openSkydive\screen-stream.exe failed", "the helper a file failed"),
+    (r"not built (C:\Users\Ann Smith\osk\helper.exe); run the build", "not built; run the build"),
+    (r"on \\server\share\osk\helper.exe now", "on a file now"),
+    ("open /usr/lib/x.so failed", "open a file failed"),
+])
+def test_paths_are_left_out_of_a_reason_and_urls_are_not(said, left):
+    from openskydive_bridge.watch_area import _no_paths
+
+    assert _no_paths(said) == left

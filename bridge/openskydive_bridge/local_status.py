@@ -25,8 +25,13 @@ CLASSIC_CHOSEN = (f"the classic agent is chosen ({AGENT_VARIABLE}={CLASSIC}); on
 # Characters that end a path in a sentence; a folder in the middle of one may hold spaces.
 _END = r"\s;,()'\""
 _STOP = r";,()'\"\n"
-# A user's own folder, on any machine: written as ~.
-_USERS = re.compile(rf"(?i)(?:\b[a-z]:[\\/]Users|/Users|/home)[\\/][^\\/{_STOP}]+")
+# Not inside a URL or another path: what may come before a path's first slash.
+_NOT_AFTER = r"(?<![\w.:/~\\-])"
+# A user's own folder, on any machine: written as ~. The name is everything up to the next slash (commas,
+# apostrophes, brackets and spaces too); with no slash after it, up to a space, less any closing punctuation. A few
+# words more may go with it, never a part of the name.
+_USERS = re.compile(rf"(?i)(?:\b[a-z]:[\\/]Users|{_NOT_AFTER}/Users|{_NOT_AFTER}/home)[\\/]"
+                    r"""(?:[^\\/\n]+(?=[\\/])|[^\\/\s]*[^\\/\s)\]'",;.:])""")
 # Other folders, kept to their last part: Windows (either slash), a UNC share, POSIX (not a URL's //, not ~).
 _WINDOWS = re.compile(rf"\b[A-Za-z]:[\\/](?:[^\\/{_STOP}]+[\\/])*([^\\/{_END}]*)")
 _UNC = re.compile(rf"\\\\[^\\{_END}]+\\(?:[^\\{_STOP}]+\\)*([^\\{_END}]*)")
@@ -39,7 +44,7 @@ def without_paths(text: str, home: str | None = None) -> str:
     home = home if home is not None else str(Path.home())
     if len(home) > 1:
         for form in {home, home.replace("\\", "/")}:
-            text = re.sub(re.escape(form) + r"(?=[\\/]|\b|$)", "~", text, flags=re.IGNORECASE)
+            text = re.sub(_NOT_AFTER + re.escape(form) + r"(?=[\\/]|\b|$)", "~", text, flags=re.IGNORECASE)
     text = _USERS.sub("~", text)
     text = _UNC.sub(lambda found: "…\\" + found.group(1), text)
     text = _WINDOWS.sub(lambda found: "…\\" + found.group(1), text)
@@ -74,7 +79,7 @@ def stream_effect(system: str, why: str | None) -> str | None:
     if why is None:
         return None
     if system.startswith("linux"):
-        return f"the area mode (region) is not offered: {why}"
+        return f"the area mode (region) does not run: {why}"
     return f"the area mode reads the window every cycle, more slowly: {why}"
 
 

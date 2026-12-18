@@ -532,12 +532,12 @@ fn the_local_model_on_is_ok_says_it_loads_at_first_use_and_what_the_area_mode_do
     );
     let without_stream = with_local_model(
         Some(LocalModel {
-            stream: Some("the area mode (region) is not offered: no X11".into()),
+            stream: Some("the area mode (region) does not run: no X11".into()),
             ..on()
         }),
         false,
     );
-    assert!(without_stream.text.ends_with("first use); the area mode (region) is not offered: no X11."));
+    assert!(without_stream.text.ends_with("first use); the area mode (region) does not run: no X11."));
 }
 
 #[test]
