@@ -446,3 +446,16 @@ def test_the_prompt_says_how_to_check_a_typed_sum_and_to_end_with_done():
     assert "check the result on the last one (`text 84` after =)" in text
     assert "always set `done: true` and a `summary`" in text
     assert "cmd's copy, cut, paste, undo, redo, select all and find" in text
+
+
+def test_the_prompt_offers_run_plan_from_a_screenshot_too():
+    """(qa/demo 12-18) On pages drawn in a canvas there is no tree, and the model never chose run_plan while
+    its section began 'Once you have read an app's tree'; it batched the same clicks in computer_use code."""
+    from openskydive_bridge.plan_steps import PROMPT_SECTION, TOOL_DESCRIPTION
+
+    text = " ".join(PROMPT_SECTION.split())
+    assert "Once you have read an app's tree or its screenshot" in text
+    assert "rather than one computer_use call per step or the same steps batched in one computer_use code block" in text
+    assert "place the steps with `at` and check them with `region_change`" in text
+    assert TOOL_DESCRIPTION.startswith("Use this instead of a computer_use code block")
+    assert "latest screenshot (`at` points)" in TOOL_DESCRIPTION

@@ -15,6 +15,8 @@ Rules, as the bridge had them before the arbiter (each has a test in test_sessio
 * Resume applies only to a paused run, and clears holds no stronger than itself.
 * A stop ends the run for good; nothing is admitted after it.
 * A new run starts unpaused.
+* A pause also cancels the computer_use call under way (``held``, code_loop.limited), not only the
+  step after it; a stop cancels the whole run, that call included.
 * A new instruction for the running task (steer) goes to the agent if it can take one mid-run;
   it changes no hold. If the agent cannot, the caller starts the task over as before.
 """
@@ -77,6 +79,7 @@ class Arbiter:
         self._confirming = confirming  # whether a question to you is open now
         self._free = asyncio.Event()
         self._free.set()
+        self._held = asyncio.Event()  # set while something holds the run: the opposite of _free
         self._hold: Signal | None = None
         self._stopped = False
         self._say: Callable[..., None] = lambda kind, **fields: None
@@ -94,6 +97,7 @@ class Arbiter:
         self._say, self._on_resume, self._steer = say, on_resume, steer
         self._hold, self._stopped = None, False
         self._free.set()
+        self._held.clear()
 
     @property
     def paused(self) -> bool:
@@ -110,6 +114,7 @@ class Arbiter:
             case Action.STOP:
                 self._stopped = True
                 self._free.clear()
+                self._held.set()
                 self.epoch += 1
                 return True
             case Action.PAUSE:
@@ -119,6 +124,7 @@ class Arbiter:
                     return False
                 self._hold = signal
                 self._free.clear()
+                self._held.set()
                 self.epoch += 1
                 self._say("paused", reason=signal.reason, resumable=True)
                 return True
@@ -133,6 +139,7 @@ class Arbiter:
                 self._on_resume()
                 self._hold = None
                 self._free.set()
+                self._held.clear()
                 return True
         return False
 
@@ -140,3 +147,9 @@ class Arbiter:
         """Wait until nothing holds the run, also if it was held again before this waiter woke."""
         while not self._free.is_set():
             await self._free.wait()
+
+    async def held(self) -> str:
+        """Wait until something holds the run: "stop" or "pause". Work under way that must not go on then (a
+        computer_use call, code_loop.limited) is cancelled when this returns."""
+        await self._held.wait()
+        return "stop" if self._stopped else "pause"

@@ -767,8 +767,13 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
         .content_protected(hidden_from_capture())
         .accept_first_mouse(true)
         .inner_size(600.0, 92.0)
-        .effects(glass_effect())
-        .build()?;
+        .effects(glass_effect());
+    // On Linux a window that is not resizable stays at least 200 pixels tall (GTK), as the edge ring's strips did:
+    // the bar's pill (48 px while a task acts) kept a 200 px window, and its clear lower part lay over the window
+    // being worked on, so the screen stream counted that window as covered. The bar has no frame to drag it larger.
+    #[cfg(target_os = "linux")]
+    let bar = bar.resizable(true);
+    let bar = bar.build()?;
     round_corners(&bar);
     let ink = WebviewWindowBuilder::new(app, INK, WebviewUrl::App("index.html?view=ink".into()))
         .title("openSkydive ink")

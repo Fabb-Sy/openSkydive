@@ -21,6 +21,7 @@ are in rails that are tested with stand-ins.
 """
 
 import asyncio
+import ast
 import logging
 from typing import Any
 
@@ -41,6 +42,37 @@ DESCRIPTION = "Operates desktop applications for the user through their user int
 ABORT_WAIT = 0.5
 # What a computer_use call of a reply gets in place of running once the user gave a new instruction.
 STEERED_NOTE = "Not run: the user gave a new instruction, which comes next. Read it before acting again."
+# Tools of their own that a model wrote as methods inside computer_use code (desktop 12-18:
+# computer.app("Google Chrome").watch_and_click(...) failed in the driver in 5 ms and cost a model call).
+OWN_TOOLS = ("watch_and_click", "locate", "run_plan")
+
+
+def _own_tool_called(code: str) -> str | None:
+    """The first of OWN_TOOLS that the code calls, by name or as a method; text in strings does not count."""
+    try:
+        tree = ast.parse(code or "")
+    except (SyntaxError, ValueError):
+        return None  # the driver answers unreadable code itself
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else None
+            if name in OWN_TOOLS:
+                return name
+    return None
+
+
+def own_tool_in_code(code: str) -> str | None:
+    """The note for computer_use code that calls one of this agent's own tools as if it were in the SDK, else None."""
+    name = _own_tool_called(code)
+    if name is None:
+        return None
+    return (f"Not run: `{name}` is a tool of its own, not part of the computer_use SDK (no computer or App object "
+            f"has it). Call the `{name}` tool directly, as its own tool call with its own arguments, not inside "
+            f"computer_use code. If `{name}` is not among your tools, it is not offered here: do the step with "
+            f"computer_use instead.")
+
+
 # How long one driver call of a plan may take; the bridge's question before it is not counted.
 DRIVER_TIMEOUT = 120.0
 
@@ -240,6 +272,8 @@ class JiuwenAgent(RealAgent):
         local, local_prompt = local_tools(
             self._env, call, self._gated, self._record_local, step=step, holds=self.holds, front=front_reader(),
             look=self._looked, **self._agreement_hooks())
+        self._offers_watch = any(getattr(getattr(tool, "card", None), "name", None) == "watch_and_click"
+                                 for tool in local)
         options = {
             "card": card,
             "tools": [*toolkit.tools,
@@ -269,7 +303,7 @@ class JiuwenAgent(RealAgent):
         from .real_agent import _list_apps_rail
 
         return [SteeringRail(self._steering), PlanRail(self._plans), _list_apps_rail(lambda: self._refresher),
-                _authorize_rail(self._gated), HintRail(toolkit),
+                _authorize_rail(self._gated, lambda: self._offers_watch), HintRail(toolkit),
                 TimingRail(lambda: self._run_log)]
 
     def _saw(self, text: str) -> None:
@@ -294,6 +328,9 @@ class JiuwenAgent(RealAgent):
             return blocked
         if self.steered():
             return STEERED_NOTE
+        misused = own_tool_in_code(code)
+        if misused is not None:
+            return misused
         options: dict = {name: True for name, value in
                          (("risky", risky), ("always_ask", always_ask), ("probe", probe)) if value}
         options |= {name: value for name, value in
