@@ -518,8 +518,9 @@ Instead of clicking without that check, `watch_and_click` does not run, and noth
   stream before it asks you, the area mode after your yes;
 - a stream in use stops during the run (the helper ended, its check came too late, or it could not be read).
 
-Each ends with `unsafe` and says why, except a stream that stops in the control mode: its next cover read finds no
-answer, and the run ends with `cover_unknown`. The reasons name no path of this computer. macOS and Windows are
+Each ends with `unsafe` and says why, except a stream that stops in the control mode: there the next click's check
+of the window's place fails first when it can (`unsafe`), else its cover read finds no answer (`cover_unknown`).
+Either way nothing more is clicked. The reasons name no path of this computer. macOS and Windows are
 unchanged (without the stream, the driver every cycle). Without RapidOCR (the `local-ocr` extra), Linux does not
 offer `watch_and_click` at all.
 
