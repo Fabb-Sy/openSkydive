@@ -62,6 +62,7 @@ while True:
     "def st():\n    return a.read(view='tree').text\nfor pt in pts:\n    computer.click(at=pt)\n    s = st()",
     # Review 12-18: other reads, a fresh element, Enter in place of a click, functions and map.
     "while 'OK' not in app.read_text():\n    app.press_key('Return')",
+    "for _ in range(3):\n    app.read()\n    app.press_key(key=' space ')",
     "for _ in range(9):\n    app.element(3, fresh=True).click()",
     "for _ in range(9):\n    d = app.read_details()\n    app.click(at=d.spot)",
     "class W:\n    def look(self):\n        return app.read()\n    def hit(self, p):\n        app.click(at=p)\n"
@@ -77,6 +78,10 @@ def test_a_loop_that_reads_the_screen_and_clicks_is_found(code):
     "for k in '12*7=':\n    app.press_key(k)",  # keys one by one
     "for _ in range(3):\n    app.element(3).click()",  # an element known before, clicked without a new read
     "for _ in range(3):\n    app.element(3, fresh=False).click()",
+    # Review 12-18: paging through a list and filling a form field by field.
+    'while "End" not in app.read_text():\n    app.press_key("pagedown")',
+    "for n, v in fields:\n    app.element(n, fresh=True).type_text(v)",
+    "for n, v in fields:\n    app.read()\n    app.paste(v)",
     "for _ in range(6):\n    app.scroll(down=3)\n    print(app.read().text)",  # scroll and read
     "import time\nfor _ in range(20):\n    time.sleep(3)\n    if 'Done' in app.read().text:\n        break",  # polling
     "for x in xs:\n    app.click(at=(x, 9))",  # clicks, no read: left to the limit
@@ -267,6 +272,44 @@ async def test_a_reset_that_fails_or_hangs_does_not_hold_the_cut_up(short, monke
 
     for reset in (broken, hangs):
         assert isinstance(await asyncio.wait_for(limited(Calls(5), BLIND, None, reset=reset), 1), Cut)
+
+
+class SlowToEnd(Calls):
+    """A call that takes 50 ms to wind up once cancelled, as a driver call does while its request is torn down."""
+
+    async def __call__(self):
+        try:
+            await asyncio.sleep(self.seconds)
+        except asyncio.CancelledError:
+            self.cancelled = True
+            await asyncio.sleep(0.05)
+            raise
+        return "result"
+
+
+async def test_a_stop_while_a_cut_is_wound_up_still_resets_the_driver():
+    """Review 12-18: a stop landing while a pause's cancelled call was ending skipped the reset."""
+    arbiter, reset = Arbiter(), Resets()
+    call = SlowToEnd(5)
+    running = asyncio.ensure_future(limited(call, BLIND, arbiter.held, reset=reset))
+    await asyncio.sleep(0.02)
+    arbiter.signal(pause_button("Paused"))
+    await asyncio.sleep(0.01)  # the call is being wound up
+    assert call.cancelled and not running.done()
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    assert reset.count == 1
+
+
+async def test_the_note_says_so_when_the_driver_was_not_reset(short):
+    async def refused():
+        return SimpleNamespace(isError=True)
+
+    for reset in (None, refused):
+        note = (await limited(Calls(5), BLIND, None, reset=reset)).note
+        assert "did not confirm that the code's worker was reset" in note and "its Python variables are gone" not in note
+    assert "its Python variables are gone" in (await limited(Calls(5), BLIND, None, reset=Resets())).note
 
 
 async def test_a_call_that_fails_on_its_own_fails_as_before():
