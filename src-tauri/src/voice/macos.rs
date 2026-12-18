@@ -55,10 +55,13 @@ pub struct MacVoice {
     turn: Arc<AtomicU64>,
 }
 
-impl MacVoice {
-    pub fn new() -> Self {
+impl Default for MacVoice {
+    fn default() -> Self {
         Self { active: Arc::new(Mutex::new(None)), turn: Arc::new(AtomicU64::new(0)) }
     }
+}
+
+impl MacVoice {
 
     pub fn status(&self, locale: &str) -> Status {
         match recognizer(locale) {

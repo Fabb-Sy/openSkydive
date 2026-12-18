@@ -92,18 +92,10 @@ impl Utterance {
 }
 
 /// The listener for this system, kept as app state.
+#[derive(Default)]
 pub struct Voice {
     #[cfg(target_os = "macos")]
     engine: macos::MacVoice,
-}
-
-impl Default for Voice {
-    fn default() -> Self {
-        Self {
-            #[cfg(target_os = "macos")]
-            engine: macos::MacVoice::new(),
-        }
-    }
 }
 
 impl Voice {
