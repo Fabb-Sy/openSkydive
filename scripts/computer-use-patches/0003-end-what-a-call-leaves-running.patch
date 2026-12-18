@@ -1,0 +1,358 @@
+What: a computer_use call's code can leave a thread or another program running after the call returns (osascript,
+  xdotool, ctypes in a thread), which goes on acting with nobody checking; the SDK refuses only SDK commands after
+  a call. This ends them: the worker leads its own process group (POSIX) and a reset kills the group (Windows: the
+  worker's Job Object is terminated, where before the reset waited for the job to empty); and at the end of each
+  call the worker reports threads still running or holding the code's functions, and child processes it started,
+  after which the session kills those processes and resets the worker, telling the model why.
+Default behaviour changed: yes, only for code that leaves threads or processes running: its call is marked an
+  error and the worker is reset (its Python variables are cleared). A call that leaves nothing behaves as before.
+Systems: macOS and Linux (process group, child listing: libproc, /proc); Windows (Job termination on reset; the
+  child listing at a call's end is not implemented there yet). Checked on macOS only.
+Driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (scripts/computer-use.ref).
+Upstream: issue/PR: TODO (not filed yet).
+Remove when: the pinned commit ends what a call leaves running, upstream.
+Order: independent of 0002 (click-and-read-without-waits, #156): no file in common; applies with or without it.
+The native helper now leads its own process group too, so that a reset, which kills the worker's group, leaves it
+  to finish its cleanup as before (it holds the worker's lifetime pipe until it has). The one driver test that
+  stood a plain child in for it (test_cancel_during_send_drain_preserves_pending_native_cleanup) starts that child
+  in its own group, as the helper now is.
+Not covered: on macOS a program that leaves the worker's process group by a double fork; native threads that run
+  no Python. openSkydive's bridge refuses code that imports subprocess, os or ctypes before it runs (code_check.py).
+
+diff --git a/computer_use_engine/native/connection.py b/computer_use_engine/native/connection.py
+index da4e5ff..7465437 100644
+--- a/computer_use_engine/native/connection.py
++++ b/computer_use_engine/native/connection.py
+@@ -265,7 +265,9 @@ class Connection:
+                     command,
+                     *driver.get("args", []),
+                 ]
+-                options = dict(pass_fds=tuple(fd for fd in (write_fd, lifetime) if fd >= 0))
++                # Its own process group: a reset kills the worker's group (what the code started), and this
++                # helper finishes its own cleanup, as before, holding the lifetime pipe until it has.
++                options = dict(pass_fds=tuple(fd for fd in (write_fd, lifetime) if fd >= 0), start_new_session=True)
+             child = await asyncio.create_subprocess_exec(
+                 *program,
+                 stdin=asyncio.subprocess.PIPE,
+@@ -282,6 +284,7 @@ class Connection:
+             if write_fd >= 0:
+                 os.close(write_fd)
+         self._child = child
++        _own_child(child.pid)
+         self._child_uses_eof = windows
+         if preview is not None:
+             reader = asyncio.StreamReader()
+@@ -1193,3 +1196,12 @@ class Connection:
+     async def wait_closed(self):
+         if self._retiring is not None:
+             await asyncio.shield(self._retiring)
++
++
++def _own_child(pid):
++    """Tell the worker's leftover check (computer_use_mcp.leftover) that this process is the SDK's own."""
++    try:
++        from computer_use_mcp.leftover import own
++    except ImportError:  # the engine without the MCP worker
++        return
++    own(pid)
+diff --git a/computer_use_engine/native/macos_app.py b/computer_use_engine/native/macos_app.py
+index 43a49c4..948f488 100644
+--- a/computer_use_engine/native/macos_app.py
++++ b/computer_use_engine/native/macos_app.py
+@@ -146,6 +146,7 @@ async def start_app(bundle, *, lifetime_fd, picker_windows=None):
+             stdout=asyncio.subprocess.DEVNULL,
+             stderr=launch_log,
+         )
++        _own_child(launcher.pid)
+         accepted = asyncio.create_task(loop.sock_accept(listener))
+         exited = asyncio.create_task(launcher.wait())
+         try:
+@@ -177,3 +178,12 @@ async def start_app(bundle, *, lifetime_fd, picker_windows=None):
+                 connection[0].close()
+         host.pop_all()  # The asyncio transports now own their end of each pipe.
+         return MacAppProcess(launcher, pid, stdin, stdout, stderr)
++
++
++def _own_child(pid):
++    """Tell the worker's leftover check (computer_use_mcp.leftover) that this process is the SDK's own."""
++    try:
++        from computer_use_mcp.leftover import own
++    except ImportError:  # the engine without the MCP worker
++        return
++    own(pid)
+diff --git a/interface_adapter/mcp/leftover.py b/interface_adapter/mcp/leftover.py
+new file mode 100644
+index 0000000..3f3ee53
+--- /dev/null
++++ b/interface_adapter/mcp/leftover.py
+@@ -0,0 +1,98 @@
++"""What a call's code left running in the worker after it ended: threads running or holding its code, and child
++processes it started.
++
++The SDK refuses commands once a call has ended, but a thread or a program the code started is not the SDK's: it
++can go on acting (ctypes, osascript, xdotool) with nobody checking. The runtime reports what it finds with the
++call's result, and the session resets the worker (its whole process group) when there is any.
++
++Not seen here: native threads that run no Python (made through ctypes), and on macOS a program that left the
++worker's process group (setsid). Both need the code to reach the system past the SDK first.
++"""
++
++import functools
++import os
++import sys
++import threading
++
++AGENT_FILE = "computer-use-agent.py"
++
++# Processes the SDK itself started from the worker (its native helper, an app launcher): not the code's.
++OWNED: set[int] = set()
++
++
++def own(pid: int | None) -> None:
++    if pid is not None:
++        OWNED.add(pid)
++
++
++def _model_code(obj) -> bool:
++    while isinstance(obj, functools.partial):
++        obj = obj.func
++    code = getattr(obj, "__code__", None) or getattr(getattr(obj, "__func__", None), "__code__", None)
++    return code is not None and code.co_filename == AGENT_FILE
++
++
++def _runs_model_code(frame) -> bool:
++    while frame is not None:
++        if frame.f_code.co_filename == AGENT_FILE:
++            return True
++        frame = frame.f_back
++    return False
++
++
++def threads() -> int:
++    """Threads, other than this one, that run the code's functions now or were started to run them."""
++    frames = sys._current_frames()
++    here = threading.get_ident()
++    found = 0
++    known = set()
++    for thread in threading.enumerate():
++        known.add(thread.ident)
++        if thread.ident == here or not thread.is_alive():
++            continue
++        targets = (getattr(thread, "_target", None), getattr(thread, "function", None), type(thread).run)
++        if any(_model_code(target) for target in targets) or _runs_model_code(frames.get(thread.ident)):
++            found += 1
++    # Threads started past the threading module (_thread.start_new_thread) while they run the code.
++    found += sum(1 for ident, frame in frames.items() if ident not in known and _runs_model_code(frame))
++    return found
++
++
++def _children_macos() -> set[int]:
++    import ctypes
++
++    libproc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
++    size = 256
++    while True:
++        buffer = (ctypes.c_int * size)()
++        count = libproc.proc_listchildpids(os.getpid(), buffer, ctypes.sizeof(buffer))
++        if count < 0:
++            return set()
++        # The call returns the number of pids on macOS 14+; older systems returned bytes.
++        pids = count if count <= size else count // ctypes.sizeof(ctypes.c_int)
++        if pids < size:
++            return {buffer[i] for i in range(pids) if buffer[i] > 0}
++        size *= 4
++
++
++def _children_linux() -> set[int]:
++    pids = set()
++    try:
++        for task in os.listdir("/proc/self/task"):
++            with open(f"/proc/self/task/{task}/children") as children:
++                pids.update(int(pid) for pid in children.read().split())
++    except OSError:
++        return set()
++    return pids
++
++
++def children() -> set[int]:
++    """The worker's child processes, the SDK's own left out; empty where they cannot be listed (Windows: the
++    session's Job Object holds them)."""
++    if sys.platform == "darwin":
++        found = _children_macos()
++    elif sys.platform.startswith("linux"):
++        found = _children_linux()
++    else:
++        return set()
++    return found - OWNED
+diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
+index b4c172e..6d4fa46 100644
+--- a/interface_adapter/mcp/runtime.py
++++ b/interface_adapter/mcp/runtime.py
+@@ -18,6 +18,8 @@ import sys
+ from collections import deque
+ from contextvars import ContextVar
+ from dataclasses import replace
++
++from . import leftover as _leftover
+ from itertools import pairwise
+ 
+ from computer_use import Computer
+@@ -1041,6 +1043,10 @@ class Runtime:
+         scope = application_activity_scope.get()
+         if scope:
+             result["activityRetained"] = self.executor.has_activity_scope(scope)
++        threads = _leftover.threads()
++        pids = sorted(_leftover.children() - run.get("childrenBefore", set()))
++        if threads or pids:
++            result["leftover"] = {"threads": threads, "processes": len(pids), "pids": pids}
+         self.send(result)
+         return result
+ 
+@@ -1164,6 +1170,7 @@ class Runtime:
+                 self.task_namespace.pop(name)
+         code, id_ = message["code"], message["executionId"]
+         run = Record(
++            childrenBefore=_leftover.children(),
+             id=id_,
+             active=True,
+             phase="code",
+diff --git a/interface_adapter/mcp/session.py b/interface_adapter/mcp/session.py
+index 6024dba..dcb8fc1 100644
+--- a/interface_adapter/mcp/session.py
++++ b/interface_adapter/mcp/session.py
+@@ -6,6 +6,7 @@
+ import asyncio
+ import logging
+ import os
++import signal
+ import socket
+ import sys
+ from collections import deque
+@@ -29,6 +30,18 @@ from .worker_transport import (
+ CLEANUP_TIMEOUT_SECONDS = 5
+ 
+ RESET_NOTICE = "Execution session cleared. Python variables and handles cleared."
++LEFTOVER_NOTICE = (
++    "The code left {what} running after it ended. The worker was reset to end them: Python variables and handles "
++    "cleared. Do not start threads or other programs in computer_use code."
++)
++
++
++def _kill_group(child):
++    """Kill the worker and every process it started that stayed in its process group (it leads its own)."""
++    try:
++        os.killpg(child.pid, signal.SIGKILL)
++    except (ProcessLookupError, PermissionError, OSError):
++        child.kill()
+ USER_STOP_NOTICE = "Execution stopped by the user (Esc)."
+ 
+ _LOG = logging.getLogger(__name__)
+@@ -401,6 +414,7 @@ class ExecutionSession:
+ 
+             def spawned(child, job, listener):
+                 self._child = child
++                self._job = job
+                 worker.attach(child)
+ 
+                 async def exited():
+@@ -454,6 +468,7 @@ class ExecutionSession:
+                 stderr=asyncio.subprocess.PIPE,
+                 pass_fds=(child_socket.fileno(), life_write),
+                 env=env,
++                start_new_session=True,  # its own process group: a reset kills what its code started too
+             )
+         except BaseException:
+             parent_value.close()
+@@ -568,7 +583,24 @@ class ExecutionSession:
+                         not is_output(block) for block in message["content"]
+                     ):
+                         raise ValueError("Execution process returned invalid output.")
++                    left = message.pop("leftover", None)
++                    if left:
++                        parts = [f"{left.get(kind, 0)} {kind}" for kind in ("threads", "processes") if left.get(kind)]
++                        message["content"].append({"type": "text", "text": LEFTOVER_NOTICE.format(what=" and ".join(parts))})
++                        message["isError"] = True
+                     self._finish(message)
++                    if left:
++                        # A child that left the worker's process group (setsid) is not killed with the group.
++                        for pid in left.get("pids", ()):
++                            if isinstance(pid, int) and pid > 1 and os.name != "nt":
++                                try:
++                                    os.killpg(pid, signal.SIGKILL)
++                                except OSError:
++                                    try:
++                                        os.kill(pid, signal.SIGKILL)
++                                    except OSError:
++                                        pass
++                        self.reset("The code left threads or processes running after it ended.")
+         except Exception as failure:
+             error = failure
+         if self._child is not child:
+@@ -707,7 +739,16 @@ class ExecutionSession:
+         child, self._child = self._child, None
+         if child is not None and child.returncode is None:
+             try:
+-                child.kill()
++                if os.name != "nt":
++                    _kill_group(child)
++                else:
++                    terminate = getattr(getattr(self, "_job", None), "terminate", None)
++                    if callable(terminate):
++                        try:
++                            terminate()  # the worker and what its code started: exited() then finds the job empty
++                        except OSError:
++                            _LOG.debug("Worker job termination did not complete.", exc_info=True)
++                    child.kill()
+             except ProcessLookupError:
+                 _LOG.debug("Worker cleanup or notification did not complete.", exc_info=True)
+         earlier = self._retiring if self._retiring is not None else self._exited
+@@ -736,7 +777,7 @@ class ExecutionSession:
+                 late_worker.stop_startup()
+             if late is not None and late.returncode is None:
+                 try:
+-                    late.kill()
++                    _kill_group(late) if os.name != "nt" else late.kill()
+                 except ProcessLookupError:
+                     _LOG.debug("Worker cleanup or notification did not complete.", exc_info=True)
+             if self._writer is not None:
+diff --git a/interface_adapter/mcp/windows_worker.py b/interface_adapter/mcp/windows_worker.py
+index 3754ad3..5ccb726 100644
+--- a/interface_adapter/mcp/windows_worker.py
++++ b/interface_adapter/mcp/windows_worker.py
+@@ -134,6 +134,7 @@ class WindowsJob:
+             "IsProcessInJob": ([handle, handle, ctypes.POINTER(boolean)], boolean),
+             "OpenProcess": ([uint, boolean, uint], handle),
+             "CloseHandle": ([handle], boolean),
++            "TerminateJobObject": ([handle, uint], boolean),
+         }
+         for name, (arguments, result) in declarations.items():
+             function = getattr(self.kernel, name)
+@@ -181,6 +182,11 @@ class WindowsJob:
+                 return
+             await asyncio.sleep(0.025)
+ 
++    def terminate(self):
++        """End every process in the job: the worker and whatever its code started (a reset)."""
++        if self.handle and not self.kernel.TerminateJobObject(self.handle, 1):
++            raise ctypes.WinError(ctypes.get_last_error())
++
+     def close(self):
+         handle, self.handle = self.handle, None
+         if handle:
+diff --git a/tests/regression/compatibility/test_mcp_worker_failures.py b/tests/regression/compatibility/test_mcp_worker_failures.py
+index 1dfd74b..f9adb38 100644
+--- a/tests/regression/compatibility/test_mcp_worker_failures.py
++++ b/tests/regression/compatibility/test_mcp_worker_failures.py
+@@ -466,8 +466,11 @@ class WorkerFailureTests(unittest.IsolatedAsyncioTestCase):
+             try:
+                 pending = self.session.execute(
+                     "import time, subprocess, sys\n"
++                    # Stands for the native helper, which leads its own process group (connection.py): a reset
++                    # kills the worker's group, and the helper's cleanup keeps the lifetime pipe held.
+                     "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(0.6)'], "
+-                    "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(4,))\n"
++                    "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(4,), "
++                    "start_new_session=True)\n"
+                     "print('native lifetime held')\nwhile True:\n    time.sleep(0.01)",
+                 )
+                 await asyncio.wait_for(entered.wait(), 3)
