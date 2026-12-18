@@ -933,3 +933,15 @@ def test_a_limit_is_told_back_only_when_the_model_gave_it_and_the_run_ended_ther
     from openskydive_bridge.watch_click import _given_limit
 
     assert _given_limit(arguments, ended) == told
+
+
+async def test_on_linux_the_desktops_own_ui_over_the_control_ends_it_without_the_hint_about_our_bar():
+    from openskydive_bridge import shell_ui
+
+    source = CoverSource()
+    source.cover = lambda: (True, shell_ui.OVERVIEW, 0.0)
+    opener, _ = opening(source)
+    desk = Desk()
+    done = await loop(desk, system="linux", frames=opener)({"app": "Wizard", "target": "Next", "max_clicks": 3})
+    assert done.ended == "covered" and done.clicks == 0 and clicks(desk) == []
+    assert "overview" in done.text and "openSkydive's own bar" not in done.text

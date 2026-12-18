@@ -48,7 +48,7 @@ import subprocess
 import sys
 import time
 
-from . import screen_stream
+from . import screen_stream, shell_ui
 from .frame_source import Refused, WindowChanged, Shot
 from .window_frames import app_of
 
@@ -280,14 +280,38 @@ class X11WindowStream(WindowStream):
     stacking order on every event about a top-level window, before every frame and confirmation, and at least every
     50 ms; the loop asks before every click, as on macOS."""
 
-    def __init__(self, stream, content: tuple[int, int], *, sleep=time.sleep, **kwargs):
+    def __init__(self, stream, content: tuple[int, int], *, sleep=time.sleep, shell=None, **kwargs):
+        """``shell``: a ``shell_ui.ShellCheck``, asked around every cover read; None (tests): not asked."""
         super().__init__(stream, content, **kwargs)
         self._nap = sleep
+        self._shell = shell
+
+    def close(self) -> None:
+        try:
+            super().close()
+        finally:
+            if self._shell is not None:
+                self._shell.close()
 
     def cover(self) -> tuple[bool, str | None, float]:
         """As ``CoveredWindowStream.cover``: ``(True, None, age)`` nothing is over the area, by a helper read at most
         ``COVER_GAP`` old; ``(True, why, age)`` a window is; ``(False, why, age)`` it cannot be told: the window is not
-        on screen, the state cannot be read, or no read newer than ``COVER_GAP`` comes within ``COVER_WAIT``."""
+        on screen, the state cannot be read, or no read newer than ``COVER_GAP`` comes within ``COVER_WAIT``.
+
+        The desktop shell's own UI (``shell_ui``) is asked too: the overview before the helper's read, the pointer
+        after it. Open counts as covered; cannot be told, as cannot be told."""
+        if self._shell is not None:
+            said = self._shell.overview()
+            if said is not None:
+                return said[0], said[1], 0.0
+        known, why, since = self._window_cover()
+        if known and why is None and self._shell is not None:
+            said = self._shell.pointer()
+            if said is not None:
+                return said[0], said[1], 0.0
+        return known, why, since
+
+    def _window_cover(self) -> tuple[bool, str | None, float]:
         if self._stream.mode != "window":
             return False, "the stream is not of one window, so what is over the area cannot be told", 0.0
         started = self._now_ns()
@@ -439,6 +463,7 @@ def open_window_stream(caption: str, title: str, content: tuple[int, int], area=
         return CoveredWindowStream(stream, content, ask_cover=lambda: module.read_cover(
             window_id, over, OWN_BUNDLE_ID, timeout=COVER_WAIT, passes=OVERLAY_TITLES))
     if system.startswith("linux"):
-        return X11WindowStream(stream, content, title=x11_title(int(window["id"])) if sys.platform.startswith("linux")
-                               else None)
+        here = sys.platform.startswith("linux")
+        return X11WindowStream(stream, content, title=x11_title(int(window["id"])) if here else None,
+                               shell=shell_ui.open_check() if here else None)
     return WindowStream(stream, content)

@@ -527,15 +527,27 @@ In the control mode openSkydive's own bar, question and mascot count as over the
 bar to step aside; the control mode does not): the run then ends with `covered`, and says to move it or use the
 area mode.
 
-What the cover check does not see, on Linux:
+The desktop shell's own UI, on Linux. GNOME Shell draws its Activities overview, top-bar menus, the Alt-Tab
+switcher, the run dialog and the lock screen inside the compositor, not as windows over the target, so the stream
+does not see them. Two more checks, in both modes, just before every click (with the cover read):
 
-- **What the desktop shell draws itself**: GNOME's Activities overview and its top-bar menus, the Alt-Tab
-  switcher, notification banners, on-screen displays (volume, brightness) and the lock screen's shield are drawn
-  by the compositor, not as windows over the target, so no check tells them. Opened with your keyboard or mouse,
-  your input stops the run first; opened another way (a timer, a notification, a program), a click can go
-  into them. On GNOME 46 in a VM, with the overview opened without input, the area mode was stopped by its
-  check of the app in front in 2 runs of 4, and the control mode in none; each time one click went into the
-  overview, closing it.
+- **The pointer grab, on every X11 desktop**: the shell holds the pointer while that UI is open. The bridge asks the
+  X server for the pointer and lets it go at once; when another program holds it, the click does not go (`covered`,
+  "the desktop's own menu, overview, switcher or lock screen is open"). A drag another program holds, or your own
+  held button, stops it too. For about 0.1 ms per click the bridge holds the pointer: a press in that instant is
+  not delivered.
+- **The overview, on GNOME only** (`XDG_CURRENT_DESKTOP` names GNOME): GNOME Shell's `OverviewActive`, read over
+  the session D-Bus with `gdbus` (at most 0.3 s, before the cover read). Other desktops have no such property; it is not asked there.
+
+An answer that cannot be had (no X display, an X error, no `gdbus`, no answer from GNOME Shell) ends the run with
+`cover_unknown`: the click does not go. On GNOME 46 on Xorg (a VM), the pointer was held in the overview (opened
+by key or over D-Bus), the top-bar and calendar menus, Alt-Tab and the run dialog.
+
+Still not seen, on any desktop:
+
+- **UI the shell shows without holding the pointer**: notification banners, volume and brightness pop-ups, an
+  extension's own pop-ups. A click can go into them. On a desktop other than GNOME, also a shell overview or menu
+  that does not hold the pointer; that was not tried.
 - **The time between the last check and the click**: the click leaves after the last check, and the X server
   delivers it to whatever is there then; a window that appears in that time (a few ms, more on a busy machine)
   gets it.

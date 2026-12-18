@@ -26,6 +26,9 @@ from typing import Callable, Mapping
 log = logging.getLogger(__name__)
 
 SUCCESS = 0
+GRAB_SUCCESS, ALREADY_GRABBED, GRAB_FROZEN = 0, 1, 4  # XGrabPointer's answers (2, 3: invalid time, not viewable)
+GRAB_MODE_ASYNC = 1
+CURRENT_TIME = 0
 ANY_PROPERTY_TYPE = 0
 _LONG_READ = 1024  # 32-bit items read from a property at most (a window id, a pid, a short list)
 
@@ -117,6 +120,13 @@ def load() -> ctypes.CDLL:
     lib.XFlush.argtypes = [ctypes.c_void_p]
     lib.XGetPointerMapping.restype = ctypes.c_int
     lib.XGetPointerMapping.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ubyte), ctypes.c_int]
+    lib.XGrabPointer.restype = ctypes.c_int
+    lib.XGrabPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_uint, ctypes.c_int,
+                                 ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+    lib.XUngrabPointer.restype = ctypes.c_int
+    lib.XUngrabPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    lib.XSync.restype = ctypes.c_int
+    lib.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
     return lib
 
 
@@ -234,6 +244,24 @@ class Display:
             if _errors[0] != before or not same_screen or lost(self._display):
                 return None
         return x.value, y.value, mask.value
+
+    def pointer_taken(self) -> bool | None:
+        """Whether another client holds the pointer (an active grab: the shell's menu, overview or switcher, a
+        drag, a held button): asks for it on the root, and lets it go at once. None when it cannot be told."""
+        with _lock:
+            if not self._display or lost(self._display):
+                return None
+            before = _errors[0]
+            status = self._lib.XGrabPointer(self._display, self.root, 0, 0, GRAB_MODE_ASYNC, GRAB_MODE_ASYNC, 0, 0,
+                                            CURRENT_TIME)
+            if status == GRAB_SUCCESS:
+                self._lib.XUngrabPointer(self._display, CURRENT_TIME)
+            self._lib.XSync(self._display, 0)
+            if _errors[0] != before or lost(self._display):
+                return None
+        if status in (ALREADY_GRABBED, GRAB_FROZEN):
+            return True
+        return False if status == GRAB_SUCCESS else None
 
     def close(self) -> None:
         with _lock:

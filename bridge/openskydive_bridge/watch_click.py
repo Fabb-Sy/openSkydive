@@ -62,6 +62,7 @@ from .point_check import check_code, new_mark, parse
 from .screen_text import Recognizer, filled
 from .same_control import Control, buttons_corner, control, differs, quoted, seen, touches
 from .frame_source import FrameSource, Refused, missing
+from . import shell_ui
 from .region_guard import grid, outside
 from .watch_area import (COVER_SEND_MAX, FIRST_FRAME_WAIT, GRACE, OPEN_AGAIN, AreaClicker, _no_paths, _pasted, _tries,
                          _window_part, area_preview, cover_now)
@@ -603,8 +604,8 @@ class WatchAndClick:
         if moved is not None:
             return "window_changed", moved
         why, cover_at = await cover_now(source, self._run, self._clock, cycle)
-        if why is not None and why[0] == "covered":  # the control mode does not ask openSkydive's bar to step aside
-            return "covered", f"{why[1]}; {OWN_OVER}"
+        if why is not None and why[0] == "covered" and not why[1].startswith(shell_ui.PREFIX):  # it may be our bar:
+            return "covered", f"{why[1]}; {OWN_OVER}"  # the control mode does not ask openSkydive's to step aside
         if why is None and cover_at is not None and self._clock() - cover_at > COVER_SEND_MAX:
             cycle["cover_again"] = True
             why, cover_at = await cover_now(source, self._run, self._clock, cycle)
