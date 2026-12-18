@@ -28,10 +28,14 @@
 //     (XQueryTree, bottom to top): any viewable InputOutput window above the target's top-level that overlaps it
 //     (override-redirect menus and tooltips included; the compositor's overlay excluded) makes the state
 //     WIN_COVERED, in the header and in the frame's slot. So does a viewable InputOnly window there (it draws nothing
-//     but takes the clicks sent where it lies), unless the X server says it is owned by the window manager's process
-//     (X-Resource; the window manager's client is the one root's _NET_SUPPORTING_WM_CHECK names): its screen edges,
-//     hot corners and resize handles. An InputOnly window whose owner cannot be read counts. Nothing is confirmed
-//     while covered. A stacking order that cannot be read counts as covered.
+//     but takes the clicks sent where it lies), unless the X server says it and every window in it are owned by
+//     the window manager's process (X-Resource): its screen edges, hot corners and resize handles. That process is
+//     the owner of the frame the window manager put the target in (the child of root the target lies in), and root's
+//     _NET_SUPPORTING_WM_CHECK must name a window of the same owner. With no frame (no window manager, or the target
+//     a child of root), owners that cannot be read or that differ, every InputOnly window over the area counts. The
+//     trade-off: the window manager's own InputOnly window over the area does not count, yet a click there goes to
+//     the window manager, not the target. H_WIN_BY and H_WIN_BY_KIND say which window counted and what kind it is.
+//     Nothing is confirmed while covered. A stacking order that cannot be read counts as covered.
 //     With --cover-area x,y,w,h (root coordinates, X pixels: the area the loop clicks in, as on macOS) only a
 //     window over that part of the target counts, every window as above, openSkydive's own included; the area
 //     moves with the window. It is rounded outwards to whole pixels. An area that is not four finite numbers with
@@ -108,6 +112,8 @@ enum {  // header field offsets
     H_WIN_SEQ = 128, H_WIN_X = 136, H_WIN_Y = 144, H_WIN_W = 152, H_WIN_H = 160, H_WIN_STATE = 168,
     H_WIN_CHECKED = 176, H_CONFIRM_SEQ = 184, H_CONFIRMED_SEQ = 192, H_CONFIRMED_NS = 200, H_IDLE = 208,
     H_FRONT_SEQ = 216, H_FRONT_PID = 224, H_FRONT_NS = 232, H_FRONT_FLAGS = 240,
+    // 248-295: the macOS helper's windows over the area. Linux: the window over it, under H_WIN_SEQ (set_window).
+    H_WIN_BY = 296, H_WIN_BY_KIND = 304,
 };
 enum {  // per-slot meta offsets
     S_GEN = 0, S_SEQ = 8, S_DISPLAY_NS = 16, S_PUBLISH_NS = 24, S_ARRIVAL_NS = 32, S_PTS_NS = 40,
@@ -116,6 +122,9 @@ enum {  // per-slot meta offsets
 // WIN_COVERED: on screen, but a window above it in the stacking order (a menu, a tooltip and any other
 // override-redirect window included) overlaps it, or that cannot be told. Its own pixels do not show that window.
 enum { WIN_NONE = 0, WIN_ON_SCREEN = 1, WIN_OFF_SCREEN = 2, WIN_GONE = 3, WIN_COVERED = 4 };
+// What made it WIN_COVERED (H_WIN_BY_KIND; H_WIN_BY names the window): a window that draws, an InputOnly one, or a
+// stacking order that could not be read (no window named).
+enum { BY_NONE = 0, BY_INPUT_OUTPUT = 1, BY_INPUT_ONLY = 2, BY_UNREAD = 3 };
 
 #define FRONT_EVERY_NS 10000000ull    // the app in front, read anew
 #define CONFIRM_EVERY_NS 10000000ull  // a round trip that may confirm the newest frame
@@ -363,11 +372,12 @@ typedef struct {
     double x, y, w, h;
     uint64_t state;
     uint64_t at;  // when the read began (state_of; 0: not read now): the answer is at least this new
+    uint64_t by, by_kind;  // WIN_COVERED: the window over it and its kind (BY_*); else 0
 } Bounds;
 
 // The window's bounds in root coordinates and its state; WIN_GONE when the server no longer has it.
 static Bounds bounds_of(Window w) {
-    Bounds b = {0, 0, 0, 0, WIN_GONE, 0};
+    Bounds b = {0, 0, 0, 0, WIN_GONE, 0, 0, 0};
     XWindowAttributes attr;
     unsigned long before = x_errors;
     if (!XGetWindowAttributes(dpy, w, &attr) || x_errors != before) return b;
@@ -500,21 +510,64 @@ static int own_click_through(Window top, int w, int h) {
     return own;
 }
 
-// Whether `w`, an InputOnly window (it draws nothing, but can take the pointer's clicks), is the window manager's: its
-// owner, as the X server tells it (X-Resource), is the process of the client root's _NET_SUPPORTING_WM_CHECK names.
-// 0 when either owner cannot be read, or there is no window manager: then it counts as over the area.
-static int wm_input_only(Window w) {
+// The window manager's process, for `target`: the owner (X-Resource) of the frame it put `target` in, the child of
+// root `target` lies in. Root's _NET_SUPPORTING_WM_CHECK, which any client can set, must name a window of the same
+// owner: it is a cross-check, not the source. -1 (so every InputOnly window over the area counts) when `target` is
+// a child of root itself (no frame: no window manager, an undecorated or override-redirect window under some), when
+// either owner cannot be read, or when they differ.
+static long wm_pid_of(Window target) {
+    unsigned long before = x_errors;
+    Window cur = target, root_return, parent = None, *children = NULL;
+    unsigned int n = 0;
+    for (int depth = 0;; depth++) {
+        int ok = depth < OWN_MOST && XQueryTree(dpy, cur, &root_return, &parent, &children, &n);
+        if (children) XFree(children);
+        children = NULL;
+        if (!ok || x_errors != before || parent == None) return -1;
+        if (parent == root) break;
+        cur = parent;
+    }
+    if (cur == target) return -1;  // no frame
+    long frame_pid = owner_pid(cur);
     unsigned long wm[1];
-    if (cardinals(root, atom("_NET_SUPPORTING_WM_CHECK"), wm, 1) != 1 || !wm[0]) return 0;
-    long wm_pid = owner_pid(wm[0]), pid = owner_pid(w);
-    return wm_pid >= 0 && pid == wm_pid;
+    if (frame_pid < 0 || cardinals(root, atom("_NET_SUPPORTING_WM_CHECK"), wm, 1) != 1 || !wm[0]) return -1;
+    return owner_pid(wm[0]) == frame_pid ? frame_pid : -1;
+}
+
+// Whether `w`, an InputOnly window (it draws nothing, but can take the pointer's clicks), and every window in it are
+// owned by `wm_pid` (wm_pid_of): any client may make a window inside another's, so each one is read, up to OWN_MOST.
+// 0 when `wm_pid` is -1 or any owner or the tree cannot be read: then it counts as over the area.
+static int wm_input_only(Window w, long wm_pid) {
+    if (wm_pid < 0) return 0;
+    Window todo[OWN_MOST];
+    int n = 0, seen = 0;
+    todo[n++] = w;
+    while (n) {
+        Window cur = todo[--n];
+        if (++seen > OWN_MOST || owner_pid(cur) != wm_pid) return 0;
+        Window root_return, parent, *children = NULL;
+        unsigned int count = 0;
+        unsigned long before = x_errors;
+        int ok = XQueryTree(dpy, cur, &root_return, &parent, &children, &count);
+        if (!ok || x_errors != before || n + (int)count > OWN_MOST) {
+            if (children) XFree(children);
+            return 0;
+        }
+        for (unsigned int i = 0; i < count; i++) todo[n++] = children[i];
+        if (children) XFree(children);
+    }
+    return 1;
 }
 
 // Whether a window above `w`, or above any of its ancestors, overlaps `b` (`w`'s bounds, root coordinates); 1 as
 // well when the order cannot be read. Every level is read, up to the root: under a window manager's frame, a
-// virtual root or any other container, a sibling stacked above is over it as much as a top-level is.
-static int covered(Window w, const Bounds *b) {
+// virtual root or any other container, a sibling stacked above is over it as much as a top-level is. `by` and
+// `kind` get the window counted and its kind (BY_*), or 0 and BY_UNREAD when the order cannot be read.
+static int covered(Window w, const Bounds *b, uint64_t *by, uint64_t *kind) {
     unsigned long before = x_errors;
+    long wm_pid = -2;  // read once, at the first InputOnly window over the area
+    *by = 0;
+    *kind = BY_UNREAD;
     for (Window cur = w; cur != root;) {
         Window root_return, parent = None, *children = NULL;
         unsigned int n = 0;
@@ -548,12 +601,22 @@ static int covered(Window w, const Bounds *b) {
             if (!overlaps(px + a.x, py + a.y, aw, ah, b)) continue;
             // An InputOnly window shows nothing, but takes the clicks sent where it lies: over the area it counts,
             // unless it is the window manager's (screen edges, hot corners, its frame's resize handles).
-            hit = a.class == InputOnly ? !wm_input_only(children[i]) : !own_click_through(children[i], aw, ah);
+            if (a.class == InputOnly) {
+                if (wm_pid == -2) wm_pid = wm_pid_of(w);
+                hit = !wm_input_only(children[i], wm_pid);
+            } else {
+                hit = !own_click_through(children[i], aw, ah);
+            }
+            if (hit) {
+                *by = children[i];
+                *kind = a.class == InputOnly ? BY_INPUT_ONLY : BY_INPUT_OUTPUT;
+            }
         }
         if (children) XFree(children);
         if (hit || !above) return 1;  // not in its parent's list: the tree changed under us
         cur = parent;
     }
+    *kind = BY_NONE;
     return 0;
 }
 
@@ -588,7 +651,12 @@ static Bounds state_of(Window w) {
         over.w = cover_w;
         over.h = cover_h;
     }
-    if (b.state == WIN_ON_SCREEN && covered(w, &over)) b.state = WIN_COVERED;
+    uint64_t by = 0, kind = BY_NONE;
+    if (b.state == WIN_ON_SCREEN && covered(w, &over, &by, &kind)) {
+        b.state = WIN_COVERED;
+        b.by = by;
+        b.by_kind = kind;
+    }
     b.at = at;
     return b;
 }
@@ -607,7 +675,7 @@ static size_t slot_offset, slot_stride;
 #define MOST_SIDE 16384  // px a side at most: a slot stays well inside size_t and the reader's 32-bit sizes
 static uint64_t seq, idle_count, frames_seen;
 static int unpublished;
-static Bounds window_now = {0, 0, 0, 0, WIN_NONE, 0};
+static Bounds window_now = {0, 0, 0, 0, WIN_NONE, 0, 0, 0};
 static int notify_fd = -1;
 
 static void make_slots(int w, int h, double rx, double ry, double rw, double rh, uint32_t window_id, uint32_t mode) {
@@ -662,6 +730,8 @@ static void set_window(Bounds b) {
     putf(H_WIN_H, b.h);
     put64(H_WIN_STATE, b.state);
     put64(H_WIN_CHECKED, b.at ? b.at : now_ns());  // the bridge reads the cover state's age from it
+    put64(H_WIN_BY, b.by);
+    put64(H_WIN_BY_KIND, b.by_kind);
     fence();
     put64(H_WIN_SEQ, g + 2);
 }
@@ -870,6 +940,9 @@ static void run_window(void) {
         fail(5, "system", "the X server has no Damage extension");
     if (!XShmQueryExtension(dpy)) fail(5, "system", "the X server has no MIT-SHM (a remote display?)");
 
+    // With or without --own-pid: an InputOnly window's owner is read for the cover too. Before `before`: an X error
+    // while it asks the extensions' versions only leaves them unused (stricter), not the window unnameable.
+    open_own_check();
     Window win = (Window)opts.window;
     XWindowAttributes attr;
     unsigned long before = x_errors;
@@ -883,7 +956,6 @@ static void run_window(void) {
         attr.visual->red_mask != 0xFF0000 || attr.visual->green_mask != 0xFF00 || attr.visual->blue_mask != 0xFF)
         fail(2, "window", "window %lu's pixels are not 24-bit BGR (depth %d)", opts.window, attr.depth);
 
-    open_own_check();  // with or without --own-pid: an InputOnly window's owner is read for the cover too
     XCompositeRedirectWindow(dpy, win, CompositeRedirectAutomatic);  // counted per client: undone when we exit
     XSelectInput(dpy, win, StructureNotifyMask | PropertyChangeMask);
     XSelectInput(dpy, root, SubstructureNotifyMask);  // any top-level mapped, moved, restacked or gone
@@ -918,7 +990,13 @@ static void run_window(void) {
     Bounds found = bounds_of(win);
     set_cover_area(&found);
     Bounds start = state_of(win);
-    if (start.state == WIN_COVERED) fail(2, "window", "window %lu is covered by another window", opts.window);
+    if (start.state == WIN_COVERED) {
+        if (start.by_kind == BY_UNREAD)
+            fail(2, "window", "window %lu: what is over it cannot be read, so it counts as covered", opts.window);
+        fail(2, "window", "window %lu is covered by another window (window 0x%lx, %s)", opts.window,
+             (unsigned long)start.by, start.by_kind == BY_INPUT_ONLY ? "InputOnly: it draws nothing, takes clicks"
+                                                                       : "InputOutput");
+    }
     if (start.state != WIN_ON_SCREEN || start.w != attr.width || start.h != attr.height)
         fail(2, "window", "window %lu changed while the stream started", opts.window);  // the image is of the old size
     make_slots(attr.width, attr.height, start.x, start.y, start.w, start.h, (uint32_t)win, 1);
@@ -954,7 +1032,7 @@ static void run_window(void) {
         if (bounds_event || capture_due || confirm_due || t - last_bounds >= BOUNDS_EVERY_NS) {
             Bounds b = state_of(win);  // read anew before every frame and confirmation: covered is not sticky
             if (b.state == WIN_GONE)
-                b = (Bounds){window_now.x, window_now.y, window_now.w, window_now.h, WIN_GONE, b.at};
+                b = (Bounds){window_now.x, window_now.y, window_now.w, window_now.h, WIN_GONE, b.at, 0, 0};
             if (window_now.state == WIN_COVERED && b.state == WIN_ON_SCREEN) dirty = 1;  // uncovered: a fresh frame
             set_window(b);
             last_bounds = t;
@@ -981,7 +1059,7 @@ static void run_window(void) {
                 // copy is in the order now (the server takes requests in turn), and goes into this frame's slot.
                 Bounds after = state_of(win);
                 if (after.state == WIN_GONE) after = (Bounds){window_now.x, window_now.y, window_now.w, window_now.h,
-                                                              WIN_GONE, after.at};
+                                                              WIN_GONE, after.at, 0, 0};
                 set_window(after);
                 publish(capture_ns, copy_rows, &copy);  // its slot says covered, moved or gone when it is
                 if (clear && after.state == WIN_ON_SCREEN && after.w == start.w && after.h == start.h) {

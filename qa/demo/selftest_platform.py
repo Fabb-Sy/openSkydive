@@ -82,7 +82,7 @@ def install_on_copy() -> None:
     check("local model backend is torch", env.get("OPENSKYDIVE_LOCATE_BACKEND") == "torch")
     env = rd.agent_env("default@pre18", "anthropic/claude-haiku-5.5", 1234)
     check("default agent env unchanged apart from that", "OPENSKYDIVE_LOCATE_BACKEND" not in env and
-          env["OPENSKYDIVE_API_KEY"] == "token-for-the-test")
+          env["OPENROUTER_API_KEY"] == "token-for-the-test")
     import bridge_task
     check("calc control replaced", bridge_task.calc_display is dp.calc_display and bridge_task.windows("x").get("skipped"))
     del os.environ["DEMO_BROWSER"], os.environ["OPENROUTER_API_KEY"]

@@ -90,9 +90,10 @@ FAKE = {
 FAKE_TIMESCALE = {"export": 10, "export-hard": 10, "export-fail": 10}  # the self-test's waits in seconds, not minutes
 AGENTS_REAL = ("default", "jiuwen", "jiuwen+local")
 # The product's default provider (openrouter, OpenAI-compatible client), reached through qa/demo/model_proxy.py: the
-# bridge is set to provider custom with the proxy as its address, which is the same client and request as provider
-# openrouter. The model id is given once, by --model, with no default.
-PROVIDER = "openrouter (the product default) through qa/demo/model_proxy.py; bridge setting OPENSKYDIVE_PROVIDER=custom"
+# bridge is set to provider openrouter and qa/live/anthropic_proxy.py replaces that provider's address with the proxy
+# (QA_OPENROUTER_BASE), so each request is the one a person's bridge sends, prompt-cache marks included. Provider
+# custom at the proxy sent none, and no call read the cache. The model id is given once, by --model, with no default.
+PROVIDER = "openrouter (the product default) through qa/demo/model_proxy.py; bridge setting OPENSKYDIVE_PROVIDER=openrouter"
 KEY_VARIABLE = "OPENROUTER_API_KEY"
 MODEL_INVALID = 3  # a worker's exit code when a run's calls were not answered by the model asked for
 CAPABILITY_INVALID = 4  # a worker's exit code when its configuration's tool was not offered after all
@@ -396,10 +397,10 @@ def agent_env(agent: str, model: str, port: int, src: Path | None = None, watch:
 
     env = live_run.driver_env({"OPENSKYDIVE_MODEL": model})
     for k in ("OPENSKYDIVE_AGENT", "OPENSKYDIVE_API_BASE", "OPENSKYDIVE_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY",
-              KEY_VARIABLE, "QA_ANTHROPIC_BASE", "OPENSKYDIVE_LOCATE", "OPENSKYDIVE_LOCATE_PRELOAD", "OPENSKYDIVE_LOCATE_BACKEND"):
+              KEY_VARIABLE, "QA_ANTHROPIC_BASE", "QA_OPENROUTER_BASE", "OPENSKYDIVE_LOCATE", "OPENSKYDIVE_LOCATE_PRELOAD", "OPENSKYDIVE_LOCATE_BACKEND"):
         env.pop(k, None)
-    env.update(OPENSKYDIVE_PROVIDER="custom", OPENSKYDIVE_API_BASE=f"http://127.0.0.1:{port}/api/v1",
-               OPENSKYDIVE_API_KEY=os.environ[KEY_VARIABLE])
+    env.update(OPENSKYDIVE_PROVIDER="openrouter", QA_OPENROUTER_BASE=f"http://127.0.0.1:{port}/api/v1",
+               **{KEY_VARIABLE: os.environ[KEY_VARIABLE]})
     agent = base_agent(agent)
     if agent.startswith("jiuwen"):
         env["OPENSKYDIVE_AGENT"] = "jiuwen"

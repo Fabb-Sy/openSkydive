@@ -135,7 +135,7 @@ class Reader:
     def __init__(self, desk, recognize):
         self.desk, self.recognize = desk, recognize
 
-    async def __call__(self, app, window=None):
+    async def __call__(self, app, window=None, settle=True):  # settle=False: Windows' background check
         return await self.desk.read(app, window)
 
 

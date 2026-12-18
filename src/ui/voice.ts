@@ -3,9 +3,18 @@ import type { OverlayState } from "../core/overlayState";
 /** Something that turns speech into text. The bar does not care which engine it is. */
 export interface SpeechSource {
   readonly available: boolean;
-  /** `ended` hears listening that stopped on its own, with why; after it the source is no longer available. */
+  /**
+   * `ended` hears listening that stopped on its own, with why. A lasting stop leaves the source unavailable; after a
+   * passing one it stays available, and the next `start` tries again.
+   */
   start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void): void;
   stop(): void;
+}
+
+/** How `voice-ended` arrives from the app: `lasting` waits for a change in System Settings, `passing` may go away. */
+export interface VoiceStopped {
+  reason: string;
+  kind: "lasting" | "passing";
 }
 
 /** What the bar shows about voice: whether it works, why not, and why listening stopped on its own. */
@@ -44,10 +53,9 @@ export class VoiceLink {
     if (wanted) {
       this.source.start(
         (text, final) => this.onText(text, final),
-        (reason) => {
-          this.listening = false;
-          this.sink.ended?.(reason);
-        },
+        // `listening` stays set: no new start until the prompt closes or the mic is turned off and on, so a
+        // passing stop is tried again when the person asks, not in a loop. A lasting one makes the source unavailable.
+        (reason) => this.sink.ended?.(reason),
       );
     } else this.source.stop();
   }
@@ -155,22 +163,24 @@ export class NativeSpeechSource implements SpeechSource, VoiceInfo {
     return this.status.reason;
   }
 
-  /** Why listening stopped on its own (Dictation off, say), or null while it has not. */
+  /** Why listening last stopped on its own (Dictation off, no microphone), or null since it started again. */
   get stopped(): string | null {
     return this.stoppedWhy;
   }
 
   start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void): void {
     this.stop();
+    this.stoppedWhy = null;
     this.unlisten = [
       this.shell.listen("voice-text", (payload) => {
         const heard = payload as { text: string; final: boolean };
         onText(heard.text, heard.final);
       }),
       this.shell.listen("voice-ended", (payload) => {
-        const reason = String(payload);
+        const { reason, kind } = payload as VoiceStopped;
         this.stoppedWhy = reason;
-        this.status = { available: false, reason };
+        // Anything but a named passing stop is taken as lasting: greying the mic out is the safe side.
+        if (kind !== "passing") this.status = { available: false, reason };
         this.stop();
         ended?.(reason);
       }),

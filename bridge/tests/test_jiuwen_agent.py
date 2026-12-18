@@ -389,6 +389,8 @@ async def test_a_stop_during_a_plan_returns_within_a_second(needs_computer_use):
         await agent.close()
         model.close()
     assert _acts(connection) == ['computer.app("Calculator").element(9).click()']
+    # The step's input ends there: the driver was told to reset the worker running it (code_loop.limited).
+    assert connection.resets == 1
 
 
 # ---- the run log ----

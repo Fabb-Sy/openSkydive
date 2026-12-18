@@ -653,6 +653,15 @@ def test_every_click_names_the_window_read_and_the_agreement_holds_it():
     assert revoked[0].window == 0
 
 
+def test_on_windows_every_click_of_the_loop_leaves_out_the_drivers_read_after_it(monkeypatch):
+    from openskydive_bridge import watch_click
+
+    monkeypatch.setattr(watch_click, "QUICK_CLICK", True)
+    desk = Desk(moving(4))
+    done = go(loop(desk), most=3)
+    assert done.clicks == 3 and all(code.endswith(', window=0), observe="none")') for code in clicked(desk))
+
+
 def test_your_input_pauses_the_bridges_run_through_the_real_authorizer():
     from .test_always_ask import authorizer_for
 
@@ -1300,3 +1309,41 @@ def test_the_tool_logs_a_cancelled_calls_record_and_the_area_modes_cycles_as_a_c
     line = jiuwen_local_tools.logged(logged[0].record)
     assert line["cycles"] == len(told) and line["mode"] == "area"
     assert jiuwen_local_tools.logged({"cycles": [{}], "clicks": 1}) == {"cycles": [{}], "clicks": 1}  # control mode
+
+
+# --- Windows: the background driver read does not wait for the last input to paint (driver patch 0002) -------------
+
+class SettleDesk(StreamDesk):
+    """Notes the keywords of every driver read: (settle keywords, was it the background check)."""
+
+    def __init__(self, scenes, **options):
+        super().__init__(scenes, **options)
+        self.settles = []
+
+    async def read(self, app, window=None, **keywords):
+        self.settles.append(keywords)
+        return await super().read(app, window)
+
+
+@pytest.mark.parametrize("system", ["darwin", "win32"])
+def test_only_the_background_check_reads_without_the_settle_wait_and_only_on_windows(system):
+    quick = system == "win32"
+    desk = SettleDesk([{"lit": (2, 3)}], click_takes=0.3)
+    stream = Stream(desk, [{"lit": (2, 3)}] + moving(40, start=3))
+    done = go(loop(desk, frames=stream.open, system=system), most=12)
+    assert "frames_stopped" not in done.record and done.clicks == 12 and len(done.record["checks"]) >= 2
+    # The question's read and the first after the yes wait as before; the background checks (the rest) do not.
+    assert desk.settles[:2] == [{}, {}] and len(desk.settles) >= 4
+    assert desk.settles[2:] == [{"settle": False} if quick else {}] * (len(desk.settles) - 2)
+
+
+def test_a_driver_read_every_cycle_still_waits_for_the_last_input_to_paint():
+    desk = SettleDesk(moving(8))
+    done = go(loop(desk, system="win32"), most=3)
+    assert done.clicks == 3 and desk.settles and all(k == {} for k in desk.settles)
+
+
+def test_the_background_check_waits_only_off_windows():
+    from openskydive_bridge.watch_area import QUICK_CHECK_SYSTEMS
+
+    assert QUICK_CHECK_SYSTEMS == ("win32",)

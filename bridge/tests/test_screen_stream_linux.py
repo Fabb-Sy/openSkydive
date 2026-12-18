@@ -616,19 +616,28 @@ X.XInternAtom.restype = ctypes.c_ulong
 X.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
 X.XChangeProperty.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_int,
                               ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
-X.XMapRaised.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+X.XMapRaised.argtypes = X.XMapWindow.argtypes = X.XAddToSaveSet.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+X.XReparentWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_int, ctypes.c_int]
 X.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
 x, y, w, h = (int(v) for v in sys.argv[1:5])
 flags = set(sys.argv[5:])
+opts = dict(f.split("=") for f in flags if "=" in f)
 dpy = X.XOpenDisplay(None)
 root = X.XDefaultRootWindow(dpy)
 over = Attributes(override_redirect=1)  # where it is, with no frame
+if "frame" in opts:  # as a window manager does: the target (100,100 300x200) into a frame of this client's own
+    target = int(opts["frame"])
+    frame = X.XCreateSimpleWindow(dpy, root, 100, 100, 300, 200, 0, 0, 0)
+    X.XChangeWindowAttributes(dpy, frame, 1 << 9, ctypes.byref(over))
+    X.XAddToSaveSet(dpy, target)  # back to root when this client goes
+    X.XReparentWindow(dpy, target, frame, 0, 0)
+    X.XMapWindow(dpy, frame)
 if "wm" in flags:  # this client claims to be the window manager, as one does: root's _NET_SUPPORTING_WM_CHECK
     check = X.XCreateSimpleWindow(dpy, root, -10, -10, 1, 1, 0, 0, 0)
     prop, kind = X.XInternAtom(dpy, b"_NET_SUPPORTING_WM_CHECK", 0), X.XInternAtom(dpy, b"WINDOW", 0)
     for on in (root, check):
         X.XChangeProperty(dpy, on, prop, kind, 32, 0, ctypes.byref(ctypes.c_ulong(check)), 1)
-parent = root
+parent = int(opts["in"]) if "in" in opts else root  # "in": inside another client's window
 if "focus" in flags:  # as GTK's focus window: 1x1 InputOnly at -1,-1 inside a top level of its own (60x40 at x, y)
     parent = X.XCreateSimpleWindow(dpy, root, x, y, 60, 40, 0, 0, 0xFFFFFF)
     X.XChangeWindowAttributes(dpy, parent, 1 << 9, ctypes.byref(over))
@@ -652,10 +661,15 @@ def _input_only(x, y, w, h, *flags):
     return proc, int(line[1])
 
 
-def _covered_by(target, area, *windows, without=None):
+def _covered_by(target, area, *windows, without=None, says=None):
     """Whether the stream of ``target`` will not start, given ``area``, with ``windows`` ((x, y, w, h, *flags)) made
-    first, in order, each by a process of its own."""
-    procs = [_input_only(*spec)[0] for spec in windows]
+    first, in order, each by a process of its own. Flag "frame" frames ``target``; "in" makes the window inside the
+    one made before. ``says``: words the helper's error must have."""
+    procs, made = [], None
+    for x, y, w, h, *flags in windows:
+        flags = [f"frame={target['id']}" if f == "frame" else f"in={made}" if f == "in" else f for f in flags]
+        proc, made = _input_only(x, y, w, h, *flags)
+        procs.append(proc)
     try:
         time.sleep(0.2)
         try:
@@ -663,6 +677,7 @@ def _covered_by(target, area, *windows, without=None):
             ss.ScreenStream(window_id=target["id"], cover_area=area, extra_args=extra).start().close()
         except ss.ScreenStreamError as error:
             assert "covered" in str(error), error
+            assert says is None or says in str(error), error
             return True
         return False
     finally:
@@ -672,7 +687,7 @@ def _covered_by(target, area, *windows, without=None):
 
 
 def test_another_clients_input_only_window_over_the_area_counts_and_beside_it_does_not(target):
-    assert _covered_by(target, AREA, (170, 190, 40, 30))  # over the area: it would take the click
+    assert _covered_by(target, AREA, (170, 190, 40, 30), says="InputOnly")  # over the area: it would take the click
     assert not _covered_by(target, AREA, (320, 110, 40, 30))  # over the target, outside the area
     assert _covered_by(target, None, (320, 110, 40, 30))  # without an area: anywhere over the window
 
@@ -709,16 +724,31 @@ def bare_server(monkeypatch):
         server.wait()
 
 
+# A test client plays the window manager: it frames the target ("frame"), claims root's _NET_SUPPORTING_WM_CHECK
+# ("wm") and maps an InputOnly window over the area, as KWin's screen edges and Xfwm4's resize handles are. One
+# window manager per test: the target goes back to root when it exits, which is another desktop.
+
 def test_the_window_managers_own_input_only_window_over_the_area_does_not_count(bare_server):
-    # One client is the window manager (root's _NET_SUPPORTING_WM_CHECK) and maps an InputOnly window over the area,
-    # as KWin's screen edges and Xfwm4's resize handles are: the X server says its owner is the window manager's.
-    assert not _covered_by(bare_server, AREA, (170, 190, 40, 30, "wm"))
-    # The window manager claimed, by one client; the InputOnly window another's: it counts.
-    assert _covered_by(bare_server, AREA, (700, 500, 1, 1, "wm"), (170, 190, 40, 30))
+    assert not _covered_by(bare_server, AREA, (170, 190, 40, 30, "wm", "frame"))
+
+
+def test_a_client_that_claims_to_be_the_window_manager_but_did_not_frame_the_target_counts(bare_server):
+    # One client framed the target; another sets _NET_SUPPORTING_WM_CHECK, as any client can, to look like it.
+    assert _covered_by(bare_server, AREA, (700, 500, 1, 1, "frame"), (170, 190, 40, 30, "wm"), says="InputOnly")
+
+
+def test_another_clients_window_inside_the_window_managers_input_only_window_counts(bare_server):
+    assert _covered_by(bare_server, AREA, (170, 190, 40, 30, "wm", "frame"), (0, 0, 10, 10, "in"), says="InputOnly")
+
+
+def test_with_no_frame_around_the_target_every_input_only_window_over_it_counts(bare_server):
+    # The window manager's own, too: with no frame the window manager cannot be told (override-redirect targets,
+    # window managers that do not reparent).
+    assert _covered_by(bare_server, AREA, (170, 190, 40, 30, "wm"))
 
 
 def test_an_input_only_window_whose_owner_cannot_be_read_counts(bare_server):
-    assert _covered_by(bare_server, AREA, (170, 190, 40, 30, "wm"), without="X-Resource")
+    assert _covered_by(bare_server, AREA, (170, 190, 40, 30, "wm", "frame"), without="X-Resource")
 
 
 def test_with_no_window_manager_every_input_only_window_over_the_area_counts(bare_server):

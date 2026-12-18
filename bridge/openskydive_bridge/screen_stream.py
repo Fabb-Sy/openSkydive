@@ -99,6 +99,9 @@ _FRONT = struct.Struct("<4Q")  # frontSeq (lock), pid, read_ns, flags (1: openSk
 _FRONT_AT = 216
 _COVER = struct.Struct("<6Q")  # coverSeq (lock), state, read_ns, count, first window, its pid at 248 (``cover_area``)
 _COVER_AT = 248
+_WINDOW_BY = struct.Struct("<2Q")  # Linux: the window over the area and its kind (WINDOW_BY_*), under windowSeq, at 296
+_WINDOW_BY_AT = 296
+WINDOW_BY_NONE, WINDOW_BY_INPUT_OUTPUT, WINDOW_BY_INPUT_ONLY, WINDOW_BY_UNREAD = 0, 1, 2, 3
 _SLOT = struct.Struct("<6Q4dQ")  # gen, seq, display, publish, arrival, pts, window x, y, w, h, state
 
 # Tracked window states.
@@ -899,13 +902,20 @@ class ScreenStream:
         """The tracked window as the helper last saw it and when that read began (``now_ns``; the Linux helper reads
         it on every event about a top-level window, before every frame and confirmation, and at least every 50 ms),
         or None when none is tracked."""
+        read = self.window_read_by()
+        return None if read is None else read[:2]
+
+    def window_read_by(self) -> tuple[Window, int, int, int] | None:
+        """:meth:`window_read`, and from the same read (Linux) the window over the area when it is covered and its
+        kind (``WINDOW_BY_*``; the macOS helper leaves both 0)."""
         mm = self._live()
         if not self.window_id:
             return None
         for _ in range(100):
             seq, x, y, w, h, state, checked = _WINDOW.unpack_from(mm, _WINDOW_AT)
+            by, kind = _WINDOW_BY.unpack_from(mm, _WINDOW_BY_AT)
             if seq & 1 == 0 and struct.unpack_from("<Q", mm, _WINDOW_AT)[0] == seq:
-                return Window(x, y, w, h, state), checked
+                return Window(x, y, w, h, state), checked, by, kind
         raise ScreenStreamError("could not read the tracked window's place")
 
     def window_change(self) -> str | None:

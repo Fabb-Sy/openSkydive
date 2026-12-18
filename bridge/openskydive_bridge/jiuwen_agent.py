@@ -229,12 +229,16 @@ class JiuwenAgent(RealAgent):
         toolkit = ComputerUseToolkit(config, on_event=lambda kind, data: self._on_event(kind, data))
         plain_call = toolkit.call  # run_plan's steps: its own reads already handle an app that restarted
         self._refresh_apps(toolkit, lambda event, **fields: self._run_log.mark(event, **fields))
+        # Not the app-list refresh, but the same bound as a computer_use call (code_loop.limited) and the same
+        # worker (code_loop.Worker): a pause or a stop during a step cuts it and has the driver reset its worker,
+        # which is what ends the step's input.
+        bounded_call = lambda name, inputs: self._limited_call(plain_call, name, inputs)  # noqa: E731
         card = AgentCard(name=NAME, description=DESCRIPTION)
         deep = DeepAgent(card)
         from .jiuwen_local_tools import local_tools
         from .jiuwen_tools import RunPlanTool
 
-        desktop = ToolkitDesktop(toolkit, self._gated, self.holds, self.steered, call=plain_call, saw=self._saw)
+        desktop = ToolkitDesktop(toolkit, self._gated, self.holds, self.steered, call=bounded_call, saw=self._saw)
         call = lambda name, arguments: toolkit.connection.call(name, arguments)  # noqa: E731
         # Pictures of the window, for region_change: the bridge's own looks, between a step's yes and its end,
         # so asked through may_look, which leaves the step's accounting alone (review 4, N4).

@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 """``always_ask``: repeated clicking that holds your mouse and keyboard is asked about even with confirmations off."""
 
 from openskydive_bridge.gate import Decision, Gate, OutOfScope
@@ -433,3 +434,86 @@ async def test_a_front_read_that_fails_or_is_cancelled_counts_as_none_and_never_
     authorizer._noting = (pending, CLICK, True)  # noqa: SLF001
     authorizer.give_back()
     assert authorizer._noting is None  # noqa: SLF001
+
+
+# Driver patch 0002 (scripts/computer-use-patches): watch_and_click's clicks on Windows say observe="none", which
+# leaves out the driver's read after the click. Only the loop's own clicks may say it.
+
+QUICK = ', observe="none")'
+
+
+async def test_the_loops_click_with_no_read_after_it_is_covered_as_the_same_click():
+    from openskydive_bridge.authorizer import REPEAT_ENDED, agreed_click
+
+    authorizer, _, _ = authorizer_for()
+    token = agreement(window=3)
+    quick = click(200, 200, window="3")[:-1] + QUICK
+    assert agreed_click(quick) == ("Wizard", 200.0, 200.0, 3)
+    assert await authorizer("Click repeatedly", quick, always_ask=True, repeat=token) is None
+    assert await authorizer("Click", quick, repeat=token) is None
+    base = click(200, 200, window="3")[:-1]
+    for code in (base + ', observe="default")', base + ", observe=None)", base + ', observe="none", x=1)',
+                 base + ', **{"observe": "none"})', base + ', observe="none", observe="none")',
+                 click(300, 300, window="3")[:-1] + QUICK, click(200, 200, window="4")[:-1] + QUICK):
+        assert agreed_click(code) is None or agreed_click(code)[1:] != (200.0, 200.0, 3), code
+        assert await authorizer("Click", code, repeat=token) == REPEAT_ENDED, code
+    assert token.used == 1
+
+
+async def test_code_from_the_model_may_not_leave_out_the_read_after_a_click():
+    """The model's computer_use code (and run_plan's, and MCP act's) reaches the Authorizer with no agreement."""
+    from openskydive_bridge.authorizer import BRIDGE_ONLY_NOTE
+
+    authorizer, _, _ = authorizer_for()
+    for code in (CLICK[:-1] + QUICK,
+                 'computer.click(at=(10, 20), observe="none")',
+                 'computer.click(**{"observe": "none"}, at=(10, 20))',
+                 'o = "observe"\ncomputer.click(**{o: "none"}, at=(10, 20))',
+                 'app = computer.app("Wizard")\napp.element(3).click(observe="none")',
+                 'computer.app("Wizard").read(view="image", settle="none")',
+                 'computer.app("Wizard").read(**{"settle": "none"})'):
+        assert await authorizer("Click", code) == BRIDGE_ONLY_NOTE, code
+    # Words that only contain it, and the SDK's own move_and_observe, are not the option.
+    assert await authorizer("Look", 'print("I observe the window")') is None
+    assert await authorizer("Look", 'computer.app("Wizard").read(view="image")') is None
+
+
+def test_the_loops_click_says_observe_none_only_where_it_is_quick(monkeypatch):
+    from openskydive_bridge import watch_click
+
+    monkeypatch.setattr(watch_click, "QUICK_CLICK", False)
+    assert watch_click.click_code("Wizard", 1, 2, 3) == 'computer.click(target=computer.app("Wizard").point((1, 2), window=3))'
+    monkeypatch.setattr(watch_click, "QUICK_CLICK", True)
+    assert watch_click.click_code("Wizard", 1, 2, 3) == (
+        'computer.click(target=computer.app("Wizard").point((1, 2), window=3), observe="none")')
+
+
+def test_only_windows_clicks_without_the_read_after_them():
+    import sys
+
+    from openskydive_bridge import watch_click
+
+    assert watch_click.QUICK_CLICK is (sys.platform == "win32")
+
+
+async def test_the_background_checks_read_without_the_wait_is_the_bridges_own_look():
+    """TextFrames' read for watch_area's background check says settle="none"; it goes through may_look, the
+    bridge's own looks, which the model's code never reaches."""
+    from openskydive_bridge.point_check import check_code
+    from openskydive_bridge.watch_click import TextFrames
+
+    authorizer, _, _ = authorizer_for()
+    assert 'settle="none"' not in check_code("Wizard", "M", 0)
+    quick = check_code("Wizard", "M", 0, settle=False)
+    assert 'read(view="image", visual="always", window=0, settle="none")' in quick
+    assert await authorizer.may_look(quick) is None
+    sent = []
+
+    async def call(name, arguments):
+        sent.append(arguments["code"])
+        return SimpleNamespace(isError=True, content=[])
+
+    looks = TextFrames(call, lambda title, code: authorizer.may_look(code))
+    await looks("Wizard", 0)
+    await looks("Wizard", 0, settle=False)
+    assert ['settle="none"' in code for code in sent] == [False, True]

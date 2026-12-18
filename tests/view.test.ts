@@ -572,6 +572,14 @@ describe("when listening stops on its own", () => {
     expect((root.querySelector("input") as HTMLInputElement).placeholder).toBe("Type what to do (voice is not available here)");
   });
 
+  it("after a passing stop keeps the mic usable and shows why under the input", () => {
+    const why = "No microphone was found. Turn the mic off and on, or reopen the bar, to try again. You can type instead.";
+    show = createView(root, () => {}, () => NO_KEY_LABELS, { available: true, reason: null, stopped: why });
+    show(prompt);
+    expect([button("Microphone").disabled, button("Microphone").getAttribute("title")]).toEqual([false, null]);
+    expect([note().hidden, note().textContent]).toEqual([false, why]);
+  });
+
   it("shows no note when voice was never there", () => {
     show = createView(root, () => {}, () => NO_KEY_LABELS, false);
     show(prompt);

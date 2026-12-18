@@ -19,6 +19,8 @@ starts the bridge with --no-confirm so it never asks. Each run records how many 
 import argparse, json, os, queue, re, shutil, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
+from anthropic_proxy import wants_proxy
+
 ENDINGS = ("done", "failed", "stopped")
 CONFIRM = ("allow", "skip", "off")
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -98,7 +100,7 @@ class Bridge:
         self.err = open(out / f"{label}.bridge.stderr.log", "w")
         flags = ["--no-confirm"] if confirm == "off" else []
         env, cmd = os.environ.copy(), [sys.executable, "-m", "openskydive_bridge", *flags]
-        if env.get("QA_ANTHROPIC_BASE"):  # default:anthropic: the anthropic provider through the proxy
+        if wants_proxy(env):  # a provider's own address replaced by a recording proxy (anthropic_proxy.py)
             cmd = [sys.executable, str(Path(__file__).with_name("anthropic_proxy.py")), *flags]
         self.tap = None
         if diag:  # log the pause check's decisions and every input event (diagnosis only)

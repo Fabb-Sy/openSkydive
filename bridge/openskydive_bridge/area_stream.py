@@ -262,6 +262,18 @@ class CoveredWindowStream(WindowStream):
         return read.state != screen_stream.COVER_NO_WINDOW, read.why(), age
 
 
+def _over_words(by: int, kind: int) -> str:
+    """Why the Linux helper says the area is covered: the window it counted and its kind."""
+    if kind == screen_stream.WINDOW_BY_INPUT_ONLY:
+        return (f"another window is over the area (window {by:#x}, InputOnly: it shows nothing but takes the clicks "
+                "sent there)")
+    if kind == screen_stream.WINDOW_BY_INPUT_OUTPUT:
+        return f"another window is over the area (window {by:#x}: a menu, a tooltip or any window above it)"
+    if kind == screen_stream.WINDOW_BY_UNREAD:
+        return "what is over the area could not be read, so it counts as covered"
+    return "another window is over the area (a menu, a tooltip or any window above it)"
+
+
 class X11WindowStream(WindowStream):
     """A Linux window stream that also says, from the helper's newest read, whether a window is over the area
     (``frame_source.FrameSource.cover``): the window's own pixels show no other window over it. The helper reads the
@@ -279,12 +291,12 @@ class X11WindowStream(WindowStream):
         started = self._now_ns()
         while True:
             try:
-                read = self._stream.window_read()
+                read = self._stream.window_read_by()
             except screen_stream.ScreenStreamError as error:
                 return False, f"the window's state could not be read ({type(error).__name__})", 0.0
             if read is None:
                 return False, "no window is tracked", 0.0
-            window, at = read
+            window, at, by, kind = read
             since = (self._now_ns() - at) / 1e9 if at > 0 else math.inf
             if 0 <= since <= COVER_GAP:
                 break
@@ -292,7 +304,7 @@ class X11WindowStream(WindowStream):
                 return False, f"the helper's newest read of the window was {since:.3f} s old", 0.0
             self._nap(0.002)
         if window.state == screen_stream.WINDOW_COVERED:
-            return True, "another window is over the area (a menu, a tooltip or any window above it)", since
+            return True, _over_words(by, kind), since
         if window.state == screen_stream.WINDOW_ON_SCREEN:
             return True, None, since
         why = screen_stream._STATE_WORDS.get(window.state, "the window's state is unknown")
