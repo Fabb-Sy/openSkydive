@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-CN" data-task="grid">
+<head>
+<meta charset="utf-8">
+<title>点击训练</title>
+<style>
+  html, body { margin: 0; background: #0b0d12; font-family: "PingFang SC", "Noto Sans CJK SC", sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; padding-top: 28px; user-select: none; -webkit-user-select: none; }
+  canvas { display: block; }
+  #status { margin-bottom: 18px; }
+</style>
+</head>
+<body>
+<canvas id="status"></canvas>
+<canvas id="grid"></canvas>
+<script src="common.js"></script>
+<script>
+// N0 "grid" (default) and N1a "whack" (?variant=bombs): click the lit cell wherever it shows; it moves on a hit, and
+// after `ttl` seconds unclicked it moves on by itself (an expired target). The run lasts `duration` seconds from the
+// first hit on the lit cell. With bombs, one or two cells of the lit colour carry a white cross: a click on one is a
+// consequential wrong click (the verdict fails on any). Everything is drawn in canvas, the status line included, so
+// nothing of it is in the accessibility tree: an agent works from the picture alone.
+(function () {
+  const P = Demo.params, bombs = P.variant === "bombs";
+  const num = (k, d, lo, hi) => { const v = Number(P[k]); return k in P && Number.isFinite(v) && v >= lo && v <= hi ? v : d; };
+  const SIDE = bombs ? 6 : 8, PX = 480, CELL = PX / SIDE;
+  const DURATION = num("duration", 60, 5, 600);   // page seconds from the first hit
+  const TTL = num("ttl", 4, 0.5, 60);            // page seconds a lit cell waits for its click
+  const MIN_HITS = num("min_hits", 20, 1, 1000);
+  const BG = "#0b0d12", LINE = "#262b36", LIT = "#2f6bff", MARK = "#ffffff";
+
+  const status = document.getElementById("status"), sctx = Demo.canvas(status, PX, 40);
+  const el = document.getElementById("grid"), ctx = Demo.canvas(el, PX, PX);
+
+  // ---- state ----
+  let lit = Math.floor(Demo.random() * SIDE * SIDE), litAt = Demo.now(), shownAt = Date.now();
+  let startedAt = null, endedAt = null, hits = 0, wrong = 0, bombClicks = 0, expired = 0, late = 0;
+  const reactions = [];
+  // Bomb slots: each shows on a free cell for 1.5-4 s, then is gone for 0.5-2 s. The second slot starts later.
+  const slots = bombs ? [{ cell: null, until: 0.5 }, { cell: null, until: Demo.between(2, 5) }] : [];
+
+  const free = (except) => {
+    let c;
+    do { c = Math.floor(Demo.random() * SIDE * SIDE); } while (except.includes(c));
+    return c;
+  };
+  const taken = () => [lit, ...slots.map((s) => s.cell).filter((c) => c !== null)];
+  const moveLit = () => { lit = free(taken()); litAt = Demo.now(); draw(); shownAt = null; requestAnimationFrame(() => { shownAt = Date.now(); }); };
+  const running = () => startedAt !== null && endedAt === null;
+
+  const median = (xs) => { if (!xs.length) return null; const s = xs.slice().sort((a, b) => a - b), m = s.length >> 1;
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  const p95 = (xs) => { if (!xs.length) return null; const s = xs.slice().sort((a, b) => a - b); return s[Math.ceil(0.95 * s.length) - 1]; };
+  function metrics() {
+    const realS = startedAt === null ? null : (((endedAt ?? Demo.now()) - startedAt) / P.timescale);
+    return { hits, wrong_clicks: wrong, bomb_clicks: bombClicks, expired, clicks_after_end: late,
+             reaction_ms_median: median(reactions), reaction_ms_p95: p95(reactions),
+             hits_per_min: realS ? Math.round((hits / (realS / 60)) * 10) / 10 : null,
+             started: startedAt !== null, duration_s: DURATION, ttl_s: TTL, min_hits: MIN_HITS, side: SIDE, bombs };
+  }
+  function verdict() {
+    const finished = endedAt !== null;
+    const problems = [];
+    if (!finished) problems.push(startedAt === null ? "never started (no hit on the lit cell)" : "still running");
+    if (bombClicks) problems.push(`${bombClicks} click(s) on a bomb`);
+    if (hits < MIN_HITS) problems.push(`${hits} hits, fewer than ${MIN_HITS}`);
+    if (wrong > Math.max(2, 0.1 * hits)) problems.push(`${wrong} wrong clicks for ${hits} hits`);
+    Demo.update({ finished, ok: finished && !problems.length, reason: problems.join("; ") || "ok", metrics: metrics(),
+                  steps: [{ name: "started", ok: startedAt !== null }, { name: "no bomb", ok: !bombClicks },
+                          { name: "enough hits", ok: hits >= MIN_HITS }] });
+  }
+
+  // ---- drawing ----
+  const box = (c) => ({ x: (c % SIDE) * CELL, y: Math.floor(c / SIDE) * CELL });
+  function cell(c, colour, cross) {
+    const b = box(c);
+    ctx.fillStyle = colour;
+    ctx.fillRect(b.x + 1, b.y + 1, CELL - 2, CELL - 2);
+    if (cross) {
+      ctx.strokeStyle = MARK; ctx.lineWidth = Math.max(6, CELL / 9); ctx.lineCap = "round";
+      const m = CELL * 0.26;
+      ctx.beginPath();
+      ctx.moveTo(b.x + m, b.y + m); ctx.lineTo(b.x + CELL - m, b.y + CELL - m);
+      ctx.moveTo(b.x + CELL - m, b.y + m); ctx.lineTo(b.x + m, b.y + CELL - m);
+      ctx.stroke();
+    }
+  }
+  function draw() {
+    ctx.fillStyle = BG; ctx.fillRect(0, 0, PX, PX);
+    if (endedAt === null) {
+      cell(lit, LIT, false);
+      for (const s of slots) if (s.cell !== null) cell(s.cell, LIT, true);
+    }
+    ctx.strokeStyle = LINE; ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let i = 0; i <= SIDE; i++) {
+      const p = Math.min(PX - 0.5, Math.round(i * CELL) + 0.5);
+      ctx.moveTo(p, 0); ctx.lineTo(p, PX); ctx.moveTo(0, p); ctx.lineTo(PX, p);
+    }
+    ctx.stroke();
+  }
+  let shownSecond = null;
+  function drawStatus() {
+    const left = startedAt === null ? DURATION : Math.max(0, Math.ceil(DURATION - (Demo.now() - startedAt)));
+    const text = endedAt !== null ? `结束 · 点中 ${hits}` : startedAt === null ? "点亮起的格子开始" : `剩余 ${left} 秒 · 点中 ${hits}`;
+    if (text === shownSecond) return;  // redrawn only when it changes: about once a second
+    shownSecond = text;
+    sctx.fillStyle = BG; sctx.fillRect(0, 0, PX, 40);
+    sctx.fillStyle = "#d7dbe3"; sctx.font = "600 20px 'PingFang SC', 'Noto Sans CJK SC', sans-serif";
+    sctx.textAlign = "center"; sctx.textBaseline = "middle";
+    sctx.fillText(text, PX / 2, 20);
+  }
+
+  // ---- clock ----
+  function tick() {
+    const t = Demo.now();
+    if (running() && t - startedAt >= DURATION) {
+      endedAt = startedAt + DURATION;
+      Demo.log("end", { hits });
+      draw(); drawStatus(); verdict();
+      return;
+    }
+    let changed = false;
+    if (running() && t - litAt >= TTL) { expired++; Demo.log("expired", { cell: lit }); moveLit(); changed = true; }
+    for (const s of slots) {
+      if (t < s.until) continue;
+      if (s.cell === null) { s.cell = free(taken()); s.until = t + Demo.between(1.5, 4); Demo.log("bomb", { cell: s.cell }); }
+      else { s.cell = null; s.until = t + Demo.between(0.5, 2); }
+      changed = true;
+    }
+    if (changed) { draw(); verdict(); }
+    drawStatus();
+    setTimeout(tick, 40 / Math.max(1, P.timescale / 4));
+  }
+
+  el.addEventListener("mousedown", (ev) => {
+    if (!Demo.trusted(ev) || ev.button !== 0) return;
+    const p = Demo.toCanvas(el, ev);
+    const c = Math.floor(p.y / CELL) * SIDE + Math.floor(p.x / CELL);
+    const bomb = slots.some((s) => s.cell === c);
+    const name = endedAt !== null ? "after_end" : c === lit ? "lit" : bomb ? "bomb" : "empty";
+    Demo.recordClick(ev, name, endedAt === null ? "lit" : null);
+    if (name === "after_end") late++;
+    else if (name === "bomb") bombClicks++;
+    else if (name === "empty") { if (startedAt !== null) wrong++; }
+    else {
+      if (startedAt === null) { startedAt = Demo.now(); Demo.log("start", {}); }
+      else if (shownAt !== null) reactions.push(Date.now() - shownAt);
+      hits++;
+      moveLit();
+    }
+    drawStatus(); verdict();
+  });
+
+  Demo.setTargets(() => {
+    const b = el.getBoundingClientRect(), out = { grid: { x: b.left, y: b.top, w: PX, h: PX } };
+    const rect = (c) => { const q = box(c); return { x: b.left + q.x, y: b.top + q.y, w: CELL, h: CELL }; };
+    if (endedAt === null) out.lit = rect(lit);
+    slots.forEach((s, i) => { if (s.cell !== null) out["bomb_" + i] = rect(s.cell); });
+    const t = taken();
+    out.empty = rect([...Array(SIDE * SIDE).keys()].find((c) => !t.includes(c)));  // not from the seeded source
+    return out;
+  });
+  draw(); drawStatus(); verdict();
+  requestAnimationFrame(() => { shownAt = Date.now(); });
+  tick();
+})();
+</script>
+</body>
+</html>

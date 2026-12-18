@@ -4,7 +4,7 @@
 //
 //   node qa/demo/fake_agent.mjs --module whiteboard --behavior good --url http://127.0.0.1:PORT/whiteboard.html?seed=1
 //
-// Prints one JSON line: {"ending": "done"|"failed", "error"?: "..."}.
+// Prints one JSON line: {"ending": "done"|"failed", "summary"?: "...", "error"?: "..."}.
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { openPage, sleep } from "./cdp.mjs";
@@ -22,7 +22,8 @@ if (!behavior) {
 const page = await openPage(opt("--url"), mod.viewport);
 let out = { ending: "done" };
 try {
-  await behavior(page);
+  const said = await behavior(page); // a behavior may return its last words, as an agent's summary
+  if (typeof said === "string") out.summary = said;
   await sleep(300); // let the page post its last result
 } catch (e) {
   out = { ending: "failed", error: String(e.message || e).slice(0, 300) };
