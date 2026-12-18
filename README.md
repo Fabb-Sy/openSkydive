@@ -342,9 +342,12 @@ which carries out several steps in one app in one model call, each with its own 
 With a vision model that runs on this computer (GUI-Actor-2B, off by default, about 4.5 GB, not shipped), the
 jiuwen agent can also find a described target such as "the third star" in a window (`locate`), and click the
 same kind of target again and again (`watch_and_click`). On macOS, clicking a target that moves inside an area
-needs the screen stream, a small native program built from source (not in the installer yet) that keeps the
-newest frame of the window in shared memory for the local model. It writes no file and records no video; it
-asks for Screen Recording because macOS puts reading the screen's pixels under that permission.
+uses the screen stream, a small native program that keeps the newest frame of the window in shared memory for the
+local model. It writes no file and records no video; it asks for Screen Recording because macOS puts reading the
+screen's pixels under that permission. The macOS app for Apple silicon includes the screen stream (the first time
+it is used, the app copies it to `~/Library/Application Support/openSkydive/` and runs it from there, so macOS
+lists it as `OpenSkydiveScreenStream` for Screen Recording) and what runs the model; you download the model's files yourself (about 4.5 GB, into the Hugging Face cache), with the one
+command in [docs/local-model.md](docs/local-model.md#2-download-the-files-about-45-gb-at-the-pinned-revision).
 
 [The jiuwen agent, `locate` and `watch_and_click`](docs/jiuwen-agent.md) · [The local model's settings and limits](docs/local-model.md)
 
