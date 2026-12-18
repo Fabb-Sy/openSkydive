@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Mapping
 
 from .openjiuwen_shapes import AgentFailed
-from .real_agent import GATED_TOOL, NOT_INSTALLED
+from .real_agent import GATED_TOOL, NOT_INSTALLED, RESET_TOOL
 
 
 class ComputerUseDesktop:
@@ -34,6 +34,10 @@ class ComputerUseDesktop:
         calling = connection.call(GATED_TOOL, {"title": title, "code": code})
         result = await (self._turn.run(calling) if self._turn is not None else calling)
         return result.model_dump(mode="json", by_alias=True, exclude_none=True)
+
+    async def reset(self) -> Any:
+        """Kill the worker running the code of a call that was cancelled (code_loop.py): the driver is not told."""
+        return await self._connected().call(RESET_TOOL, {})
 
     async def close(self) -> None:
         connection, self._connection = self._connection, None

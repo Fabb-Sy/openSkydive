@@ -133,7 +133,7 @@ CONTROL_SECTION = f"""
 
 `watch_and_click(app, target)` clicks the control `target` describes (at most {TARGET_LIMIT} characters),
 again and again in the same place, checking before each click that it is still the same control.
-Not for one click, and not for a target that moves. The user is asked once, with the control it
+Not for one click, and not for a target that moves. It is a tool of its own: call it directly, never inside computer_use code. The user is asked once, with the control it
 found. It stops at `max_seconds` (default {DEFAULT_SECONDS:g}, at most {MAX_SECONDS:g}) or `max_clicks` (default
 {DEFAULT_CLICKS}, at most {MAX_CLICKS}), when the user uses the mouse or keyboard, and when the control
 changes or moves: read the app then, rather than starting it again.
@@ -151,7 +151,7 @@ PROMPT_SECTION = f"""
 ## watch_and_click: keep clicking a target, in an area or on one control that stays put
 
 Two ways. With `region`, a target that shows somewhere new each time; use it rather than clicking such a target
-again and again with computer_use. {REGION_SECTION}
+again and again with computer_use. It is a tool of its own: call it directly, never inside computer_use code. {REGION_SECTION}
 Without `region`, `watch_and_click(app, target)` clicks the control `target` describes (at most {TARGET_LIMIT}
 characters), again and again in the same place, checking before each click that it is still the same control.
 Not for one click, and without `region` not for a target that moves. The user is asked once, with the control it
