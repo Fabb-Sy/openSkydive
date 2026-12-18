@@ -1,3 +1,4 @@
+import { historyMeta } from "../core/format";
 import { formatModelRef, parseModelRef } from "../core/modelRef";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, type Action, type Bindings, type Platform } from "../core/shortcuts";
 import { el } from "../ui/dom";
@@ -169,9 +170,10 @@ function sharedAppField(
 
 /**
  * The Settings window. It reads and writes through the api and holds no rules of its own beyond checking input.
- * `voice` says whether speech recognition exists here; without it the mic switch is greyed out and the mic shortcut says why.
+ * `voice` says whether speech recognition exists here; without it the mic switch is greyed out and the mic shortcut says why
+ * (`voiceWhy`, when known).
  */
-export async function createSettingsView(root: HTMLElement, api: SettingsApi, initial: string, voice: boolean): Promise<SettingsView> {
+export async function createSettingsView(root: HTMLElement, api: SettingsApi, initial: string, voice: boolean, voiceWhy?: string): Promise<SettingsView> {
   let settings = await api.load();
   let pane: Pane = isPane(initial) ? initial : "models";
   const body = el("section", { class: "pane" });
@@ -204,7 +206,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     input.disabled = true;
     return field(label, input, why);
   };
-  const voiceUnavailable = `${VOICE_UNAVAILABLE}.`;
+  const voiceUnavailable = voiceWhy ?? `${VOICE_UNAVAILABLE}.`;
 
   const keyEntry = (variable: string, statusLine: HTMLElement): HTMLElement[] => {
     const key = el("input", { type: "password", autocomplete: "off", spellcheck: "false" });
@@ -328,6 +330,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
             el("li", { "data-outcome": entry.outcome }, [
               el("span", { class: "request" }, [entry.request]),
               el("span", { class: "summary" }, [entry.summary || entry.outcome]),
+              el("span", { class: "meta" }, [historyMeta(entry.steps, entry.durationMs)]),
               el("span", { class: "when" }, [new Date(entry.atMs).toLocaleString()]),
             ]),
           ),

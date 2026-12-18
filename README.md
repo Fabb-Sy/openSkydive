@@ -341,7 +341,13 @@ which carries out several steps in one app in one model call, each with its own 
 
 With a vision model that runs on this computer (GUI-Actor-2B, off by default, about 4.5 GB, not shipped), the
 jiuwen agent can also find a described target such as "the third star" in a window (`locate`), and click the
-same kind of target again and again (`watch_and_click`).
+same kind of target again and again (`watch_and_click`). On macOS, clicking a target that moves inside an area
+uses the screen stream, a small native program that keeps the newest frame of the window in shared memory for the
+local model. It writes no file and records no video; it asks for Screen Recording because macOS puts reading the
+screen's pixels under that permission. The macOS app for Apple silicon includes the screen stream (the first time
+it is used, the app copies it to `~/Library/Application Support/openSkydive/` and runs it from there, so macOS
+lists it as `OpenSkydiveScreenStream` for Screen Recording) and what runs the model; you download the model's files yourself (about 4.5 GB, into the Hugging Face cache), with the one
+command in [docs/local-model.md](docs/local-model.md#2-download-the-files-about-45-gb-at-the-pinned-revision).
 
 [The jiuwen agent, `locate` and `watch_and_click`](docs/jiuwen-agent.md) · [The local model's settings and limits](docs/local-model.md)
 
@@ -441,9 +447,10 @@ in Settings → Updates → *Check for updates*.
 - **History** stays on your computer and keeps no screenshots. Private mode writes nothing to it.
 - **The update check** is one GET request to `api.github.com` for the latest release, at launch and once a
   day, with a generic user agent and nothing else about you. Turn it off in Settings → Updates.
-- **Voice** is turned into text by the system webview's speech recognition, where the webview has it. That
-  service may send your audio to Apple (macOS) or Microsoft (Windows). Type instead to keep it local. On
-  Linux, voice works only where WebKitGTK has speech recognition.
+- **Voice** on macOS is turned into text by the system speech recogniser on your Mac only. If your language
+  cannot be recognised on the Mac, voice is off and nothing is sent. On Windows it uses the webview's speech
+  recognition, which may send your audio to Microsoft; type instead to keep it local. On Linux, voice works
+  only where WebKitGTK has speech recognition.
 
 ## Check your setup
 
@@ -478,7 +485,8 @@ your own computer with no key. See [Models](#models).
 ### Can it run with a local model?
 
 Yes. Pick Ollama or LM Studio in Settings → Models, and model calls stay on your computer. Voice is separate:
-the system's speech recognition may send your audio to Apple or Microsoft. Type the task to keep it local. See
+on macOS it stays on your Mac; on Windows the speech recognition may send your audio to Microsoft. Type the task
+to keep it local. See
 [What leaves your computer](#what-leaves-your-computer).
 
 ### Can I try it without a key?

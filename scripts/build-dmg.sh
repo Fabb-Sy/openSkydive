@@ -71,9 +71,16 @@ else
   env -u APPLE_ID -u APPLE_PASSWORD -u APPLE_TEAM_ID npx tauri build --bundles app \
     --config src-tauri/tauri.licenses.conf.json
   ditto "$ROOT/build/runtime" "$app/Contents/Resources/bridge/runtime"
-  PYTHONPATH="$app/Contents/Resources/bridge" "$app/Contents/Resources/bridge/runtime/bin/python3" -B -s \
-    "$ROOT/scripts/check_runtime.py"
-  # Seals the added runtime. With an identity this drops Tauri's hardened runtime option and leaves the
+  # The screen stream helper (watch_and_click's fast area mode), signed on its own with a fixed identifier so
+  # the user's Screen Recording grant outlives updates. Contents/Helpers is where nested apps belong; the
+  # bridge looks for it there (screen_stream.bundled_helper).
+  "$ROOT/scripts/build-screen-stream.sh"
+  rm -rf "$app/Contents/Helpers/OpenSkydiveScreenStream.app"
+  mkdir -p "$app/Contents/Helpers"
+  ditto "$ROOT/build/native/OpenSkydiveScreenStream.app" "$app/Contents/Helpers/OpenSkydiveScreenStream.app"
+  OPENSKYDIVE_CHECK_SCREEN_STREAM=1 PYTHONPATH="$app/Contents/Resources/bridge" \
+    "$app/Contents/Resources/bridge/runtime/bin/python3" -B -s "$ROOT/scripts/check_runtime.py"
+  # Seals the added runtime and helper (the helper keeps its own signature: no --deep). With an identity this drops Tauri's hardened runtime option and leaves the
   # runtime's own binaries ad-hoc signed; notarizing needs both, which this script does not do yet.
   codesign --force --sign "${APPLE_SIGNING_IDENTITY:--}" "$app"
 
