@@ -1,6 +1,7 @@
-"""An agent assembled here on openJiuwen's DeepAgent, chosen with OPENSKYDIVE_AGENT=jiuwen.
+"""The default agent: one assembled here on openJiuwen's DeepAgent. OPENSKYDIVE_AGENT=classic runs the
+previous default instead.
 
-The default agent (``real_agent.RealAgent``) is computer-use's ``ComputerUseAgent``. That agent
+The classic agent (``real_agent.RealAgent``) is computer-use's ``ComputerUseAgent``. That agent
 always installs ``ComputerUseRail``, whose ``before_model_call`` rewrites earlier tool replies
 before every model call (older screenshots dropped, repeated trees and long text cut). A rewrite
 in the middle of a task changes what an Anthropic thinking block was signed over and moves the
@@ -36,6 +37,8 @@ from .window_frames import DeliveredFrames
 
 AGENT_VARIABLE = "OPENSKYDIVE_AGENT"
 CHOICE = "jiuwen"
+# The agent that was the default until the jiuwen agent became it (real_agent.RealAgent).
+CLASSIC = "classic"
 NAME = "openskydive_agent"
 DESCRIPTION = "Operates desktop applications for the user through their user interfaces."
 # How long a stop waits for the framework to wind its loop down before the cancellation alone ends it.
@@ -79,22 +82,22 @@ DRIVER_TIMEOUT = 120.0
 _LOG = logging.getLogger(__name__)
 
 
-DEFAULT_CHOICES = ("", "default")
+DEFAULT_CHOICES = ("", "default", CHOICE)
 
 
 def chosen(env) -> bool:
-    """Whether the bridge's settings choose this agent instead of the default one.
+    """Whether the bridge runs this agent, the default, rather than the classic one (``OPENSKYDIVE_AGENT=classic``).
 
     Any other value is refused, not taken for the default: a misspelt choice would otherwise run the
     agent the user did not pick without a word (PR #6 coverage review).
     """
     value = (env.get(AGENT_VARIABLE) or "").strip().lower()
-    if value == CHOICE:
-        return True
     if value in DEFAULT_CHOICES:
+        return True
+    if value == CLASSIC:
         return False
-    raise ValueError(f"{AGENT_VARIABLE}={value!r} is not an agent: set it to {CHOICE!r}, or to 'default' or "
-                     "nothing for the default agent")
+    raise ValueError(f"{AGENT_VARIABLE}={value!r} is not an agent: set it to {CLASSIC!r} for the classic agent, "
+                     f"or to {CHOICE!r}, 'default' or nothing for the default one")
 
 
 # What this agent reads off the run's authorize besides calling it. The bridge's Authorizer has every one, read

@@ -1,6 +1,6 @@
 # The local model (`locate`, `watch_and_click`)
 
-With `OPENSKYDIVE_AGENT=jiuwen`, the agent can find a described target ("the third star") in an
+The jiuwen agent (the default) can find a described target ("the third star") in an
 app's window with a vision model that runs on this machine: GUI-Actor-2B
 (`microsoft/GUI-Actor-2B-Qwen2-VL`). The bridge offers the `locate` tool only when a backend for
 that model is installed here. Otherwise it offers nothing extra, and the agent works from the
@@ -111,7 +111,7 @@ cd bridge && .venv/bin/python -c "import os; from openskydive_bridge.locate_mode
 ```
 
 It checks what the agent checks when it starts (a backend, the 11 files with their sizes, the settings below)
-and loads nothing. "locate is offered" means the jiuwen agent (`OPENSKYDIVE_AGENT=jiuwen`) offers the tool;
+and loads nothing. "locate is offered" means the jiuwen agent (the default; not with `OPENSKYDIVE_AGENT=classic`) offers the tool;
 otherwise the line gives the reason, the same line the bridge's log has when the agent starts. A file that
 fails its SHA-256 check is only found at the first call, which then answers "not available" with the reason.
 It does not say whether `watch_and_click` is offered: that needs more (see "Turning it on" below), and the
@@ -169,7 +169,7 @@ only local tool that holds your mouse for a stretch of clicks.
 There is no switch of its own. It comes with `locate`, on the same model and the same files (nothing
 more to download), and is offered when all of these hold:
 
-- `locate` is offered (`OPENSKYDIVE_AGENT=jiuwen`, a backend and the files: sections 1 to 4 above).
+- `locate` is offered (the jiuwen agent, a backend and the files: sections 1 to 4 above).
   `OPENSKYDIVE_LOCATE=off` turns both off.
 - The model is not on the CPU: with `OPENSKYDIVE_LOCATE_DEVICE=cpu` it is not offered (a picture is
   about 2 s old before the model answers).

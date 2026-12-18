@@ -334,11 +334,13 @@ or more characters, with a digit, after `Bearer`, after `sk-`, or after a name s
 `x-api-key` or `access_token` followed by `=` or `:`. It also replaces the password in a
 `user:password@` URL. openJiuwen writes no log files of its own; its log lines go to the bridge's log.
 
-### The jiuwen agent and the local model (opt-in)
+### The agent, and the local model (opt-in)
 
-Set `OPENSKYDIVE_AGENT=jiuwen` to run tasks with an agent assembled on openJiuwen's `DeepAgent` instead of
-the default one. It uses the same model settings, keys, modes, Private mode and checks, and adds `run_plan`,
-which carries out several steps in one app in one model call, each with its own check.
+Tasks run with the jiuwen agent, assembled on openJiuwen's `DeepAgent`. It uses the agent computer-use ships
+(`computer_use`) with the same model settings, keys, modes, Private mode and checks, takes a new instruction in the
+middle of a task without starting it over, and adds `run_plan`, which carries out several steps in one app in one
+model call, each with its own check. `OPENSKYDIVE_AGENT=classic` runs the previous default agent instead
+([how to set it for the app](docs/jiuwen-agent.md#the-classic-agent)).
 
 With a vision model that runs on this computer (GUI-Actor-2B, off by default, about 4.5 GB, not shipped), the
 jiuwen agent can also find a described target such as "the third star" in a window (`locate`), and click the
@@ -446,6 +448,9 @@ in Settings → Updates → *Check for updates*.
 - **Notes for one app** stay on your computer and go to the model provider only with a request for that app.
   In Private mode only the shared app's notes are sent.
 - **History** stays on your computer and keeps no screenshots. Private mode writes nothing to it.
+- **Run logs** of the jiuwen agent stay on your computer: one JSONL file per task, the latest 20, in the `runs` folder of
+  openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings and step kinds, not your task, window titles, trees or code; typed
+  text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off.
 - **Text recognition on Linux** (`watch_and_click` and `locate`'s check, with the `local-ocr` extra) runs on your
   computer (RapidOCR); the window pictures it reads are not sent anywhere by it. The text it finds is used as the
   driver's own recognition is on macOS and Windows: in the answers the agent's model gets.

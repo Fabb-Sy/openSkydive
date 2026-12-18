@@ -9,7 +9,7 @@ qa/live (calc, form). Every configuration runs every item with the same seeds: r
 runs 1..N warm (--runs N), seed of run i = seeds[i % len(seeds)].
 
 Agents:
-  default        the default agent: screenshots and the cloud model giving coordinates, as it ships
+  default        computer-use's own agent (OPENSKYDIVE_AGENT=classic since the jiuwen agent is the default)
   jiuwen         OPENSKYDIVE_AGENT=jiuwen with OPENSKYDIVE_LOCATE=off (fast path: run_plan, no local model)
   jiuwen+local   OPENSKYDIVE_AGENT=jiuwen with the local model on (locate, watch_and_click)
   fake[:B]       offline: fake_agent.mjs runs the case module's behavior (good by default; sloppy = a wrong one)
@@ -389,6 +389,12 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
     return rec
 
 
+def knows_classic(checkout: Path) -> bool:
+    """Whether the bridge in this checkout takes OPENSKYDIVE_AGENT=classic (older ones stop on it)."""
+    source = Path(checkout) / "bridge" / "openskydive_bridge" / "jiuwen_agent.py"
+    return source.is_file() and 'CLASSIC = "classic"' in source.read_text(encoding="utf-8")
+
+
 def agent_env(agent: str, model: str, port: int, src: Path | None = None, watch: bool = True) -> dict:
     """The environment of one configuration: the model through model_proxy.py to OpenRouter, plus the jiuwen
     switches. NOT VERIFIED: the jiuwen switches follow feat/jiuwen-fast-path and feat/local-model-* as read
@@ -402,6 +408,10 @@ def agent_env(agent: str, model: str, port: int, src: Path | None = None, watch:
     env.update(OPENSKYDIVE_PROVIDER="openrouter", QA_OPENROUTER_BASE=f"http://127.0.0.1:{port}/api/v1",
                **{KEY_VARIABLE: os.environ[KEY_VARIABLE]})
     agent = base_agent(agent)
+    if agent == "default" and knows_classic(src or REPO):
+        # The default agent of these results is computer-use's own, which is the classic one since the jiuwen agent
+        # became the default; a bridge from before that runs it with the variable unset.
+        env["OPENSKYDIVE_AGENT"] = "classic"
     if agent.startswith("jiuwen"):
         env["OPENSKYDIVE_AGENT"] = "jiuwen"
         env["OPENSKYDIVE_LOCATE"] = "off" if agent == "jiuwen" else ""

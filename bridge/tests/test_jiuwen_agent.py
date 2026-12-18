@@ -1,4 +1,4 @@
-"""The jiuwen agent: chosen only on request, assembled without history rewrites, gated and stoppable."""
+"""The jiuwen agent: the default, assembled without history rewrites, gated and stoppable."""
 
 import asyncio
 import time
@@ -20,20 +20,23 @@ def _args(argv=()):
     return bridge_main._arguments(list(argv))
 
 
-def test_the_default_agent_stays_unless_jiuwen_is_chosen(monkeypatch):
+def test_the_jiuwen_agent_is_the_default_and_classic_runs_the_previous_one(monkeypatch):
     monkeypatch.delenv("OPENSKYDIVE_AGENT", raising=False)
-    assert type(bridge_main._agent(_args())) is RealAgent
-    for default in ("", " ", "default", "Default"):
+    assert type(bridge_main._agent(_args())) is JiuwenAgent
+    for default in ("", " ", "default", "Default", "jiuwen"):
         monkeypatch.setenv("OPENSKYDIVE_AGENT", default)
+        assert type(bridge_main._agent(_args())) is JiuwenAgent
+    for classic in ("classic", " Classic "):
+        monkeypatch.setenv("OPENSKYDIVE_AGENT", classic)
         assert type(bridge_main._agent(_args())) is RealAgent
-    for unknown in ("fast", "jiuwenx"):
+    for unknown in ("fast", "jiuwenx", "classicx"):
         # A misspelt choice stops the bridge, saying so: it does not run the other agent without a word.
         monkeypatch.setenv("OPENSKYDIVE_AGENT", unknown)
         with pytest.raises(SystemExit, match=f"OPENSKYDIVE_AGENT='{unknown}' is not an agent"):
             bridge_main._agent(_args())
     monkeypatch.setenv("OPENSKYDIVE_AGENT", " Jiuwen ")
     assert type(bridge_main._agent(_args())) is JiuwenAgent
-    assert chosen({"OPENSKYDIVE_AGENT": "jiuwen"}) and not chosen({})
+    assert chosen({"OPENSKYDIVE_AGENT": "jiuwen"}) and chosen({}) and not chosen({"OPENSKYDIVE_AGENT": "classic"})
 
 
 def test_the_demo_ignores_the_choice(monkeypatch):
