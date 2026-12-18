@@ -657,6 +657,24 @@ fn store_key(core: tauri::State<'_, Core>, variable: String, key: String) -> Res
     Ok(())
 }
 
+/// Whether the fast local model is on, or why not, for Settings: the `--doctor` check's line, from the bridge's
+/// own checks. Answered to this window only: MCP clients never get it. The probe starts the bridge's Python and
+/// takes several seconds, so it runs off the async threads.
+#[tauri::command]
+async fn local_model_status(app: AppHandle) -> serde_json::Value {
+    let dir = bridge_dir(app.path().resource_dir().ok());
+    let model = app.state::<Core>().store.load().model;
+    let line = tauri::async_runtime::spawn_blocking(move || {
+        let probe = crate::doctor::probe(&dir, &model, None, false);
+        crate::doctor::local_model_line(&probe, dir.join(".venv").is_dir())
+    })
+    .await;
+    match line {
+        Ok(line) => serde_json::json!({ "status": line.status.name(), "text": line.text, "fix": line.fix }),
+        Err(error) => serde_json::json!({ "status": "warn", "text": format!("Fast local model: not checked ({error})"), "fix": null }),
+    }
+}
+
 /// Async: listing starts the helper, which takes a moment.
 #[tauri::command]
 async fn list_running_apps(app: AppHandle) -> Result<Vec<String>, String> {
@@ -1447,6 +1465,7 @@ pub fn run() {
             set_escape,
             permission_status,
             list_running_apps,
+            local_model_status,
             open_permission_guide,
             reset_permission,
             close_welcome,

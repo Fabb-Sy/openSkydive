@@ -8,6 +8,11 @@ Linux desktop session (X11 or Wayland), the model chosen in Settings → Models,
 the keychain or the environment, and whether the agent runtime loads. It prints the names of keys and where it
 found them, never the keys. It exits with 0 when the agent has everything it needs, and with 1 otherwise.
 
+It also says whether the fast local model (`locate`, `watch_and_click`) is on, and if not, why not and where
+[docs/local-model.md](local-model.md#with-the-installed-app) says how to turn it on. The model is optional, so
+this line is `ok` or `warn`, never `missing`, and does not change the exit code. The reasons name no folder of
+this machine. Settings → Models shows the same line.
+
 Add `--ping` to send the chosen model one short request as well. The request uses a few tokens on your model
 account, so the check sends it only when asked.
 
@@ -16,7 +21,7 @@ agents: `{"healthy":false,"checks":[{"name":"model_key","status":"missing","text
 has a stable `name` to match on, a `status` (`ok`, `missing` or `warn`), its `text`, and a `fix` (or `null` when
 there is nothing to do). The names are `accessibility_permission` and `screen_recording_permission` on macOS
 (or `permissions` when they cannot be checked), `desktop_session` on Linux, and `model`, `model_key`,
-`agent_runtime` and, with `--ping`, `model_reply`. The exit code is the same as the text report's, and key values
+`agent_runtime`, `local_model` and, with `--ping`, `model_reply`. The exit code is the same as the text report's, and key values
 are never printed. `--json` and `--ping` combine: `--doctor --ping --json`.
 
 | Installed from | Command |

@@ -1,5 +1,6 @@
 """What `openskydive --doctor` asks the bridge's Python: does the agent runtime load, do the model settings
-resolve and, with --ping, does the model answer. Prints one JSON line; the app turns it into the report.
+resolve, is the local model offered (``local_status``) and, with --ping, does the model answer. Prints one JSON
+line; the app turns it into the report.
 """
 
 import argparse
@@ -57,6 +58,8 @@ class Probe:
     runtime: str | None
     model: str | None
     ping: Ping | None
+    # local_status.status: what the jiuwen agent would offer here; None when it could not be told.
+    local_model: dict | None = None
 
 
 def runtime_problem(load: Importer) -> str | None:
@@ -164,20 +167,30 @@ def _is_chat_answer(answer: bytes, messages_api: bool = False) -> bool:
     return bool(reply.get("choices"))
 
 
+def local_model(env: Mapping[str, str], load: Importer) -> dict | None:
+    """``local_status.status`` here, or None when the bridge's own code does not load."""
+    try:
+        return load("openskydive_bridge.local_status").status(env)
+    # Reported as unknown, not raised: the runtime line says what is broken.
+    except Exception:
+        return None
+
+
 def probe(ping: bool, env: Mapping[str, str], load: Importer, send: Sender) -> Probe:
     runtime = runtime_problem(load)
+    found = local_model(env, load) if runtime is None else None
     # Demo is scripted: no model settings to resolve and nothing to ping.
     if (env.get(PROVIDER_VARIABLE) or "").strip().lower() == "demo":
-        return Probe(runtime=runtime, model=None, ping=None)
+        return Probe(runtime=runtime, model=None, ping=None, local_model=found)
     try:
         settings = from_env(env)
     except MissingKey as error:
         # A missing key is the app's own check; a custom endpoint's address belongs to the model settings.
         model = str(error) if error.variable == CUSTOM_BASE_VARIABLE else None
-        return Probe(runtime=runtime, model=model, ping=None)
+        return Probe(runtime=runtime, model=model, ping=None, local_model=found)
     except ConfigError as error:
-        return Probe(runtime=runtime, model=str(error), ping=None)
-    return Probe(runtime=runtime, model=None, ping=_ping(settings, env, send) if ping else None)
+        return Probe(runtime=runtime, model=str(error), ping=None, local_model=found)
+    return Probe(runtime=runtime, model=None, ping=_ping(settings, env, send) if ping else None, local_model=found)
 
 
 def send_request(request: Request, timeout: float) -> bytes:

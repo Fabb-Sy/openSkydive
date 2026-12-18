@@ -46,6 +46,14 @@ export interface KeyStatus {
   demo?: boolean;
 }
 
+/** Whether the fast local model is on, or why not: the `--doctor` check's line (src-tauri/src/doctor.rs). */
+export interface LocalModelStatus {
+  status: "ok" | "warn" | "missing";
+  text: string;
+  /** Where to read how to turn it on, or null when it is on. */
+  fix: string | null;
+}
+
 export interface UpdateStatus {
   current: string;
   /** The newer release the last check found, and the download for this system. */
@@ -83,4 +91,6 @@ export interface SettingsApi extends NotesApi {
   openUpdate(): Promise<void>;
   /** The apps that are running now. Rejects with a message a person can read. */
   runningApps(): Promise<string[]>;
+  /** Takes several seconds: the check starts the agent's runtime. */
+  localModelStatus(): Promise<LocalModelStatus>;
 }

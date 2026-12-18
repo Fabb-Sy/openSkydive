@@ -22,6 +22,10 @@ const JSON: &str = "--json";
 /// With `--ping` it waits up to 20 s for the model.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(90);
 const HELPER_APP: &str = "Jiuwen CUA";
+/// Where docs/local-model.md says how to add the local model, for an installed app and for a checkout.
+const LOCAL_MODEL_INSTALLED: &str =
+    "https://github.com/ThinkFlowLab/openSkydive/blob/main/docs/local-model.md#with-the-installed-app";
+const LOCAL_MODEL_CHECKOUT: &str = "https://github.com/ThinkFlowLab/openSkydive/blob/main/docs/local-model.md#1-install-a-backend-into-the-bridges-environment-in-a-checkout";
 
 /// What `--doctor` was asked to do: ping the model, and print JSON instead of the text report.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -89,12 +93,29 @@ pub struct Ping {
     pub reason: String,
 }
 
+/// Whether the jiuwen agent would offer the local model's tools here (the bridge's `local_status`), with no
+/// folder of this machine in the reasons.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct LocalModel {
+    /// The jiuwen agent, the one that uses them, is the one chosen (`OPENSKYDIVE_AGENT=jiuwen`).
+    pub agent: bool,
+    pub locate: bool,
+    pub watch_and_click: bool,
+    /// Why the first tool missing is not offered.
+    pub reason: Option<String>,
+    /// Why the area mode would read the window every cycle instead of the screen stream.
+    pub stream: Option<String>,
+}
+
 /// What the bridge's Python found: each field is a problem in plain words, or none.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Probe {
     pub runtime: Option<String>,
     pub model: Option<String>,
     pub ping: Option<Ping>,
+    /// None from a bridge that does not report it, or when its code did not load.
+    #[serde(default)]
+    pub local_model: Option<LocalModel>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,7 +139,7 @@ pub enum Status {
 }
 
 impl Status {
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Status::Ok => "ok",
             Status::Missing => "missing",
@@ -272,12 +293,46 @@ fn ping_line(model: &ModelRef, probe: &Result<Probe, String>) -> Line {
     }
 }
 
+/// The local model: optional, so it is never "missing"; off is a warning with the way to turn it on.
+pub fn local_model_line(probe: &Result<Probe, String>, checkout: bool) -> Line {
+    let Some(found) = probe.as_ref().ok().and_then(|p| p.local_model.as_ref()) else {
+        return line(
+            "local_model",
+            Status::Warn,
+            "Fast local model: not checked, the agent runtime did not start".into(),
+            None,
+        );
+    };
+    let agent = if found.agent { "" } else { " Only the jiuwen agent uses it (OPENSKYDIVE_AGENT=jiuwen)." };
+    let reason = found.reason.as_deref().unwrap_or("no reason given");
+    let guide = if checkout { LOCAL_MODEL_CHECKOUT } else { LOCAL_MODEL_INSTALLED };
+    let fix = Some(format!("To turn on the fast local model, see {guide}"));
+    match (found.locate, found.watch_and_click) {
+        (true, true) => {
+            let stream = found
+                .stream
+                .as_deref()
+                .map(|why| format!("; the area mode reads the window every cycle: {why}"))
+                .unwrap_or_default();
+            line("local_model", Status::Ok, format!("Fast local model: on (locate and watch_and_click){stream}.{agent}"), None)
+        }
+        (true, false) => line(
+            "local_model",
+            Status::Warn,
+            format!("Fast local model: locate is on; watch_and_click is off: {reason}.{agent}"),
+            fix,
+        ),
+        _ => line("local_model", Status::Warn, format!("Fast local model: off: {reason}.{agent}"), fix),
+    }
+}
+
 /// One line per check, in the order the report prints them.
 pub fn lines(facts: &Facts) -> Vec<Line> {
     let mut lines = desktop_lines(&facts.desktop);
     lines.push(model_line(&facts.model, &facts.probe));
     lines.push(key_line(&facts.model.provider, facts.key));
     lines.push(runtime_line(&facts.probe, facts.checkout));
+    lines.push(local_model_line(&facts.probe, facts.checkout));
     if facts.ping_asked {
         lines.push(ping_line(&facts.model, &facts.probe));
     }
@@ -346,7 +401,7 @@ fn desktop(bridge_dir: &Path) -> Desktop {
     }
 }
 
-fn probe(bridge_dir: &Path, model: &ModelRef, key: Option<(&str, String)>, ping: bool) -> Result<Probe, String> {
+pub fn probe(bridge_dir: &Path, model: &ModelRef, key: Option<(&str, String)>, ping: bool) -> Result<Probe, String> {
     let mut invocation = Invocation::doctor(bridge_dir, ping, cfg!(windows));
     invocation.env.extend(model.env());
     invocation.env.extend(key.map(|(variable, value)| (variable.to_string(), value)));

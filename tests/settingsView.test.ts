@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { defaultBindings } from "../src/core/shortcuts";
-import type { AppNotes, HistoryItem, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
+import type { AppNotes, HistoryItem, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
 
 const DEFAULTS: Settings = {
@@ -95,6 +95,11 @@ class FakeApi implements SettingsApi {
   async runningApps() {
     if (this.appsError !== null) throw this.appsError;
     return this.apps;
+  }
+  localModel: LocalModelStatus | Error = { status: "ok", text: "Fast local model: on (locate and watch_and_click).", fix: null };
+  async localModelStatus() {
+    if (this.localModel instanceof Error) throw this.localModel;
+    return this.localModel;
   }
 }
 
@@ -196,6 +201,29 @@ describe("updates", () => {
 });
 
 describe("models", () => {
+  it("says whether the fast local model is on", async () => {
+    await open("models");
+    expect(root.querySelector("[data-part=local-model]")?.textContent).toBe("Fast local model: on (locate and watch_and_click).");
+  });
+
+  it("says why the fast local model is off and where to read how to turn it on", async () => {
+    api.localModel = {
+      status: "warn",
+      text: "Fast local model: off: no local model backend: PyTorch is not installed (torch missing).",
+      fix: "To turn on the fast local model, see https://github.com/ThinkFlowLab/openSkydive/blob/main/docs/local-model.md#with-the-installed-app",
+    };
+    await open("models");
+    const line = root.querySelector("[data-part=local-model]");
+    expect(line?.querySelector(".warn")?.textContent).toContain("PyTorch is not installed");
+    expect(line?.textContent).toContain("#with-the-installed-app");
+  });
+
+  it("says when the fast local model could not be checked", async () => {
+    api.localModel = new Error("the runtime did not start");
+    await open("models");
+    expect(root.querySelector("[data-part=local-model]")?.textContent).toBe("Fast local model: not checked (the runtime did not start)");
+  });
+
   it("shows the model in the short form", async () => {
     await open("models");
     expect(byLabel<HTMLInputElement>("Model").value).toBe("openrouter/anthropic/claude-haiku-5.5");
