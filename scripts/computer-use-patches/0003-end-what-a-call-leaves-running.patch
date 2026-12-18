@@ -24,8 +24,10 @@ What: a computer_use call's code can leave a thread or another program running a
   - Windows: a reset ends the code's processes in the job (not the native helper, which unwinds held input when
     the worker's end closes its stdin), then the worker. When the worker exits by itself, what its code left in
     the job is ended the same way, before the wait for the job to empty (before, a child of the code kept the job
-    open and native cleanup pending); a process that could not be ended is logged and keeps it pending.
-  - leftover.REVISION (5), which openSkydive's bridge checks before it uses the driver.
+    open and native cleanup pending); a process that could not be ended is logged and keeps it pending. A process
+    that has exited, or is exiting, when it is ended again counts as ended, not as a failure (the job lists it
+    until it is gone: OpenProcess gives ERROR_INVALID_PARAMETER, TerminateProcess ERROR_ACCESS_DENIED).
+  - leftover.REVISION (6), which openSkydive's bridge checks before it uses the driver.
 Default behaviour changed: yes, only for code that leaves threads or processes running: its call is marked an
   error and the worker is reset (its Python variables are cleared). A call that leaves nothing behaves as before.
 Systems: macOS (libproc), Linux (/proc), Windows (job listing, Toolhelp parent and image map).
@@ -109,7 +111,7 @@ index 43a49c4..948f488 100644
 +    own(pid)
 diff --git a/interface_adapter/mcp/leftover.py b/interface_adapter/mcp/leftover.py
 new file mode 100644
-index 0000000..60655a9
+index 0000000..e3c50da
 --- /dev/null
 +++ b/interface_adapter/mcp/leftover.py
 @@ -0,0 +1,238 @@
@@ -154,7 +156,7 @@ index 0000000..60655a9
 +
 +# openSkydive's patch 0003, as its bridge checks for it (bridge/openskydive_bridge/driver_patches.py): raised with
 +# each change to the patch that the bridge relies on.
-+REVISION = 5
++REVISION = 6
 +
 +# Processes the SDK itself started from the worker (its native helper, an app launcher): not the code's.
 +OWNED: set[int] = set()
@@ -643,7 +645,7 @@ index 6024dba..8f02b6e 100644
                  if self._retiring is retired:
                      self._retiring = None
 diff --git a/interface_adapter/mcp/windows_worker.py b/interface_adapter/mcp/windows_worker.py
-index 3754ad3..1342a7c 100644
+index 3754ad3..52941f0 100644
 --- a/interface_adapter/mcp/windows_worker.py
 +++ b/interface_adapter/mcp/windows_worker.py
 @@ -121,6 +121,46 @@ def resume_suspended(pid):
@@ -693,15 +695,16 @@ index 3754ad3..1342a7c 100644
  class WindowsJob:
      def __init__(self):
          self.handle = None
-@@ -134,6 +174,7 @@ class WindowsJob:
+@@ -134,6 +174,8 @@ class WindowsJob:
              "IsProcessInJob": ([handle, handle, ctypes.POINTER(boolean)], boolean),
              "OpenProcess": ([uint, boolean, uint], handle),
              "CloseHandle": ([handle], boolean),
 +            "TerminateProcess": ([handle, uint], boolean),
++            "WaitForSingleObject": ([handle, uint], uint),
          }
          for name, (arguments, result) in declarations.items():
              function = getattr(self.kernel, name)
-@@ -181,6 +222,42 @@ class WindowsJob:
+@@ -181,6 +223,53 @@ class WindowsJob:
                  return
              await asyncio.sleep(0.025)
  
@@ -728,16 +731,27 @@ index 3754ad3..1342a7c 100644
 +            return {int(listing.ids[index]) for index in range(listing.listed)}
 +
 +    def end(self, pid):
-+        """End one process of the job; a pid that is no longer in the job (reused) is left alone."""
-+        process = self.kernel.OpenProcess(0x1001, False, pid)  # PROCESS_TERMINATE | QUERY_LIMITED_INFORMATION
++        """End one process of the job; a pid that is no longer in the job (reused) is left alone. ProcessLookupError
++        when it has exited already: the job lists a process until it is gone, so one ended at a call's end can be
++        listed again at the reset (measured on Windows 12-18: OpenProcess gave ERROR_INVALID_PARAMETER for it, and
++        TerminateProcess ERROR_ACCESS_DENIED for one still exiting)."""
++        # PROCESS_TERMINATE | QUERY_LIMITED_INFORMATION | SYNCHRONIZE
++        process = self.kernel.OpenProcess(0x00101001, False, pid)
 +        if not process:
-+            raise ctypes.WinError(ctypes.get_last_error())
++            error = ctypes.get_last_error()
++            if error == 87:  # ERROR_INVALID_PARAMETER: no process has this pid any more
++                raise ProcessLookupError(pid)
++            raise ctypes.WinError(error)
 +        try:
 +            included = ctypes.c_int()
 +            if not self.kernel.IsProcessInJob(process, self.handle, ctypes.byref(included)):
 +                raise ctypes.WinError(ctypes.get_last_error())
 +            if included.value and not self.kernel.TerminateProcess(process, 1):
-+                raise ctypes.WinError(ctypes.get_last_error())
++                error = ctypes.get_last_error()
++                # ERROR_ACCESS_DENIED from a process that is exiting: ended once it is signalled.
++                if error == 5 and self.kernel.WaitForSingleObject(process, 500) == 0:  # WAIT_OBJECT_0
++                    raise ProcessLookupError(pid)
++                raise ctypes.WinError(error)
 +        finally:
 +            self.kernel.CloseHandle(process)
 +
@@ -819,10 +833,10 @@ index 1dfd74b..5ff1ddd 100644
  
 diff --git a/tests/regression/compatibility/test_worker_job_strays.py b/tests/regression/compatibility/test_worker_job_strays.py
 new file mode 100644
-index 0000000..e20f20c
+index 0000000..3b3f8a3
 --- /dev/null
 +++ b/tests/regression/compatibility/test_worker_job_strays.py
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,190 @@
 +"""Which processes a call's code left, as the session lists them from outside the worker
 +(interface_adapter/mcp/leftover.py).
 +
@@ -954,3 +968,62 @@ index 0000000..e20f20c
 +                os.kill(pid, signal.SIGKILL)
 +            except OSError:
 +                pass
++
++
++class _Kernel:
++    """Stands for kernel32 as measured on Windows (12-18) for a process that exited, or is exiting, after the
++    call's end ended it and before the reset listed the job again."""
++
++    def __init__(self, open_error=0, terminate_error=0, signalled=True):
++        self.open_error, self.terminate_error, self.signalled = open_error, terminate_error, signalled
++        self.error, self.closed = 0, 0
++
++    def OpenProcess(self, access, inherit, pid):
++        self.error = self.open_error
++        return 0 if self.open_error else 42
++
++    def IsProcessInJob(self, process, job, included):
++        included._obj.value = 1
++        return 1
++
++    def TerminateProcess(self, process, code):
++        self.error = self.terminate_error
++        return 0 if self.terminate_error else 1
++
++    def WaitForSingleObject(self, process, milliseconds):
++        return 0 if self.signalled else 258  # WAIT_TIMEOUT
++
++    def CloseHandle(self, handle):
++        self.closed += 1
++        return 1
++
++
++def _job(kernel, monkeypatch):
++    import ctypes
++
++    from interface_adapter.mcp.windows_worker import WindowsJob
++
++    monkeypatch.setattr(ctypes, "get_last_error", lambda: kernel.error, raising=False)
++    monkeypatch.setattr(ctypes, "WinError", lambda code: OSError(code, "windows error"), raising=False)
++    job = WindowsJob.__new__(WindowsJob)
++    job.kernel, job.handle = kernel, 7
++    return job
++
++
++@pytest.mark.parametrize("kernel", [_Kernel(open_error=87), _Kernel(terminate_error=5, signalled=True)])
++def test_a_process_that_exited_or_is_exiting_counts_as_ended(kernel, monkeypatch):
++    with pytest.raises(ProcessLookupError):
++        _job(kernel, monkeypatch).end(1234)
++
++
++@pytest.mark.parametrize("kernel", [_Kernel(open_error=5), _Kernel(terminate_error=5, signalled=False)])
++def test_a_process_that_could_not_be_ended_is_said(kernel, monkeypatch):
++    with pytest.raises(OSError) as raised:
++        _job(kernel, monkeypatch).end(1234)
++    assert not isinstance(raised.value, ProcessLookupError)
++
++
++def test_ending_a_process_of_the_job_closes_its_handle(monkeypatch):
++    kernel = _Kernel()
++    _job(kernel, monkeypatch).end(1234)
++    assert kernel.closed == 1

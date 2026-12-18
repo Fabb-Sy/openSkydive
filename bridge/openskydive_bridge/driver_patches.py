@@ -14,7 +14,7 @@ from .openjiuwen_shapes import AgentFailed
 
 # Each patch the bridge relies on: a file of the driver's MCP package that only it adds, and the lowest REVISION
 # written in that file that the bridge can rely on (an older patch passed a check for the file alone, review 12-18).
-REQUIRED = {"0003-end-what-a-call-leaves-running.patch": ("leftover.py", 5)}
+REQUIRED = {"0003-end-what-a-call-leaves-running.patch": ("leftover.py", 6)}
 _REVISION = re.compile(r"^REVISION = (\d+)$", re.MULTILINE)
 
 _find = importlib.util.find_spec  # where the driver's package is, without importing it (tests stand in for it)
