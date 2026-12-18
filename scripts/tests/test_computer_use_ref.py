@@ -21,6 +21,10 @@ def git(*args: str, cwd: Path) -> str:
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
+UNIT = "".join(f"// line {n}\n" for n in range(5)) + "    private var hitRequirement: HitRequirement = .ordinary\n" + \
+    "".join(f"// line {n}\n" for n in range(5, 10))
+
+
 class OneDefinition(unittest.TestCase):
     def test_the_file_names_a_repository_and_a_full_commit(self):
         values = ref_values()
@@ -32,6 +36,7 @@ class OneDefinition(unittest.TestCase):
             text = (SCRIPTS / name).read_text()
             with self.subTest(name):
                 self.assertIn("computer-use.ref", text)
+                self.assertIn("computer_use_patches.py", text)
                 self.assertIsNone(re.search(r"\b[0-9a-f]{40}\b", text))
                 self.assertNotIn("github.com/openJiuwen-ai/computer-use", text)
 
@@ -51,15 +56,21 @@ class SetupFollowsTheRef(unittest.TestCase):
         unit.parent.mkdir(parents=True)
         for n in (1, 2):
             (up / "version.txt").write_text(f"{n}\n")
-            unit.write_text(f"// v{n}\n    private var hitRequirement: HitRequirement = .ordinary\n")
+            unit.write_text(UNIT)
             git("add", ".", cwd=up)
             git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", f"v{n}", cwd=up)
             setattr(self, f"v{n}", git("rev-parse", "HEAD", cwd=up))
         self.upstream = up
         self.root = self.tmp / "repo"
         (self.root / "scripts").mkdir(parents=True)
-        for name in ("setup-agent.sh", "patch-computer-use.sh"):
+        for name in ("setup-agent.sh", "computer_use_patches.py"):
             shutil.copy(SCRIPTS / name, self.root / "scripts" / name)
+        # The stand-in's own patch, the Swift edit the real one makes.
+        (self.root / "scripts" / "computer-use-patches").mkdir()
+        unit.write_text(UNIT.replace("private var", "var"))
+        (self.root / "scripts" / "computer-use-patches" / "0001-swift.patch").write_text(
+            "A note, as the real patches have.\n\n" + git("diff", cwd=up) + "\n")
+        git("checkout", "-q", "--", ".", cwd=up)
         (self.root / "scripts" / "computer-use.ref").write_text(f"repo={up}\nref={self.v1}\n")
         build = self.root / "bridge" / ".venv" / "bin"
         build.mkdir(parents=True)
@@ -97,7 +108,7 @@ class SetupFollowsTheRef(unittest.TestCase):
     def test_the_swift_patch_of_an_earlier_setup_does_not_keep_it_from_moving(self):
         subprocess.run(["git", "clone", "-q", str(self.upstream), str(self.default_dir)], check=True)
         unit = self.default_dir / "os_adapter/macos/Sources/Control/NativeElementPointerUnit.swift"
-        unit.write_text(unit.read_text().replace("private var", "var"))  # what patch-computer-use.sh does
+        unit.write_text(unit.read_text().replace("private var", "var"))  # what the Swift patch (and its sed before) does
         r = self.setup()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.default_dir), self.v1)
@@ -240,6 +251,49 @@ class SetupFollowsTheRef(unittest.TestCase):
         r = self.setup()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.default_dir), self.v1)
+
+
+    # The patches in scripts/computer-use-patches: applied by setup, known as setup's own when the checkout moves.
+
+    def unit_text(self, checkout: Path) -> str:
+        return (checkout / "os_adapter/macos/Sources/Control/NativeElementPointerUnit.swift").read_text()
+
+    def test_setup_applies_the_patches_and_a_second_setup_finds_them_applied(self):
+        r = self.setup()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("    var hitRequirement", self.unit_text(self.default_dir))
+        self.assertIn("0001-swift.patch: applied", r.stdout)
+        r = self.setup()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("0001-swift.patch: already applied", r.stdout)
+
+    def test_a_patch_that_does_not_apply_stops_setup_and_is_named(self):
+        (self.root / "scripts" / "computer-use-patches" / "0002-broken.patch").write_text(
+            "diff --git a/version.txt b/version.txt\n--- a/version.txt\n+++ b/version.txt\n@@ -1 +1 @@\n-9\n+10\n")
+        r = self.setup()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("0002-broken.patch", r.stderr)
+
+    def test_a_checkout_patched_by_setup_moves_when_the_ref_and_the_patches_change(self):
+        self.assertEqual(self.setup().returncode, 0)
+        # The next openSkydive has a new ref and a patch this checkout's setup never saw.
+        (self.root / "scripts" / "computer-use-patches" / "0002-version.patch").write_text(
+            "diff --git a/version.txt b/version.txt\n--- a/version.txt\n+++ b/version.txt\n@@ -1 +1 @@\n-2\n+2 patched\n"
+            "diff --git a/added.txt b/added.txt\nnew file mode 100644\n--- /dev/null\n+++ b/added.txt\n@@ -0,0 +1 @@\n+new\n")
+        self.point_ref_at(self.v2)
+        r = self.setup()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=self.default_dir), self.v2)
+        self.assertEqual((self.default_dir / "version.txt").read_text(), "2 patched\n")
+        self.assertEqual((self.default_dir / "added.txt").read_text(), "new\n")
+        # And back: the file the patch added does not stop the move, and is gone after it.
+        (self.root / "scripts" / "computer-use-patches" / "0002-version.patch").unlink()
+        self.point_ref_at(self.v1)
+        r = self.setup()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=self.default_dir), self.v1)
+        self.assertFalse((self.default_dir / "added.txt").exists())
+        self.assertIn("    var hitRequirement", self.unit_text(self.default_dir))
 
 
 if __name__ == "__main__":

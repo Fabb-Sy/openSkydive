@@ -2,6 +2,10 @@
 
 # Build the installers
 
+Every installer runs the computer-use commit pinned in `scripts/computer-use.ref`, with the patches in
+`scripts/computer-use-patches` applied; a patch that does not apply stops the build. How to add a patch, and what
+to do when the pinned commit changes: [scripts/computer-use-patches/README.md](../scripts/computer-use-patches/README.md).
+
 ## macOS app and DMG
 
 ```bash

@@ -1,0 +1,46 @@
+# Patches to the computer-use driver
+
+openSkydive runs the openJiuwen computer-use commit pinned in `scripts/computer-use.ref`. When that commit needs a
+change that upstream does not have yet, the change lives here as a patch, and is offered upstream too.
+
+Every setup and runtime build applies the `*.patch` files here in name order, with `git apply`, through
+`scripts/computer_use_patches.py`: `setup-agent.sh` and `bundle-runtime.sh` (macOS, Linux), `setup-agent.ps1` and
+`bundle-runtime.ps1` (Windows). A patch that does not apply stops the setup or build with its name and git's
+reason. A checkout already patched is found so and left as it is. git apply needs neither sed nor bash, and reads
+and writes files through git's own line-ending conversion, so a Windows checkout with CRLF line ends is patched
+like any other.
+
+A patch's edits are not the user's own: when the pinned commit changes, setup undoes them (and removes the files a
+patch added) before it moves the checkout, then applies the patches again. It knows them by the tree it recorded
+in the checkout (`refs/openskydive/patched`), so this holds after the patches here have changed too.
+
+## Adding a patch
+
+1. In a checkout of the pinned commit, make the change and test it on every system it touches.
+2. `git diff > scripts/computer-use-patches/NNNN-short-name.patch` (the next number; LF line ends). For a new
+   file, `git add -N` it first.
+3. Above the first `diff --git` line, write the note (git apply skips it):
+
+   ```
+   What: what it fixes or adds, and for whom.
+   Default behaviour changed: no (or what changes, and why that is safe).
+   Systems: which systems use the files it changes; it is applied on all three.
+   Driver commit: <the full commit in scripts/computer-use.ref>
+   Upstream: the issue or pull request that carries it (TODO until there is one).
+   Remove when: the pinned commit has it upstream (or what else makes it unneeded).
+   ```
+
+4. Raise `SETUP_VERSION` in `scripts/start.sh`, so that development setups apply it.
+5. `python3 -m unittest discover -s scripts/tests -p 'test_computer_use_*.py'`. CI's `driver-patches` job fetches
+   the pinned commit and checks that every patch applies to it, on Ubuntu and Windows.
+
+Patches should not change the same lines as each other: each is checked on its own on a checkout that has edits of
+its own.
+
+## Moving to another driver commit
+
+1. Change `ref` in `scripts/computer-use.ref` and raise `SETUP_VERSION` in `scripts/start.sh`.
+2. For each patch: if upstream now has the change, delete the patch. Otherwise apply it to the new commit
+   (`git apply -3` helps), make it again from `git diff`, keep its note, and set its `Driver commit:` line to the
+   new commit.
+3. Run the tests above; CI's `driver-patches` job checks the result against the new commit.

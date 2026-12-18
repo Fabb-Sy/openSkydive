@@ -1,0 +1,168 @@
+"""Applies scripts/computer-use-patches/*.patch to a computer-use checkout, and tells its own changes from theirs.
+
+The setup scripts and the runtime bundlers of all three systems run this, so the driver is patched the same way
+everywhere. It uses git apply, which every setup has (the checkout is a git checkout) and which reads and writes
+files through git's own line-ending conversion, so a Windows checkout with core.autocrlf is patched like any other.
+
+Usage: computer_use_patches.py apply <checkout>        patch it; a checkout already patched is left as it is
+       computer_use_patches.py own-changes <checkout>  exit 0 if it has changes other than the patches, else 1
+       computer_use_patches.py restore <checkout>      undo the patches (only when own-changes says there are none)
+
+Each patch is applied in name order. A patch that does not apply stops with its name and git's reason: nothing is
+skipped silently. The tree the patches make is recorded in the checkout (PATCHED_REF), so that a later setup still
+knows them for the patches' edits after this folder's patches have changed.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+PATCHES = Path(__file__).resolve().parent / "computer-use-patches"
+PATCHED_REF = "refs/openskydive/patched"
+
+
+class PatchError(Exception):
+    pass
+
+
+def patches() -> list[Path]:
+    return sorted(PATCHES.glob("*.patch"))
+
+
+def git(checkout: Path, *args: str, index: "str | None" = None, check: bool = True) -> subprocess.CompletedProcess:
+    env = dict(os.environ)
+    if index is not None:
+        env["GIT_INDEX_FILE"] = index
+    r = subprocess.run(["git", "-C", str(checkout), *args], env=env, capture_output=True, text=True)
+    if check and r.returncode:
+        raise PatchError(f"git {' '.join(args)} failed in {checkout}: {r.stderr.strip()}")
+    return r
+
+
+def reason(r: subprocess.CompletedProcess) -> str:
+    return (r.stderr or r.stdout).strip() or f"git apply exited with {r.returncode}"
+
+
+class Checkout:
+    def __init__(self, path: Path):
+        self.path = path
+        self.tmp = tempfile.TemporaryDirectory(prefix="cu-patches-")
+
+    def __enter__(self) -> "Checkout":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.tmp.cleanup()
+
+    def patched_tree(self) -> str:
+        """The tree of HEAD with every patch applied, made in an index of its own: the checkout is not touched."""
+        index = os.path.join(self.tmp.name, "patched")
+        git(self.path, "read-tree", "HEAD", index=index)
+        for patch in patches():
+            r = git(self.path, "apply", "--cached", str(patch), index=index, check=False)
+            if r.returncode:
+                head = git(self.path, "rev-parse", "--short", "HEAD").stdout.strip()
+                raise PatchError(f"The patch {patch.name} does not apply to computer-use {head}: {reason(r)}")
+        return git(self.path, "write-tree", index=index).stdout.strip()
+
+    def recorded_tree(self) -> "str | None":
+        r = git(self.path, "rev-parse", "-q", "--verify", f"{PATCHED_REF}^{{tree}}", check=False)
+        return r.stdout.strip() or None
+
+    def index_is_head(self) -> bool:
+        return git(self.path, "diff", "--cached", "--quiet", "HEAD", check=False).returncode == 0
+
+    def matches(self, tree: str) -> bool:
+        """The files the tree holds are in the checkout as the tree has them, and nothing is staged."""
+        if not self.index_is_head():
+            return False
+        index = os.path.join(self.tmp.name, "match")
+        git(self.path, "read-tree", tree, index=index)
+        return git(self.path, "diff", "--quiet", index=index, check=False).returncode == 0
+
+    def head_tree(self) -> str:
+        return git(self.path, "rev-parse", "HEAD^{tree}").stdout.strip()
+
+    def known_trees(self) -> list[str]:
+        """HEAD, the tree an earlier setup recorded, and the tree this folder's patches make (if they apply)."""
+        trees = [self.head_tree()]
+        recorded = self.recorded_tree()
+        if recorded:
+            trees.append(recorded)
+        try:
+            trees.append(self.patched_tree())
+        except PatchError:
+            pass
+        return trees
+
+    def own_changes(self) -> bool:
+        return not any(self.matches(tree) for tree in self.known_trees())
+
+    def restore(self) -> None:
+        if self.own_changes():
+            raise PatchError(f"{self.path} has changes of its own; not restoring it.")
+        head = self.head_tree()
+        for tree in self.known_trees()[1:]:
+            # Files a patch added are not tracked by HEAD, so a reset leaves them: remove them first.
+            added = git(self.path, "diff", "--name-only", "--no-renames", "--diff-filter=A", head, tree).stdout
+            for name in added.splitlines():
+                (self.path / name).unlink(missing_ok=True)
+        git(self.path, "reset", "-q", "--hard", "HEAD")
+
+    def apply(self) -> list[str]:
+        """Patches the checkout; says what it did with each patch. Raises PatchError naming a patch that fails."""
+        expected = self.patched_tree()
+        done: list[str] = []
+        if self.matches(expected):
+            done = [f"{p.name}: already applied" for p in patches()]
+        elif self.matches(self.head_tree()) or (self.recorded_tree() and self.matches(self.recorded_tree())):
+            # Unpatched, or patched by an earlier setup with patches that have changed since: start from HEAD.
+            self.restore()
+            for patch in patches():
+                r = git(self.path, "apply", str(patch), check=False)
+                if r.returncode:
+                    raise PatchError(f"The patch {patch.name} does not apply in {self.path}: {reason(r)}")
+                done.append(f"{patch.name}: applied")
+        else:
+            # A checkout with edits of its own (one named by hand): apply what is not in it yet, keep the rest.
+            for patch in patches():
+                if git(self.path, "apply", "--check", str(patch), check=False).returncode == 0:
+                    git(self.path, "apply", str(patch))
+                    done.append(f"{patch.name}: applied")
+                elif git(self.path, "apply", "--reverse", "--check", str(patch), check=False).returncode == 0:
+                    done.append(f"{patch.name}: already applied")
+                else:
+                    r = git(self.path, "apply", "--check", str(patch), check=False)
+                    raise PatchError(f"The patch {patch.name} does not apply in {self.path}, which has changes of "
+                                     f"its own: {reason(r)}")
+        git(self.path, "update-ref", PATCHED_REF, expected)
+        return done
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 3 or argv[1] not in ("apply", "own-changes", "restore"):
+        print(__doc__.split("\n\n")[2], file=sys.stderr)
+        return 2
+    command, path = argv[1], Path(argv[2]).resolve()
+    try:
+        with Checkout(path) as checkout:
+            if command == "own-changes":
+                return 0 if checkout.own_changes() else 1
+            if command == "restore":
+                checkout.restore()
+                return 0
+            for line in checkout.apply():
+                print(f"computer-use patch {line}")
+            return 0
+    except PatchError as e:
+        print(f"Patching computer-use failed. {e}", file=sys.stderr)
+        print(f"The patches are in {PATCHES}; see the note at the top of each.", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

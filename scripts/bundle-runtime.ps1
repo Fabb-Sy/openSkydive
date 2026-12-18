@@ -29,6 +29,9 @@ if ($head -ne $CuRef) {
   git -C $CuDir fetch -q --depth 1 $CuRepo $CuRef; Run "Fetching computer-use"
   git -C $CuDir checkout -q FETCH_HEAD; Run "Checking out computer-use"
 }
+# Applies scripts\computer-use-patches; a patch that does not apply stops the build.
+uv run -q --no-project --python 3.12 python "$PSScriptRoot\computer_use_patches.py" apply $CuDir
+Run "Patching computer-use"
 
 Write-Host "Building the computer-use wheel (its C# helper and Rust reader)."
 if (Test-Path $Wheels) { Remove-Item -Recurse -Force $Wheels }
