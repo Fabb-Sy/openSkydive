@@ -1,0 +1,224 @@
+"""Is this desktop fit for a live run? Checked just before the first run; when it is not, the run is marked
+ENVIRONMENT INVALID, not failed: what went wrong was the desktop, not the agent.
+
+  bridge/.venv/bin/python qa/live/env_preflight.py --title "<the page's window title>" --browser "Google Chrome"
+
+Each check comes from a run that went wrong on a desktop that was not ready:
+  screen     the screen is on and unlocked, and a picture of it is not one flat colour (the display had gone to sleep,
+             and every picture the agent got was blank)
+  stream     the screen stream helper starts and gives a frame (it had not been built, or Screen Recording was off)
+  page       a window titled --title is on screen, so the page has loaded (the page sets its title when it is ready)
+  browser    that window belongs to --browser (#181: the form opened in Microsoft Edge, while the task named Chrome)
+  cpu        the processors are mostly idle (local text recognition had held every core, and the agent was slow)
+A check that cannot be made on this platform is reported as not checked and does not make the run invalid.
+
+Prints one line per check, or JSON with --json. Exits 0 when the environment is fit, 3 when it is not.
+Needs the bridge's Python (openskydive_bridge.screen_stream); judge() and the parsers need nothing.
+"""
+from __future__ import annotations
+
+import argparse
+import ctypes
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from dataclasses import asdict, dataclass
+
+INVALID = 3  # exit code: the environment, not the agent
+CPU_BUSY_MOST = 50.0  # % of all processors, averaged over CPU_SAMPLE_S
+CPU_SAMPLE_S = 2.0
+FLAT_SPREAD = 3.0  # a picture whose pixel values spread less than this (standard deviation, 0-255) is one colour
+
+
+@dataclass
+class Facts:
+    """What was read from the desktop; None where it could not be read on this platform."""
+    locked: bool | None = None
+    display_off: bool | None = None
+    stream_error: str | None = None  # why no frame came; None with a frame
+    frame_spread: float | None = None  # standard deviation of the frame's grey values
+    frame_mean: float | None = None
+    windows: list[dict] | None = None  # the helper's list: app, title, layer...
+    cpu_busy: float | None = None  # % of all processors
+
+
+@dataclass
+class Check:
+    name: str
+    ok: bool | None  # None: not checked here
+    detail: str
+
+
+def judge(facts: Facts, title: str, browser: str) -> list[Check]:
+    """The checks, from what was read. Pure: the offline tests call it with made-up facts."""
+    out = []
+    if facts.locked or facts.display_off:
+        out.append(Check("screen", False, "the screen is " + ("locked" if facts.locked else "off")))
+    elif facts.frame_spread is None:
+        out.append(Check("screen", None, "no picture to look at (see stream)"))
+    elif facts.frame_spread < FLAT_SPREAD:
+        out.append(Check("screen", False, f"the screen's picture is one flat colour (mean {facts.frame_mean:.0f}, "
+                                          f"spread {facts.frame_spread:.1f}): asleep, blank or covered"))
+    else:
+        out.append(Check("screen", True, f"on, unlocked, a picture with content (spread {facts.frame_spread:.1f})"))
+
+    out.append(Check("stream", facts.stream_error is None,
+                     "gave a frame" if facts.stream_error is None else f"no frame: {facts.stream_error}"))
+
+    if facts.windows is None:
+        out += [Check("page", None, "the window list could not be read"), Check("browser", None, "see page")]
+    else:
+        pages = [w for w in facts.windows if w.get("title") == title and w.get("layer", 0) == 0]
+        if not pages:
+            near = sorted({str(w.get("title")) for w in facts.windows if title and title[:12] in str(w.get("title"))})
+            out.append(Check("page", False, f"no window titled {title!r}" + (f" (close: {near})" if near else "")
+                             + "; the page has not loaded, or the window list has no titles (Screen Recording)"))
+            out.append(Check("browser", None, "no page window to look at"))
+        else:
+            out.append(Check("page", len(pages) == 1, f"{len(pages)} window(s) titled {title!r} (want 1)"))
+            apps = sorted({str(w.get("app", "")) for w in pages})
+            right = all(_same_browser(a, browser) for a in apps)
+            out.append(Check("browser", right, f"the page is in {', '.join(apps)} (want {browser})"))
+
+    if facts.cpu_busy is None:
+        out.append(Check("cpu", None, "the processors' use could not be read"))
+    else:
+        out.append(Check("cpu", facts.cpu_busy <= CPU_BUSY_MOST,
+                         f"{facts.cpu_busy:.0f}% busy over {CPU_SAMPLE_S:g} s (want at most {CPU_BUSY_MOST:g}%)"))
+    return out
+
+
+def valid(checks: list[Check]) -> bool:
+    return all(c.ok is not False for c in checks)
+
+
+def _same_browser(app: str, browser: str) -> bool:
+    """The helper names Chrome "Google Chrome" (macOS), "chrome" or "chrome.exe" (Windows) or "google-chrome" (X11)."""
+    a, b = app.casefold().removesuffix(".exe"), browser.casefold()
+    names = {"google chrome": ("google chrome", "chrome", "google-chrome", "google-chrome-stable"),
+             "microsoft edge": ("microsoft edge", "msedge"), "chromium": ("chromium", "chromium-browser")}
+    return a in names.get(b, (b,))
+
+
+# ---------------------------------------------------------------- reading the desktop
+
+def parse_ioreg_locked(text: str) -> bool | None:
+    """macOS: `ioreg -n Root -d1` lists the console session with CGSSessionScreenIsLocked=Yes while it is locked."""
+    if "IOConsoleUsers" not in text:
+        return None
+    return bool(re.search(r'"CGSSessionScreenIsLocked"\s*=\s*Yes', text))
+
+
+def parse_xset_monitor(text: str) -> bool | None:
+    """X11: `xset q` says "Monitor is On" or "Monitor is Off" (or Standby, Suspend) when DPMS is on."""
+    found = re.search(r"Monitor is (\w+)", text)
+    return None if not found else found[1] != "On"
+
+
+def parse_proc_stat(text: str) -> tuple[int, int]:
+    """Linux: (busy, total) jiffies from /proc/stat's first line."""
+    v = [int(x) for x in text.splitlines()[0].split()[1:]]
+    idle = v[3] + (v[4] if len(v) > 4 else 0)
+    return sum(v) - idle, sum(v)
+
+
+def parse_ps_cpu(text: str, cpus: int) -> float:
+    """macOS: the sum of `ps -A -o %cpu=` over all processors, in % of all of them."""
+    total = sum(float(x) for x in text.split() if re.fullmatch(r"[0-9.]+", x))
+    return min(100.0, total / max(1, cpus))
+
+
+def spread_and_mean(gray: bytes) -> tuple[float, float]:
+    n = len(gray)
+    mean = sum(gray) / n
+    return (sum((g - mean) ** 2 for g in gray) / n) ** 0.5, mean
+
+
+def _run(cmd: list[str]) -> str | None:
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def read_locked() -> tuple[bool | None, bool | None]:
+    if sys.platform == "darwin":
+        text = _run(["ioreg", "-n", "Root", "-d1"])
+        return (parse_ioreg_locked(text) if text else None), None
+    if sys.platform.startswith("linux"):
+        text = _run(["xset", "q"])
+        return None, (parse_xset_monitor(text) if text else None)
+    return None, None
+
+
+def read_cpu() -> float | None:
+    if sys.platform.startswith("linux"):
+        with open("/proc/stat") as f:
+            b0, t0 = parse_proc_stat(f.read())
+        time.sleep(CPU_SAMPLE_S)
+        with open("/proc/stat") as f:
+            b1, t1 = parse_proc_stat(f.read())
+        return 100.0 * (b1 - b0) / max(1, t1 - t0)
+    if sys.platform == "win32":
+        def times():
+            idle, kernel, user = (ctypes.c_ulonglong() for _ in range(3))
+            ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user))
+            return idle.value, kernel.value + user.value  # kernel time includes idle time
+        i0, t0 = times()
+        time.sleep(CPU_SAMPLE_S)
+        i1, t1 = times()
+        return 100.0 * (1 - (i1 - i0) / max(1, t1 - t0))
+    text = _run(["ps", "-A", "-o", "%cpu="])
+    return parse_ps_cpu(text, os.cpu_count() or 1) if text else None
+
+
+def read_screen(facts: Facts) -> None:
+    """The window list and one frame of the main display, through the bridge's screen stream helper."""
+    from openskydive_bridge import screen_stream as ss
+
+    try:
+        facts.windows = ss.list_windows()
+        displays = ss.list_displays()
+        display = next((d for d in displays if d.get("main")), displays[0])
+        region = tuple(float(display[k]) for k in ("x", "y", "width", "height"))
+        with ss.ScreenStream(region=region, fps=5, scale=0.25) as stream:
+            frame = stream.wait_newer(0, timeout=5)
+        if frame is None:
+            facts.stream_error = "the helper started but gave no frame within 5 s"
+            return
+        gray = frame.image().convert("L").resize((64, 40)).tobytes()
+        facts.frame_spread, facts.frame_mean = spread_and_mean(gray)
+    except Exception as error:  # noqa: BLE001 - any reason the stream did not start is the finding
+        facts.stream_error = f"{type(error).__name__}: {str(error)[:200]}"
+
+
+def gather() -> Facts:
+    facts = Facts()
+    facts.locked, facts.display_off = read_locked()
+    read_screen(facts)
+    facts.cpu_busy = read_cpu()
+    return facts
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--title", required=True, help="the page's window title")
+    ap.add_argument("--browser", default="Google Chrome", help="the browser the task names")
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args(argv)
+    checks = judge(gather(), a.title, a.browser)
+    fit = valid(checks)
+    if a.json:
+        print(json.dumps({"valid": fit, "checks": [asdict(c) for c in checks]}, ensure_ascii=False))
+    else:
+        for c in checks:
+            print({True: "PASS ", False: "FAIL ", None: "SKIP "}[c.ok] + f" {c.name:8} {c.detail}")
+        print("environment fit for a live run" if fit else "ENVIRONMENT INVALID: runs now would not count")
+    return 0 if fit else INVALID
+
+
+if __name__ == "__main__":
+    sys.exit(main())
