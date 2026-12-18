@@ -877,21 +877,21 @@ class AreaClicker:
                     if why is not None:
                         ended, detail = why
                         break
-                sent = self._clock()
-                age = sent - looked.frame.taken_at
-                if age > MAX_AGE:  # the bridge's answer took the time: this one is not sent, and it ends here
-                    cycle["late_ms"] = round(age * 1000, 1)
-                    ended, detail = "too_slow", f"{age:.2f} s from asking for the picture to the click"
-                    break
                 stop = self._stop(watch, holds)  # just before it is sent
                 if stop is not None:
                     ended, detail = stop
                     break
-                if self._clock() >= agreement.until:  # the cover read took the last of the time
+                if self._clock() >= agreement.until:  # the bridge's answer or the cover read took the last of the time
                     ended = "limit_seconds"
                     break
-                if front is not None and cover_at is not None and self._front_now(source, cycle) != front:
-                    ended = "front_changed"  # another app came forward during the cover read
+                if front is not None and self._front_now(source, cycle) != front:
+                    ended = "front_changed"  # another app came forward while the bridge answered, or the cover read
+                    break
+                sent = self._clock()  # after the read of the app in front: its time counts in the picture's age
+                age = sent - looked.frame.taken_at
+                if age > MAX_AGE:  # the bridge's answer took the time: this one is not sent, and it ends here
+                    cycle["late_ms"] = round(age * 1000, 1)
+                    ended, detail = "too_slow", f"{age:.2f} s from asking for the picture to the click"
                     break
                 if cover_at is not None:  # the last look at how old "nothing over the area" is
                     cycle["cover_age_ms"] = round((self._clock() - cover_at) * 1000, 1)

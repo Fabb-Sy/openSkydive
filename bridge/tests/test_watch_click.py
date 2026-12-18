@@ -460,9 +460,14 @@ async def test_a_control_at_the_windows_own_buttons_is_never_asked_about():
 
 
 async def test_another_app_in_front_after_the_first_click_stops_the_control_mode_too():
-    fronts = iter([5, 5, 5, 9])
-    desk = Desk()
-    done = await loop(desk, front=lambda: next(fronts, 9))({"app": "Wizard", "target": "Next"})
+    desk, app = Desk(), [5]
+
+    def clicked():
+        if len(clicks(desk)) == 2:
+            app[0] = 9  # another app comes forward after the second click
+
+    desk.on_click = clicked
+    done = await loop(desk, front=lambda: app[0])({"app": "Wizard", "target": "Next"})
     assert done.ended == "front_changed" and done.clicks == 2 and done.record["front_checked"]
     for front in (lambda: None, None):  # it cannot be read now, or not at all here
         desk = Desk()
@@ -964,3 +969,52 @@ def test_paths_are_left_out_of_a_reason_with_any_name_in_them(said, left):
     from openskydive_bridge.watch_area import _no_paths
 
     assert _no_paths(said) == left
+
+
+# --- what may come while the bridge answers, on every path (the review of #177) ---------------------------------
+
+@pytest.mark.parametrize("what, ended", [("front", "front_changed"), ("age", None), ("input", "user_input"),
+                                         ("pause", "paused")])
+async def test_without_a_stream_what_comes_while_the_bridge_answers_about_a_click_sends_no_click(what, ended):
+    from openskydive_bridge.watch_click import MAX_AGE
+
+    now, app, held, hands = [100.0], [5], [0], Hands()
+    desk = Desk(clock=lambda: now[0])
+    answered = desk.authorize
+
+    async def authorize(title, code, **keywords):
+        answer = await answered(title, code, **keywords)
+        if desk.log.count("let") == 2:  # the second click: the bridge answers, and meanwhile
+            if what == "front":
+                app[0] = 6
+            elif what == "age":
+                now[0] += MAX_AGE + 0.1
+            elif what == "input":
+                hands.after = 0
+            else:
+                held[0] = 1
+        return answer
+
+    desk.authorize = authorize
+    done = await loop(desk, clock=lambda: now[0], front=lambda: app[0], watch=hands, holds=lambda: held[0])(
+        {"app": "Wizard", "target": "Next", "max_clicks": 5})
+    if ended is None:  # one picture too old is looked at again: no click on it, the next look goes on
+        second = [i for i, entry in enumerate(desk.log) if entry == "let"][1]
+        assert desk.log[second + 1] == "look", desk.log
+        return
+    assert done.ended == ended and done.clicks == 1 == len(clicks(desk)), (what, done.ended, done.clicks)
+
+
+async def test_the_pictures_age_counts_the_read_of_the_app_in_front():
+    from openskydive_bridge.watch_click import MAX_AGE
+
+    now = [100.0]
+    desk = Desk(clock=lambda: now[0])
+
+    def front():  # from the second click on, each read of the app in front takes the picture past MAX_AGE
+        if desk.log.count("let") >= 2:
+            now[0] += MAX_AGE + 0.1
+        return 5
+
+    done = await loop(desk, clock=lambda: now[0], front=front)({"app": "Wizard", "target": "Next", "max_clicks": 5})
+    assert done.ended == "too_slow" and done.clicks == 1 == len(clicks(desk)), (done.ended, done.clicks)

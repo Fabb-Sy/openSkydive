@@ -629,17 +629,16 @@ class WatchAndClick:
             return "paused", ""
         if self._watch.user_active():
             return "user_input", ""
-        now = self._clock()
-        if now >= until:
+        if self._clock() >= until:
             return "limit_seconds", ""
-        age = now - frame.taken_at
-        cycle["age_ms"] = round(age * 1000, 1)
-        if age > MAX_AGE:
-            return "stale", f"the picture was {age:.1f} s old when the model answered"
         if self._last_click is not None and self._in_front is None:
             return "front_unknown", FRONT_UNKNOWN
         if self._in_front is not None and self._front() != self._in_front:
             return "front_changed", ""
+        age = self._clock() - frame.taken_at  # after the read of the app in front: its time counts
+        cycle["age_ms"] = round(age * 1000, 1)
+        if age > MAX_AGE:
+            return "stale", f"the picture was {age:.1f} s old when the model answered"
         code = click_code(app, x, y, window)
         title = f"Click {quoted(target)}"
         note = await self._authorize(title, code, repeat=token)
@@ -649,19 +648,20 @@ class WatchAndClick:
             why = await self._cover_ok(source, cycle)
             if why is not None:
                 return why
-            # The cover read can take up to COVER_WAIT: what may have come meanwhile, as the area mode's _stop.
-            if self._holds() != holds:
-                return "paused", ""
-            if self._watch.user_active():
-                return "user_input", ""
-            now = self._clock()
-            if now >= until:
-                return "limit_seconds", ""
-            age = now - frame.taken_at
-            if age > MAX_AGE:
-                return "stale", f"the picture was {age:.1f} s old when the click would have gone"
-            if self._in_front is not None and self._front() != self._in_front:
-                return "front_changed", ""
+        # The bridge's answer (and the cover read, up to COVER_WAIT) took time: what may have come meanwhile, on
+        # every path, as the area mode's _stop. The app in front is read before the picture's age, nearest the click.
+        if self._holds() != holds:
+            return "paused", ""
+        if self._watch.user_active():
+            return "user_input", ""
+        if self._clock() >= until:
+            return "limit_seconds", ""
+        if self._in_front is not None and self._front() != self._in_front:
+            return "front_changed", ""
+        age = self._clock() - frame.taken_at
+        if age > MAX_AGE:
+            return "stale", f"the picture was {age:.1f} s old when the click would have gone"
+        if source is not None:
             cover_age = self._clock() - cycle["cover_at"]
             cycle["cover_age_ms"] = round(cover_age * 1000, 1)
             if cover_age > COVER_SEND_MAX:

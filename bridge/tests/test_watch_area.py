@@ -252,6 +252,44 @@ def test_another_app_in_front_after_the_first_click_stops_it():
     assert done.ended == "front_changed" and done.clicks == 1
 
 
+def test_without_a_stream_another_app_in_front_while_the_bridge_answers_sends_no_click():
+    app = [5]
+    desk = Desk(moving(10))
+    answered = desk.authorize
+
+    async def authorize(title, code, **keywords):
+        answer = await answered(title, code, **keywords)
+        if keywords.get("repeat") is not None and not keywords.get("always_ask") and len(clicked(desk)) == 2:
+            app[0] = 9  # another app comes forward while the bridge answers about the third click
+        return answer
+
+    desk.authorize = authorize
+    done = go(loop(desk, front=lambda: app[0]))
+    assert done.ended == "front_changed" and done.clicks == 2 == len(clicked(desk))
+
+
+def test_the_pictures_age_counts_the_read_of_the_app_in_front_just_before_the_click():
+    desk = Desk(moving(10))
+    answered = desk.authorize
+    slow = [False]
+
+    async def authorize(title, code, **keywords):
+        answer = await answered(title, code, **keywords)
+        if keywords.get("repeat") is not None and not keywords.get("always_ask") and len(clicked(desk)) == 2:
+            slow[0] = True  # the next read of the app in front takes the picture past MAX_AGE
+        return answer
+
+    def front():
+        if slow[0]:
+            slow[0] = False
+            desk.now += MAX_AGE
+        return 5
+
+    desk.authorize = authorize
+    done = go(loop(desk, front=front))
+    assert done.ended == "too_slow" and done.clicks == 2 == len(clicked(desk))
+
+
 def test_without_a_readable_front_app_it_does_not_run():
     desk = Desk(moving(3))
     done = go(loop(desk, front=lambda: None))
@@ -1182,17 +1220,19 @@ def test_the_app_in_front_comes_from_the_source_where_it_can_tell_else_from_the_
         system.append(1)
         return 5
 
-    stream = FrontStream(desk, [{"lit": (2, 3)}] + moving(6, start=3), [(True, 5), (False, None), (True, 5)])
+    # Read twice a click from the second on: before the bridge is asked, and again just before the click.
+    stream = FrontStream(desk, [{"lit": (2, 3)}] + moving(6, start=3),
+                         [(True, 5), (True, 5), (False, None), (False, None), (True, 5)])
     done = go(loop(desk, frames=stream.open, front=front), most=4)
-    assert done.clicks == 4 and stream.asked_front == 3
+    assert done.clicks == 4 and stream.asked_front == 6
     assert [c.get("front_from") for c in done.record["cycles"] if "front_from" in c] == ["source", "system", "source"]
-    # the check that it can be read at all, where the first click left it, and once when the source could not tell
-    assert len(system) == 3
+    # the check that it can be read at all, where the first click left it, and twice when the source could not tell
+    assert len(system) == 4
 
 
 def test_another_app_in_front_by_the_sources_word_ends_it_before_the_click():
     desk = StreamDesk([{"lit": (2, 3)}])
-    stream = FrontStream(desk, [{"lit": (2, 3)}] + moving(6, start=3), [(True, 5), (True, 9)])
+    stream = FrontStream(desk, [{"lit": (2, 3)}] + moving(6, start=3), [(True, 5), (True, 5), (True, 9)])
     done = go(loop(desk, frames=stream.open, front=lambda: 5), most=5)
     assert done.ended == "front_changed" and done.clicks == 2
     stream = FrontStream(desk := StreamDesk([{"lit": (2, 3)}]), [{"lit": (2, 3)}] + moving(6, start=3), [(True, None)])
