@@ -497,3 +497,22 @@ def test_the_type_limit_counts_utf16_units_so_an_emoji_counts_twice():
     assert _plan_of({"kind": "type", "title": "a", "text": half, "expect": {"kind": "none"}}).steps[0].text == half
     with pytest.raises(InvalidStep, match=f"{MAX_TYPE_CHARS + 2} characters"):
         _plan_of({"kind": "type", "title": "a", "text": half + "😀", "expect": {"kind": "none"}})
+
+
+def test_a_type_step_with_a_lone_surrogate_is_refused_as_invalid_not_a_codec_error():
+    """(review of #163, after 160094a) JSON "\\ud800" decodes to half of a UTF-16 pair: counting it raised
+    UnicodeEncodeError, which run_plan does not catch, so the model saw only a codec message. It is an invalid
+    step now, and, like a step too long, it refuses the whole plan."""
+    import json
+
+    from openskydive_bridge.plan_steps import read_step, type_length
+
+    lone = json.loads('"a\\ud800b"')
+    assert type_length(lone) == 3
+    hello = {"kind": "type", "title": "a", "text": "Hello ", "expect": {"kind": "none"}}
+    bad = {"kind": "type", "title": "b", "text": lone, "expect": {"kind": "none"}}
+    with pytest.raises(InvalidStep, match=r"^step 2: type text holds a lone UTF-16 surrogate.*nothing was run$"):
+        _plan_of(hello, bad)
+    with pytest.raises(InvalidStep, match="lone UTF-16 surrogate"):
+        read_step(bad, None)
+    assert _plan_of({**bad, "text": json.loads('"\\ud83d\\ude00"')}).steps[0].text == "😀"  # a whole pair is fine

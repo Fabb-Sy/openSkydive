@@ -36,7 +36,15 @@ MAX_TYPE_CHARS = 200
 def type_length(text: str) -> int:
     """How long a type step's text is against MAX_TYPE_CHARS: in UTF-16 units, so an emoji or another character outside
     the Basic Multilingual Plane counts as two, as a driver that sends one key event per UTF-16 unit types it."""
-    return len(text.encode("utf-16-le")) // 2
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def has_lone_surrogate(text: str) -> bool:
+    """Whether the text holds half of a UTF-16 pair on its own (JSON "\\ud800"): no character, nothing to type."""
+    return any(0xD800 <= ord(c) <= 0xDFFF for c in text)
+
+
+LONE_SURROGATE = "type text holds a lone UTF-16 surrogate (half of an emoji's pair), which is no character"
 
 
 def too_long(number: int, text: str) -> str:
@@ -725,6 +733,8 @@ def read_step(data: object, tree: str | None) -> Step:
         raise InvalidStep(f"{kind} needs text")
     if kind == "type" and any(ord(c) < 32 for c in data["text"]):
         raise InvalidStep("type text must be one line; press Return with a key step")
+    if kind == "type" and has_lone_surrogate(data["text"]):
+        raise InvalidStep(LONE_SURROGATE + ": send the whole character")
     if kind == "type" and type_length(data["text"]) > MAX_TYPE_CHARS:
         raise InvalidStep(f"type text is {type_length(data['text'])} characters, more than one step may type "
                           f"({MAX_TYPE_CHARS}): split it into several type steps, in order")
@@ -859,8 +869,11 @@ def read_plan(data: object, tree: str | None) -> Plan:
     # The length of a type step's text does not depend on the screen, so it is checked for every step before any runs:
     # a plan with one step too long types nothing, rather than its first steps and then not the rest.
     for number, item in enumerate(raw, 1):
-        if isinstance(item, dict) and item.get("kind") == "type" and isinstance(item.get("text"), str) \
-                and type_length(item["text"]) > MAX_TYPE_CHARS:
+        if not (isinstance(item, dict) and item.get("kind") == "type" and isinstance(item.get("text"), str)):
+            continue
+        if has_lone_surrogate(item["text"]):
+            raise InvalidStep(f"step {number}: {LONE_SURROGATE}: send the whole character; nothing was run")
+        if type_length(item["text"]) > MAX_TYPE_CHARS:
             raise InvalidStep(f"{too_long(number, item['text'])}; nothing was run")
     steps, cut = [], ""
     for number, item in enumerate(raw, 1):
