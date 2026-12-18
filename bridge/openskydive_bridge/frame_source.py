@@ -76,6 +76,38 @@ class FrameSource(Protocol):
 Opener = Callable[[str, str, tuple[int, int], tuple[int, int, int, int]], "FrameSource | str"]
 
 
+def missing(system: str | None = None) -> str:
+    """Why this machine has no screen stream, in words for the person and the model (no file path), with how to
+    get one. The bridge decides whether it has one when it starts, so a helper built or installed since needs a
+    restart of openSkydive."""
+    import os
+    import sys
+    from pathlib import Path
+
+    system = system or sys.platform
+    try:
+        from . import screen_stream
+
+        if system.startswith("linux"):
+            from .x11 import session_problem
+
+            problem = session_problem()
+            if problem is not None:
+                return f"the screen stream works on X11 only, and this is {problem}"
+        if os.environ.get(screen_stream.ENV):
+            if not os.access(screen_stream.helper_path(system), os.X_OK):
+                return f"the helper {screen_stream.ENV} names cannot be run"
+        elif not os.access(screen_stream.helper_path(system), os.X_OK):
+            checkout = (Path(screen_stream.__file__).resolve().parents[1] / "native").is_dir()
+            if checkout:
+                return ("the screen stream helper is not built: run scripts/build-screen-stream.sh, then restart "
+                        "openSkydive")
+            return "the screen stream helper is missing from this installation: reinstall openSkydive"
+    except Exception as error:  # noqa: BLE001 - only the words depend on it
+        return f"the screen stream could not be checked ({type(error).__name__})"
+    return "the screen stream helper was not there when openSkydive started: restart openSkydive to use it"
+
+
 def opener(system: str | None = None) -> tuple[Opener | None, str]:
     """The opener this machine has, and what it is (or why there is none: the driver every cycle)."""
     import sys

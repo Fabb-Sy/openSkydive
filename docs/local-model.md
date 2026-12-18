@@ -406,7 +406,7 @@ requirement names only the identifier); going back asks again. Neither move has 
 
 Without it the bridge's log says "the screen stream helper is not built … run scripts/build-screen-stream.sh",
 and the area mode uses the driver for every look as above; the same happens if it cannot start (no
-permission). The control mode does not use it. On Linux the area mode does not run without the stream (below).
+permission). On macOS and Windows the control mode does not use it. On Linux neither mode runs without the stream (below).
 
 ### The area mode's checks on Linux
 
@@ -436,21 +436,27 @@ the screen stream and RapidOCR, **the checks read the stream instead, and the dr
   `_NET_WM_PID`, which any X client can set, is not used. The app gives its strips (and the ink) an empty input
   shape on Linux; tao's click-through left the top-left pixel taking clicks.
 
-**On Linux the area mode clicks only with the screen stream.** The driver's picture there is the window's own
-pixels, even where another window covers them, and only the stream tells a window over the area. So instead of
-the driver every cycle, the area mode does not run, and nothing is clicked, when:
+**On Linux `watch_and_click` clicks only with the screen stream, in both modes.** The driver's picture there is
+the window's own pixels, even where another window covers them, and only the stream tells a window over the area
+or the control. In the area mode the stream gives the pictures and the cover check; in the control mode the
+pictures still come from the driver, and the stream is asked before every click whether a window is over the
+control (its box with the 8 px slack) and whether the window moved, with the same 0.06 s limit as the area mode.
+Instead of clicking without that check, `watch_and_click` does not run, and nothing is clicked, when:
 
-- no helper is built or offered (the answer names why, for example "the screen stream helper is not built …;
-  run scripts/build-screen-stream.sh"). This is checked before you are asked;
+- no helper is built or offered. This is checked before you are asked. The answer says why without the helper's
+  path: in a checkout "not built: run scripts/build-screen-stream.sh, then restart openSkydive", in the installed
+  app "missing from this installation: reinstall openSkydive", and when it is there now but was not when
+  openSkydive started, "restart openSkydive to use it" (the bridge looks for it once, when it starts);
 - the stream cannot be opened or used: no window in the helper's list matches the driver's, the helper does not
-  answer or fails to start, the window moved before the helper started, the first frame does not agree with the
-  driver's picture, or the helper is older than the bridge (other cover rules, another shared memory layout);
+  answer or fails to start, the window moved before the helper started, no first frame came (in the area mode, also
+  a first frame that does not agree with the driver's picture), or the helper is older than the bridge (other cover
+  rules, another shared memory layout). A failed open is tried once more, with the same checks, before it ends:
+  a compositor's fade or the question's own window can make the first try fail. The control mode opens the
+  stream before it asks you, the area mode after your yes;
 - a stream in use stops during the run (the helper ended, its check came too late, or it could not be read).
 
-Each ends with `unsafe` and says why. A missing or older helper is fixed by building it
-(`scripts/build-screen-stream.sh`) or reinstalling openSkydive; otherwise, keep the window in front and still,
-and ask again. macOS and Windows are unchanged (without the stream, the driver every cycle), and so is Linux
-without RapidOCR, which keeps the driver's own checks beside the stream.
+Each ends with `unsafe` and says why. macOS and Windows are unchanged (without the stream, the driver every
+cycle). Without RapidOCR (the `local-ocr` extra), Linux does not offer `watch_and_click` at all.
 
 ## Memory
 

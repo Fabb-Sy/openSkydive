@@ -72,7 +72,7 @@ from PIL import Image, ImageDraw
 
 from . import driver_options
 from .authorizer import MORE_TEXT, PREVIEW_LIMIT, Agreement, fit_screen_text, fit_target, sent_scrub
-from .frame_source import FrameSource, Opener, Refused, WindowChanged
+from .frame_source import FrameSource, Opener, Refused, WindowChanged, missing
 from .color_block import Block, Why, agreed, changed, find, matches
 from .desk_input import AreaInput
 from .locate import MIN_REGION, locate_with
@@ -223,8 +223,9 @@ Read = Callable[..., Awaitable[tuple[Frame, dict] | str]]
 Authorize = Callable[..., Awaitable[str | None]]
 Call = Callable[[str, dict], Awaitable[Any]]
 
-OPEN_AGAIN = ("If it names the helper as missing or older, build it (scripts/build-screen-stream.sh) or reinstall "
-              "openSkydive; else keep the window in front and still, and ask again.")
+OPEN_AGAIN = ("If it names the helper as missing or older, reinstall openSkydive (in a checkout: "
+              "scripts/build-screen-stream.sh) and restart it; else keep the window in front and still, and ask "
+              "again.")
 
 WHY = {
     "limit_seconds": "the time limit",
@@ -705,12 +706,15 @@ class AreaClicker:
                     reference = looked.grid
                     if self._frames is not None:
                         opened = await self._open_source(looked, window, area, block, reference, record)
+                        if opened is None and self._linux():  # once more, with the same checks: a compositor's
+                            record["frames_first"] = record.get("frames")  # fade or the question's own window
+                            opened = await self._open_source(looked, window, area, block, reference, record)
                         if isinstance(opened, Refused):  # not the driver instead: it cannot see what covers
                             ended, detail = "unsafe", str(opened)
                             break
                         if opened is None and self._linux():  # the same: the driver's pixels do not show covers
                             ended, detail = "unsafe", (f"on Linux the area mode clicks only with the screen stream, "
-                                                       f"and it could not be used ({record.get('frames')}). "
+                                                       f"and it could not be used ({_tries(record)}). "
                                                        f"{OPEN_AGAIN}")
                             break
                         if opened is not None:
@@ -1091,41 +1095,15 @@ class AreaClicker:
         return self._front()
 
     async def _cover_now(self, source: FrameSource, cycle: dict) -> tuple[tuple[str, str] | None, float | None]:
-        """Why no click may go now because of what is over the area (``covered``, ``cover_unknown``), or None, from
-        a source that can tell (``cover``); and when the read that says nothing is over it began, on the loop's clock
-        (None: the source does not tell). A source whose frames are its window's own pixels offers it; another window
-        over the area shows in none of them (nor in the driver's picture), so it is asked before every click.
-
-        The source gives the read's age when it answered, somewhere between the call and its return here; taken from
-        the call's start, the read's start can only come out earlier than it was, never later."""
-        read = getattr(source, "cover", None)
-        if read is None:
-            return None, None
-        started = self._clock()
-        try:
-            known, why, age = await self._run(read)
-        except Exception as error:  # noqa: BLE001 - unknown is not "nothing over it"
-            known, why, age = False, f"the frame source failed ({type(error).__name__})", 0.0
-        now = self._clock()
-        cycle["cover_ms"] = round((now - started) * 1000, 1)
-        if not known:
-            return ("cover_unknown", why or "no answer"), None
-        if why is not None:
-            return ("covered", why), None
-        return None, started - max(0.0, age)
+        """``cover_now`` with this loop's thread runner and clock."""
+        return await cover_now(source, self._run, self._clock, cycle)
 
     def _linux(self) -> bool:
         return (self._system or sys.platform).startswith("linux")
 
     def _no_stream(self) -> str:
-        """Why this Linux machine has no screen stream, with how to get one."""
-        try:
-            from .frame_source import opener
-
-            why = opener("linux")[1] if opener("linux")[0] is None else None
-        except Exception as error:  # noqa: BLE001 - only the words of the answer depend on it
-            why = f"the screen stream could not be checked ({type(error).__name__})"
-        return why or "the area mode was given no screen stream"
+        """Why this Linux machine has no screen stream, with how to get one (``frame_source.missing``)."""
+        return missing("linux")
 
     def _lost(self, record: dict) -> tuple[str, str] | None:
         """On Linux, why a source that was in use and stopped ends the loop: the driver's picture there is the
@@ -1197,6 +1175,37 @@ def _visual_lines(visual: dict) -> tuple:
         lines.append((_norm(line["text"]), (int(rect["x"]), int(rect["y"]), int(rect["x"] + rect["width"] + 0.999),
                                             int(rect["y"] + rect["height"] + 0.999))))
     return tuple(lines)
+
+
+async def cover_now(source: FrameSource, run, clock, cycle: dict) -> tuple[tuple[str, str] | None, float | None]:
+    """Why no click may go now because of what is over the area (``covered``, ``cover_unknown``), or None, from
+    a source that can tell (``cover``); and when the read that says nothing is over it began, on the loop's clock
+    (None: the source does not tell). A source whose frames are its window's own pixels offers it; another window
+    over the area shows in none of them (nor in the driver's picture), so it is asked before every click.
+
+    The source gives the read's age when it answered, somewhere between the call and its return here; taken from
+    the call's start, the read's start can only come out earlier than it was, never later."""
+    read = getattr(source, "cover", None)
+    if read is None:
+        return None, None
+    started = clock()
+    try:
+        known, why, age = await run(read)
+    except Exception as error:  # noqa: BLE001 - unknown is not "nothing over it"
+        known, why, age = False, f"the frame source failed ({type(error).__name__})", 0.0
+    now = clock()
+    cycle["cover_ms"] = round((now - started) * 1000, 1)
+    if not known:
+        return ("cover_unknown", why or "no answer"), None
+    if why is not None:
+        return ("covered", why), None
+    return None, started - max(0.0, age)
+
+
+def _tries(record: dict) -> str:
+    """Why the stream could not be used, and why it could not the first time when that was another reason."""
+    first, last = record.get("frames_first"), record.get("frames")
+    return f"{last}; the first try: {first}" if first and first != last else str(last)
 
 
 def _window_part(looked: Look) -> tuple[tuple[int, int], Any]:

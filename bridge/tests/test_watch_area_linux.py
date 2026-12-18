@@ -7,8 +7,10 @@ on every system; these hold that nothing in it is lost where the text comes from
 """
 
 import asyncio
+import sys
 import base64
 import re
+from pathlib import Path
 from types import SimpleNamespace
 
 from openskydive_bridge.frame_source import WindowChanged
@@ -729,17 +731,27 @@ def test_on_linux_a_stream_refused_for_its_helpers_cover_rules_ends_the_area_mod
 
 # --- On Linux the area mode clicks only with the screen stream: every way of not having it ends it -----------------
 
-def test_on_linux_without_a_frame_source_the_area_mode_does_not_run_and_says_how_to_get_one(monkeypatch):
-    from openskydive_bridge import frame_source
+def test_on_linux_without_a_frame_source_the_area_mode_does_not_run_and_says_how_to_get_one(monkeypatch, tmp_path):
+    from openskydive_bridge import screen_stream
 
-    monkeypatch.setattr(frame_source, "opener", lambda system=None: (
-        None, "the screen stream helper is not built (/x/openskydive-screen-stream); run "
-              "scripts/build-screen-stream.sh"))
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
+    monkeypatch.delenv(screen_stream.ENV, raising=False)
+    monkeypatch.setattr(screen_stream, "helper_path", lambda system=None: tmp_path / "nowhere" / "helper")
     desk = LinuxDesk(moving(6))
-    done = go(loop(desk, system="linux"), most=3)
+    done = go(loop(desk, system="linux"), most=3)  # in a checkout: how to build it, and to restart
     assert done.ended == "unsafe" and done.clicks == 0 and clicked(desk) == []
     assert "clicks only with the screen stream" in done.text and "scripts/build-screen-stream.sh" in done.text
+    assert "restart openSkydive" in done.text and str(tmp_path) not in done.text  # no path of this machine
     assert all(keywords.get("probe") for *_, keywords in desk.asked)  # ends before the question to you
+    installed = tmp_path / "usr" / "lib" / "openSkydive" / "bridge" / "openskydive_bridge" / "screen_stream.py"
+    monkeypatch.setattr(screen_stream, "__file__", str(installed))  # the .deb's bridge: no native sources beside it
+    done = go(loop(LinuxDesk(moving(6)), system="linux"), most=3)
+    assert done.ended == "unsafe" and "reinstall openSkydive" in done.text and "scripts/" not in done.text
+    monkeypatch.setattr(screen_stream, "helper_path", lambda system=None: Path(sys.executable))  # there since
+    done = go(loop(LinuxDesk(moving(6)), system="linux"), most=3)
+    assert done.ended == "unsafe" and "restart openSkydive to use it" in done.text
 
 
 def test_on_linux_a_stream_that_cannot_be_opened_or_used_ends_it_before_any_click():
@@ -764,4 +776,21 @@ def test_on_linux_a_stream_that_cannot_be_opened_or_used_ends_it_before_any_clic
     stream = Stream(desk, [{"lit": None}])
     done = go(loop(desk, frames=stream.open, system="linux"), most=3)
     assert done.ended == "unsafe" and done.clicks == 0 and stream.closed
-    assert "does not show in the source" in done.text
+    assert "does not show in the source" in done.text  # the first try's reason, as the second's differs
+    assert done.record["frames_first"].startswith("not used")
+
+
+def test_on_linux_a_first_open_that_fails_is_tried_once_more_with_the_same_checks():
+    desk = LinuxDesk([{"lit": (2, 3)}] + moving(8, start=3), click_takes=0.3)
+    stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(8, start=3))
+    tries = []
+
+    def opener(*args):
+        tries.append(args)
+        return "the window moved before the helper started" if len(tries) == 1 else stream.open(*args)
+
+    desk.follow = stream
+    done = go(loop(desk, frames=opener, read=Reader(desk, stream.recognize), system="linux"), most=4)
+    assert len(tries) == 2 and tries[0] == tries[1] and done.clicks == 4
+    assert done.record["frames_first"] == "the window moved before the helper started"
+    assert done.record["frames"] == "used"
