@@ -366,6 +366,11 @@ def install_calc(bt) -> None:
     # The form opens in this platform's browser (Edge on Windows): the task must name that window, or the agent
     # looks for a "Google Chrome" window, opens one from the Start menu and finds an empty new tab.
     bt.TASKS = {task: text.replace("Google Chrome", name) for task, text in bt.TASKS.items()}
+    if WINDOWS:
+        # Edge's --app window is its own app to the driver ("MSEdge.127.0.0.1_/..."), not "Microsoft Edge": asked for
+        # "the Microsoft Edge window", the agent's read opened a new Edge window. The demo items name the page's window
+        # by its title; so does the form here (form_page.html's <title>).
+        bt.TASKS["form"] = bt.TASKS["form"].replace(f"the {name} window", f'the "Planner test page" window ({name})')
 
 
 # ---------------------------------------------------------------- install
