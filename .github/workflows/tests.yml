@@ -147,8 +147,8 @@ jobs:
           xvfb-run -a python -m pytest -q -rs tests/test_doctor.py tests/test_jiuwen_agent.py tests/test_jiuwen_plan_cancel.py tests/test_jiuwen_rails.py tests/test_jiuwen_locate.py
 
   # The screen stream on macOS: the helper (Swift) is built and tests/test_screen_stream.py runs against it, with
-  # the codesign, ditto and libproc tests that skip on Ubuntu. Only that file runs here: the rest of the suite
-  # needs X11 or the driver. Tests that need Screen Recording or switch apps skip themselves.
+  # the codesign, ditto and libproc tests that skip on Ubuntu. Only that file and test_forced_end.py run here: the
+  # rest of the suite needs X11 or the driver. Tests that need Screen Recording or switch apps skip themselves.
   bridge-macos:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: macos-latest
@@ -165,6 +165,8 @@ jobs:
       - run: scripts/build-screen-stream.sh
         working-directory: .
       - run: python -m pytest -q -rs tests/test_screen_stream.py
+      # The real bridge process ends when the app is ended by force during a question (#189).
+      - run: python -m pytest -q tests/test_forced_end.py
 
   # The screen stream on Linux (X11): the helper (C) is built and the tests that run it run against it, under Xvfb
   # with openbox (the window manager some of them need: framed windows, _NET_ACTIVE_WINDOW), and xterm and xdotool.
@@ -196,6 +198,7 @@ jobs:
   # The bridge reads the app's commands from a stdin pipe; on Windows a blocking read there once stalled the
   # first numpy import (bridge/tests/test_stdin_reader.py). The area loop and the Authorizer run here too: on Windows
   # they pass the driver options of patch 0002 (test_watch_area.py, test_always_ask.py, test_driver_options.py).
+  # test_forced_end.py: the real bridge ends when the app is ended by force during a question (#189, seen on Windows).
   # The rest of the suite assumes macOS or Linux.
   bridge-windows:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -210,7 +213,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install --quiet -e ".[dev]" numpy
-      - run: python -m pytest -q tests/test_stdin_reader.py tests/test_watch_area.py tests/test_always_ask.py tests/test_driver_options.py
+      - run: python -m pytest -q tests/test_stdin_reader.py tests/test_watch_area.py tests/test_always_ask.py tests/test_driver_options.py tests/test_forced_end.py
 
   # Every patch in scripts/computer-use-patches applies to the commit scripts/computer-use.ref pins, and a second run
   # finds it applied. A shallow fetch of that one commit (about 18 MB, seconds); nothing is built. Windows too: its
