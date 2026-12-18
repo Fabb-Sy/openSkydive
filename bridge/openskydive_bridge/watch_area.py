@@ -639,10 +639,13 @@ class AreaClicker:
                 if source is not None and (self._check_late(scheck, last_scheck) if streamed
                                            else self._check_late(check, last_check)):
                     record["frames_stopped"] = (f"the background {'check of the stream' if streamed else 'read'} of "
-                                                f"the window took over {CHECK_DEADLINE:g} s, so the driver is read "
-                                                "every cycle")
+                                                f"the window took over {CHECK_DEADLINE:g} s"
+                                                + ("" if self._linux() else ", so the driver is read every cycle"))
                     check = self._drop_check(check)
                     source = self._close_source(source)
+                    if (lost := self._lost(record)) is not None:
+                        ended, detail = lost
+                        break
                 looked = None
                 if source is not None:
                     try:
@@ -650,6 +653,9 @@ class AreaClicker:
                     except Exception as error:  # noqa: BLE001 - unknown is not unchanged: stop using the source
                         record["frames_stopped"] = f"the frame source failed ({type(error).__name__})"
                         source, why = self._close_source(source), None
+                        if (lost := self._lost(record)) is not None:
+                            ended, detail = lost
+                            break
                     if why is not None:
                         ended, detail = "window_changed", why
                         break
@@ -662,6 +668,9 @@ class AreaClicker:
                         record["frames_stopped"] = looked
                         source = self._close_source(source)
                         looked = None
+                        if (lost := self._lost(record)) is not None:
+                            ended, detail = lost
+                            break
                     elif looked is not None:
                         seen_seq = looked.seq
                 if source is None and streamed:  # the driver every cycle from here: its own reads are the checks
@@ -1088,6 +1097,17 @@ class AreaClicker:
         if why is not None:
             return ("covered", why), None
         return None, started - max(0.0, age)
+
+    def _linux(self) -> bool:
+        return (self._system or sys.platform).startswith("linux")
+
+    def _lost(self, record: dict) -> tuple[str, str] | None:
+        """On Linux, why a source that was in use and stopped ends the loop: the driver's picture there is the
+        window's own pixels even under another window, so reading it instead would click with no cover check.
+        Elsewhere None: the driver every cycle, its pixels show what covers the window."""
+        if not self._linux():
+            return None
+        return "unsafe", f"the screen stream stopped ({record.get('frames_stopped')}) and it is not read again"
 
     def _close_source(self, source: FrameSource) -> None:
         try:

@@ -416,6 +416,9 @@ def open_window_stream(caption: str, title: str, content: tuple[int, int], area=
                                              front_own=OWN_BUNDLE_ID, **options)
         stream.start()
     except (module.ScreenStreamError, OSError, ValueError, subprocess.SubprocessError) as error:  # no permission, no helper, a bad answer
+        if system.startswith("linux") and isinstance(error, screen_stream.ScreenStreamLayout):  # there, not trusted
+            return Refused(f"the screen stream could not start: {error}: rebuild it (scripts/build-screen-stream.sh) "
+                           "or reinstall openSkydive")
         return f"the screen stream could not start: {error}"
     rules = getattr(stream, "rules", 0)
     if system.startswith("linux") and rules != module.LINUX_RULES:  # an older helper: its older cover rules, unseen

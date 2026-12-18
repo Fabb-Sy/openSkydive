@@ -347,6 +347,11 @@ class ScreenStreamUnavailable(ScreenStreamError):
     """Not macOS, or the helper is not built."""
 
 
+class ScreenStreamLayout(ScreenStreamError):
+    """The helper's shared memory is not the layout this bridge reads (its magic or version): a helper from
+    another build, whose words cannot be trusted."""
+
+
 class ScreenRecordingPermission(ScreenStreamError, PermissionError):
     """macOS refused the capture: Screen Recording is not granted to the helper's app."""
 
@@ -811,7 +816,7 @@ class ScreenStream:
         head = _HEAD.unpack_from(self._mm, 0)
         magic, version, self.width, self.height, row, _fmt, self.slots, self.display_id = head[:8]
         if magic != MAGIC or version != VERSION:
-            raise ScreenStreamError("the screen stream helper's shared memory is not the layout this bridge reads")
+            raise ScreenStreamLayout("the screen stream helper's shared memory is not the layout this bridge reads")
         if row != self.width * 4:
             raise ScreenStreamError("unexpected row stride")
         self._slot_offset, self._slot_stride = head[8], head[9]
