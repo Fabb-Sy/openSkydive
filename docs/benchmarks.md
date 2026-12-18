@@ -94,7 +94,10 @@ Per hit, the jiuwen loop costs about $0.00003 of cloud model on macOS, against a
 
 - The platforms ran a different number of times: the classic loop once on Windows, three times on macOS and Linux.
 - On Linux, a build from before #143–#146 were merged (`6152c85`) gave the jiuwen loop 228, 231 and 224 a
-  minute; why main `41b9dda` is lower is being looked into.
+  minute. The loop itself is not slower on `41b9dda`: a round's median is 158–159 ms on both, as in the 221 run.
+  In the 199 run the cloud model asked for `max_clicks: 200`, so the loop stopped after 200 clicks in 54.4 s
+  (about 221 a minute while it ran). In the 201 run, reading the picture took twice as long (median 30 ms against
+  14 ms) in that run only.
 - On Windows, some jiuwen runs ended at 55–57 s because the newest frame was too old (`too_slow`); why is being
   looked into. Two more Windows jiuwen runs reached only 2 a minute because the cloud model gave `watch_and_click`
   a wrong area or window; they are not in the table.
