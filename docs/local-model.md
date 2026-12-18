@@ -8,9 +8,50 @@ app's tree as before. Where it can also stop for your mouse and keyboard, the sa
 `watch_and_click`, repeated clicking on one control or inside an area you agree to (see
 [below](#watch_and_click-repeated-clicking-off-by-default)); it needs nothing more to download.
 
-The bridge never downloads the model. To use it:
+The bridge never downloads the model. To use it, you need two things: a backend that runs the model (on
+Windows and Linux, PyTorch), and the model's files. Only the local model uses PyTorch, so the steps for both
+are together below.
 
-## 1. Install a backend into the bridge's environment
+## With the installed app
+
+No installer includes the model's files, and only the macOS app for Apple silicon includes a backend. Add what
+is missing to the runtime that came with the app, not to a checkout's `bridge/.venv`:
+
+| Installed app | Runtime | Steps |
+| --- | --- | --- |
+| macOS, Apple silicon (the DMG) | inside the app, with the MLX backend | only [step 2](#2-download-the-files-about-45-gb-at-the-pinned-revision) |
+| Windows (`build-exe.ps1`'s installer, installed for the current user) | `%LOCALAPPDATA%\openSkydive\bridge\runtime\python.exe` | PyTorch as below, then step 2 |
+| Linux (`build-linux.sh`'s `.deb`) | `/usr/lib/openSkydive/bridge/runtime/bin/python3` | PyTorch as below (not verified), then step 2 |
+
+**Windows, with an NVIDIA card.** In PowerShell, with [uv](https://docs.astral.sh/uv/) installed:
+
+```powershell
+$py = "$env:LOCALAPPDATA\openSkydive\bridge\runtime\python.exe"
+uv pip install --python $py --break-system-packages --extra-index-url https://download.pytorch.org/whl/cu128 --index-strategy unsafe-best-match "torch==2.11.0+cu128" "torchvision==0.26.0+cu128" "transformers==5.27.1" "safetensors==0.8.0"
+```
+
+This is the command that was run on 2026-12-18 on Windows Server 2025 with an NVIDIA A100, into an app installed
+from main `85cf2ce` with `/S`. The app's folder grew from 441 MB to 4.7 GB. With the model's files downloaded as in
+step 2, the installed app offered `locate` and `watch_and_click`, and the model loaded in 20.6 s. `cu128` is the
+CUDA 12.8 build. For another card or driver, take the index URL from pytorch.org and keep `torch` and
+`torchvision` from the same one. Uninstalling the app removes its folder, and these packages with it. Whether an
+update of the app keeps them has not been checked.
+
+**Linux, with an NVIDIA card (not verified).** Nobody has yet installed PyTorch into an installed `.deb` and run
+the model from it. By analogy with Windows, it would be:
+
+```bash
+sudo uv pip install --python /usr/lib/openSkydive/bridge/runtime/bin/python3 --break-system-packages --extra-index-url https://download.pytorch.org/whl/cu128 --index-strategy unsafe-best-match "torch==2.11.0+cu128" "torchvision==0.26.0+cu128" "transformers==5.27.1" "safetensors==0.8.0"
+```
+
+The runtime is under `/usr`, so this writes files that the package manager does not know about. Removing or
+upgrading the package may leave them behind or remove them. Until this is checked, a checkout with
+`bridge/.venv` (step 1) is the tested way on Linux.
+
+The PyTorch backend on Linux and Windows still needs the model's files from step 2; step 3 says what the bridge
+checks. The rest of this page applies to the installed app too.
+
+## 1. Install a backend into the bridge's environment (in a checkout)
 
 Neither is installed by default. Pick one:
 
@@ -31,7 +72,8 @@ torch. A CUDA build of torch on Linux or Windows is several GB more (not measure
 backend in its runtime, and the screen stream helper that `watch_and_click`'s area mode reads frames from
 (below). It does not include the model's files: download them as in step 2, and the installed app finds
 them in the same place. The other installers (`--universal`, `build-linux.sh`, `build-exe.ps1`) bundle no
-backend, so they do not offer `locate` until one is added to their environment.
+backend, so they do not offer `locate` until one is added to their runtime: see
+[With the installed app](#with-the-installed-app).
 
 Install `torchvision` from the same place as `torch`: the model's processor needs it, and a
 `torchvision` from elsewhere can replace your `torch` with another build. PyTorch needs

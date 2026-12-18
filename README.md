@@ -349,6 +349,10 @@ screen's pixels under that permission. The macOS app for Apple silicon includes 
 it is used, the app copies it to `~/Library/Application Support/openSkydive/` and runs it from there, so macOS
 lists it as `OpenSkydiveScreenStream` for Screen Recording) and what runs the model; you download the model's files yourself (about 4.5 GB, into the Hugging Face cache), with the one
 command in [docs/local-model.md](docs/local-model.md#2-download-the-files-about-45-gb-at-the-pinned-revision).
+The Windows and Linux installers include neither the model's files nor PyTorch, which only the local model uses.
+[docs/local-model.md](docs/local-model.md#with-the-installed-app) gives the steps for both: PyTorch into the
+installed app's own runtime, then the same download. The Windows steps were run on an installed app; the Linux
+steps have not been verified yet.
 
 [The jiuwen agent, `locate` and `watch_and_click`](docs/jiuwen-agent.md) · [The local model's settings and limits](docs/local-model.md)
 

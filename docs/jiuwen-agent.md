@@ -45,7 +45,9 @@ the model or its runtime, and the bridge never downloads anything. It turns on w
    ```
 
    On Linux or Windows with an NVIDIA card it is PyTorch instead (`bridge[local-torch]`, after the CUDA build of
-   `torch` and `torchvision`): see [docs/local-model.md](local-model.md#1-install-a-backend-into-the-bridges-environment).
+   `torch` and `torchvision`): see [docs/local-model.md](local-model.md#1-install-a-backend-into-the-bridges-environment-in-a-checkout).
+   For the installed Windows or Linux app, PyTorch goes into the app's own runtime instead: see
+   [With the installed app](local-model.md#with-the-installed-app).
    About 780 MB.
 3. **The model's files**, about 4.5 GB, at the pinned revision, into the Hugging Face cache
    (`~/.cache/huggingface/hub`):
