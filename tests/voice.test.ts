@@ -168,7 +168,7 @@ describe("NativeSpeechSource", () => {
     expect(shell.calls).toHaveLength(2);
   });
 
-  it("when listening stops on its own, turns voice off, says why and tells the bar", async () => {
+  it("after a lasting stop, turns voice off, says why and tells the bar", async () => {
     const { NativeSpeechSource } = await import("../src/ui/voice");
     const shell = new FakeShell();
     const source = new NativeSpeechSource(shell, { available: true, reason: null }, "zh-CN");
@@ -176,13 +176,48 @@ describe("NativeSpeechSource", () => {
     const voice = new VoiceLink(source, { heard: () => {}, submit: () => {}, ended: (why) => ended.push(why) });
     voice.update(prompt);
     const why = "Dictation is off on this Mac. Turn it on in System Settings → Keyboard → Dictation, then reopen openSkydive. You can type instead.";
-    shell.emit("voice-ended", why);
+    shell.emit("voice-ended", { reason: why, kind: "lasting" });
     expect(ended).toEqual([why]);
     expect([source.available, source.reason, source.stopped]).toEqual([false, why, why]);
     expect(shell.calls.map(([command]) => command)).toEqual(["voice_start", "voice_stop"]);
     voice.update(promptMicOff);
     voice.update(prompt);
     expect(shell.calls.map(([command]) => command)).toEqual(["voice_start", "voice_stop"]);
+  });
+
+  it("after a passing stop, keeps the mic, says why, and tries again only when asked", async () => {
+    const { NativeSpeechSource } = await import("../src/ui/voice");
+    const shell = new FakeShell();
+    const source = new NativeSpeechSource(shell, { available: true, reason: null }, "en-US");
+    const ended: string[] = [];
+    const voice = new VoiceLink(source, { heard: () => {}, submit: () => {}, ended: (why) => ended.push(why) });
+    const commands = (): string[] => shell.calls.map(([command]) => command);
+    voice.update(prompt);
+    const why = "No microphone was found. Turn the mic off and on, or reopen the bar, to try again. You can type instead.";
+    shell.emit("voice-ended", { reason: why, kind: "passing" });
+    expect(ended).toEqual([why]);
+    expect([source.available, source.reason, source.stopped]).toEqual([true, null, why]);
+    // Redrawing the same prompt does not start again by itself.
+    voice.update(prompt);
+    expect(commands()).toEqual(["voice_start", "voice_stop"]);
+    // Turning the mic off and on asks the app again, which checks the microphone afresh.
+    voice.update(promptMicOff);
+    voice.update(prompt);
+    expect(commands()).toEqual(["voice_start", "voice_stop", "voice_start"]);
+    expect(source.stopped).toBeNull();
+    const heard: string[] = [];
+    source.start((text) => heard.push(text));
+    shell.emit("voice-text", { text: "open notes", final: true });
+    expect(heard).toEqual(["open notes"]);
+  });
+
+  it("takes a stop without a known kind as lasting", async () => {
+    const { NativeSpeechSource } = await import("../src/ui/voice");
+    const shell = new FakeShell();
+    const source = new NativeSpeechSource(shell, { available: true, reason: null }, "en-US");
+    source.start(() => {});
+    shell.emit("voice-ended", { reason: "Something else." });
+    expect([source.available, source.reason]).toEqual([false, "Something else."]);
   });
 
   it("finishes a spoken sentence into the task entry through VoiceLink", async () => {

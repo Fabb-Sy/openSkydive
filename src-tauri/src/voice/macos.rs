@@ -26,7 +26,7 @@ use objc2_speech::{
 };
 
 use super::frames::{self, Frame, FrameSink, Framer, FRAME, RATE};
-use super::{Events, Status, Utterance, VoiceEvent};
+use super::{Events, Status, Stopped, Utterance, VoiceEvent};
 
 /// Whether speech may be sent to Apple's servers when this Mac cannot recognise the language itself.
 /// Off: sending your voice off the computer is the person's decision, and there is no setting for it yet.
@@ -93,7 +93,7 @@ impl MacVoice {
             let recognizer = recognizer;
             let file = wav_file();
             if let Err(reason) = ask_permissions(file.is_none()) {
-                events(VoiceEvent::Ended(reason.into()));
+                events(VoiceEvent::Ended(Stopped::lasting(reason)));
                 return;
             }
             let opened = Active::open(recognizer.0, on_device, file, events.clone());
@@ -101,7 +101,9 @@ impl MacVoice {
             match opened {
                 Ok(opened) if turns.load(Ordering::SeqCst) == turn => *slot = Some(opened),
                 Ok(opened) => opened.close(),
-                Err(reason) => events(VoiceEvent::Ended(reason)),
+                // Every way opening fails (no microphone, an engine or recogniser busy, an unreadable recording)
+                // may pass, so the bar keeps the mic and tries again when asked.
+                Err(what) => events(VoiceEvent::Ended(Stopped::passing(&what))),
             }
         });
         Ok(())
@@ -200,7 +202,7 @@ impl Active {
     ) -> Result<Self, String> {
         // SAFETY: property read.
         if !unsafe { recognizer.isAvailable() } {
-            return Err("Speech recognition is not available right now. Type instead.".into());
+            return Err("Speech recognition is not available right now.".into());
         }
         let session = Session::new(recognizer, on_device, events)?;
         session.begin();
@@ -244,7 +246,7 @@ fn open_microphone(sink: FrameSink) -> Result<Retained<AVAudioEngine>, String> {
         let format = input.outputFormatForBus(0);
         let rate = format.sampleRate();
         if rate <= 0.0 || format.channelCount() == 0 {
-            return Err("No microphone was found. Type instead.".into());
+            return Err("No microphone was found.".into());
         }
         let framer = Mutex::new(Framer::new(rate));
         let tap = RcBlock::new(move |buffer: NonNull<AVAudioPCMBuffer>, _when: NonNull<AVAudioTime>| {
@@ -265,7 +267,7 @@ fn open_microphone(sink: FrameSink) -> Result<Retained<AVAudioEngine>, String> {
         engine.prepare();
         if let Err(error) = engine.startAndReturnError() {
             input.removeTapOnBus(0);
-            return Err(format!("The microphone did not start: {}. Type instead.", error.localizedDescription()));
+            return Err(format!("The microphone did not start: {}.", error.localizedDescription()));
         }
         Ok(engine)
     }

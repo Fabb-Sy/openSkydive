@@ -27,8 +27,42 @@ pub struct Heard {
 #[derive(Debug, Clone, PartialEq)]
 pub enum VoiceEvent {
     Text(Heard),
-    /// Listening stopped on its own; the reason is for the person.
-    Ended(String),
+    /// Listening stopped on its own.
+    Ended(Stopped),
+}
+
+/// Whether a stop lasts until the person changes something in System Settings, or may pass on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StopKind {
+    /// A permission was refused, Dictation is off, or the language does not run on this Mac.
+    Lasting,
+    /// No microphone, an audio engine that would not start, a recognition that broke off: trying again may work.
+    Passing,
+}
+
+/// Why listening stopped, sent to the bar as the `voice-ended` payload: the reason is for the person, the kind
+/// tells the bar whether to keep the mic (it tries again the next time listening is asked for) or grey it out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Stopped {
+    pub reason: String,
+    pub kind: StopKind,
+}
+
+impl Stopped {
+    pub fn lasting(reason: impl Into<String>) -> Self {
+        Self { reason: reason.into(), kind: StopKind::Lasting }
+    }
+
+    /// `what` went wrong this time; the reason adds how to try again.
+    pub fn passing(what: &str) -> Self {
+        let what = what.trim_end();
+        let what = if what.ends_with('.') { what.to_string() } else { format!("{what}.") };
+        Self {
+            reason: format!("{what} Turn the mic off and on, or reopen the bar, to try again. You can type instead."),
+            kind: StopKind::Passing,
+        }
+    }
 }
 
 pub type Events = Arc<dyn Fn(VoiceEvent) + Send + Sync>;
@@ -37,12 +71,15 @@ pub type Events = Arc<dyn Fn(VoiceEvent) + Send + Sync>;
 const LSR_DOMAIN: &str = "kLSRErrorDomain";
 const LSR_DICTATION_OFF: isize = 201;
 
-/// Why recognition stopped, for the person: what to change when the system says, else the system's own words.
-pub fn stopped_reason(domain: &str, code: isize, description: &str) -> String {
+/// Why recognition kept failing: Dictation off lasts until the person turns it on; anything else may pass, and is
+/// told in the system's own words.
+pub fn stopped_reason(domain: &str, code: isize, description: &str) -> Stopped {
     if domain == LSR_DOMAIN && code == LSR_DICTATION_OFF {
-        return "Dictation is off on this Mac. Turn it on in System Settings → Keyboard → Dictation, then reopen openSkydive. You can type instead.".into();
+        return Stopped::lasting(
+            "Dictation is off on this Mac. Turn it on in System Settings → Keyboard → Dictation, then reopen openSkydive. You can type instead.",
+        );
     }
-    format!("Speech recognition stopped: {description}. Type instead.")
+    Stopped::passing(&format!("Speech recognition stopped: {description}"))
 }
 
 /// Whether voice works here, and if not, why.
@@ -149,8 +186,8 @@ pub fn voice_start(app: AppHandle, locale: String) -> Result<(), String> {
         VoiceEvent::Text(heard) => {
             let _ = sender.emit("voice-text", heard);
         }
-        VoiceEvent::Ended(reason) => {
-            let _ = sender.emit("voice-ended", reason);
+        VoiceEvent::Ended(stopped) => {
+            let _ = sender.emit("voice-ended", stopped);
         }
     });
     app.state::<Voice>().start(&locale, events)
@@ -170,18 +207,32 @@ mod tests {
     }
 
     #[test]
-    fn dictation_off_says_where_to_turn_it_on() {
-        let why = stopped_reason("kLSRErrorDomain", 201, "Siri and Dictation are disabled");
-        assert!(why.contains("System Settings → Keyboard → Dictation"), "{why}");
+    fn dictation_off_lasts_and_says_where_to_turn_it_on() {
+        let stopped = stopped_reason("kLSRErrorDomain", 201, "Siri and Dictation are disabled");
+        assert_eq!(stopped.kind, StopKind::Lasting);
+        assert!(stopped.reason.contains("System Settings → Keyboard → Dictation"), "{}", stopped.reason);
     }
 
     #[test]
-    fn other_failures_keep_the_system_words() {
-        assert_eq!(
-            stopped_reason("kLSRErrorDomain", 300, "No speech"),
-            "Speech recognition stopped: No speech. Type instead."
-        );
-        assert!(stopped_reason("NSCocoaErrorDomain", 201, "x").starts_with("Speech recognition stopped: x"));
+    fn other_recognition_failures_pass_and_keep_the_system_words() {
+        let stopped = stopped_reason("kLSRErrorDomain", 300, "No speech");
+        assert_eq!(stopped.kind, StopKind::Passing);
+        assert!(stopped.reason.starts_with("Speech recognition stopped: No speech. Turn the mic off and on"), "{}", stopped.reason);
+        assert_eq!(stopped_reason("NSCocoaErrorDomain", 201, "x").kind, StopKind::Passing);
+    }
+
+    #[test]
+    fn a_passing_stop_says_how_to_try_again_once() {
+        assert_eq!(Stopped::passing("No microphone was found.").reason, Stopped::passing("No microphone was found").reason);
+        assert!(Stopped::passing("No microphone was found.").reason.contains("to try again"));
+    }
+
+    #[test]
+    fn the_bar_gets_the_reason_and_a_named_kind() {
+        let json = serde_json::to_value(Stopped::lasting("Off.")).unwrap();
+        assert_eq!(json, serde_json::json!({ "reason": "Off.", "kind": "lasting" }));
+        let json = serde_json::to_value(Stopped::passing("Gone")).unwrap();
+        assert_eq!(json["kind"], "passing");
     }
 
     #[test]
