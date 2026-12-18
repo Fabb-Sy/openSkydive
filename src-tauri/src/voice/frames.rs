@@ -31,8 +31,11 @@ pub type FrameSink = Arc<dyn Fn(&Frame) + Send + Sync>;
 /// aliasing out when going down from 44.1 or 48 kHz; that is enough for speech recognition.
 pub struct Framer {
     rate: f64,
-    /// Input position, in input samples, where the next output sample starts.
-    pos: f64,
+    /// Output samples made so far; the next one starts at input position `made * rate / RATE`, worked out
+    /// afresh each time so rounding does not add up.
+    made: u64,
+    /// Input samples dropped from the front of `pending` so far.
+    dropped: u64,
     /// Input samples not yet used up.
     pending: Vec<f32>,
     /// Time of `pending[0]`.
@@ -43,7 +46,7 @@ pub struct Framer {
 
 impl Framer {
     pub fn new(input_rate: f64) -> Self {
-        Self { rate: input_rate, pos: 0.0, pending: Vec::new(), pending_ns: 0, out: Vec::with_capacity(FRAME), out_ns: 0 }
+        Self { rate: input_rate, made: 0, dropped: 0, pending: Vec::new(), pending_ns: 0, out: Vec::with_capacity(FRAME), out_ns: 0 }
     }
 
     /// Adds mono samples whose first one was heard at `t_ns`, and returns every frame now complete.
@@ -53,23 +56,27 @@ impl Framer {
         }
         self.pending.extend_from_slice(samples);
         let step = self.rate / RATE as f64;
+        let at = |made: u64, dropped: u64| made as f64 * step - dropped as f64;
         let mut frames = Vec::new();
-        while self.pos + step <= self.pending.len() as f64 {
-            let (start, end) = (self.pos, self.pos + step);
+        loop {
+            let (start, end) = (at(self.made, self.dropped), at(self.made + 1, self.dropped));
+            if end > self.pending.len() as f64 + 1e-9 {
+                break;
+            }
             if self.out.is_empty() {
                 self.out_ns = self.pending_ns + (start * 1e9 / self.rate) as u64;
             }
-            self.out.push(mean(&self.pending, start, end));
-            self.pos = end;
+            self.out.push(mean(&self.pending, start, end.min(self.pending.len() as f64)));
+            self.made += 1;
             if self.out.len() == FRAME {
                 frames.push(Frame { samples: std::mem::replace(&mut self.out, Vec::with_capacity(FRAME)), t_ns: self.out_ns });
             }
         }
-        let used = self.pos.floor() as usize;
+        let used = (at(self.made, self.dropped).max(0.0).floor() as usize).min(self.pending.len());
         if used > 0 {
             self.pending.drain(..used);
             self.pending_ns += (used as f64 * 1e9 / self.rate) as u64;
-            self.pos -= used as f64;
+            self.dropped += used as u64;
         }
         frames
     }

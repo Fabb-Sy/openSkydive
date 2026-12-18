@@ -270,8 +270,11 @@ fn open_microphone(sink: FrameSink) -> Result<Retained<AVAudioEngine>, String> {
 
 /// The clock of screen frames and of the agent's input events.
 fn now_ns() -> u64 {
-    // SAFETY: reads a clock.
-    unsafe { libc::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW) }
+    extern "C" {
+        fn clock_gettime_nsec_np(clock_id: libc::clockid_t) -> u64;
+    }
+    // SAFETY: reads a clock; the function is in libSystem on every supported macOS.
+    unsafe { clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW) }
 }
 
 /// One recognition task at a time, renewed after each sentence.
@@ -383,8 +386,7 @@ impl Session {
             }
             if count >= MAX_QUICK_ERRORS {
                 self.end();
-                // SAFETY: reads the error's text.
-                let why = unsafe { error.localizedDescription() }.to_string();
+                let why = error.localizedDescription().to_string();
                 (self.events)(VoiceEvent::Ended(format!("Speech recognition stopped: {why}. Type instead.")));
                 return;
             }
