@@ -1,6 +1,7 @@
-"""Fails if a listed distribution is installed, is a direct requirement of the app's, or provides a call-time package."""
+"""Fails if a listed name is installed, on two lists, required by the app's code, or provides a call-time package."""
 
-# Usage: check_left_out.py <list> <site-packages folder>, with PYTHONPATH set to the bridge folder.
+# Usage: check_left_out.py <list>... <site-packages folder>, with PYTHONPATH set to the bridge folder. The lists are
+# those the bundle script uninstalled on this system.
 
 import re
 import sys
@@ -11,6 +12,8 @@ from openskydive_bridge.doctor import CALL_TIME_PACKAGES, WALKED
 
 # A list line and a Requires-Dist value both start with a distribution name (PEP 508).
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# The local model's MLX backend, which the runtime bundles on Apple silicon only: its code runs like the app's.
+LOCAL_MODEL = "mlx_vlm"
 
 
 def canonical(name: str) -> str:
@@ -48,7 +51,7 @@ def problems(listed: dict[str, str], site: Path) -> list[str]:
             providers.setdefault(top, []).append(dist)
     found = [f"{dist.name} is on the list and still installed" for name, dist in installed.items() if name in listed]
     app_dists: dict[str, Distribution] = {}
-    for package in WALKED:
+    for package in (*WALKED, LOCAL_MODEL):
         for dist in providers.get(package.partition(".")[0], []):
             app_dists[dist.name] = dist
     for app in app_dists.values():
@@ -67,12 +70,19 @@ def problems(listed: dict[str, str], site: Path) -> list[str]:
 
 
 def main(arguments: list[str]) -> None:
-    listing, site = Path(arguments[0]), Path(arguments[1])
-    listed = listed_names(listing.read_text(encoding="utf-8"))
-    found = problems(listed, site)
+    listings, site = [Path(argument) for argument in arguments[:-1]], Path(arguments[-1])
+    listed: dict[str, str] = {}
+    found: list[str] = []
+    for listing in listings:
+        for name, spelled in listed_names(listing.read_text(encoding="utf-8")).items():
+            if name in listed:
+                found.append(f"{spelled} is on more than one list")
+            listed[name] = spelled
+    found += problems(listed, site)
+    names = ", ".join(listing.name for listing in listings)
     if found:
-        sys.exit(f"{listing.name}: " + "; ".join(found))
-    print(f"None of the {len(listed)} distributions on {listing.name} is installed or needed: {site}")
+        sys.exit(f"{names}: " + "; ".join(found))
+    print(f"None of the {len(listed)} distributions on {names} is installed or needed: {site}")
 
 
 if __name__ == "__main__":

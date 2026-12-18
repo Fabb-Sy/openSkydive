@@ -1,8 +1,10 @@
 # Distributions the bundle scripts uninstall from the bundled runtime after installing computer-use, one name per
 # line, the same list on every system. They come with openjiuwen's requirements and serve parts of openJiuwen and of
 # its requirements that neither agent calls: both agents' turns run, against each model client, without
-# them. A name not installed on a system is skipped. check_left_out.py fails the build if one is still installed,
-# or if the list names a requirement of computer-use or a package the app imports only at call time.
+# them. A name not installed on a system is skipped. left-out-unless-mlx.txt holds the names of the same kind that
+# the local model's MLX backend needs. check_left_out.py fails the build if one is still installed, if a name is on
+# both lists, or if the list names a requirement of computer-use or of mlx-vlm, or a package the app imports only
+# at call time.
 
 # Plotting: matplotlib and what only it requires.
 matplotlib
@@ -11,12 +13,6 @@ cycler
 fonttools
 kiwisolver
 pyparsing
-
-# Local machine-learning models: transformers and what only it requires. Its tokenizers stay installed.
-transformers
-kernels
-safetensors
-tomlkit
 
 # FastMCP, openJiuwen's MCP framework, with its server, auth, CLI and key-value stores. The bridge's MCP server
 # uses the mcp package. keyring's secret backends are jeepney and secretstorage on Linux, pywin32-ctypes on Windows.
@@ -45,14 +41,11 @@ jsonref
 exceptiongroup
 platformdirs
 pyperclip
-websockets
 watchfiles
 email_validator
 dnspython
 
-# mcp's HTTP transport and its auth. The app runs MCP over stdin and stdout.
-uvicorn
-python_multipart
+# mcp's HTTP auth. The app runs MCP over stdin and stdout.
 pyjwt
 
 # OpenTelemetry's automatic instrumentation of web clients and servers. Tracing itself stays installed.
@@ -76,12 +69,6 @@ pypdfium2
 markdownify
 mermaid_py
 
-# Command-line frameworks. pygments stays: rich's logging handler, which mcp's FastMCP installs, imports it when it
-# logs an exception.
-typer
-shellingham
-annotated_doc
-
 # Other openJiuwen features: program optimisation, GitCode pull requests, the IntelliRouter model client, a loguru
 # logger, ontology extraction, agent teams' database; openjiuwen never imports cacheout.
 agentdescent
@@ -93,6 +80,5 @@ win32_setctime
 pyoxigraph
 sqlmodel
 
-# Build tools: setuptools, and the C parser cffi needs only to compile bindings.
+# Build tools.
 setuptools
-pycparser

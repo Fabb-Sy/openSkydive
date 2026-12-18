@@ -48,10 +48,14 @@ class CheckLeftOut(unittest.TestCase):
         install(self.site, "mcp", ["pyjwt[crypto]>=2.10.1"], ["mcp/__init__.py"], [])
 
     def check(self, listed: str) -> subprocess.CompletedProcess[str]:
-        listing = self.root / "left-out.txt"
-        listing.write_text(textwrap.dedent(listed).lstrip(), encoding="utf-8")
+        return self.check_lists([listed])
+
+    def check_lists(self, lists: list[str]) -> subprocess.CompletedProcess[str]:
+        listings = [self.root / f"left-out-{number}.txt" for number in range(len(lists))]
+        for listing, listed in zip(listings, lists):
+            listing.write_text(textwrap.dedent(listed).lstrip(), encoding="utf-8")
         env = dict(os.environ, PYTHONPATH=str(BRIDGE))
-        return subprocess.run([sys.executable, "-B", "-s", str(SCRIPT), str(listing), str(self.site)],
+        return subprocess.run([sys.executable, "-B", "-s", str(SCRIPT), *map(str, listings), str(self.site)],
                               capture_output=True, text=True, env=env)
 
     def test_a_clean_tree_passes(self) -> None:
@@ -118,6 +122,34 @@ class CheckLeftOut(unittest.TestCase):
         result = self.check("httpcore-fork\n")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("httpcore-fork provides httpcore", result.stderr)
+
+    def test_a_requirement_of_an_installed_mlx_vlm_fails(self) -> None:
+        # On Apple silicon the runtime bundles the local model's MLX backend.
+        install(self.site, "mlx-vlm", ["mlx>=0.30", "transformers>=5.0"], ["mlx_vlm/__init__.py"], [])
+        result = self.check("transformers\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("transformers is a requirement of mlx-vlm", result.stderr)
+
+    def test_the_same_list_without_mlx_vlm_installed_passes(self) -> None:
+        # openjiuwen requires transformers too, but only the app's and the local model's requirements count.
+        install(self.site, "openjiuwen", ["transformers>=4"], ["openjiuwen/__init__.py"], [])
+        result = self.check("transformers\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_name_in_both_lists_fails(self) -> None:
+        result = self.check_lists(["matplotlib\n", "Matplotlib  # spelled another way\n"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Matplotlib is on more than one list", result.stderr)
+
+    def test_two_lists_are_read_as_one_set(self) -> None:
+        install(self.site, "PyJWT", [], ["jwt/__init__.py"], [])
+        result = self.check_lists(["matplotlib\n", "pyjwt\n"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("PyJWT is on the list and still installed", result.stderr)
+        uninstall(self.site, "PyJWT")
+        result = self.check_lists(["matplotlib\n", "pyjwt\n"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("None of the 2 distributions", result.stdout)
 
 
 if __name__ == "__main__":

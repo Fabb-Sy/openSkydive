@@ -52,7 +52,9 @@ Copy-Item -Recurse (Split-Path -Parent $python) $Runtime
 uv pip install -q --python "$Runtime\python.exe" --break-system-packages `
   -r "$Root\bridge\pyproject.toml" --extra mcp "$wheel[agent]" opentelemetry-exporter-otlp-proto-common
 Run "Installing computer-use into the runtime"
-uv pip uninstall --python "$Runtime\python.exe" --break-system-packages -r "$PSScriptRoot\left-out-packages.txt"
+# Windows never bundles the local model's MLX backend, so the packages only it needs go too.
+$leftOut = "$PSScriptRoot\left-out-packages.txt", "$PSScriptRoot\left-out-unless-mlx.txt"
+uv pip uninstall --python "$Runtime\python.exe" --break-system-packages -r $leftOut[0] -r $leftOut[1]
 Run "Leaving out the packages the app never imports"
 # Hash-checked bytecode stays valid after copies reset file times, so Python never rewrites it in the app.
 & "$Runtime\python.exe" -m compileall -q -f -j 0 --invalidation-mode unchecked-hash "$Runtime\Lib"
@@ -61,7 +63,7 @@ Run "Compiling the runtime's bytecode"
 $userPath = $env:PYTHONPATH
 $env:PYTHONPATH = "$Root\bridge"
 try {
-  & "$Runtime\python.exe" -B -s "$PSScriptRoot\check_left_out.py" "$PSScriptRoot\left-out-packages.txt" "$Runtime\Lib\site-packages"
+  & "$Runtime\python.exe" -B -s "$PSScriptRoot\check_left_out.py" @leftOut "$Runtime\Lib\site-packages"
   Run "Checking the packages left out"
   & "$Runtime\python.exe" -B -s "$Root\scripts\check_runtime.py"; Run "Checking the runtime"
 }
