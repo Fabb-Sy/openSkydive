@@ -46,8 +46,10 @@ from .window_frames import Frame
 # by a repeated click (a zoom clicked by mistake takes the window to full screen). macOS: top left; Windows: top right.
 # Linux: the window manager's frame is not in the window's picture, but an app that draws its own title bar (Chrome,
 # GTK header bars) puts them inside it, top right by default; kept out as on Windows, a little taller.
-WINDOW_BUTTONS = {"darwin": ((84, 44), "left"), "win32": ((140, 32), "right"), "linux": ((140, 48), "right")}
+WINDOW_BUTTONS = {"darwin": ((84, 44), "left"), "win32": ((140, 32), "right"), "linux": ((140, 40), "right")}
 BACKING = 2  # capture px per point assumed (the larger, so the corner kept out is never too small)
+# Linux: X11 pictures are in screen px, and the screen stream refuses any scale but 1 (Xft.dpi scaling is per app).
+BACKINGS = {"linux": 1}
 ICON = 40  # px of the capture: the control's square where no text is under the point
 SLACK = 3  # px of the picture around a line that still count as on it
 OVERLAP = 0.6
@@ -125,7 +127,8 @@ def buttons_corner(content: tuple[int, int], scale: float, system: str | None = 
     if found is None:
         return None
     (width, height), side = found
-    w, h = math.ceil(width * BACKING / scale), math.ceil(height * BACKING / scale)
+    backing = BACKINGS.get(system or sys.platform, BACKING)
+    w, h = math.ceil(width * backing / scale), math.ceil(height * backing / scale)
     return (0, 0, w, h) if side == "left" else (content[0] - w, 0, content[0], h)
 
 

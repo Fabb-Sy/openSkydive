@@ -17,6 +17,7 @@ then answers why, and the look that needed it fails (the area mode would otherwi
 
 import asyncio
 import logging
+import os
 import sys
 import threading
 from typing import Any, Callable
@@ -31,6 +32,7 @@ MAX_LINES = 64  # computer-use's MAX_VISUAL_LINES
 MAX_UTF16 = 8192  # computer-use's MAX_VISUAL_UTF16
 MAX_TEXT = 256  # characters of a line, as the contract allows
 MIN_SCORE = 0.5  # RapidOCR's confidence below which a line is left out (noise on icons and pictures)
+THREADS = 8  # ONNX Runtime threads for one recognition
 OCR_TIMEOUT = 10.0  # s for one recognition; past it the look that needed it fails
 INSTALL = 'uv pip install --python bridge/.venv -e "bridge[local-ocr]"'
 
@@ -72,7 +74,11 @@ def recognizer(system: str | None = None, engine_class=None) -> Recognizer | Non
                 else:
                     from rapidocr_onnxruntime import RapidOCR
 
-                    engines.append(RapidOCR())
+                    # No angle classifier (a window's text is not upside down) and up to THREADS threads: about
+                    # 0.11 s instead of 0.2 s for a 900x880 window on a 20-core arm64 machine (12-18), which keeps
+                    # a driver read and its text inside the area mode's CHECK_DEADLINE there.
+                    threads = max(1, min(THREADS, os.cpu_count() or 1))
+                    engines.append(RapidOCR(use_cls=False, intra_op_num_threads=threads))
             return visual_text(image, engines[0])
 
     return recognize

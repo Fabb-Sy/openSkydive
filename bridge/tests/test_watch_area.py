@@ -334,7 +334,7 @@ def test_an_area_over_the_windows_own_buttons_is_refused_on_macos_windows_and_li
 
     assert buttons_corner((600, 500), 2.0, "darwin") == (0, 0, 84, 44)
     assert buttons_corner((600, 500), 1.0, "win32") == (320, 0, 600, 64)
-    assert buttons_corner((600, 500), 1.0, "linux") == (320, 0, 600, 96)  # a title bar the app draws itself
+    assert buttons_corner((600, 500), 1.0, "linux") == (460, 0, 600, 40)  # a title bar the app draws itself
     assert buttons_corner((600, 500), 2.0, "freebsd") is None
     assert touches((80, 40, 300, 300), buttons_corner((600, 500), 2.0, "darwin"))
     assert not touches((84, 44, 300, 300), buttons_corner((600, 500), 2.0, "darwin"))

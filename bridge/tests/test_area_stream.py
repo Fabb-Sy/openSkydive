@@ -38,6 +38,20 @@ def test_exactly_one_window_of_the_app_with_the_title_and_size_is_taken_never_a_
     assert found["id"] == 1 and scale == 0.5
 
 
+
+def test_on_linux_the_window_is_found_by_its_read_title_and_size_on_the_whole_screen_never_by_app_name():
+    """The driver names the app by its desktop entry, the helper by its X11 class: they differ (12-18, Linux)."""
+    chrome = window(app="Chromium-browser", title="OSD click rerun")
+    found = match_window([chrome, window(id=2, app="Xterm", title="Other")], "Google Chrome for Testing",
+                         "OSD click rerun", (600, 500), by_app=False)
+    assert found == (chrome, 1.0)
+    twins = [chrome, window(id=2, app="Xterm", title="OSD click rerun")]
+    assert "2 windows" in match_window(twins, "Google Chrome for Testing", "OSD click rerun", (600, 500), by_app=False)
+    for others in ([window(app="Chromium-browser", title="")], [chrome | {"width": 640}]):
+        assert "no on-screen window" in match_window(others, "X", "OSD click rerun", (600, 500), by_app=False)
+    assert "no on-screen window" in match_window([window(title="")], "Board", "", (600, 500), by_app=False)
+
+
 class Frames:
     def __init__(self, frames, fail=None):
         self.frames, self.fail, self.closed, self.change = list(frames), fail, False, None

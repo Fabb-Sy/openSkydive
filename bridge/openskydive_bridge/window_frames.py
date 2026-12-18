@@ -194,7 +194,10 @@ def _on_screen(caption: str) -> bool | None:
     return False
 
 
-_WINDOW_LINE = re.compile(r'^Window (\d+)(?:: "(.*)")?(?:,| \(|$)', re.MULTILINE)
+# The title is taken up to the last quote followed by ", App: " where there is one: on Linux the driver
+# quotes the app's name too (``Window 0: "Title", App: "Google Chrome"; computer.app(...)``), which a plain greedy
+# match took into the title, so two reads of one window differed (Linux desktop, 12-18).
+_WINDOW_LINE = re.compile(r'^Window (\d+)(?:: "(.*)"(?=, App: )|: "(.*)")?(?:,| \(|$)', re.MULTILINE)
 
 
 # The driver's own lines (plan_steps): its header ``App: "X".`` alone on a line, or its window line
@@ -212,7 +215,7 @@ def app_of(caption: str) -> str | None:
 def window_of(caption: str) -> tuple[int, str] | None:
     """The window a picture is of, as its caption names it (``Window 0: "Title", App: X``): number and title."""
     found = _WINDOW_LINE.search(caption or "")
-    return None if found is None else (int(found.group(1)), found.group(2) or "")
+    return None if found is None else (int(found.group(1)), found.group(2) or found.group(3) or "")
 
 
 def _image_id(block: Any) -> str | None:
