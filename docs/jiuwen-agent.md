@@ -38,13 +38,14 @@ in a shell profile:
 - Linux: a line `OPENSKYDIVE_AGENT=classic` in a file in `~/.config/environment.d/`, then log out and in;
 - from a checkout: `OPENSKYDIVE_AGENT=classic scripts/start.sh`.
 
-Differences you may notice: the classic agent rewrites earlier screenshots and text before every model call and,
-near the model's context window, has the model summarise the conversation; the jiuwen agent compacts once, before
-the first model call of each instruction, so its prompt cache holds better, and a long task carries more of what it
-saw. It has nothing that summarises or cuts the conversation within a task: a task long enough to reach the model's
-context window ends with the provider's error ("prompt too long" or similar) where the classic agent would have
-summarised and gone on. How many steps that takes for a usual model has not been measured yet. The classic agent
-keeps no run log.
+Differences you may notice: the classic agent trims earlier screenshots and text before every model call; the
+jiuwen agent does it once, before the first model call of each instruction, so its prompt cache holds better and its
+conversation grows faster within one instruction: on the qa/demo tasks (139 runs, Haiku 5.5) by about 2,400 tokens
+a model call (median; at most 5,400), against 1,500 for the classic agent. One instruction makes at most 40 model
+calls, so it ends at about 110,000 to 230,000 tokens: inside the 1,000,000-token window of Haiku 5.5 and Sonnet 5.5,
+but a model with a window of 128,000 tokens or so can reach it, and the task then ends with the provider's error.
+Neither agent summarises the conversation before 80% of a 1,000,000-token window. The classic agent keeps no run
+log.
 
 What it sends to the model provider is what the classic agent sends: your task, and the screenshots and
 accessibility text of the app it works in. `run_plan`'s answer to the model holds the app's accessibility
