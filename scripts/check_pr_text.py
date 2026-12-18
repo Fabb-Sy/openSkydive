@@ -13,8 +13,8 @@ HEADING = re.compile(r"^## +(.+?)[ \t]*$", re.MULTILINE)
 # Every list marker that GitHub draws as a checkbox: "- [x]", "* [x]", "+ [x]", "1. [x]", indented or not.
 BOX = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[([ xX])\][ \t]+(.*)$", re.MULTILINE)
 READ_DIFF = "I read every line of the diff"
-# How the template's two checklist lines start: under any heading, those boxes are not a section's answer.
-CHECKLIST = (READ_DIFF, "`scripts/test.sh` passes")
+# How the template's checklist lines start: under any heading, those boxes are not a section's answer.
+CHECKLIST = (READ_DIFF, "`scripts/test.sh` passes", "The five live demos pass")
 AI_TOOLS = re.compile(r"AI tools used:[ \t]*\S")
 
 

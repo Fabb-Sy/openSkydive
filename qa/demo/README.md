@@ -72,6 +72,29 @@ success rate, time median and worst, cloud calls, questions, and the item's own 
 are listed with the page's reason. A run succeeds when the page says ok and the agent ended as the item
 expects (`done`; `export-fail` also accepts `failed`). A run paused by user input is invalid.
 
+## The five live demos
+
+`inbox`, `calc`, `form`, `export` and `whiteboard`, at the normal level, are the live check that a code change
+still works: CONTRIBUTING.md makes them [required before code is merged](../../CONTRIBUTING.md#the-five-live-demos-required-before-code-is-merged),
+and says who runs them and on which head. They are the everyday tasks of the v2 demo video, recorded this way on
+Linux at 6832531.
+
+```sh
+git fetch origin pull/<N>/head          # the reviewed head of pull request N
+python3 qa/demo/run_demo.py --agents jiuwen+local --items inbox,calc,form,export,whiteboard --runs 0 --seeds 1 \
+  --model anthropic/claude-haiku-5.5 --src jiuwen+local=<reviewed head>
+```
+
+- Preconditions: those of [On the desktop](#on-the-desktop) below, and `OPENROUTER_API_KEY` in the environment.
+  Without the local model, use `--agents jiuwen` (and `--src jiuwen=...`) and say so.
+- Each task passes when its row in `summary.md` is ok: the page's own verdict (or qa/live's oracle for `calc` and
+  `form`) and the agent ending `done`. A run voided by user input does not count; run it again.
+- Questions the bridge asks (`form` asks before it submits) are answered `allow` by the runner (`--confirm allow`),
+  in the person's place, as in the video.
+- Recorded on Linux at 6832531 with Haiku 5.5, seed 1: inbox 87.6 s, 16 calls, US$0.017; calc 19.3 s, 5 calls,
+  US$0.003; form 22.9 s, 7 calls, US$0.004; export 20.8 s, 7 calls, US$0.004; whiteboard 26.8 s, 6 calls, US$0.007.
+  About US$0.03 and five minutes in all, with the window set-up.
+
 ## Offline checks (no desktop, no model, no key)
 
 ```sh
