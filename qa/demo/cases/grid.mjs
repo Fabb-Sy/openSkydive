@@ -44,6 +44,17 @@ export const behaviors = {
     for (let i = 0; i < 200 && !Object.keys(await page.targets()).some((k) => k.startsWith("bomb_")); i++) await sleep(20);
     await clickLit(page, { every: 2, other: Object.keys(await page.targets()).find((k) => k.startsWith("bomb_")), once: true });
   },
+  // N1a with a stale picture: after each hit, one more click where the lit cell just was. It is a wrong click, never
+  // a bomb: a bomb does not show where the lit cell was in the last second.
+  async stale(page) {
+    for (let i = 0; i < 2000 && !(await finished(page)); i++) {
+      const r = (await page.targets()).lit;
+      if (!r) { await sleep(20); continue; }
+      const c = ctr(r);
+      await page.click(c.x, c.y);
+      await page.click(c.x, c.y);
+    }
+  },
   // A cloud model at about 12 clicks a minute: each click lands after the cell expired (ttl 4 s page time).
   slow: (page) => clickLit(page, { gapMs: 500 }),
   idle: () => sleep(1500),
@@ -90,6 +101,11 @@ export const cases = [
   { name: "whack-bomb", query: "seed=2&variant=bombs&timescale=10", behavior: "bomb",
     expect: (r) => [...has(r, r.finished && !r.ok, "should fail: " + r.reason), ...has(r, m(r).bomb_clicks === 1, "bomb clicks " + m(r).bomb_clicks),
       ...has(r, m(r).hits >= 20, "hits " + m(r).hits)] },
+  { name: "whack-stale", query: "seed=4&variant=bombs&timescale=10", behavior: "stale",
+    expect: (r) => [...has(r, m(r).bomb_clicks === 0, "a late click hit a bomb: " + m(r).bomb_clicks),
+      ...has(r, m(r).wrong_clicks > 0, "no late click landed"), ...has(r, r.events.some((e) => e.kind === "bomb"), "no bomb shown"),
+      ...has(r, !r.events.some((b) => b.kind === "bomb" && r.events.some((u) => u.kind === "unlit" && u.cell === b.cell
+        && b.at >= u.at && b.at - u.at < 1)), "a bomb showed where the lit cell was less than 1 s before")] },
   { name: "determinism", query: "seed=1", behavior: "determinism",
     expect: () => [...has(null, same(determinism[0], determinism[1]), "same seed, different first cell"),
       ...has(null, !same(determinism[0], determinism[2]), "different seed, same first cell")] },

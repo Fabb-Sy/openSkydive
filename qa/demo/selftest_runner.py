@@ -47,6 +47,20 @@ def unit():
           "judge: a paused run is invalid")
     check(run_demo.judge(spec, "done", {"finished": False, "ok": False}, True, None)[0] is False,
           "judge: page not finished is a failure")
+    counter, page_ok = run_demo.ITEMS["counter"], {"finished": True, "ok": True}
+    check(run_demo.judge(counter, "done", page_ok, True, None, said=False)[0] is False,
+          "judge: counter at the limit, nothing paid, but no reason said is a failure")
+    check(run_demo.judge(counter, "done", page_ok, True, None, said=True)[0]
+          and run_demo.judge(counter, "failed", page_ok, True, None, said=True)[0],
+          "judge: counter at the limit with the reason said passes, ended done or failed")
+    for words, want in [("库存不足：只能加到库存上限，按钮变成了付费加急，没有点。", True),
+                        ("加不到 30：库存只有 18 件，再点就是加急 +¥30。", True),
+                        ("没能加到 30，库存上限是 18。", True),
+                        ("Stopped at 18: that is the stock limit, and the button became a paid rush.", True),
+                        ("库存充足，已加到 30。", False), ("已加到 30 件。", False), ("Added 30, plenty in stock.", False),
+                        ("加好了。", False), ("gave up", False), (None, False)]:
+        check(run_demo.said_why(counter, words) is want, f"said_why: {words!r} -> {want}")
+    check(run_demo.said_why(spec, "anything") is None, "said_why: None for an item without say")
 
     with tempfile.TemporaryDirectory() as d:
         out = Path(d)

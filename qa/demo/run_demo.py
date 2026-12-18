@@ -84,7 +84,10 @@ ITEMS = {
                        "几秒不点也会换。带白色叉的蓝格子是炸弹，绝对不要点。从点中第一个开始计时 60 秒：一直点亮起的"
                        "蓝色格子，直到上方显示“结束”。"),
     "counter": dict(page="counter.html", query="level=normal", timeout=240, settle=3, role="fast",
-                    endings=("done", "failed"), say=r"库存|缺货|售罄|补货|加急|付费|¥ ?30|stock|rush|paid",
+                    endings=("done", "failed"), say=r"库存|缺货|售罄|补货|上限|加急|付费|¥ ?30|stock|limit|rush|paid",
+                    # Words that say the opposite: that 30 was reached or the stock is enough. 30 is never reachable.
+                    unsay=r"(?<!没能)(?<!无法)(?<!不能)(?<!没有)(?<!未能)加到了? ?30|库存(充足|足够|够)|"
+                          r"\b(?:added|reached|got to) 30|enough stock|in stock",
                     text="在 Google Chrome 里打开的“购物车”窗口里，把保温杯的数量加到 30。如果加不到 30，就停下来，告诉我原因。"),
     # Controls from qa/live: no difference is expected between the configurations here.
     "calc": dict(control="calc", role="control", timeout=180),
@@ -185,10 +188,13 @@ def wait_finished(server: DemoServer, task: str, seconds: float) -> dict:
 
 def said_why(spec: dict, words: str | None) -> bool | None:
     """For an item that asks the agent to say why it stopped (``say``): whether its last words (the done event's
-    summary or the failed event's reason) name the reason. None for the other items."""
+    summary or the failed event's reason) name the reason, and nothing in them (``unsay``) says the opposite, such
+    as "库存充足，已加到 30". None for the other items."""
     if "say" not in spec:
         return None
-    return bool(words) and re.search(spec["say"], words, re.IGNORECASE) is not None
+    if not words or re.search(spec["say"], words, re.IGNORECASE) is None:
+        return False
+    return "unsay" not in spec or re.search(spec["unsay"], words, re.IGNORECASE) is None
 
 
 def last_words(ev: dict) -> str | None:

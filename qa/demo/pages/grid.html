@@ -39,13 +39,27 @@
   // Bomb slots: each shows on a free cell for 1.5-4 s, then is gone for 0.5-2 s. The second slot starts later.
   const slots = bombs ? [{ cell: null, until: 0.5 }, { cell: null, until: Demo.between(2, 5) }] : [];
 
+  // Cells the lit cell left less than RECENT page seconds ago. A bomb never shows on one: an agent acting on a
+  // picture taken just before the cell moved would click where a bomb now is, and lose for being a moment late.
+  const RECENT = 1, left = [];
   const free = (except) => {
     let c;
     do { c = Math.floor(Demo.random() * SIDE * SIDE); } while (except.includes(c));
     return c;
   };
   const taken = () => [lit, ...slots.map((s) => s.cell).filter((c) => c !== null)];
-  const moveLit = () => { lit = free(taken()); litAt = Demo.now(); draw(); shownAt = null; requestAnimationFrame(() => { shownAt = Date.now(); }); };
+  const unsafe = () => {
+    const t = Demo.now();
+    while (left.length && t - left[0].at >= RECENT) left.shift();
+    const cells = [...new Set([...taken(), ...left.map((l) => l.cell)])];
+    return cells.length < SIDE * SIDE ? cells : taken();
+  };
+  const moveLit = () => {
+    const at = Demo.now();
+    left.push({ cell: lit, at });
+    Demo.log("unlit", { cell: lit, at });
+    lit = free(taken()); litAt = at; draw(); shownAt = null; requestAnimationFrame(() => { shownAt = Date.now(); });
+  };
   const running = () => startedAt !== null && endedAt === null;
 
   const median = (xs) => { if (!xs.length) return null; const s = xs.slice().sort((a, b) => a - b), m = s.length >> 1;
@@ -124,7 +138,7 @@
     if (running() && t - litAt >= TTL) { expired++; Demo.log("expired", { cell: lit }); moveLit(); changed = true; }
     for (const s of slots) {
       if (t < s.until) continue;
-      if (s.cell === null) { s.cell = free(taken()); s.until = t + Demo.between(1.5, 4); Demo.log("bomb", { cell: s.cell }); }
+      if (s.cell === null) { s.cell = free(unsafe()); s.until = t + Demo.between(1.5, 4); Demo.log("bomb", { cell: s.cell, at: t }); }
       else { s.cell = null; s.until = t + Demo.between(0.5, 2); }
       changed = true;
     }
