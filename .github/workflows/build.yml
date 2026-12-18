@@ -65,31 +65,17 @@ jobs:
       - name: Build the .deb
         if: runner.os == 'Linux'
         run: xvfb-run -a scripts/build-linux.sh
+      # As a user does: apt installs the .deb (resolving what it depends on), the installed copy is checked from its own
+      # paths (scripts/check-linux-install.sh), and apt removes it. Here, on the machine that built it, most of what it
+      # depends on is already installed for the build.
+      - name: Install, check and remove the .deb
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" scripts/check-linux-install.sh src-tauri/target/release/bundle/deb/*.deb
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.name }}
           path: ${{ matrix.path }}
           if-no-files-found: error
-
-  # The .deb installed with apt on a fresh machine, so its dependencies are resolved as on a user's, then checked from
-  # the installed paths and removed (scripts/check-linux-install.sh). x86_64 only: GitHub has no arm64 runner here.
-  linux-deb-install:
-    needs: build
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-22.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: linux-deb
-          path: deb
-      - name: A display for the checks (not the package's dependencies, which apt resolves from the .deb)
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb
-      - name: Install, check and remove the .deb
-        run: xvfb-run -a -s "-screen 0 1920x1080x24" scripts/check-linux-install.sh deb/*.deb
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
