@@ -1049,7 +1049,10 @@ class AreaClicker:
         """Why no click may go now because of what is over the area (``covered``, ``cover_unknown``), or None, from
         a source that can tell (``cover``); and when the read that says nothing is over it began, on the loop's clock
         (None: the source does not tell). A source whose frames are its window's own pixels offers it; another window
-        over the area shows in none of them (nor in the driver's picture), so it is asked before every click."""
+        over the area shows in none of them (nor in the driver's picture), so it is asked before every click.
+
+        The source gives the read's age when it answered, somewhere between the call and its return here; taken from
+        the call's start, the read's start can only come out earlier than it was, never later."""
         read = getattr(source, "cover", None)
         if read is None:
             return None, None
@@ -1064,7 +1067,7 @@ class AreaClicker:
             return ("cover_unknown", why or "no answer"), None
         if why is not None:
             return ("covered", why), None
-        return None, now - max(0.0, age)
+        return None, started - max(0.0, age)
 
     def _close_source(self, source: FrameSource) -> None:
         try:

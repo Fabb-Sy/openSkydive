@@ -873,6 +873,26 @@ def test_a_cover_read_too_old_for_the_click_is_asked_again_and_never_clicked_on(
     assert not clicked(desk) and stream.asked == 2
 
 
+def test_the_time_a_cover_read_takes_to_come_back_counts_toward_its_age():
+    """The source says how old its read was when it answered; the time from then until the loop has the answer (a
+    busy thread or event loop) is added, never left out: the read's start is taken from the call's start."""
+    from openskydive_bridge.watch_area import COVER_SEND_MAX
+
+    desk = StreamDesk([{"lit": (2, 3)}])
+    stream = CoveringStream(desk, [{"lit": (2, 3)}] + moving(4, start=3), [(True, None, COVER_SEND_MAX - 0.015)])
+
+    async def slow_back(function, *args):  # the answer reaches the loop 0.03 s after the source gave it
+        out = function(*args)
+        if function == stream.cover:
+            desk.now += 0.03
+        return out
+
+    done = go(loop(desk, frames=stream.open, run=slow_back))
+    # 0.045 s old when given, 0.075 s by the time the loop has it: asked again, and too old again, so no click
+    assert done.ended == "cover_unknown" and "old at the click" in done.text and done.clicks == 0
+    assert not clicked(desk) and done.record["cycles"][0].get("cover_again")
+
+
 def test_without_a_frame_source_nothing_is_asked_about_windows_over_the_area():
     """Off macOS (no frame source: Windows, Linux) and where the stream is not used, the loop is as it was: the
     driver every cycle, no cover read."""
