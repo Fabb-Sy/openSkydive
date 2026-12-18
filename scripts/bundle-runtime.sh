@@ -65,6 +65,10 @@ fi
 left_out=("$ROOT/scripts/left-out-packages.txt")
 [ "$mlx" = 1 ] || left_out+=("$ROOT/scripts/left-out-unless-mlx.txt")
 uv pip uninstall --python "$RUNTIME/bin/python3" --break-system-packages "${left_out[@]/#/-r}"
+if [ "$(uname)" = "Linux" ]; then
+  # The AT-SPI driver runs on the system python3; computer-use staged it for the build machine's version only.
+  python3 "$ROOT/scripts/linux_driver_pythons.py" stage "$RUNTIME" "$CU_DIR"
+fi
 # Deletes what nothing the app runs reads: test suites, pip, headers, Tcl/Tk and more (see the script). On macOS
 # this runs before build-dmg.sh signs the app.
 "$RUNTIME/bin/python3" -B -s "$ROOT/scripts/prune_runtime.py" "$RUNTIME"

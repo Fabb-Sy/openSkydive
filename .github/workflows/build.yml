@@ -72,8 +72,8 @@ jobs:
           if-no-files-found: error
 
   # The .deb installed with apt as a user does (its dependencies resolved), checked from the installed paths and
-  # removed (scripts/check-linux-install.sh). Not a step of the build above: the .deb asks for the system python3 the
-  # agent's driver needs (3.12), which the ubuntu-22.04 it is built on does not have. x86_64 only.
+  # removed (scripts/check-linux-install.sh). Not a step of the build above: the .deb asks for a system python3 the
+  # agent's driver is staged for (3.11 to 3.14), which the ubuntu-22.04 it is built on does not have. x86_64 only.
   linux-deb-install:
     needs: build
     if: ${{ !cancelled() }}
@@ -91,6 +91,41 @@ jobs:
           sudo apt-get install -y -qq xvfb
       - name: Install, check and remove the .deb
         run: xvfb-run -a -s "-screen 0 1920x1080x24" scripts/check-linux-install.sh deb/*.deb
+
+  # The same .deb on the other system Pythons it is staged for (scripts/linux_driver_pythons.py): apt installs it and
+  # the driver loads on that system's python3. On Ubuntu 22.04 (python3 3.10) apt must refuse it, naming python3.
+  linux-deb-pythons:
+    needs: build
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12", "debian:13", "ubuntu:26.04", "ubuntu:22.04"]
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-deb
+          path: deb
+      - name: Install the .deb with apt, and load the driver on the system python3
+        if: matrix.image != 'ubuntu:22.04'
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ./deb/*.deb
+          driver="$(echo /usr/lib/*/bridge/runtime/lib/python3.*/site-packages/computer_use/_resources/os_adapter/linux/.build/runtime)"
+          /usr/bin/python3 -I scripts/linux_driver_pythons.py check "$driver"
+      - name: apt refuses the .deb, naming the python3 it needs
+        if: matrix.image == 'ubuntu:22.04'
+        run: |
+          apt-get update -qq
+          if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ./deb/*.deb >apt.log 2>&1; then
+            echo "apt installed the .deb on Ubuntu 22.04, whose python3 the driver is not staged for" >&2; exit 1
+          fi
+          cat apt.log
+          grep -q 'Depends: python3 (>= 3.11)' apt.log
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

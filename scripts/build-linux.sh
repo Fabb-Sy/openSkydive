@@ -33,15 +33,9 @@ done
 # bridge looks for it (screen_stream.linux_app_helper).
 "$ROOT/scripts/build-screen-stream.sh"
 
-# The agent's AT-SPI driver is staged for the desktop Python that computer-use picks, so the .deb asks for that version.
-desktop_python="$(build/runtime/bin/python3 -B -s -E -c '
-import subprocess
-from computer_use.paths import linux_python
-version = "import sys; print(*sys.version_info[:2], sep=\".\")"
-print(subprocess.run([linux_python(), "-I", "-S", "-c", version], check=True, capture_output=True, text=True).stdout)')"
-major="${desktop_python%.*}"
-minor="${desktop_python#*.}"
-depends="\"python3 (>= $major.$minor)\", \"python3 (<< $major.$((minor + 1)))\""
+# The agent's AT-SPI driver runs on the system python3, and bundle-runtime.sh staged it for the versions in
+# scripts/linux_driver_pythons.py, so the .deb asks for one of them.
+depends="$(python3 scripts/linux_driver_pythons.py depends)"
 # curl makes the update check and xdg-utils opens its download link. The screen stream helper links libX11, libXext,
 # libXcomposite and libXdamage.
 for package in python3-gi gir1.2-atspi-2.0 at-spi2-core libx11-6 libxext6 libxcomposite1 libxdamage1 libxi6 libxss1 \

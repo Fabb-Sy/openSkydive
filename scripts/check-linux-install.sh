@@ -28,6 +28,10 @@ ldd "$helper" | grep -E 'not found' && { echo "the helper misses a library" >&2;
 step "The installed runtime is complete, and its bridge runs the installed helper"
 PYTHONPATH="$bridge" OPENSKYDIVE_CHECK_SCREEN_STREAM=1 "$bridge/runtime/bin/python3" -B -s "$ROOT/scripts/check_runtime.py"
 
+step "The agent's desktop driver loads on the system python3 ($(/usr/bin/python3 -V 2>&1))"
+driver="$(echo "$bridge"/runtime/lib/python3.*/site-packages/computer_use/_resources/os_adapter/linux/.build/runtime)"
+/usr/bin/python3 -I "$ROOT/scripts/linux_driver_pythons.py" check "$driver"
+
 step "The installed bridge streams a window and gets its first frame"
 "$bridge/runtime/bin/python3" -B -s -E "$ROOT/scripts/check_linux_install.py" "$bridge"
 

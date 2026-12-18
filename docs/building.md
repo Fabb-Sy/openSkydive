@@ -48,12 +48,13 @@ This builds the agent (`scripts/bundle-runtime.sh`) and a `.deb` package in
 then checks the agent inside the package. That check needs a desktop session. On a server, run the script
 under `xvfb-run -a`.
 
-The agent's AT-SPI driver runs on the system Python. The build prepares the driver for one Python version: the
-system `python3` when it is 3.11 or newer, else the bundled 3.12. The `.deb` depends on that `python3` version
-and on `python3-gi`, `gir1.2-atspi-2.0`, `at-spi2-core`, `libx11-6`, `libxi6`, `libxss1` and `libxkbcommon0`. apt
-installs them with it. `libxss1` lets the agent see that the mouse or keyboard was used on X11 and pause; without it,
-the agent does not pause for the user. `libxi6` tells your keys, wheel and other buttons apart by kind for the area
-mode of `watch_and_click`.
+The agent's AT-SPI driver runs on the system Python, because it uses the system's `python3-gi`. The build prepares
+the driver for the system `python3` versions 3.11 to 3.14 (`scripts/linux_driver_pythons.py`; only Pillow's
+compiled modules differ between them, about 5.6 MB each), whatever Python the build machine has. The `.deb`
+depends on `python3 (>= 3.11)`, `python3 (<< 3.15)` and on `python3-gi`, `gir1.2-atspi-2.0`, `at-spi2-core`,
+`libx11-6`, `libxi6`, `libxss1` and `libxkbcommon0`. apt installs them with it. `libxss1` lets the agent see that
+the mouse or keyboard was used on X11 and pause; without it, the agent does not pause for the user. `libxi6` tells
+your keys, wheel and other buttons apart by kind for the area mode of `watch_and_click`.
 
 To check a built `.deb` as a user gets it, run `scripts/check-linux-install.sh` on a machine where you have sudo and
 an X display, and that you do not mind changing: it installs the package with apt, checks the installed app (the
@@ -65,11 +66,12 @@ DISPLAY=:0 scripts/check-linux-install.sh src-tauri/target/release/bundle/deb/op
 ```
 
 The nightly build runs it on x86_64, on ubuntu-24.04 (the `linux-deb-install` job). No arm64 machine runs it yet.
+The `linux-deb-pythons` job installs the same `.deb` in Debian 12 and 13 and Ubuntu 26.04 containers and loads the
+driver on their python3 (`scripts/linux_driver_pythons.py check`), and checks that apt refuses it on Ubuntu 22.04.
 
 `.github/workflows/build.yml` builds the installers for all three systems on GitHub
 every night from `main`, and on demand with `gh workflow run build.yml --ref <branch>`. It attaches them to the
 run as artifacts. Pushing a `v*` tag also publishes them as a GitHub Release, named
 `openSkydive-macOS.dmg`, `openSkydive-Windows-setup.exe` and `openSkydive-Linux.deb`. The download buttons
 in the [README](../README.md#download) link to these names. The released Linux package needs
-Python 3.12. The build machine, Ubuntu 22.04, has python3 3.10. The build therefore prepares the driver for the
-bundled 3.12.
+a system python3 3.11 to 3.14; the build machine, Ubuntu 22.04, has python3 3.10, which it does not need.

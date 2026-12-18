@@ -31,6 +31,8 @@ What differs on Linux:
 
 ## The .deb package
 
-The released `.deb` needs a system whose python3 is 3.12, such as Ubuntu 24.04. Install it with
-`sudo apt install ./openSkydive-Linux.deb`. What the package depends on, and how to build it yourself:
-[Build the installers](building.md#linux-deb).
+The released `.deb` needs a system whose python3 is 3.11 to 3.14, such as Ubuntu 24.04 or 26.04 or Debian 12 or
+13. Install it with `sudo apt install ./openSkydive-Linux.deb`. On Ubuntu 22.04, whose python3 is 3.10, apt refuses
+it with `Depends: python3 (>= 3.11) but 3.10… is to be installed`: the agent's driver runs on the system python3 and
+needs 3.11 or newer, so install openSkydive on Ubuntu 24.04 or newer. What the package depends on, and how to
+build it yourself: [Build the installers](building.md#linux-deb).
