@@ -871,6 +871,12 @@ class AreaClicker:
                 if stop is not None:
                     ended, detail = stop
                     break
+                if self._clock() >= agreement.until:  # the cover read took the last of the time
+                    ended = "limit_seconds"
+                    break
+                if front is not None and cover_at is not None and self._front_now(source, cycle) != front:
+                    ended = "front_changed"  # another app came forward during the cover read
+                    break
                 if cover_at is not None:  # the last look at how old "nothing over the area" is
                     cycle["cover_age_ms"] = round((self._clock() - cover_at) * 1000, 1)
                     if self._clock() - cover_at > COVER_SEND_MAX:

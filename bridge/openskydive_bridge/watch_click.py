@@ -643,6 +643,8 @@ class WatchAndClick:
             age = now - frame.taken_at
             if age > MAX_AGE:
                 return "stale", f"the picture was {age:.1f} s old when the click would have gone"
+            if self._in_front is not None and self._front() != self._in_front:
+                return "front_changed", ""
             cover_age = self._clock() - cycle["cover_at"]
             cycle["cover_age_ms"] = round(cover_age * 1000, 1)
             if cover_age > COVER_SEND_MAX:

@@ -796,26 +796,30 @@ def holds(held, now, late):
 async def test_on_linux_a_pause_your_input_the_time_limit_or_an_old_picture_during_the_cover_read_sends_no_click():
     from openskydive_bridge.watch_click import MAX_AGE
 
-    for what in ("pause", "input", "time", "age"):
-        now, held, hands, late = [100.0], [0], Hands(), [0.0]
+    for what in ("pause", "resumed", "input", "time", "age", "front"):
+        now, held, hands, late, app = [100.0], [0], Hands(), [0.0], [5]
 
-        def during(n, what=what, now=now, held=held, hands=hands, late=late):
+        def during(n, what=what, now=now, held=held, hands=hands, late=late, app=app):
             if what == "age" and n >= 2:  # time passes just after each read from the second on (in the
                 late[0] = MAX_AGE + 0.1  # first question after it): read again once, then too slow
             elif what == "time" and n == 2:  # just after the second read the 1 s limit is reached; the picture,
                 late[0] = MAX_AGE  # exactly MAX_AGE old, is not yet too old
             elif n == 2:  # while the second click's cover read runs
-                if what == "pause":
-                    held[0] = 1
+                if what in ("pause", "resumed"):  # paused, and for "resumed" let go again before the read ends:
+                    held[0] = 1  # holds only grows, so either way it differs from the start
                 elif what == "input":
                     hands.after = 0
+                elif what == "front":
+                    app[0] = 6
 
         opener, _ = opening(CoverSource(during=during))
         desk = Desk()
         done = await loop(desk, system="linux", frames=opener, clock=lambda now=now: now[0], watch=hands,
+                          front=lambda app=app: app[0],
                           holds=lambda held=held, now=now, late=late: holds(held, now, late))(
             {"app": "Wizard", "target": "Next", "max_clicks": 5, "max_seconds": 1 if what == "time" else 30})
-        ended = {"pause": "paused", "input": "user_input", "time": "limit_seconds", "age": "too_slow"}[what]
+        ended = {"pause": "paused", "input": "user_input", "time": "limit_seconds", "age": "too_slow",
+                 "resumed": "paused", "front": "front_changed"}[what]
         assert done.ended == ended and done.clicks == 1 == len(clicks(desk)), (what, done.ended, done.clicks)
 
 
