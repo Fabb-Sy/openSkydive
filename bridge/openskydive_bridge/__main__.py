@@ -105,6 +105,7 @@ async def _run(args, redactor: Redactor) -> None:
         driving=Driving(desktop, answer),
         scope=_scope(args),
         foreground=None if args.fake else desktop_foreground(),
+        on_app_gone=lambda: end_within(CLOSE_SECONDS),
     )
     try:
         await serve(stdin_reader(), session, on_input_end=lambda: end_within(CLOSE_SECONDS))

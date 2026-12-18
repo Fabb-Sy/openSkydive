@@ -1,9 +1,8 @@
 import asyncio
 import json
-
-from openskydive_bridge.fake_agent import FakeAgent
 import threading
 
+from openskydive_bridge.fake_agent import FakeAgent
 from openskydive_bridge.server import end_within, serve
 from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.session import Session

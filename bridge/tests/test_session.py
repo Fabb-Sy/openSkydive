@@ -1896,8 +1896,9 @@ class GoesOn:
             except Exception:  # noqa: BLE001 - as real_agent.screen: the call is refused, the run goes on
                 note = "The check before this call failed"
             if note is None:
-                self.made.append(title)
                 on_event("tool_call", {"name": "computer_use", "arguments": {"code": code, "title": title}})
+                await asyncio.sleep(0)  # the call goes to the driver: a stop by now means it never got there
+                self.made.append(title)
                 on_event("tool_result", {"name": "computer_use", "result": {}})
         return "done"
 
@@ -1943,9 +1944,30 @@ async def test_a_write_the_app_does_not_read_stops_the_run_before_its_input_ends
         while not any(e.type == "confirm" for e in events):
             await asyncio.sleep(0.001)
     gone = True
-    # The person allowed the send just before the app went: the send is made; telling the app of it fails, and the
-    # run stops there, before the click that would come next.
+    # The person allowed the send just before the app went: telling the app of the step fails, and the run stops
+    # there, before the send reaches the driver and before the click that would come next.
     await session.handle(command("answer", task="t1", id="c1", allow=True))
     await asyncio.sleep(0.1)
-    assert agent.made == [READ[0], SEND[0]]
+    assert agent.made == [READ[0]]
+    await asyncio.wait_for(session.close(), 2)
+
+
+async def test_no_run_begins_once_the_app_no_longer_reads_the_bridge():
+    class Counted(GoesOn):
+        runs = 0
+
+        async def run(self, query, conversation_id, on_event, authorize):
+            Counted.runs += 1  # stands for the run's first model call
+            return await super().run(query, conversation_id, on_event, authorize)
+
+    def write(event):
+        raise BrokenPipeError(32, "Broken pipe")
+
+    gone = []
+    session = Session(Counted(READ), write, scope=EveryApp(), on_app_gone=lambda: gone.append(1))
+    await session.handle(command("start", task="t1", text="Export this report", mode="act"))  # "thinking" fails
+    await asyncio.sleep(0.05)
+    await session.handle(command("start", task="t2", text="Export it again", mode="act"))  # the app is known gone
+    await asyncio.sleep(0.05)
+    assert Counted.runs == 0 and gone == [1]
     await asyncio.wait_for(session.close(), 2)

@@ -81,9 +81,12 @@ class Session:
         scope: Scope,
         foreground: Foreground | None = None,
         hands_timeout: float = HANDS_TIMEOUT,
+        on_app_gone: Callable[[], None] = lambda: None,
     ):
         self._agent = agent
         self._scope = scope
+        self._app_is_gone = False
+        self._on_app_gone = on_app_gone
         self._emit = self._to_the_app(emit)
         self._confirm = confirm
         self._confirm_all = confirm_all
@@ -125,17 +128,16 @@ class Session:
 
         When writing fails the app is gone (ended by force, say): the current run is stopped there and then, before
         its agent can make another call, and nothing more is written. Raising instead would reach code that is
-        handling the stop itself, and turn the cancellation into an error the agent takes as one failed call."""
-        gone = False
+        handling the stop itself, and turn the cancellation into an error the agent takes as one failed call.
+        No run begins after that either (``_begin``)."""
 
         def send(event: Event) -> None:
-            nonlocal gone
-            if gone:
+            if self._app_is_gone:
                 return
             try:
                 emit(event)
             except OSError as error:
-                gone = True
+                self._app_is_gone = True
                 log.warning("The app no longer reads the bridge (%s): stopping the task", type(error).__name__)
                 self._app_gone()
 
@@ -146,6 +148,7 @@ class Session:
             self._arbiter.signal(stop())
         if self._worker is not None:
             self._worker.cancel()
+        self._on_app_gone()
 
     async def close(self) -> None:
         """Stop whatever is running; call when the app goes away.
@@ -263,6 +266,8 @@ class Session:
     async def _begin(self, task: str, request: str, agent: AgentPort, *, pictures: bool = False) -> None:
         """``pictures``: the overlay that sent the task shows a question's picture (it said so in ``ui``)."""
         await self._halt()
+        if self._app_is_gone:
+            return  # nobody would see the run: it does not begin
         self._driver = agent if isinstance(agent, Driver) else None
         run = Run(task, self._emit, self._keys_timeout, screen=self._screen, hands_timeout=self._hands_timeout)
         self._arbiter.begin(run.say, on_resume=self._resumed, steer=getattr(agent, "steer", None))
@@ -282,6 +287,8 @@ class Session:
         self._run = run
         self._authorize = authorize
         run.say("thinking")
+        if self._app_is_gone:
+            return  # saying so found the app gone: no worker, no model call
         self._worker = asyncio.create_task(self._drive(agent, run, request, self._conversations[task], authorize))
 
     def _resumed(self) -> None:
