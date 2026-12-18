@@ -878,3 +878,12 @@ def test_every_helper_writes_the_layout_this_bridge_reads():
     assert int(re.search(r"^#define SLOT_TABLE (\d+)$", linux, re.M)[1]) == ss.SLOT_TABLE
     assert int(re.search(r"const uint Version = (\d+);", windows)[1]) == ss.VERSION
     assert int(re.search(r"const int SlotTable = (\d+),", windows)[1]) == ss.SLOT_TABLE
+
+
+def test_the_windows_helper_never_publishes_a_capture_time_after_arrival():
+    """WGC's SystemRelativeTime was measured about 23 ms after the frame's arrival: a capture time later than arrival
+    would make a frame look fresher than it is, so the helper keeps the earlier of the two."""
+    source = (Path(__file__).resolve().parents[1] / "native" / "screen-stream-win" / "ScreenStream.cs").read_text()
+    taken = source.index("long capture = frame.SystemRelativeTime.Ticks * 100;")
+    published = source.index("slots.Publish(capture, arrival", taken)
+    assert "capture = Math.Min(capture, arrival);" in source[taken:published]

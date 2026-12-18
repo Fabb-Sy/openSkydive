@@ -729,6 +729,10 @@ namespace OpenSkydive.ScreenStream
                     if (frame.ContentSize.Width != size.Width || frame.ContentSize.Height != size.Height)
                         Fail(4, "stream", "the display changed size during the stream");
                     long capture = frame.SystemRelativeTime.Ticks * 100;  // QPC time in 100 ns units
+                    // Measured on Windows 11 over Remote Desktop: about 23 ms after arrival, so not when the pixels were
+                    // read (most likely the compositor's target time). A frame is never published as newer than its
+                    // arrival: a later capture time would make it look fresher than it is.
+                    capture = Math.Min(capture, arrival);
                     var access = (IDxgiInterfaceAccess)(object)frame.Surface;
                     IntPtr texture = access.GetInterface(ref textureIID);
                     try
