@@ -134,11 +134,35 @@ pub fn bridge_dir(resources: Option<PathBuf>) -> PathBuf {
     if let Ok(dir) = std::env::var("OPENSKYDIVE_BRIDGE_DIR") {
         return PathBuf::from(dir);
     }
-    let bundled = resources.map(|dir| dir.join("bridge"));
+    let bundled = resources.map(|dir| without_verbatim_prefix(dir).join("bridge"));
     match bundled {
         Some(dir) if dir.join("runtime").is_dir() => dir,
         _ => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("bridge"),
     }
+}
+
+/// The path without Windows' `\\?\` prefix, which the app's resource folder comes with (Tauri canonicalizes the
+/// executable's path). Every program the bridge starts inherits that prefix through the runtime's own path, and the
+/// computer-use driver, a .NET Framework program, cannot start from such a path ("Illegal characters in path"). Kept
+/// when the plain form would not be a path Windows reads as the same file: not a drive or a share, or MAX_PATH or
+/// longer.
+fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
+    const MAX_PATH: usize = 260;
+    let Some(text) = path.to_str() else { return path };
+    let plain = match text.strip_prefix(r"\\?\") {
+        Some(rest) if matches!(rest.as_bytes(), [drive, b':', b'\\', ..] if drive.is_ascii_alphabetic()) => {
+            rest.to_string()
+        }
+        // The first four bytes are ASCII, so `rest[4..]` starts on a character.
+        Some(rest) if rest.len() > 4 && rest.as_bytes()[..4].eq_ignore_ascii_case(b"UNC\\") => {
+            format!(r"\\{}", &rest[4..])
+        }
+        _ => return path,
+    };
+    if plain.len() >= MAX_PATH {
+        return path;
+    }
+    PathBuf::from(plain)
 }
 
 #[cfg(test)]
@@ -157,6 +181,39 @@ mod bridge_dir_tests {
             bridge_dir(Some(resources.path().to_path_buf())),
             resources.path().join("bridge")
         );
+    }
+
+    #[test]
+    fn the_resource_folder_loses_the_verbatim_prefix_the_driver_cannot_start_from() {
+        let plain = |text: &str| without_verbatim_prefix(PathBuf::from(text));
+        assert_eq!(
+            plain(r"\\?\C:\Users\me\AppData\Local\openSkydive"),
+            PathBuf::from(r"C:\Users\me\AppData\Local\openSkydive")
+        );
+        assert_eq!(
+            plain(r"\\?\UNC\server\share\openSkydive"),
+            PathBuf::from(r"\\server\share\openSkydive")
+        );
+        // Paths without the prefix, and prefixed ones with no plain equivalent, stay as they are.
+        for kept in [
+            r"C:\Program Files\openSkydive",
+            "/Applications/openSkydive.app/Contents/Resources",
+            r"\\?\Volume{0b1c2d3e-0000-0000-0000-100000000000}\openSkydive",
+        ] {
+            assert_eq!(plain(kept), PathBuf::from(kept));
+        }
+        let long = format!(r"\\?\C:\{}", "a".repeat(260));
+        assert_eq!(plain(&long), PathBuf::from(&long));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_canonicalized_resource_folder_gives_a_bridge_without_the_prefix() {
+        let resources = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(resources.path().join("bridge").join("runtime")).unwrap();
+        let canonical = std::fs::canonicalize(resources.path()).unwrap();
+        assert!(canonical.to_str().unwrap().starts_with(r"\\?\"));
+        assert!(!bridge_dir(Some(canonical)).to_str().unwrap().starts_with(r"\\?\"));
     }
 
     #[test]
