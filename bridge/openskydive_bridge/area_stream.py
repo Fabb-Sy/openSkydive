@@ -288,27 +288,35 @@ class X11WindowStream(WindowStream):
         """As ``CoveredWindowStream.cover``: ``(True, None, age)`` nothing is over the area, by a helper read at most
         ``COVER_GAP`` old; ``(True, why, age)`` a window is; ``(False, why, age)`` it cannot be told: the window is not
         on screen, the state cannot be read, or no read newer than ``COVER_GAP`` comes within ``COVER_WAIT``."""
+        if self._stream.mode != "window":
+            return False, "the stream is not of one window, so what is over the area cannot be told", 0.0
         started = self._now_ns()
         while True:
             try:
                 read = self._stream.window_read_by()
+                stamp = self._stream.window_stamp()
             except screen_stream.ScreenStreamError as error:
                 return False, f"the window's state could not be read ({type(error).__name__})", 0.0
-            if read is None:
+            if read is None or stamp is None:
                 return False, "no window is tracked", 0.0
-            window, at, by, kind = read
+            window, _at, by, kind = read
+            state, at = stamp  # one load: the state and its time together (the locked read is not ordered)
             since = (self._now_ns() - at) / 1e9 if at > 0 else math.inf
-            if 0 <= since <= COVER_GAP:
-                break
+            if state == window.state and 0 <= since <= COVER_GAP:
+                break  # else torn, or written in between: read again
             if (self._now_ns() - started) / 1e9 > COVER_WAIT:
-                return False, f"the helper's newest read of the window was {since:.3f} s old", 0.0
+                return False, f"no fresh read of the window came (the newest was {since:.3f} s old)", 0.0
             self._nap(0.002)
-        if window.state == screen_stream.WINDOW_COVERED:
+        if state == screen_stream.WINDOW_COVERED:
             return True, _over_words(by, kind), since
-        if window.state == screen_stream.WINDOW_ON_SCREEN:
-            return True, None, since
-        why = screen_stream._STATE_WORDS.get(window.state, "the window's state is unknown")
-        return False, f"{why}, so what is over the area cannot be told", since
+        if state != screen_stream.WINDOW_ON_SCREEN:
+            why = screen_stream._STATE_WORDS.get(state, "the window's state is unknown")
+            return False, f"{why}, so what is over the area cannot be told", since
+        start = self._stream.start_window
+        moved = screen_stream.window_change(start, window) if start is not None else "where it started is not known"
+        if moved is not None:  # the area is an offset from where the window started: it is not where agreed
+            return False, f"{moved}, so the area is not where it was agreed", since
+        return True, None, since
 
 
 def x11_title(window_id: int, display=None):
@@ -409,6 +417,11 @@ def open_window_stream(caption: str, title: str, content: tuple[int, int], area=
         stream.start()
     except (module.ScreenStreamError, OSError, ValueError, subprocess.SubprocessError) as error:  # no permission, no helper, a bad answer
         return f"the screen stream could not start: {error}"
+    rules = getattr(stream, "rules", 0)
+    if system.startswith("linux") and rules != module.LINUX_RULES:  # an older helper: its older cover rules, unseen
+        stream.close()
+        return (f"the screen stream helper follows cover rules {rules}, this bridge needs {module.LINUX_RULES}: "
+                "rebuild it (scripts/build-screen-stream.sh) or reinstall openSkydive")
     if system.startswith("linux") and area is not None:
         # The area was put in root pixels from where the window list saw the window; the helper keeps it as an
         # offset from where it found the window when it started. A window that moved in between would have the

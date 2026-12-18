@@ -586,6 +586,34 @@ def test_the_cover_before_a_click_is_the_helpers_fresh_read_and_sees_a_window_co
             popup.wait()
 
 
+def test_the_helper_says_its_cover_rules_and_stamps_the_state_with_its_time_in_one_word(target):
+    with ss.ScreenStream(window_id=target["id"], cover_area=AREA) as stream:
+        assert stream.rules == ss.LINUX_RULES
+        for _ in range(50):
+            stamp = stream.window_stamp()
+            window, at = stream.window_read()
+            if stamp == (window.state, at):  # else the helper wrote in between: read again
+                break
+        else:
+            raise AssertionError(f"the stamp {stamp} never matched the window read {window}, {at}")
+        assert stamp[0] == ss.WINDOW_ON_SCREEN and stamp[1] > 0
+
+
+def test_a_window_moved_after_the_stream_started_has_no_cover_answer_until_it_is_back(target):
+    from openskydive_bridge.area_stream import X11WindowStream
+
+    if not shutil.which("xdotool"):
+        pytest.skip("needs xdotool")
+    with ss.ScreenStream(window_id=target["id"], cover_area=AREA) as stream:
+        source = X11WindowStream(stream, (300, 200))
+        assert source.cover()[:2] == (True, None)
+        moved = subprocess.run(["xdotool", "windowmove", str(target["id"]), "140", "100"], capture_output=True)
+        if moved.returncode != 0:
+            pytest.skip("xdotool could not move the window")
+        assert _until(lambda: not source.cover()[0], limit=1.0)
+        assert "not where it was agreed" in source.cover()[1]
+
+
 # -- InputOnly windows: they draw nothing but take the clicks sent where they lie -------------------------------------
 
 INPUT_ONLY = r"""
