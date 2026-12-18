@@ -259,9 +259,13 @@ describe("the panel", () => {
     expect(root.querySelector("input")).toBe(input);
   });
 
-  it("does not take a new request while a task runs", () => {
+  it("takes a new instruction, not a new request, while a task runs; none while the bar lets clicks through", () => {
     show(opened([...started, step(1, "Reading the window")]));
-    expect((root.querySelector("input") as HTMLInputElement).disabled).toBe(true);
+    expect((root.querySelector("input") as HTMLInputElement).disabled).toBe(false);
+    // Only the pill shows then, and it takes no typing.
+    show(state([...started, step(1, "Reading the window"), { type: "hands", task: "t1", state: "busy", agreement: "a1" }]));
+    const input = root.querySelector<HTMLInputElement>("input");
+    expect(input === null || input.disabled || input.closest("[hidden]") !== null).toBe(true);
   });
 
   it("shows the earlier turns of the conversation", () => {
@@ -634,7 +638,7 @@ describe("without voice", () => {
 
   it("keeps the running and follow-up placeholders", () => {
     show(opened(started));
-    expect(placeholder()).toBe("Working… Stop it to change course");
+    expect(placeholder()).toBe("Change course: type and press Enter");
     show(opened([...started, { type: "done", task: "t1", summary: "Saved", steps: 1 }]));
     expect(placeholder()).toBe("Follow up");
   });
@@ -1438,5 +1442,76 @@ describe("looking again without animation frames", () => {
       Reflect.deleteProperty(document, "hidden");
       Reflect.deleteProperty(document, "visibilityState");
     }
+  });
+});
+
+describe("changing course while the task works", () => {
+  const working: OverlayInput[] = [...started, { type: "step", task: "t1", n: 1, title: "Typing 30", dry: false }, { type: "ui/open" }];
+  const input = (): HTMLInputElement => root.querySelector("[data-part=input]") as HTMLInputElement;
+  const note = (): string => (root.querySelector<HTMLElement>("[data-part=steer-note]")?.hidden ? "" : text("[data-part=steer-note]"));
+  const rows = (): string[] => [...root.querySelectorAll<HTMLElement>("[data-part=steps] li")].map((row) => row.textContent ?? "");
+
+  it("keeps the input open while it works: Enter or Send sends the words", () => {
+    show(state(working));
+    expect(input().disabled).toBe(false);
+    input().value = "Not 30, make it 20";
+    input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    button("Change").click();
+    expect(intents).toEqual([
+      { type: "submit", text: "Not 30, make it 20" },
+      { type: "submit", text: "Not 30, make it 20" },
+    ]);
+  });
+
+  it("clears the input as the words go, and says where they are", () => {
+    show(state(working));
+    input().value = "Not 30, make it 20";
+    show(state([...working, { type: "ui/steer", text: "Not 30, make it 20" }]));
+    expect(input().value).toBe("");
+    expect(note()).toBe("Sending your change…");
+    show(state([...working, { type: "ui/steer", text: "Not 30, make it 20" }, { type: "steer", task: "t1", state: "taken" }]));
+    expect(note()).toBe("Got it. The agent changes course before its next step.");
+  });
+
+  it("shows the instruction among the steps once the agent read it", () => {
+    show(
+      state([
+        ...working,
+        { type: "ui/steer", text: "Not 30, make it 20" },
+        { type: "steer", task: "t1", state: "taken" },
+        { type: "steer", task: "t1", state: "read" },
+        { type: "step", task: "t1", n: 2, title: "Typing 20", dry: false },
+      ]),
+    );
+    expect(rows()).toEqual(["Typing 30", "New instruction: Not 30, make it 20", "Typing 20"]);
+    expect(root.querySelector("[data-part=steps] li[data-kind=instruction]")).not.toBeNull();
+    expect(note()).toBe("The agent has your change.");
+  });
+
+  it("says when it is paused that the agent reads it once it goes on", () => {
+    show(
+      state([
+        ...working,
+        { type: "paused", task: "t1", reason: "Paused", resumable: true },
+        { type: "ui/steer", text: "Not 30" },
+        { type: "steer", task: "t1", state: "taken" },
+      ]),
+    );
+    expect(note()).toBe("Got it. The agent reads this once it goes on.");
+    expect(button("Resume")).toBeDefined();
+  });
+
+  it("gives the words back and says to stop and start again when the agent cannot take them", () => {
+    show(state([...working, { type: "ui/steer", text: "Not 30, make it 20" }]));
+    show(state([...working, { type: "ui/steer", text: "Not 30, make it 20" }, { type: "steer", task: "t1", state: "not_taken" }]));
+    expect(input().value).toBe("Not 30, make it 20");
+    expect(note()).toBe("This agent can't change course while it works. Stop it, then run your words again.");
+  });
+
+  it("takes the question's buttons away once the words withdrew it", () => {
+    const ask: OverlayInput = { type: "confirm", task: "t1", id: "c1", question: "Send the reply?", allow: "Send" };
+    show(state([...working, ask, { type: "ui/steer", text: "Not 30" }, { type: "steer", task: "t1", state: "taken" }]));
+    expect([...root.querySelectorAll<HTMLElement>("button")].filter((b) => !b.closest("[hidden]")).map((b) => b.textContent?.trim())).not.toContain("Send");
+    expect(root.querySelector<HTMLElement>("[data-part=ask]")?.hidden).toBe(true);
   });
 });

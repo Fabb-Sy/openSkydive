@@ -166,12 +166,19 @@ class Session:
         await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, command.text, self._scope))), self._agent, pictures=_shows_pictures(command))
 
     async def _follow_up(self, command: Command) -> None:
-        # The task is still running and its agent takes instructions mid-run: it carries on with this
-        # one at its next model call, in the same run (no "stopped", the step numbers go on).
+        # The task is still running. An agent that takes instructions mid-run carries on with this one at
+        # its next model call, in the same run (no "stopped", the step numbers go on). A question open now
+        # was asked for the old instruction: it is withdrawn, answered no, never taken as a yes; a pause
+        # stays. An agent that cannot take one (classic, a driven task), or a run being stopped, goes on as
+        # it was: the app says so, and nothing is started over.
         if self._running() and self._run.task == command.task:
             instruction = self._scope.instructions(_with_notes(command, command.text, self._scope))
             if self._arbiter.signal(new_instruction(instruction)):
-                return
+                self._confirmations.withdraw()
+                self._run.say("steer", state="taken")
+            else:
+                self._run.say("steer", state="not_taken")
+            return
         text = command.text
         if command.task not in self._conversations:
             # A bridge started after the task began (for example after a model change)

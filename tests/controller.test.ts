@@ -189,6 +189,35 @@ describe("Controller", () => {
     });
   });
 
+  it("sends words typed while the task works as a new instruction for it, not a new task", () => {
+    start();
+    transport.deliver({ type: "step", task: "t1", n: 1, title: "Typing 30", dry: false });
+    controller.handle({ type: "submit", text: "Not 30, make it 20" });
+    expect(transport.sent.at(-1)).toEqual({ type: "follow_up", task: "t1", text: "Not 30, make it 20", ui: ["confirm_picture"] });
+    expect(last()).toMatchObject({ phase: "working", task: "t1", request: "Export this report" });
+    expect(transport.sent.map((c) => c.type)).toEqual(["start", "follow_up"]);
+  });
+
+  it("allows no question while new words are on their way, and none once they withdrew it", () => {
+    start();
+    transport.deliver({ type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send" });
+    controller.handle({ type: "submit", text: "Not 30" });
+    controller.handle({ type: "answer", allow: true });
+    expect(transport.sent.map((c) => c.type)).toEqual(["start", "follow_up"]);
+    transport.deliver({ type: "steer", task: "t1", state: "taken" });
+    controller.handle({ type: "answer", allow: true });
+    expect(transport.sent.map((c) => c.type)).toEqual(["start", "follow_up"]);
+    expect(last()).toMatchObject({ phase: "thinking", confirm: null });
+  });
+
+  it("still lets a question be answered no while new words are on their way", () => {
+    start();
+    transport.deliver({ type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send" });
+    controller.handle({ type: "submit", text: "Not 30" });
+    controller.handle({ type: "answer", allow: false });
+    expect(transport.sent.at(-1)).toEqual({ type: "answer", task: "t1", id: "c1", allow: false });
+  });
+
   it("says what the task asked and how it ended, for a bridge that was restarted since", () => {
     start("Export the Q3 report");
     transport.deliver({ type: "done", task: "t1", summary: "Saved Q3.pdf to Desktop", steps: 2 });

@@ -1602,15 +1602,93 @@ async def test_a_follow_up_while_paused_is_taken_and_the_run_stays_paused():
     await overlay.until("done")
 
 
-async def test_a_follow_up_an_agent_does_not_take_starts_over_as_before():
-    agent = Steerable([READ], step_delay=SLOW, takes=False)
+async def test_a_follow_up_an_agent_does_not_take_leaves_the_run_going_and_says_so():
+    """The classic agent and a driven task take no instruction mid-run: nothing is stopped or started over."""
+    agent = Steerable([READ, CLICK], step_delay=0.02, takes=False)
     overlay = Overlay(agent)
     await overlay.start()
     await overlay.until("step")
     await overlay.send("follow_up", task="t1", text="Use the PDF format")
-    await overlay.until("stopped")
-    await overlay.until("step", 2)
-    assert agent.runs == 2 and agent.instructions == []
+    assert overlay.of("steer") == [event("steer", state="not_taken")]
+    await overlay.until("done")
+    assert agent.runs == 1 and agent.instructions == [] and not overlay.of("stopped")
+    assert [e.fields["n"] for e in overlay.of("step")] == [1, 2]
+
+
+async def test_a_follow_up_an_agent_takes_is_said_to_be_taken():
+    agent = Steerable([READ, CLICK], step_delay=0.02)
+    overlay = Overlay(agent)
+    await overlay.start()
+    await overlay.until("step")
+    await overlay.send("follow_up", task="t1", text="Use the PDF format")
+    assert overlay.of("steer") == [event("steer", state="taken")]
+    await overlay.until("done")
+
+
+class SteerableScript(Scripted):
+    def __init__(self, *runs):
+        super().__init__(*runs)
+        self.instructions = []
+
+    def steer(self, text):
+        self.instructions.append(text)
+        return True
+
+
+async def test_a_follow_up_withdraws_the_open_question_and_a_late_allow_runs_nothing():
+    """A question asked for the old instruction is answered no by the new one; it is never taken as a yes."""
+    answers = []
+
+    async def asks(on_event, authorize):
+        answers.append(await authorize(*SEND))
+        await asyncio.sleep(SLOW)
+
+    overlay = Overlay(SteerableScript(asks))
+    await overlay.start()
+    await overlay.until("confirm")
+    question = overlay.of("confirm")[0].fields["id"]
+    await overlay.send("follow_up", task="t1", text="Not 30, make it 20")
+    await overlay.quiet()
+    assert overlay.of("steer") == [event("steer", state="taken")]
+    assert len(answers) == 1 and answers[0] is not None  # not run
+    await overlay.send("answer", task="t1", id=question, allow=True)
+    await overlay.quiet()
+    assert len(answers) == 1 and answers[0] is not None
+    await overlay.session.close()
+
+
+async def test_a_follow_up_while_paused_on_a_question_withdraws_it_and_stays_paused():
+    answers = []
+
+    async def asks_then_clicks(on_event, authorize):
+        answers.append(await authorize(*SEND))
+        answers.append(await authorize(*CLICK))
+        return "done"
+
+    overlay = Overlay(SteerableScript(asks_then_clicks))
+    await overlay.start()
+    await overlay.until("confirm")
+    await overlay.send("pause", task="t1")
+    await overlay.send("follow_up", task="t1", text="Not 30, make it 20")
+    await overlay.quiet()
+    assert answers[:1] != [None] and len(answers) == 1  # withdrawn; the next step waits for Resume
+    assert not overlay.of("resumed")
+    await overlay.send("resume", task="t1")
+    await overlay.until("done")
+    assert answers[1] is None
+
+
+async def test_a_follow_up_while_the_run_is_being_stopped_starts_nothing():
+    from openskydive_bridge.arbiter import stop
+
+    agent = Steerable([READ], step_delay=SLOW)
+    overlay = Overlay(agent)
+    await overlay.start()
+    await overlay.until("step")
+    overlay.session._arbiter.signal(stop())  # noqa: SLF001 - a stop under way, the run not ended yet
+    await overlay.send("follow_up", task="t1", text="Use the PDF format")
+    assert overlay.of("steer") == [event("steer", state="not_taken")]
+    assert agent.runs == 1 and agent.instructions == []
     await overlay.session.close()
 
 
@@ -1971,3 +2049,20 @@ async def test_no_run_begins_once_the_app_no_longer_reads_the_bridge():
     await asyncio.sleep(0.05)
     assert Counted.runs == 0 and gone == [1]
     await asyncio.wait_for(session.close(), 2)
+
+
+async def test_the_agent_reading_a_new_instruction_is_said_to_the_app():
+    agent = None
+
+    async def reads_it(on_event, authorize):
+        while not agent.instructions:
+            await asyncio.sleep(0.001)
+        on_event("steer_read", {})
+        return "done"
+
+    agent = SteerableScript(reads_it)
+    overlay = Overlay(agent)
+    await overlay.start()
+    await overlay.send("follow_up", task="t1", text="Not 30, make it 20")
+    await overlay.until("done")
+    assert [e.fields["state"] for e in overlay.of("steer")] == ["taken", "read"]

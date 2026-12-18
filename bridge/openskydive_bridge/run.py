@@ -65,6 +65,9 @@ class Run:
         """Pass on one of the agent's own events; a failure among them ends the run."""
         if self.ended:
             return
+        if kind == "steer_read":  # the agent's model has the new instruction (Steering.on_read)
+            self.say("steer", state="read")
+            return
         if kind == "tool_call":
             self._last_code = _code(data)
             self._acted = self._acted or sends_input(data)

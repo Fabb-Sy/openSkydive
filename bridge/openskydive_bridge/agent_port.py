@@ -31,6 +31,7 @@ class AgentPort(Protocol):
 
 
 # An agent may also have ``steer(text) -> bool``: take a new instruction while ``run`` is going,
-# without ending it. False (or no such method) means it cannot, and the session starts over.
+# without ending it. False (or no such method) means it cannot: the run goes on as it was, and the app is told.
+# An agent that can may report ``steer_read`` through ``on_event`` once its model has the instruction.
 # It may also have ``clear()``: awaited at a stop, with or without a task going, to reset what runs the agent's
 # code (the default agent: the driver's worker, code_loop.Worker).

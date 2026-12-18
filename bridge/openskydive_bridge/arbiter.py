@@ -18,7 +18,7 @@ Rules, as the bridge had them before the arbiter (each has a test in test_sessio
 * A pause also cancels the computer_use call under way (``held``, code_loop.limited), not only the
   step after it; a stop cancels the whole run, that call included.
 * A new instruction for the running task (steer) goes to the agent if it can take one mid-run;
-  it changes no hold. If the agent cannot, the caller starts the task over as before.
+  it changes no hold. If the agent cannot, the run goes on as it was and the caller says so.
 """
 
 from dataclasses import dataclass

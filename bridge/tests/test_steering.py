@@ -45,3 +45,39 @@ def test_an_instruction_from_before_the_invoke_goes_to_its_queue_when_bound():
     assert steering.push("Use 9")
     steering.bind(queue)
     assert queue.get_nowait() == "Use 9" and not steering.pending()
+
+
+def test_the_app_is_told_once_the_model_has_every_instruction():
+    steering, queue, read = Steering(), asyncio.Queue(), []
+    steering.on_read = lambda: read.append(True)
+    steering.started()
+    steering.bind(queue)
+    steering.model_call()
+    assert read == []  # nothing pushed yet
+    steering.push("Use 9")
+    steering.model_call()  # the framework has not taken it off the queue: not read yet
+    assert read == []
+    queue.get_nowait()  # taken before the next model call
+    steering.model_call()
+    steering.model_call()
+    assert read == [True]
+
+
+def test_an_instruction_left_for_the_next_turn_is_read_at_its_first_model_call():
+    steering, queue, read = Steering(), asyncio.Queue(), []
+    steering.on_read = lambda: read.append(True)
+    steering.started()
+    steering.push("Use 9")  # before any invoke bound a queue
+    assert steering.take() == ["Use 9"]  # becomes the next turn's query
+    steering.model_call()
+    assert read == [True]
+
+
+def test_a_run_that_ended_reports_nothing_read():
+    steering, read = Steering(), []
+    steering.on_read = lambda: read.append(True)
+    steering.started()
+    steering.push("Use 9")
+    steering.ended()
+    steering.model_call()
+    assert read == []

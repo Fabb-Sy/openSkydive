@@ -12,9 +12,13 @@ Between invokes, and when an invoke ends with instructions still queued (one cam
 last model call), they wait here; the agent runs them as the next turn of the same run. One that
 comes before an invoke binds its queue (the run starting, the driver connecting) is put on that
 queue when it is bound, and read at the invoke's first model call.
+
+``on_read`` is called once every instruction pushed has gone to a model call (``model_call``, from
+``SteeringRail`` before each one), so the app can show that the agent has it.
 """
 
 import asyncio
+from typing import Callable
 
 
 class Steering:
@@ -22,12 +26,14 @@ class Steering:
         self._live = False  # a run is going: instructions are taken
         self._queue: asyncio.Queue | None = None  # the current invoke's queue
         self._waiting: list[str] = []
+        self._unread = 0  # instructions pushed that no model call has had yet
+        self.on_read: Callable[[], None] = lambda: None
 
     def started(self) -> None:
-        self._live, self._queue, self._waiting = True, None, []
+        self._live, self._queue, self._waiting, self._unread = True, None, [], 0
 
     def ended(self) -> None:
-        self._live, self._queue, self._waiting = False, None, []
+        self._live, self._queue, self._waiting, self._unread = False, None, [], 0
 
     def bind(self, queue: asyncio.Queue | None) -> None:
         """The invoke's queue. Instructions that came before it (while the run started, or between
@@ -54,7 +60,17 @@ class Steering:
             self._queue.put_nowait(text)
         else:
             self._waiting.append(text)
+        self._unread += 1
         return True
+
+    def model_call(self) -> None:
+        """A model call is about to be made: what it no longer has pending, it has read (``on_read``).
+
+        The framework takes the steering queue before its model call, and what an invoke left over becomes the
+        next invoke's query (``take``): either way, by the next model call it is no longer pending."""
+        if self._unread and not self.pending():
+            self._unread = 0
+            self.on_read()
 
     def pending(self) -> bool:
         """An instruction the model has not read yet."""

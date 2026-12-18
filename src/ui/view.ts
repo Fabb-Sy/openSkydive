@@ -10,8 +10,10 @@ import {
   HANDS_BUSY,
   isRunning,
   PICTURE_MAX_SIDE,
+  takesSteering,
   type OverlayState,
   type Phase,
+  type Steering,
 } from "../core/overlayState";
 import type { Intent } from "../core/intent";
 import { isPreviewDataUrl, type Mode } from "../core/protocol";
@@ -549,11 +551,51 @@ class Pill {
 
 const TAKES_REQUEST: readonly Phase[] = ["prompt", "done", "failed"];
 
+/** What the panel says of the last new instruction typed while the task works. */
+export function steerNote(state: OverlayState): string {
+  const { steering } = state;
+  if (steering === null || !isRunning(state.phase)) return "";
+  switch (steering.state) {
+    case "sending":
+      return "Sending your change…";
+    case "taken":
+      return state.phase === "paused"
+        ? "Got it. The agent reads this once it goes on."
+        : "Got it. The agent changes course before its next step.";
+    case "read":
+      return "The agent has your change.";
+    case "not_taken":
+      return "This agent can't change course while it works. Stop it, then run your words again.";
+  }
+}
+
 function placeholder(state: OverlayState, voice: boolean): string {
-  if (isRunning(state.phase)) return "Working… Stop it to change course";
+  if (isRunning(state.phase)) return takesSteering(state) ? "Change course: type and press Enter" : "Working…";
   if (state.phase !== "prompt") return "Follow up";
   if (!voice) return "Type what to do (voice is not available here)";
   return state.micOn ? "Say or type what to do" : "Type what to do (mic is off, click the mic to turn it on)";
+}
+
+interface StepLine {
+  title: string;
+  dry: boolean;
+  /** Which step this is; `null` for a new instruction the agent read. */
+  step: number | null;
+}
+
+/** The steps, with each new instruction the agent read after the steps that came before it. */
+export function stepLines(state: OverlayState): StepLine[] {
+  const lines: StepLine[] = [];
+  const read = state.instructions.filter((given) => given.after !== null);
+  const instructionsAfter = (count: number): void => {
+    for (const given of read) if (given.after === count) lines.push({ title: `New instruction: ${given.text}`, dry: false, step: null });
+  };
+  instructionsAfter(0);
+  state.steps.forEach((step, i) => {
+    lines.push({ title: step.title, dry: step.dry, step: i });
+    instructionsAfter(i + 1);
+  });
+  return lines;
 }
 
 /** The whole task: the input on top, then the conversation so far, the steps and the answer. */
@@ -570,6 +612,9 @@ class Panel {
   private readonly modes = new Map<Mode, HTMLButtonElement>();
   private readonly modeHint: HTMLElement;
   private readonly voiceNote: HTMLElement;
+  private readonly steerNote: HTMLElement;
+  /** The instruction last drawn: the input is cleared as it is sent, and given its words back if not taken. */
+  private shownSteering: Steering | null = null;
   private readonly turns: HTMLOListElement;
   private readonly now: HTMLElement;
   private readonly request: HTMLElement;
@@ -638,6 +683,7 @@ class Panel {
     this.mic.addEventListener("click", () => emit({ type: "toggleMic" }));
     this.hinted.push([this.mic, "mic"]);
     this.voiceNote = el("p", { class: "voice-note", "data-part": "voice-note", role: "status" });
+    this.steerNote = el("p", { class: "voice-note", "data-part": "steer-note", role: "status" });
     this.run = el("button", { type: "button", class: "btn primary" }, ["Run"]);
     this.run.addEventListener("click", () => emit({ type: "submit", text: this.input.value }));
     const segments = MODES.map(({ mode, label, hint, key }) => {
@@ -715,6 +761,7 @@ class Panel {
       head,
       el("div", { class: "row" }, [this.mic, this.input, this.run]),
       this.voiceNote,
+      this.steerNote,
       this.modesRow,
       body,
     ]);
@@ -744,12 +791,16 @@ class Panel {
 
   private updateInput(state: OverlayState): void {
     const takes = TAKES_REQUEST.includes(state.phase);
+    const steers = takesSteering(state);
     // What was typed went out as the request: clear it once the task runs.
     if (TAKES_REQUEST.includes(this.phase) && !takes) this.input.value = "";
+    this.updateSteering(state);
     const voice = this.voice.available;
     setAttr(this.input, "placeholder", placeholder(state, voice));
-    if (this.input.disabled === takes) this.input.disabled = !takes;
-    if (this.run.disabled === takes) this.run.disabled = !takes;
+    const typing = takes || steers;
+    if (this.input.disabled === typing) this.input.disabled = !typing;
+    if (this.run.disabled === typing) this.run.disabled = !typing;
+    setText(this.run, steers ? "Change" : "Run");
     if (this.mic.disabled === voice) this.mic.disabled = !voice;
     setAttr(this.mic, "title", voice ? null : (this.voice.reason ?? VOICE_UNAVAILABLE));
     setAttr(this.mic, "aria-pressed", String(voice && state.micOn));
@@ -765,6 +816,19 @@ class Panel {
       this.input.value = state.draft;
       this.shownDraft = state.draft;
     }
+  }
+
+  /** A new instruction typed while the task works: sent from the input, and its words back if it was not taken. */
+  private updateSteering(state: OverlayState): void {
+    const { steering } = state;
+    if (steering !== this.shownSteering && steering !== null) {
+      if (steering.state === "sending") this.input.value = "";
+      if (steering.state === "not_taken" && this.input.value === "") this.input.value = steering.text;
+    }
+    this.shownSteering = steering;
+    const note = steerNote(state);
+    setText(this.steerNote, note);
+    setShown(this.steerNote, note !== "");
   }
 
   private updateTurns(state: OverlayState): void {
@@ -847,23 +911,28 @@ class Panel {
     this.updateResult(state, labels);
   }
 
-  /** Rows are added as steps come; earlier rows are kept, never drawn again. */
+  /**
+   * Rows are added as steps come; earlier rows are kept, never drawn again. A new instruction the agent read shows
+   * among them, after the steps that came before it.
+   */
   private updateSteps(state: OverlayState, running: boolean): void {
     const rows = this.steps.children;
-    while (rows.length > state.steps.length) rows[rows.length - 1]?.remove();
-    state.steps.forEach((step, i) => {
+    const lines = stepLines(state);
+    while (rows.length > lines.length) rows[rows.length - 1]?.remove();
+    lines.forEach((line, i) => {
       let row = rows[i];
       if (row === undefined) {
         row = el("li");
         this.steps.append(row);
       }
-      setText(row, step.title);
-      const current = running && i === state.steps.length - 1 && state.phase === "working";
+      setText(row, line.title);
+      const current = running && line.step === state.steps.length - 1 && state.phase === "working";
       setAttr(row, "data-state", current ? "current" : "done");
       setAttr(row, "aria-current", current ? "step" : null);
-      setAttr(row, "data-dry", step.dry ? "true" : null);
+      setAttr(row, "data-dry", line.dry ? "true" : null);
+      setAttr(row, "data-kind", line.step === null ? "instruction" : null);
     });
-    setShown(this.steps, state.steps.length > 0);
+    setShown(this.steps, lines.length > 0);
     this.foldSteps(state);
   }
 

@@ -87,7 +87,7 @@ class TimingRail(AgentRail):
 
 
 class SteeringRail(AgentRail):
-    """Gives ``Steering`` the invoke's steering queue while the invoke runs."""
+    """Gives ``Steering`` the invoke's steering queue while the invoke runs, and tells it of each model call."""
 
     priority = 100
 
@@ -97,6 +97,9 @@ class SteeringRail(AgentRail):
 
     async def before_invoke(self, ctx):
         self._steering.bind(ctx.steering_queue)
+
+    async def before_model_call(self, ctx):
+        self._steering.model_call()
 
     async def after_invoke(self, ctx):
         self._steering.unbind()

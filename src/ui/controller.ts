@@ -1,4 +1,13 @@
-import { canAllow, initialState, isRunning, reduce, type OverlayInput, type OverlayState, type Preferences } from "../core/overlayState";
+import {
+  canAllow,
+  initialState,
+  isRunning,
+  reduce,
+  takesSteering,
+  type OverlayInput,
+  type OverlayState,
+  type Preferences,
+} from "../core/overlayState";
 import { OVERLAY_UI, type AgentCommand, type Mode } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
 import type { Intent, Pane } from "../core/intent";
@@ -104,8 +113,10 @@ export class Controller {
   /**
    * A driven task's steps come from another agent through MCP; openSkydive's own agent runs none of them. `remote`:
    * the waiting request of another agent this starts; the start names it, or the core hears it was not taken up.
+   * Only the person's own words change a running task's course; another agent's request never does.
    */
   private submit(text: string, driven: boolean, remote?: string): void {
+    if (!driven && remote === undefined && takesSteering(this.state)) return this.steer(text);
     const before = this.state;
     this.apply({ type: "ui/submit", task: this.deps.newTaskId(), text, at: this.deps.clock() });
     const { task, request, followUp, mode } = this.state;
@@ -133,6 +144,15 @@ export class Controller {
     this.agentMode = mode;
   }
 
+  /** Words typed while the task works: the agent takes them as its new instruction, in the same run. */
+  private steer(text: string): void {
+    const before = this.state;
+    this.apply({ type: "ui/steer", text });
+    const { steering } = this.state;
+    if (this.state === before || steering === null) return;
+    this.sendForTask((task) => ({ type: "follow_up", task, text: steering.text, ui: [...OVERLAY_UI] }));
+  }
+
   private stop(): void {
     if (isRunning(this.state.phase)) this.sendForTask((task) => ({ type: "stop", task }));
     this.apply({ type: "ui/stop" });
@@ -143,6 +163,8 @@ export class Controller {
     if (confirm === null) return;
     // No allow goes out for a question whose picture is not on screen, whoever asks.
     if (allow && !canAllow(this.state)) return;
+    // A new instruction is on its way: the question it may withdraw is not allowed meanwhile.
+    if (allow && this.state.steering?.state === "sending") return;
     this.sendForTask((task) => ({ type: "answer", task, id: confirm.id, allow }));
     this.apply({ type: "ui/answer", allow });
   }

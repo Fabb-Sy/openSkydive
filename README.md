@@ -208,6 +208,9 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
   [How sure is "asks first"?](#how-sure-is-asks-first)
 - **Stop and pause.** Esc Esc stops the task. Touching the mouse or keyboard just before the agent acts pauses
   it.
+- **Change course mid-task.** Type in the panel while it works ("not 30, make it 20") and press Enter: the agent
+  reads it before its next step. A question open then is withdrawn and asked again only if still needed; a pause
+  stays until you resume. The classic agent cannot do this and says so: stop it and start again.
 - **Any model.** OpenRouter, Anthropic, OpenAI, Google, Ollama, LM Studio, or any OpenAI-compatible server.
 - **MCP server.** Claude Code, Codex, Cursor and other MCP clients can start tasks that show in the overlay.
 - **Three looks.** A pill at the top of the screen, a menu bar popover, or Beebou the mascot in a corner.

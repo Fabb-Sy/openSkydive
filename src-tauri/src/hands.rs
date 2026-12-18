@@ -149,7 +149,7 @@ const NEW_WORK: [&str; 4] = ["start", "follow_up", "drive", "stop"];
 pub fn concerns(line: &str) -> bool {
     let Ok(value) = serde_json::from_str::<Value>(line) else { return false };
     field(&value, "dir") == Some("event")
-        && field(&value, "type").is_some_and(|kind| kind == "hands" || RESTORE_ON.contains(&kind))
+        && field(&value, "type").is_some_and(|kind| kind == "hands" || kind == "steer" || RESTORE_ON.contains(&kind))
 }
 
 impl Hands {
@@ -170,6 +170,12 @@ impl Hands {
     pub fn sent(&mut self, line: &str, host: &mut dyn Host) {
         let Ok(value) = serde_json::from_str::<Value>(line) else { return };
         let Some(kind) = field(&value, "type") else { return };
+        if kind == "follow_up" && self.running.is_some() && self.running.as_deref() == field(&value, "task") {
+            // A new instruction for the task that runs: the agreement is over, but it is the same task. One started
+            // by another agent stays so, and a question stays on screen until the bridge says it was withdrawn.
+            self.restore(host);
+            return;
+        }
         if NEW_WORK.contains(&kind) {
             self.restore(host);
             self.confirm = None;
@@ -257,6 +263,11 @@ impl Hands {
             if let Some(id) = field(&value, "id") {
                 self.confirm = Some((task.to_string(), id.to_string()));
             }
+        }
+        // A new instruction taken: the bridge answered the open question no, and it is gone from the overlay.
+        let taken = kind == "steer" && field(&value, "state") == Some("taken");
+        if taken && self.confirm.as_ref().is_some_and(|(t, _)| t == task) {
+            self.confirm = None;
         }
         if ENDINGS.contains(&kind) {
             if self.running.as_deref() == Some(task) {
@@ -729,6 +740,35 @@ mod tests {
         assert!(host.calls.is_empty() && host.sent.is_empty());
     }
 
+    const STEER: &str = r#"{"dir":"command","type":"follow_up","task":"t1","text":"Not 30, make it 20"}"#;
+
+    #[test]
+    fn a_new_instruction_for_the_running_task_keeps_its_question_until_the_bridge_withdraws_it() {
+        let (mut hands, mut host) = running();
+        hands.received(&event("confirm"), NOW, &mut host);
+        hands.sent(STEER, &mut host);
+        // Not taken (yet): the question is still on screen, so no agreement may begin over it.
+        hands.received(&busy("t1", "a1", NOW + 30_000), NOW, &mut host);
+        assert_eq!(host.sent, [ready(false)]);
+        hands.received(r#"{"dir":"event","type":"steer","task":"t1","state":"not_taken"}"#, NOW, &mut host);
+        hands.received(&busy("t1", "a1", NOW + 30_000), NOW, &mut host);
+        assert_eq!(host.sent, [ready(false), ready(false)]);
+        // Taken: the bridge answered the question no, and it is gone.
+        hands.received(r#"{"dir":"event","type":"steer","task":"t1","state":"taken"}"#, NOW, &mut host);
+        hands.received(&busy("t1", "a1", NOW + 30_000), NOW, &mut host);
+        assert!(hands.is_busy());
+    }
+
+    #[test]
+    fn a_new_instruction_leaves_a_task_another_agent_started_without_an_agreement() {
+        let (mut hands, mut host) = running();
+        hands.started_remotely("t1");
+        hands.sent(STEER, &mut host);
+        hands.received(&busy("t1", "a1", NOW + 30_000), NOW, &mut host);
+        assert_eq!(host.sent, [ready(false)]);
+        assert!(!hands.is_busy());
+    }
+
     #[test]
     fn a_busy_sent_before_the_stop_arrives_after_it_and_is_refused() {
         let (mut hands, mut host) = running();
@@ -897,6 +937,7 @@ mod tests {
             assert!(concerns(&event(kind)), "{kind}");
         }
         assert!(concerns(&busy("t1", "a1", NOW)) && concerns(&free("t1", "a1")));
+        assert!(concerns(r#"{"dir":"event","type":"steer","task":"t1","state":"taken"}"#));
         for line in [
             r#"{"dir":"event","type":"step","task":"t1","n":1,"title":"x","dry":false}"#,
             r#"{"dir":"command","type":"hands_ready","task":"t1","agreement":"a1","ok":true}"#,

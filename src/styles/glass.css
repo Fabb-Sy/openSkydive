@@ -228,6 +228,9 @@ body {
   font-size: 12px;
 }
 .steps li[data-state="current"] { color: var(--text); font-weight: 500; }
+/* A new instruction the agent read: what it does next follows from it. */
+.steps li[data-kind="instruction"] { color: var(--text); font-style: italic; }
+.steps li[data-kind="instruction"]::before { content: "↪"; color: var(--meta); }
 .steps li[data-state="current"]::before {
   content: "";
   top: 8px;

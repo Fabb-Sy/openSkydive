@@ -76,6 +76,14 @@ class Confirmations:
         """Whether a question is on screen now."""
         return bool(self._open)
 
+    def withdraw(self) -> int:
+        """Answer every open question no: what it asked about was planned for an instruction that changed.
+        How many there were; an answer that comes for one later does nothing."""
+        open_now = [pending for pending in self._open.values() if not pending.done()]
+        for pending in open_now:
+            pending.set_result(False)
+        return len(open_now)
+
     def answer(self, request_id: str, allow: bool) -> None:
         pending = self._open.get(request_id)
         if pending is not None and not pending.done():

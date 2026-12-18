@@ -157,6 +157,7 @@ class JiuwenAgent(RealAgent):
         try:
             # Taken from the start: a follow-up during the build is this run's next instruction, not a new task.
             self._steering.started()
+            self._steering.on_read = lambda: on_event("steer_read", {})
             if self._agent is None:
                 started = log.now()
                 await self._built()  # off the event loop: a pause or a stop during it is heard (RealAgent._built)
@@ -183,6 +184,7 @@ class JiuwenAgent(RealAgent):
             elif result != "answered":
                 await self._worker.clear()
             self._steering.ended()
+            self._steering.on_read = lambda: None
             log.mark("run_ended", result=result)
             self._run_log = RunLog.off()
 
@@ -298,8 +300,9 @@ class JiuwenAgent(RealAgent):
                     (("repeat", repeat), ("preview", preview), ("screen_text", screen_text), ("target", target))
                     if value is not None}
         note = await self._authorize(title, code, **options)
-        # An instruction that came while the call was asked about is read before the call runs.
-        return STEERED_NOTE if note is None and self.steered() else note
+        # An instruction that came while the call was asked about is read before the call runs. A question it
+        # withdrew answers no; the model is told why: a new instruction, not your no.
+        return STEERED_NOTE if self.steered() else note
 
 
     async def _looked(self, title: str, code: str) -> str | None:
@@ -317,7 +320,7 @@ class JiuwenAgent(RealAgent):
             return STEERED_NOTE
         may_look = self._part("may_look", None)
         note = await may_look(code) if may_look is not None else await self._authorize(title, code)
-        return STEERED_NOTE if note is None and self.steered() else note
+        return STEERED_NOTE if self.steered() else note
 
 
 class ToolkitDesktop:

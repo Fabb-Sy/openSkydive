@@ -54,9 +54,17 @@ export type AgentEvent =
   | { type: "undone"; task: string; summary: string }
   | { type: "done"; task: string; summary: string; steps: number }
   | { type: "failed"; task: string; reason: string; detail: string }
-  | { type: "stopped"; task: string };
+  | { type: "stopped"; task: string }
+  /**
+   * What became of a new instruction sent while the task runs (`follow_up`): `taken` by the agent, which reads it
+   * before its next step, and any question then open was withdrawn, answered no; `read` once the agent has it;
+   * `not_taken` when this agent cannot change course mid-task, and the task goes on as it was.
+   */
+  | { type: "steer"; task: string; state: SteerState };
 
 export type HandsState = "busy" | "free";
+export type SteerState = "taken" | "read" | "not_taken";
+const STEER_STATES: readonly SteerState[] = ["taken", "read", "not_taken"];
 
 /** What this overlay can show, sent with every request: it shows a confirm's picture, and allows none without it. */
 export type UiFeature = "confirm_picture";
@@ -112,6 +120,7 @@ const EVENT_FIELDS: Record<EventType, Record<string, FieldKind>> = {
   done: { task: "string", summary: "string", steps: "number" },
   failed: { task: "string", reason: "string", detail: "string" },
   stopped: { task: "string" },
+  steer: { task: "string", state: "string" },
 };
 
 export const EVENT_TYPES = Object.keys(EVENT_FIELDS) as EventType[];
@@ -190,8 +199,10 @@ export function parseEvent(line: string): AgentEvent | null {
     if (isScreenText(json["screen_text"])) event["screen_text"] = [...json["screen_text"]];
     if (isTarget(json["target"])) event["target"] = json["target"];
   }
+  if (event["type"] === "steer" && !STEER_STATES.includes(event["state"] as SteerState)) return null;
   return event as AgentEvent;
 }
+
 
 /** Writes one command as a line for the bridge. */
 export function serializeCommand(command: AgentCommand): string {
