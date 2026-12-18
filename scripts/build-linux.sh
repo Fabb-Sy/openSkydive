@@ -29,6 +29,9 @@ done
 
 [ -d node_modules ] || npm ci
 "$ROOT/scripts/bundle-runtime.sh"
+# The screen stream helper (watch_and_click's fast area mode). The package puts it beside the bridge, where the
+# bridge looks for it (screen_stream.linux_app_helper).
+"$ROOT/scripts/build-screen-stream.sh"
 
 # The agent's AT-SPI driver is staged for the desktop Python that computer-use picks, so the .deb asks for that version.
 desktop_python="$(build/runtime/bin/python3 -B -s -E -c '
@@ -39,8 +42,10 @@ print(subprocess.run([linux_python(), "-I", "-S", "-c", version], check=True, ca
 major="${desktop_python%.*}"
 minor="${desktop_python#*.}"
 depends="\"python3 (>= $major.$minor)\", \"python3 (<< $major.$((minor + 1)))\""
-# curl makes the update check and xdg-utils opens its download link.
-for package in python3-gi gir1.2-atspi-2.0 at-spi2-core libx11-6 libxi6 libxss1 libxkbcommon0 curl xdg-utils; do
+# curl makes the update check and xdg-utils opens its download link. The screen stream helper links libX11, libXext,
+# libXcomposite and libXdamage.
+for package in python3-gi gir1.2-atspi-2.0 at-spi2-core libx11-6 libxext6 libxcomposite1 libxdamage1 libxi6 libxss1 \
+  libxkbcommon0 curl xdg-utils; do
   depends="$depends, \"$package\""
 done
 python3 scripts/third_party_licenses.py --out build/THIRD_PARTY_LICENSES.txt --standard-texts scripts/license-texts \
@@ -48,7 +53,7 @@ python3 scripts/third_party_licenses.py --out build/THIRD_PARTY_LICENSES.txt --s
   --rust-target "$(rustc -vV | sed -n 's/^host: //p')" \
   --python-site build/runtime/lib/python3.12/site-packages --python-site-label bridge/runtime/lib/python3.12/site-packages
 npx tauri build --bundles deb --config src-tauri/tauri.runtime.conf.json \
-  --config src-tauri/tauri.licenses.conf.json \
+  --config src-tauri/tauri.licenses.conf.json --config src-tauri/tauri.screen-stream-linux.conf.json \
   --config "{\"bundle\": {\"linux\": {\"deb\": {\"depends\": [$depends]}}}}"
 
 out="src-tauri/target/release/bundle"
@@ -59,7 +64,8 @@ unpacked="$(mktemp -d)"
 trap 'rm -rf "$unpacked"' EXIT
 dpkg-deb -x "$deb" "$unpacked/deb"
 for bridge in "$unpacked"/deb/usr/lib/*/bridge; do
-  PYTHONPATH="$bridge" "$bridge/runtime/bin/python3" -B -s "$ROOT/scripts/check_runtime.py" ||
+  PYTHONPATH="$bridge" OPENSKYDIVE_CHECK_SCREEN_STREAM=1 \
+    "$bridge/runtime/bin/python3" -B -s "$ROOT/scripts/check_runtime.py" ||
     { echo "The packaged copy of the agent runtime in $bridge is incomplete." >&2; exit 1; }
 done
 echo

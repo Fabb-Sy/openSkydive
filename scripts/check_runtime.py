@@ -42,6 +42,20 @@ if os.environ.get("OPENSKYDIVE_CHECK_SCREEN_STREAM") and sys.platform == "win32"
         sys.exit(f"the bridge does not offer the screen stream: {screen_stream.offered()}")
     subprocess.run([str(helper), "--list-displays"], check=True, capture_output=True, timeout=20)
     print(f"The screen stream helper runs: {helper}")
+elif os.environ.get("OPENSKYDIVE_CHECK_SCREEN_STREAM") and sys.platform.startswith("linux"):
+    # In the built Linux package: the bridge runs the helper the package ships beside it, and it runs (on the X
+    # server the build runs under: xvfb-run in CI).
+    from openskydive_bridge import screen_stream
+
+    helper = screen_stream.linux_app_helper()
+    if not helper.is_file() or not os.access(helper, os.X_OK):
+        sys.exit(f"the package does not ship the screen stream helper, or not as a program ({helper})")
+    if screen_stream.helper_path() != helper:
+        sys.exit(f"in the package the bridge would run {screen_stream.helper_path()}, not the package's own helper")
+    if screen_stream.offered() is not None:
+        sys.exit(f"the bridge does not offer the screen stream: {screen_stream.offered()}")
+    subprocess.run([str(helper), "--list-displays"], check=True, capture_output=True, timeout=20)
+    print(f"The screen stream helper runs: {helper}")
 elif os.environ.get("OPENSKYDIVE_CHECK_SCREEN_STREAM"):
     # In the built app: the bridge sees the app's own helper, and it runs. (Not copied to Application Support here:
     # that happens on the user's machine, on first use.)

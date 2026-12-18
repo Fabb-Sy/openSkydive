@@ -8,6 +8,10 @@ librsvg2-dev
 libxdo-dev
 libssl-dev
 libdbus-1-dev
+libx11-dev
+libxext-dev
+libxcomposite-dev
+libxdamage-dev
 python3-gi
 gir1.2-atspi-2.0
 at-spi2-core
