@@ -519,6 +519,7 @@ def test_on_linux_a_title_that_changed_by_the_time_the_drivers_read_ended_stops_
             result = await super().call(name, arguments)
             if self.reads_done == 2:  # the first read beside the stream: the title changes as it ends
                 stream.titles = ["Bank login"]
+                self.changed_at = len(self.log)
             self.reads_done += 1
             return result
 
@@ -527,3 +528,27 @@ def test_on_linux_a_title_that_changed_by_the_time_the_drivers_read_ended_stops_
     stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(300, start=3))
     done = go(streamed(desk, stream))
     assert done.ended == "sources_disagree" and "title" in done.text
+    assert len(desk.log) == desk.changed_at  # no click once the title changed
+
+
+def test_on_linux_a_title_that_cannot_be_read_as_the_drivers_read_ends_stops_it():
+    from openskydive_bridge.x11 import X11Error
+
+    def broken():
+        raise X11Error("the connection to the X server was lost")
+
+    class Desk(LinuxDesk):
+        async def call(self, name, arguments):
+            result = await super().call(name, arguments)
+            if self.reads_done == 2:  # the first read beside the stream: the title read fails as it ends
+                stream.title = broken
+                self.failed_at = len(self.log)
+            self.reads_done += 1
+            return result
+
+    desk = Desk([{"lit": (2, 3)}], click_takes=0.3)
+    desk.reads_done = 0
+    stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(300, start=3))
+    done = go(streamed(desk, stream))
+    assert done.ended == "sources_disagree" and "title could not be read (X11Error)" in done.text
+    assert len(desk.log) == desk.failed_at
