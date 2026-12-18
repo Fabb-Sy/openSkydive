@@ -78,8 +78,12 @@ def test_a_users_folder_with_a_comma_an_apostrophe_or_brackets_in_its_name_is_le
     assert without_paths("/Users/o'brien/x/model.bin missing", nowhere) == "~/x/model.bin missing"
     assert without_paths("in /home/smith, john/.cache/x now", nowhere) == "in ~/.cache/x now"
     assert without_paths(r"in C:\Users\Ann (Work)\x\m.bin now", nowhere) == r"in ~\x\m.bin now"
-    assert without_paths("in /home/o'brien now", nowhere) == "in ~ now"
-    assert without_paths("in /Users/a,b now", nowhere) == "in ~ now"
+    # With no slash after it, the name runs to a bracket, a semicolon or the line's end: the rest may go with it.
+    assert without_paths("in /home/o'brien now", nowhere) == "in ~"
+    assert without_paths("in /Users/a,b now", nowhere) == "in ~"
+    assert without_paths("in /Users/Ann Smith now", nowhere) == "in ~"
+    assert without_paths(r"in C:\Users\Ann Smith now", nowhere) == "in ~"
+    assert without_paths("see /home/Mary Jo Lee.", nowhere) == "see ~."
     assert without_paths("(/Users/someone), then", nowhere) == "(~), then"
 
 

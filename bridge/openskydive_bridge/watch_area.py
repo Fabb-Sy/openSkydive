@@ -1235,10 +1235,12 @@ def _tries(record: dict) -> str:
 
 
 # A user's own folder, on any machine. The name is everything up to the next slash (commas, apostrophes, brackets
-# and spaces too); with no slash after it, up to a space, less any closing punctuation. A few words more may go with
-# it, never a part of the name. Wherever it starts: after a flag ("-L/home/x"), a colon or a URL's "//" too.
+# and spaces too); with no slash after it, up to a bracket, a semicolon, a double quote or the line's end (spaces,
+# commas and apostrophes too: "Ann Smith", "smith, john", "o'brien"), less closing punctuation and spaces. The rest
+# of the sentence may go with it, never a part of the name. Wherever it starts: after a flag ("-L/home/x"), a colon
+# or a URL's "//" too.
 USER_FOLDER = re.compile(r"(?i)(?:\b[a-z]:[\\/]Users|/Users|/home)[\\/]"
-                         r"""(?:[^\\/\n]+(?=[\\/])|[^\\/\s]*[^\\/\s)\]'",;.:])""")
+                         r"""(?:[^\\/\n]+(?=[\\/])|[^\\/\n;()"]*[^\\/\s;()"\]',.:!?])""")
 # A Windows path (a drive or a UNC share): its folders may hold spaces, its last part ends at a space.
 _WINDOWS_PATH = r"(?:\b[A-Za-z]:[\\/]|\\\\)(?:[^\\/\n;,()'\"\[\]]+[\\/])*[^\\/\s;,()'\"\[\]]*"
 
