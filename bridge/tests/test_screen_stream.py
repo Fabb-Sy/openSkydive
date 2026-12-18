@@ -583,6 +583,34 @@ def test_the_real_helpers_cover_rules_on_made_up_desktops(tmp_path):
 
 
 @pytest.mark.skipif(ss.offered() is not None, reason="the macOS helper is not built here")
+def test_the_rings_strips_over_an_area_at_the_screens_edge_are_left_out_and_another_apps_window_there_is_not(tmp_path):
+    """The edge ring's four strips sit on the screen's edges (ring::strips: 6 points thick on this screen), so they are
+    over the area whenever the window is maximized or the area reaches an edge. They are left out as openSkydive's own
+    click-through overlays, as on Linux after #129; a window of another app, or openSkydive's clickable bar, in the
+    same place still counts."""
+    main = [0, 0, 1710, 1107]
+    strips = [[0, 0, 1710, 6], [0, 1101, 1710, 6], [0, 6, 6, 1095], [1704, 6, 6, 1095]]  # top, bottom, left, right
+
+    def run(windows, area):
+        return cover_test(tmp_path, {"area": area, "on_screen": True, "displays": [main], "windows": windows},
+                          "openSkydive ring", "openSkydive ink")
+
+    def at(own, name):
+        return [{"id": 20 + i, "pid": 70 + i, "bounds": r, "own": own, "name": name} for i, r in enumerate(strips)]
+
+    whole = main  # a maximized window's area: every strip is over it
+    top = [300, 0, 640, 640]  # an area touching the top edge: only the top strip is over it
+    for area in (whole, top):
+        assert run(at(True, "openSkydive ring"), area)["state"] == ss.COVER_CLEAR
+        got = run(at(False, "openSkydive ring"), area)  # the same strips, but another app's windows
+        assert got["state"] == ss.COVER_COVERED and got["window"] in (20, 21, 22, 23), got
+        assert run(at(True, "openSkydive"), area)["state"] == ss.COVER_COVERED  # openSkydive's clickable bar's title
+    other = {"id": 30, "pid": 90, "bounds": [400, 0, 100, 6], "own": False, "name": ""}  # another app's, at the edge
+    got = run(at(True, "openSkydive ring") + [other], top)
+    assert (got["state"], got["window"]) == (ss.COVER_COVERED, 30), got
+
+
+@pytest.mark.skipif(ss.offered() is not None, reason="the macOS helper is not built here")
 def test_only_the_window_servers_window_at_the_cursor_level_is_left_out_as_the_pointer(tmp_path):
     """The mouse pointer is a window of WindowServer at the cursor level; it takes no clicks and sits over the area
     whenever the person leaves the pointer there (seen on the desktop: the loop stopped before its first click). It is
