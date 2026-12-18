@@ -487,6 +487,8 @@ async def test_code_from_the_model_may_not_leave_out_the_read_after_a_click():
             'c = computer.click\nc(**{"obs" + "erve": "none"}, at=(10, 20))',
             'g = getattr(computer, "click")\ng(**{"obs" + "erve": "none"}, at=(10, 20))',
             'import operator\noperator.methodcaller("click", at=(10, 20))(computer)',
+            # #148 lets a written-out getattr name and .__call__ through; this check is the one that refuses them.
+            'getattr(computer, "click").__call__(at=(10, 20))',
             't = {"target": computer.app("Wizard").point((1, 2))}\ncomputer.app("Wizard").click(**t)'):
         assert await authorizer("Click", code) == SPELL_OUT_NOTE, code
     # The words alone, written-out keys, and ** in code that neither clicks nor reads are as before.
