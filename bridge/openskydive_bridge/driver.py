@@ -2,11 +2,11 @@
 
 import asyncio
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Mapping, Protocol
 
 from .agent_port import Authorize, OnEvent
-from .code_check import check
+from .code_check import KNOWN, check
 from .code_loop import Cut, Worker, limited, reset_when_held
 from .protocol import Outcome, StepAnswer
 
@@ -84,10 +84,12 @@ class Driver:
             raise
         except Exception:
             self._answer_rest("failed", FAILED)
+            await self._worker.clear()
             raise
         finally:
             watching.cancel()
         self._answer_rest("no_task", NO_TASK)
+        await self._worker.clear()  # the task ended: what its steps left running ends with it
         return summary
 
     async def close(self) -> None:
@@ -105,7 +107,7 @@ class Driver:
                     self.driving.answer(answer)
 
     async def _carry_out(self, step: _Step, on_event: OnEvent, authorize: Authorize) -> StepAnswer:
-        note = check(step.code)
+        note = check(step.code, known=KNOWN)
         if note is None:
             note = await authorize(step.title, step.code)
         if note is not None:
@@ -128,7 +130,11 @@ class Driver:
             on_event("tool_cancelled", {"name": TOOL, "effect": "possible"})
             return StepAnswer(step.id, "ran", ({"type": "text", "text": result.note},), is_error=True)
         on_event("tool_result", {"name": TOOL, "result": dict(result)})
-        return _ran(step.id, result)
+        answer = _ran(step.id, result)
+        note = self._worker.cleared_note()
+        if note is not None:
+            answer = replace(answer, content=({"type": "text", "text": note}, *answer.content))
+        return answer
 
     def _answer_rest(self, outcome: Outcome, note: str) -> None:
         """Every step not yet answered, the one under way first, gets this outcome."""

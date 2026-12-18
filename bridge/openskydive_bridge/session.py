@@ -1,6 +1,7 @@
 """Carries out the app's commands against one agent, one task at a time."""
 
 import asyncio
+import inspect
 import logging
 from typing import Callable
 from uuid import uuid4
@@ -173,6 +174,12 @@ class Session:
 
     async def _stop(self, command: Command) -> None:
         await self._halt()
+        # With no task going too: what an earlier task's code left running in the driver's worker ends.
+        clear = getattr(self._agent, "clear", None)
+        if callable(clear):
+            cleared = clear()
+            if inspect.isawaitable(cleared):
+                await cleared
 
     async def _pause(self, command: Command) -> None:
         if self._arbiter.signal(pause_button(PAUSED_BY_USER), running=self._running()) and self._authorize is not None:

@@ -81,10 +81,12 @@ class Turn:
 
 
 class Connection:
-    """In place of the MCP connection to the driver: records each call and answers from ``answer``."""
+    """In place of the MCP connection to the driver: records each call and answers from ``answer``; the bridge's
+    own resets of the worker (computer_use_reset at a task's end, a pause or a stop) are counted in ``resets``."""
 
     def __init__(self, answer=None, delay: float = 0.0):
         self.calls: list[tuple[str, dict]] = []
+        self.resets = 0
         self.answer = answer or (lambda name, inputs: "ok")
         self.delay = delay
         self.session = None
@@ -92,6 +94,9 @@ class Connection:
     async def call(self, name: str, inputs: dict):
         from mcp.types import CallToolResult, TextContent
 
+        if name == "computer_use_reset" and not inputs:
+            self.resets += 1
+            return CallToolResult(isError=False, content=[TextContent(type="text", text="Execution session reset.")])
         self.calls.append((name, dict(inputs)))
         await asyncio.sleep(self.delay)
         reply = self.answer(name, inputs)

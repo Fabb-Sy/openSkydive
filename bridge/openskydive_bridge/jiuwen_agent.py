@@ -25,6 +25,7 @@ import logging
 from typing import Any
 
 from .model_config import from_env
+from . import driver_patches
 from .openjiuwen_shapes import AgentFailed
 from .plan_runner import HELD, Held, PlanState, Reply
 from .plan_steps import PROMPT_SECTION
@@ -170,6 +171,7 @@ class JiuwenAgent(RealAgent):
         log.mark("task_received", query_len=len(query))
         result = "failed"
         self._runs += 1  # from the start, waiting for the build included (RealAgent._close_when_built)
+        self._task_going = True  # the worker is cleared at the end of the task, not between its follow-ups
         try:
             # Taken from the start: a follow-up during the build is this run's next instruction, not a new task.
             self._steering.started()
@@ -191,6 +193,11 @@ class JiuwenAgent(RealAgent):
             raise
         finally:
             self._runs -= 1
+            self._task_going = False
+            if result == "stopped":
+                self._worker.clear_soon()
+            else:
+                await self._worker.clear()
             self._steering.ended()
             log.mark("run_ended", result=result)
             self._run_log = RunLog.off()
@@ -216,6 +223,7 @@ class JiuwenAgent(RealAgent):
             from openjiuwen.harness.factory import apply_deep_agent_parts, resolve_deep_agent_parts
         except ModuleNotFoundError as error:
             raise AgentFailed(NOT_INSTALLED) from error
+        driver_patches.require()
         model = self._model(settings)
         config = self._config()
         toolkit = ComputerUseToolkit(config, on_event=lambda kind, data: self._on_event(kind, data))

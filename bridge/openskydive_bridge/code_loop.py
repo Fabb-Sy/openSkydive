@@ -108,9 +108,13 @@ def _repeated(loop: ast.AST) -> list[ast.AST]:
         return list(loop.body)
     if isinstance(loop, ast.While):
         return [loop.test, *loop.body]
-    if isinstance(loop, ast.Call):  # map(f, ...), filter(f, ...), sorted/min/max/.sort(key=f): f runs for each item
-        keys = [keyword.value for keyword in loop.keywords if keyword.arg == "key"]
-        return keys if _name(loop.func) in _KEYED else loop.args[:1]
+    if isinstance(loop, ast.Call):  # map(f, ...), sorted/min/max/.sort(key=f), iter(f, end): f runs again and again
+        name = _name(loop.func)
+        if name in _KEYED:
+            return [keyword.value for keyword in loop.keywords if keyword.arg == "key"]
+        if name == "accumulate":
+            return [*loop.args[1:2], *(keyword.value for keyword in loop.keywords if keyword.arg == "func")]
+        return loop.args[:1]
     first, *rest = loop.generators
     parts = [*first.ifs, *(part for gen in rest for part in (gen.iter, *gen.ifs))]
     if isinstance(loop, ast.DictComp):
@@ -122,6 +126,8 @@ _LOOPS = (ast.For, ast.AsyncFor, ast.While, ast.ListComp, ast.SetComp, ast.DictC
 
 
 _KEYED = frozenset({"sorted", "min", "max", "sort", "nsmallest", "nlargest", "groupby"})
+# Calls that call their first argument for each item.
+_EACH = frozenset({"map", "filter", "starmap", "filterfalse", "takewhile", "dropwhile"})
 
 
 def _is_loop(node: ast.AST) -> bool:
@@ -132,7 +138,11 @@ def _is_loop(node: ast.AST) -> bool:
     name = _name(node.func)
     if name in _KEYED:
         return any(keyword.arg == "key" for keyword in node.keywords)
-    return name in ("map", "filter") and bool(node.args)
+    if name == "iter":  # iter(f, end) calls f until it returns end
+        return len(node.args) == 2
+    if name == "accumulate":
+        return len(node.args) > 1 or any(keyword.arg == "func" for keyword in node.keywords)
+    return name in _EACH and bool(node.args)
 
 
 _BUILTINS = frozenset(dir(builtins))
@@ -144,8 +154,10 @@ class _Kinds:
     A defined function is followed wherever the part names it: called (``step(p)``), or handed on to be called
     (``map(step, points)``, ``sorted(points, key=step)``, ``self.step`` as a value). A call the code cannot name
     (a variable, ``fns[i](p)``, ``make()(p)``) may run any function the code hands on as a value anywhere
-    (``fns = [step]``, ``s = step``) or any ``__call__`` it defines, so all of those are followed. Calling a class
-    follows its whole body. Not followed: functions defined by an earlier call (the worker keeps them) or reached
+    (``fns = [step]``, ``s = step``), any function it decorates (the decorator gets it to call) or any
+    ``__call__`` it defines, so all of those are followed. Calling a class follows its whole body. A function that
+    reaches itself (``def go(n): ...; go(n - 1)``) repeats its body as a loop does (``recursive``). Not followed:
+    functions defined by an earlier call (the worker keeps them, and this code shows only their names) or reached
     through text; ``limited`` covers that code.
     """
 
@@ -159,6 +171,8 @@ class _Kinds:
                         if isinstance(node, (ast.Name, ast.Attribute)) and id(node) not in called
                         and isinstance(node.ctx, ast.Load) for body in self._defined.get(_name(node) or "", ())]
         self._handed += self._defined.get("__call__", [])
+        self._handed += [node for nodes in self._defined.values() for node in nodes
+                         if not isinstance(node, ast.ClassDef) and node.decorator_list]
 
     def _unnamed(self, call: ast.Call) -> bool:
         """Whether the call's target cannot be told from the code: a variable, an item, a call's result."""
@@ -167,7 +181,17 @@ class _Kinds:
             return func.id not in self._defined and func.id not in _BUILTINS
         return not isinstance(func, ast.Attribute)
 
+    def recursive(self) -> list[ast.AST]:
+        """The functions the code defines that reach themselves, directly or through others: each runs its body
+        again and again, as a loop does."""
+        return [node for nodes in self._defined.values() for node in nodes
+                if not isinstance(node, ast.ClassDef) and id(node) in self._reached(list(node.body))[2]]
+
     def of(self, parts: list[ast.AST]) -> tuple[bool, bool]:
+        reads, acts, _ = self._reached(parts)
+        return reads, acts
+
+    def _reached(self, parts: list[ast.AST]) -> tuple[bool, bool, set[int]]:
         reads = acts = False
         seen: set[int] = set()
         todo = list(parts)
@@ -187,7 +211,7 @@ class _Kinds:
                     acts = acts or _acts(node)
                     if self._unnamed(node):
                         follow(self._handed)
-        return reads, acts
+        return reads, acts, seen
 
 
 def watches_and_clicks(code: str) -> bool:
@@ -203,7 +227,9 @@ def watches_and_clicks(code: str) -> bool:
 def tree_watches_and_clicks(tree: ast.AST) -> bool:
     """``watches_and_clicks`` of code already parsed (code_check.py parses a call's code once)."""
     kinds = _Kinds(tree)
-    return any(all(kinds.of(_repeated(node))) for node in ast.walk(tree) if _is_loop(node))
+    if any(all(kinds.of(_repeated(node))) for node in ast.walk(tree) if _is_loop(node)):
+        return True
+    return any(all(kinds.of(list(node.body))) for node in kinds.recursive())
 
 
 def loop_note(code: str, offers_watch: bool) -> str | None:
@@ -249,6 +275,9 @@ def may_send_input(code: str) -> bool:
     return False
 
 
+CLEARED_SAID = ("Note: the computer_use worker was reset before this call (after a pause, a stop or the end of a "
+                "task): Python variables, functions and imports from earlier calls are gone; define again what the "
+                "code uses.")
 RESET_SAID = ("The code's worker was reset: its Python variables are gone, and some of its input may have been "
               "sent; read the window before acting again.")
 NOT_RESET_SAID = ("The driver did not confirm that the code's worker was reset: the code may still be running, and "
@@ -343,8 +372,10 @@ class Worker:
     Between calls nothing of the bridge's runs in the worker, but code of an earlier call may: the driver's SDK
     refuses its commands once its call has ended, but a thread or another program it started is not the SDK's.
     ``clear`` resets the worker when the run is paused or stopped while no call of the model's is under way
-    (``reset_when_held``) and when a run is cancelled; a call of the model's under way is cut and reset by
-    ``limited``. The bridge's own calls (a run_plan step, a read for a check) are not counted, so one under way
+    (``reset_when_held``), when a run ends in any way, and at a stop with no run going (review 12-18: what got past
+    the checks lived on until a later pause); a call of the model's under way is cut and reset by ``limited``.
+    The next call's result says the worker was cleared (``cleared_note``), so the model does not use a variable
+    that is gone. The bridge's own calls (a run_plan step, a read for a check) are not counted, so one under way
     at a pause or a stop is cut by the reset, as a call of the model's is by ``limited``. The cost is the model's
     Python variables, which a reset ends: only after a pause or a stop, never after a call that ended as usual.
     """
@@ -355,6 +386,7 @@ class Worker:
         self.fresh = False  # nothing has run in the worker since it was last reset; unknown at first
         self._clearing: asyncio.Future | None = None
         self._soon: asyncio.Future | None = None
+        self._cleared = False  # cleared between calls, not yet said with a call's result
 
     def set_reset(self, reset: Callable[[], Awaitable[Any]] | None) -> None:
         self._reset = reset
@@ -372,7 +404,9 @@ class Worker:
         return self.reset if self._reset is not None else None
 
     async def running(self, start: Callable[[], Awaitable[Any]]) -> Any:
-        """Run one call in the worker, counted as under way until it ends."""
+        """Run one call in the worker, counted as under way until it ends; after a clear under way ends."""
+        if self._clearing is not None and not self._clearing.done():
+            await asyncio.shield(self._clearing)
         self.calls += 1
         self.fresh = False
         try:
@@ -386,8 +420,19 @@ class Worker:
         if self.calls or self.fresh or self._reset is None:
             return
         if self._clearing is None or self._clearing.done():
-            self._clearing = asyncio.ensure_future(_reset(self.reset))
+            self._clearing = asyncio.ensure_future(self._clear_once())
         await asyncio.shield(self._clearing)
+
+    async def _clear_once(self) -> None:
+        if await _reset(self.reset):
+            self._cleared = True
+
+    def cleared_note(self) -> str | None:
+        """What the next call's result starts with after the worker was cleared between calls, once; else None."""
+        if not self._cleared:
+            return None
+        self._cleared = False
+        return CLEARED_SAID
 
     def clear_soon(self) -> None:
         """``clear`` without waiting for it, for a stop: the stop does not wait on the driver (it is logged if it

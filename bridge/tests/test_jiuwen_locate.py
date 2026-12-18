@@ -39,6 +39,8 @@ class PictureConnection(Connection):
     async def call(self, name, inputs):
         from mcp.types import CallToolResult, ImageContent, TextContent
 
+        if name == "computer_use_reset":
+            return await super().call(name, inputs)
         self.calls.append((name, dict(inputs)))
         out = BytesIO()
         Image.new("RGB", (120, 80), (250, 250, 250)).save(out, "PNG")
@@ -255,6 +257,8 @@ class SceneConnection(Connection):
 
         from .test_watch_click import NEXT, driver_reply
 
+        if name == "computer_use_reset":
+            return await super().call(name, inputs)
         self.calls.append((name, dict(inputs)))
         if 'visual="always"' in inputs["code"]:
             return driver_reply(NEXT, inputs["code"])

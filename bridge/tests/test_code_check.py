@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 from openskydive_bridge.code_check import ALLOWED_MODULES, check
-from openskydive_bridge.code_loop import Worker, loop_refusal
+from openskydive_bridge.code_loop import CLEARED_SAID, Worker, loop_refusal
 from openskydive_bridge.real_agent import RealAgent, screen
 
 from .test_code_loop import BLUE_BOX, LoopAgent, LoopingDriver, tool_output
@@ -45,7 +45,7 @@ threading.Thread(target=keep_clicking).start()"""
     ("from . import x", 1, "`from . import ...` is not allowed"),
     ("import string\nstring.Formatter().get_field('0.click', [app], {})", 1, "`import string` is not allowed"),
     ("import functools", 1, "`import functools` is not allowed"),
-    ("from PIL import Image\nImage.os.system('x')", 2, "`.os` is not allowed"),
+    ("from PIL import Image\nImage.os.system('x')", 2, "`Image.os` is not allowed"),
     ("from PIL import Image\nImage.new('RGB', (1, 1)).show()", 2, "`.show` is not allowed"),
     ("from PIL import ImageShow", 1, "`from PIL import ImageShow` is not allowed"),
     ("import io\nio.open('/tmp/x', 'w')", 2, "`io.open` is not allowed"),
@@ -56,7 +56,7 @@ threading.Thread(target=keep_clicking).start()"""
     ("eval('1')", 1, "`eval` is not allowed"),
     ("__import__('os')", 1, "the name `__import__` is not allowed"),
     ("__builtins__['open']", 1, "the name `__builtins__` is not allowed"),
-    ("print.__self__", 1, "the private attribute `__self__` is not allowed"),
+    ("print.__self__", 1, "the attribute `__self__` is not allowed"),
     ("computer._session", 1, "the private attribute `_session` is not allowed"),
     ("def g():\n    yield\ng().gi_frame.f_globals", 3, "`.gi_frame` is not allowed"),
     ("open('/tmp/x')", 1, "`open` is not allowed"),
@@ -70,11 +70,11 @@ def test_code_that_could_act_past_the_sdk_is_not_run_and_the_note_says_where_and
 
 def test_a_refused_import_lists_the_modules_that_may_be_imported():
     note = check("import os")
-    assert "can import only " + ", ".join(ALLOWED_MODULES) + "; remove it" in note
+    assert "can import only " + ", ".join(ALLOWED_MODULES) in note and note.count("remove it") == 1
 
 
 def test_every_finding_is_told_at_once_in_line_order():
-    note = check("import os\nimport sys\nx = getattr(app, 'click')")
+    note = check("import os\nimport sys\nx = getattr(app, name)")
     assert note.index("line 1: `import os`") < note.index("line 2: `import sys`") < note.index("line 3: `getattr`")
 
 
@@ -269,6 +269,12 @@ def leftover():
         driver.close()
 
 
+async def _until(check):
+    async with asyncio.timeout(1):
+        while not check():
+            await asyncio.sleep(0.005)
+
+
 async def _clicking(driver):
     async with asyncio.timeout(1):
         while driver.clicks < 5:
@@ -332,17 +338,20 @@ async def test_a_pause_during_a_call_resets_the_worker_once(leftover, monkeypatc
     agent.go_on.set()
 
 
-async def test_a_call_that_ends_as_usual_resets_nothing(leftover, monkeypatch):
-    """The model's variables stay from call to call: only a pause or a stop costs them."""
+async def test_calls_keep_the_variables_and_the_end_of_the_task_resets_once(leftover, monkeypatch):
+    """The model's variables stay from call to call; what the task's code left running ends with the task (review
+    12-18: it lived on until a later pause)."""
     tool_output(monkeypatch)
     driver = leftover()
     agent = ThinkingAgent(driver)
     overlay = Overlay(agent, confirm=False)
     await overlay.start()
     await _clicking(driver)
+    assert driver.resets == 0
     agent.go_on.set()
     await overlay.until("done")
-    assert driver.resets == 0
+    await _until(lambda: driver.resets == 1)
+    assert driver.resets == 1
 
 
 async def test_a_driven_run_paused_between_steps_resets_the_desktop():
@@ -367,8 +376,264 @@ async def test_a_driven_run_paused_between_steps_resets_the_desktop():
     assert Resettable.resets == 1  # nothing ran after the pause's reset
 
 
+async def test_repro_what_a_task_left_clicking_ends_with_the_task(leftover, monkeypatch):
+    """Before (review 12-18): a task that ended as usual left the worker as it was, so what its code left running
+    clicked on until a later pause or stop."""
+    tool_output(monkeypatch)
+    driver = leftover()
+    agent = ThinkingAgent(driver)
+    overlay = Overlay(agent, confirm=False)
+    await overlay.start()
+    await _clicking(driver)
+    agent.go_on.set()
+    await overlay.until("done")
+    await _until(lambda: driver.resets == 1)
+    assert await driver.settled() == 0
+
+
+async def test_repro_a_stop_with_no_task_going_resets_the_worker(leftover, monkeypatch):
+    """Before: with no task going, Stop did nothing to the worker. Here the reset at the task's end failed, so the
+    worker still holds what the task left; Stop then resets it."""
+    tool_output(monkeypatch)
+    driver = leftover()
+    real = driver.connection_call
+    failing = [True]
+
+    async def reset_once_failing(name, inputs):
+        if failing:
+            failing.clear()
+            driver.resets += 1
+            return SimpleNamespace(isError=True)
+        return await real(name, inputs)
+
+    driver.connection_call = reset_once_failing
+    agent = ThinkingAgent(driver)
+    overlay = Overlay(agent, confirm=False)
+    await overlay.start()
+    await _clicking(driver)
+    agent.go_on.set()
+    await overlay.until("done")
+    await _until(lambda: driver.resets == 1)
+    assert await driver.settled() > 0  # the failed reset left it clicking
+    await overlay.send("stop", task="t1")
+    await _until(lambda: driver.resets == 2)
+    assert await driver.settled() == 0
+
+
+async def test_the_call_after_a_clear_is_told_the_variables_are_gone_once():
+    resets = []
+
+    async def reset():
+        resets.append(1)
+        return SimpleNamespace(isError=False)
+
+    worker = Worker(reset)
+    await worker.running(lambda: asyncio.sleep(0))  # a call ran, so the worker is not fresh
+    assert worker.cleared_note() is None
+    await worker.clear()
+    assert resets == [1]
+    assert worker.cleared_note() == CLEARED_SAID
+    assert worker.cleared_note() is None
+
+
+async def test_a_driven_step_after_a_pause_is_told_the_variables_are_gone():
+    from .test_driving import Desk, Driven
+
+    class Resettable(Desk):
+        async def reset(self):
+            return SimpleNamespace(isError=False)
+
+    driven = Driven(Resettable(), confirm=False)
+    await driven.begin()
+    await driven.step(("Click", "app.element(9).click()"))
+    await driven.answered(1)
+    await driven.send("pause", task="t1")
+    await asyncio.sleep(0.05)
+    await driven.send("resume", task="t1")
+    await driven.step(("Read", "print(app.read().text)"), number=2)
+    await driven.answered(2)
+    assert driven.answer(2).content[0] == {"type": "text", "text": CLEARED_SAID}
+    assert all(block.get("text") != CLEARED_SAID for block in driven.answer(1).content)
+
+
 async def test_a_worker_without_a_reset_clears_nothing():
     worker = Worker()
     await worker.clear()
     worker.clear_soon()
     assert worker.resets is None
+
+
+# Review 12-18: what each allowed module imports was a way out, as each module's members were not checked.
+@pytest.mark.parametrize("code, said", [
+    ("import re\nre.enum.bltns.exec('import os')", "`re.enum` is not allowed"),
+    ("import re\nb = re.enum.bltns", "`re.enum` is not allowed"),
+    ("import re\nre.enum.bltns.eval('1')", "`re.enum` is not allowed"),
+    ("import json\njson.codecs.open('/tmp/x', 'w')", "`json.codecs` is not allowed"),
+    ("import re\nre.functools.partial(print)", "`re.functools` is not allowed"),
+    ("from PIL import Image\nImage.atexit.register(print)", "`Image.atexit` is not allowed"),
+    ("import PIL.EpsImagePlugin", "`import PIL.EpsImagePlugin` is not allowed"),
+    ("from PIL import EpsImagePlugin", "`from PIL import EpsImagePlugin` is not allowed"),
+    ("import PIL\nPIL.EpsImagePlugin.tempfile", "`PIL.EpsImagePlugin` is not allowed"),
+    ("import typing\ntyping.get_type_hints(f)", "`typing.get_type_hints` is not allowed"),
+    ("import re\nre.compile = print", "`re.compile` is changed"),
+    ("import re\ndef f(m=re):\n    return m", "the module `re` is used as a value"),
+    ("import re\nprint(re)", "the module `re` is used as a value"),
+    ("import re\nx = [re]", "the module `re` is used as a value"),
+    ("from PIL import Image as I\ng = lambda: I", "the module `I` is used as a value"),
+    ("import PIL.Image\nm = PIL.Image", "the module `PIL.Image` is used as a value"),
+    # Files: written to no path, opened from no path.
+    ("im.save('/Users/x/.zshrc')", "`im.save(...)` is given a file that is not in memory"),
+    ("im.save(fp=p, format='PNG')", "`im.save(...)` is given a file that is not in memory"),
+    ("s = im.save\ns('x')", "`.save` is used as a value"),
+    ("from PIL import Image\nImage.open('/etc/passwd')", "`Image.open(...)` is given a file that is not in memory"),
+    ("from PIL.Image import open as o\no('/etc/passwd')", "`o(...)` is given a file that is not in memory"),
+    ("from PIL import Image\nf = Image.open", "`Image.open` is used as a value"),
+    ("import io\nbuf = io.BytesIO()\nbuf = '/tmp/x'\nim.save(buf)", "`im.save(...)` is given a file that is not in memory"),
+])
+def test_a_module_is_used_only_through_its_listed_members_and_no_file_is_reached(code, said):
+    note = check(code, known={})
+    assert note is not None and said in note, note
+
+
+def test_an_earlier_calls_import_is_known_to_a_later_call():
+    known: dict[str, str] = {}
+    assert check("import re\nfrom PIL import Image as PI\nprint(re.findall('a', 'a'))", known=known) is None
+    assert known == {"re": "re", "PI": "PIL.Image"}
+    assert "`re.enum` is not allowed" in check("re.enum.bltns.exec('x')", known=known)
+    assert "the module `PI` is used as a value" in check("x = PI", known=known)
+    assert check("print(PI.new('RGB', (1, 1)).size)", known=known) is None
+    refused: dict[str, str] = {}
+    check("import re\nre.enum", known=refused)
+    assert refused == {}  # a refused call's imports never ran
+
+
+@pytest.mark.parametrize("code", [
+    "x = getattr(obj, 'name', None)",
+    "print(hasattr(obj, 'name'))",
+    "if __name__ == '__main__':\n    print(1)",
+    "print(x.__len__(), f.__name__)",
+    "class A:\n    def __init__(self):\n        self._raw = 1\n    def get(self):\n        return self._raw\na = A()\nprint(a._raw)",
+    "class B(A):\n    def __init__(self):\n        super().__init__()",
+    "import io\nfrom PIL import Image\nim = Image.open(io.BytesIO(bytes(obs.screenshot)))\n"
+    "buf = io.BytesIO(); im.crop((1, 2, 3, 4)).save(buf, format='PNG')\nprint_image(buf.getvalue())",
+    "import io\nwith io.BytesIO() as b:\n    im.save(b, 'PNG')",
+    "import base64, heapq, statistics, struct, dataclasses, typing\nprint(base64.b64encode(b'x'), heapq.nlargest(1, [1]),"
+    " statistics.mean([1]), struct.pack('i', 1), typing.cast(int, 1))",
+    "from dataclasses import dataclass\n@dataclass\nclass P:\n    x: int\nprint(P(1))",
+    "import json\nprint(json.loads('{}'))",
+    "import itertools\nprint(list(itertools.starmap(pow, [(2, 3)])))",
+])
+def test_plain_code_is_not_refused(code):
+    assert check(code, known={}) is None
+
+
+@pytest.mark.parametrize("code, said", [
+    ("getattr(obj, name)", "`getattr` is not allowed"),
+    ("getattr(obj, '_session')", "`getattr` is not allowed"),
+    ("getattr(obj, 'os')", "`getattr` is not allowed"),
+    ("obj._raw", "the private attribute `_raw` is not allowed"),
+    ("computer._session", "the private attribute `_session` is not allowed"),
+    ("x.__class__", "the attribute `__class__` is not allowed"),
+    ("f.__globals__", "the attribute `__globals__` is not allowed"),
+    ("x.__init__.__globals__", "the attribute `__globals__` is not allowed"),
+    ("x.__dict__", "the attribute `__dict__` is not allowed"),
+    ("print(__file__)", "the name `__file__` is not allowed"),
+    ("import numpy", "`import numpy` is not allowed"),
+    ("import pathlib", "`import pathlib` is not allowed"),
+    ("import string", "`import string` is not allowed"),
+])
+def test_what_stays_refused_with_the_new_openings(code, said):
+    note = check(code, known={})
+    assert note is not None and said in note, note
+
+
+def test_every_listed_member_exists_here():
+    """The list is read against the Python and Pillow the agent is set up with (3.12, Pillow 12): a member
+    renamed or gone fails here rather than in the model's code."""
+    import importlib
+
+    from openskydive_bridge.code_check import MEMBERS
+
+    missing = [f"{module}.{name}" for module, names in MEMBERS.items() for name in names
+               if f"{module}.{name}" not in MEMBERS and not hasattr(importlib.import_module(module), name)]
+    for module in MEMBERS:
+        importlib.import_module(module)  # a submodule listed (PIL.Image) is one
+    assert missing == []
+
+
+# What a member reached from a listed one is named like, when it could read or write a file or run text, and why
+# it is not a way out: a name new here (a module added, a Python or Pillow upgrade) fails the test below until
+# someone reads what it does and adds it.
+REVIEWED = {
+    "dump": "json.dump: writes to a file object, and the code has none but an in-memory one (open is refused)",
+    "load": "json.load: reads from a file object, as above",
+    "dumps": "json.dumps: returns text", "loads": "json.loads: reads text",
+    "filename": "OSError.filename (UnidentifiedImageError): text", "filename2": "OSError.filename2: text",
+    "fileno": "io.BytesIO.fileno: raises, an in-memory file has none",
+    "remove": "deque.remove, list.remove, set.remove: take an item out",
+    "write": "io.BytesIO.write, io.StringIO.write: in memory",
+    "writelines": "io.BytesIO.writelines, io.StringIO.writelines: in memory",
+    "open": "PIL.Image.open: given only an in-memory file (_TAKES_FILE)",
+    "save": "PIL.Image.Image.save: given only an in-memory file (the .save rule)",
+}
+_FILE_OR_CODE = r"save|write|dump|tofile|unlink|remove|rename|mkdir|rmdir|exec|eval|system|spawn|fork|popen|load|open|file|path"
+
+
+def _reachable(depth: int = 3):
+    """Every object reached from a listed member, and from an object of each kind they make, through public
+    attributes (what computer_use code can write: dunders are refused but SAFE_DUNDERS, which are operations)."""
+    import collections
+    import datetime
+    import importlib
+    import io
+    import json
+    import random
+    import re
+    import statistics
+    import struct
+
+    from PIL import Image, ImageDraw, ImageStat
+
+    from openskydive_bridge.code_check import MEMBERS
+
+    image = Image.new("RGB", (4, 4))
+    made = [re.compile("a"), re.match("a", "a"), image, ImageDraw.Draw(image), ImageStat.Stat(image), io.BytesIO(),
+            io.StringIO(), datetime.datetime.now(), datetime.timedelta(1), datetime.date.today(),
+            collections.Counter(), collections.deque(), collections.OrderedDict(), collections.defaultdict(int),
+            random.Random(), struct.Struct("i"), statistics.NormalDist(), json.JSONDecodeError("m", "d", 0)]
+    todo = [(f"{module}.{name}", getattr(importlib.import_module(module), name), 0)
+            for module, names in MEMBERS.items() for name in names if f"{module}.{name}" not in MEMBERS]
+    todo += [(f"{type(obj).__name__}()", obj, 0) for obj in made]
+    seen: set[int] = set()
+    while todo:
+        path, obj, level = todo.pop()
+        if id(obj) in seen:
+            continue
+        seen.add(id(obj))
+        yield path, obj
+        if level >= depth or isinstance(obj, (str, bytes, int, float, bool, type(None))):
+            continue
+        for name in dir(obj):
+            if name.startswith("_"):
+                continue
+            try:
+                value = getattr(obj, name)
+            except Exception:  # noqa: BLE001 - a property that needs more than a fresh object
+                continue
+            todo.append((f"{path}.{name}", value, level + 1))
+
+
+def test_no_listed_member_reaches_a_module_the_builtins_or_a_way_to_run_text_or_write_a_file():
+    import builtins
+    import io
+    import re
+    import types
+
+    banned = {id(getattr(builtins, name)) for name in
+              ("exec", "eval", "compile", "open", "__import__", "getattr", "setattr", "delattr", "globals", "vars",
+               "locals", "breakpoint", "input")} | {id(io.open), id(vars(builtins))}
+    reached = list(_reachable())
+    assert len(reached) > 500  # the walk went somewhere
+    assert [path for path, obj in reached if isinstance(obj, types.ModuleType) or id(obj) in banned] == []
+    named = {path.rsplit(".", 1)[-1] for path, _ in reached}
+    assert sorted(name for name in named if re.search(_FILE_OR_CODE, name) and name not in REVIEWED) == []

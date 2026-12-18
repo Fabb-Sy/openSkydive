@@ -6,6 +6,7 @@ Nothing here can run without the computer-use library, so it is kept to wiring.
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Mapping
 
+from . import driver_patches
 from .openjiuwen_shapes import AgentFailed
 from .real_agent import GATED_TOOL, NOT_INSTALLED, RESET_TOOL
 
@@ -51,5 +52,6 @@ class ComputerUseDesktop:
                 from computer_use_agent.connection import McpConnection
             except ModuleNotFoundError as error:
                 raise AgentFailed(NOT_INSTALLED) from error
+            driver_patches.require()
             self._connection = McpConnection(AgentConfig().mcp_config())
         return self._connection

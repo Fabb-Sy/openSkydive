@@ -9,7 +9,7 @@ import logging
 from typing import Any, Callable, Mapping
 
 from .agent_port import Authorize, OnEvent
-from .code_check import check
+from .code_check import KNOWN, check
 from .code_loop import Cut, Worker, limited, reset_when_held
 from .model_config import (
     ANTHROPIC_CLIENT,
@@ -19,6 +19,7 @@ from .model_config import (
     checks_thinking_history,
     from_env,
 )
+from . import driver_patches
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, as_sent, read_call
 from .restart import Refresher
 
@@ -57,6 +58,7 @@ class RealAgent:
         self._runs = 0  # runs going on, waiting for the build included: a close put off to the build's end skips
         self._offers_watch = False  # whether the model has watch_and_click (code_loop's notes point to it)
         self._worker = Worker()  # the driver's worker: reset on a pause or a stop between calls (code_loop.py)
+        self._task_going = False  # a task of several runs (JiuwenAgent's follow-ups) clears the worker at its end
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         self._runs += 1
@@ -72,12 +74,25 @@ class RealAgent:
             except asyncio.CancelledError:  # a stop, which may have come before the watch above saw it
                 self._worker.clear_soon()
                 raise
+            except Exception:
+                await self._task_ended()
+                raise
             finally:
                 watching.cancel()
                 self._on_event, self._authorize = _ignore, _refuse
+            await self._task_ended()
         finally:
             self._runs -= 1
         return answer_text(result)
+
+    async def _task_ended(self) -> None:
+        """A task ended (answered or failed): what its code left running in the worker ends with it."""
+        if not self._task_going:
+            await self._worker.clear()
+
+    async def clear(self) -> None:
+        """Reset the driver's worker if anything ran in it since its last reset: a stop with no task going."""
+        await self._worker.clear()
 
     async def _built(self):
         """The agent, built on first use in a worker thread: the build takes seconds (3.2 s on the desktop),
@@ -142,6 +157,7 @@ class RealAgent:
             from computer_use_agent import create_agent
         except ModuleNotFoundError as error:
             raise AgentFailed(NOT_INSTALLED) from error
+        driver_patches.require()
         agent = create_agent(
             self._model(settings),
             config=self._config(),
@@ -179,7 +195,7 @@ class RealAgent:
                                 code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
                                 offers_watch=self._offers_watch, reset=self._worker.resets)
         if not isinstance(outcome, Cut):
-            return outcome
+            return _with_note(outcome, self._worker.cleared_note())
         from openjiuwen.core.foundation.tool.schema import ToolOutput
 
         return ToolOutput(success=False, data={"content": outcome.note}, error=outcome.note)
@@ -218,6 +234,14 @@ def send_openjiuwen_logs_to_root() -> None:
     configure_log_config(OPENJIUWEN_LOGS)
 
 
+def _with_note(output: Any, note: str | None) -> Any:
+    """The tool's output with ``note`` before its text (the toolkit's ToolOutput: data["content"])."""
+    data = getattr(output, "data", None)
+    if note is not None and isinstance(data, dict) and isinstance(data.get("content"), str):
+        data["content"] = f"{note}\n\n{data['content']}"
+    return output
+
+
 async def screen(arguments: object, authorize: Authorize, offers_watch: bool = False) -> Call | str:
     """The call to run, as it was checked, or the note the model is told in its place.
 
@@ -227,7 +251,7 @@ async def screen(arguments: object, authorize: Authorize, offers_watch: bool = F
         call = read_call(arguments)
         if call is None:
             return UNREADABLE
-        note = check(call.code, offers_watch)
+        note = check(call.code, offers_watch, KNOWN)
         if note is not None:
             return note
         note = await authorize(call.title, call.code)
