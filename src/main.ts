@@ -86,6 +86,7 @@ async function startBar(): Promise<void> {
     clock: () => Date.now(),
     newTaskId,
     openPane: (pane) => void tauriShell.invoke("open_settings", { pane }),
+    declineRemote: (request) => void tauriShell.invoke("remote_declined", { request }),
     preferences: preferencesIn(settings),
   });
   const active = controller;

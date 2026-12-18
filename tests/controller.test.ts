@@ -82,6 +82,54 @@ describe("Controller", () => {
     expect(transport.sent.map((c) => c.type)).toEqual(["start"]);
   });
 
+  describe("another agent's waiting request", () => {
+    let declined: string[];
+    let remote: Controller;
+    beforeEach(() => {
+      declined = [];
+      let id = 0;
+      remote = new Controller({
+        transport,
+        render: (state) => shown.push(state),
+        clock: () => now,
+        newTaskId: () => `r${++id}`,
+        openPane: (pane) => opened.push(pane),
+        declineRemote: (request) => declined.push(request),
+      });
+    });
+    afterEach(() => remote.dispose());
+
+    it("is named by the start or drive that takes it up", () => {
+      remote.handle({ type: "open" });
+      remote.handle({ type: "submit", text: "Export it", remote: "q1" });
+      expect(transport.sent).toEqual([
+        { type: "start", task: "r1", text: "Export it", mode: "act", ui: ["confirm_picture"], remote: "q1" },
+      ]);
+      remote.handle({ type: "stop" });
+      remote.handle({ type: "dismiss" });
+      remote.handle({ type: "open" });
+      remote.handle({ type: "drive", text: "Mail it", remote: "q2" });
+      expect(transport.sent.at(-1)).toEqual({ type: "drive", task: "r2", text: "Mail it", mode: "act", remote: "q2" });
+      expect(declined).toEqual([]);
+    });
+
+    it("is turned down when the overlay cannot start it, and no command names it", () => {
+      remote.handle({ type: "open" });
+      remote.handle({ type: "submit", text: "Mine" });
+      remote.handle({ type: "drive", text: "Theirs", remote: "q1" });
+      remote.handle({ type: "submit", text: "   ", remote: "q2" });
+      remote.handle({ type: "declineRemote", request: "q3" });
+      expect(declined).toEqual(["q1", "q2", "q3"]);
+      expect(transport.sent.some((command) => "remote" in command)).toBe(false);
+    });
+
+    it("is never named by the person's own start", () => {
+      remote.handle({ type: "open" });
+      remote.handle({ type: "submit", text: "Reply to Mara" });
+      expect(transport.sent).toEqual([{ type: "start", task: "r1", text: "Reply to Mara", mode: "act", ui: ["confirm_picture"] }]);
+    });
+  });
+
   it("sends nothing for an empty request", () => {
     controller.handle({ type: "open" });
     controller.handle({ type: "submit", text: "  " });

@@ -8,9 +8,12 @@ export type Pane = "history" | "models" | "privacy";
 export type Intent =
   | { type: "open" }
   | { type: "close" }
-  | { type: "submit"; text: string }
+  /** `remote`: the waiting request of another agent this starts, which only it may name. */
+  | { type: "submit"; text: string; remote?: string }
   /** Start a task that another agent carries out step by step, through MCP. */
-  | { type: "drive"; text: string }
+  | { type: "drive"; text: string; remote?: string }
+  /** The overlay cannot take up another agent's waiting request now. */
+  | { type: "declineRemote"; request: string }
   | { type: "stop" }
   | { type: "pause" }
   | { type: "resume" }

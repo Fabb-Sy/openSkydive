@@ -62,9 +62,10 @@ export type HandsState = "busy" | "free";
 export type UiFeature = "confirm_picture";
 export const OVERLAY_UI: UiFeature[] = ["confirm_picture"];
 
+/** `remote` on a start or drive: the id of the other agent's request it takes up. The core takes it off. */
 export type AgentCommand =
-  | { type: "start"; task: string; text: string; mode: Mode; ui: UiFeature[] }
-  | { type: "drive"; task: string; text: string; mode: Mode }
+  | { type: "start"; task: string; text: string; mode: Mode; ui: UiFeature[]; remote?: string }
+  | { type: "drive"; task: string; text: string; mode: Mode; remote?: string }
   | {
       type: "follow_up";
       task: string;

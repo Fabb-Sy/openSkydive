@@ -13,6 +13,8 @@ export interface ControllerDeps {
   newTaskId: () => string;
   /** Shows the Settings window on a pane; the overlay itself does not change. */
   openPane: (pane: Pane) => void;
+  /** Tells the core the overlay did not take up another agent's waiting request, so that agent hears it now. */
+  declineRemote?: (request: string) => void;
   preferences?: Preferences;
 }
 
@@ -48,9 +50,11 @@ export class Controller {
       case "close":
         return this.apply({ type: "ui/close" });
       case "submit":
-        return this.submit(intent.text, false);
+        return this.submit(intent.text, false, intent.remote);
       case "drive":
-        return this.submit(intent.text, true);
+        return this.submit(intent.text, true, intent.remote);
+      case "declineRemote":
+        return this.deps.declineRemote?.(intent.request);
       case "stop":
         return this.stop();
       case "pause":
@@ -97,18 +101,24 @@ export class Controller {
     this.deps.render(next);
   }
 
-  /** A driven task's steps come from another agent through MCP; openSkydive's own agent runs none of them. */
-  private submit(text: string, driven: boolean): void {
+  /**
+   * A driven task's steps come from another agent through MCP; openSkydive's own agent runs none of them. `remote`:
+   * the waiting request of another agent this starts; the start names it, or the core hears it was not taken up.
+   */
+  private submit(text: string, driven: boolean, remote?: string): void {
     const before = this.state;
     this.apply({ type: "ui/submit", task: this.deps.newTaskId(), text, at: this.deps.clock() });
     const { task, request, followUp, mode } = this.state;
+    const taken = remote !== undefined && this.state !== before && task !== null && !followUp;
+    if (remote !== undefined && !taken) this.deps.declineRemote?.(remote);
     if (this.state === before) return;
     // A request taken without a task is one Private mode held back until an app is picked.
     if (task === null) return this.deps.openPane("privacy");
     if (followUp && mode !== this.agentMode) this.deps.transport.send({ type: "set_mode", mode });
+    const asked = taken ? { remote } : {};
     this.deps.transport.send(
       driven
-        ? { type: "drive", task, text: request, mode }
+        ? { type: "drive", task, text: request, mode, ...asked }
         : followUp
           ? {
               type: "follow_up",
@@ -118,7 +128,7 @@ export class Controller {
               previous_summary: before.message,
               ui: [...OVERLAY_UI],
             }
-          : { type: "start", task, text: request, mode, ui: [...OVERLAY_UI] },
+          : { type: "start", task, text: request, mode, ui: [...OVERLAY_UI], ...asked },
     );
     this.agentMode = mode;
   }

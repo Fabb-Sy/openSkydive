@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -182,6 +182,75 @@ fn finish(value: &Value) -> Option<RemoteAction> {
 
 const NO_SHARED_APP: &str = "Private mode is on and no app is picked. Pick one in Settings → Privacy and safety.";
 
+/// What a remote client hears when the overlay did not take its task up (it was still showing another one).
+pub const NOT_TAKEN: &str = "The overlay could not start it now. Check the app, then try again.";
+
+/// A reply that turns a task from another agent down for this reason.
+pub fn rejected(reason: &str) -> String {
+    serde_json::json!({ "type": "rejected", "reason": reason }).to_string()
+}
+
+/// How long the overlay has to take up another agent's task; the MCP server waits as long for the answer.
+pub const ACCEPT_WITHIN: Duration = Duration::from_secs(5);
+
+/// The one request of another agent to start a task, while it waits for the overlay to take it up. It is held
+/// under a new one-time id that goes to the overlay with the request; only a `start` or `drive` that brings the
+/// same id back, in time, is that agent's task. Any other start is the person's, whatever is waiting.
+pub struct Waiting<R> {
+    held: Mutex<Option<(String, R, Instant)>>,
+}
+
+impl<R> Default for Waiting<R> {
+    fn default() -> Self {
+        Self { held: Mutex::new(None) }
+    }
+}
+
+impl<R> Waiting<R> {
+    /// Holds a request's reply and returns its id; `Err` gives the reply back while another request still waits.
+    pub fn hold(&self, reply: R, now: Instant) -> Result<String, R> {
+        let mut held = self.held.lock().unwrap();
+        if matches!(&*held, Some((_, _, since)) if now.saturating_duration_since(*since) < ACCEPT_WITHIN) {
+            return Err(reply);
+        }
+        let id = new_token();
+        *held = Some((id.clone(), reply, now));
+        Ok(id)
+    }
+
+    /// The reply of the request this id names, if it still waits: to say the task was taken up or turned down.
+    /// The id works once; a request older than `ACCEPT_WITHIN` is no longer waited for, and is dropped.
+    pub fn take(&self, id: &str, now: Instant) -> Option<R> {
+        let mut held = self.held.lock().unwrap();
+        let (held_id, _, since) = held.as_ref()?;
+        if now.saturating_duration_since(*since) >= ACCEPT_WITHIN {
+            *held = None;
+            return None;
+        }
+        if held_id != id {
+            return None;
+        }
+        held.take().map(|(_, reply, _)| reply)
+    }
+
+    /// Forgets whatever waits, as when the door for other agents closes or opens again.
+    pub fn clear(&self) {
+        *self.held.lock().unwrap() = None;
+    }
+}
+
+/// A command line from the overlay without the id of the request it answers (`remote`), and that id. The id
+/// is the core's alone: it never reaches the bridge.
+pub fn without_request(line: String) -> (String, Option<String>) {
+    let Ok(Value::Object(mut command)) = serde_json::from_str::<Value>(&line) else {
+        return (line, None);
+    };
+    match command.remove("remote") {
+        None => (line, None),
+        Some(id) => (Value::Object(command).to_string(), id.as_str().map(str::to_string)),
+    }
+}
+
 /// The reply that turns a task from another agent down before the overlay sees it; none when it may start.
 pub fn rejection(busy: bool, shared_app: Option<&str>) -> Option<String> {
     let reason = match (shared_app, busy) {
@@ -189,7 +258,7 @@ pub fn rejection(busy: bool, shared_app: Option<&str>) -> Option<String> {
         (_, true) => "busy",
         _ => return None,
     };
-    Some(serde_json::json!({ "type": "rejected", "reason": reason }).to_string())
+    Some(rejected(reason))
 }
 
 /// 32 random bytes as hex.
@@ -586,6 +655,131 @@ mod tests {
         assert_eq!(task_taken_up(r#"{"dir":"command","type":"follow_up","task":"t3","text":"x"}"#).as_deref(), Some("t3"));
         assert_eq!(task_taken_up(r#"{"dir":"command","type":"stop","task":"t1"}"#), None);
         assert_eq!(task_taken_up("not json"), None);
+    }
+
+    /// What `send_command` does with a command line from the overlay: its start is another agent's task only when it
+    /// names the waiting request. The hub then follows the task as `send_command` tells it.
+    fn overlay_sends(line: &str, waiting: &Waiting<&'static str>, hub: &RemoteHub, now: Instant) -> Option<&'static str> {
+        let (line, asked) = without_request(line.to_string());
+        let on_main: crate::hands::OnMain = Arc::new(|_| {});
+        let take = || asked.as_deref().and_then(|id| waiting.take(id, now));
+        let command = crate::hands::from_webview(line, take, &on_main).unwrap();
+        assert!(!command.line.contains("\"remote\""), "the request id reached the bridge: {}", command.line);
+        if let Some(task) = task_taken_up(&command.line) {
+            hub.started(&task, command.remote.is_some());
+        }
+        command.remote.map(|(_, reply)| reply)
+    }
+
+    const PERSONS_CONFIRM: &str = r#"{"dir":"event","type":"confirm","task":"user-1","id":"c1","question":"Send this reply to Mara: 'I accept 120k'?","allow":"Send"}"#;
+
+    fn persons_start(remote: Option<&str>) -> String {
+        let mut start = serde_json::json!({"dir":"command","type":"start","task":"user-1","text":"Reply to Mara about the offer","mode":"act"});
+        if let Some(id) = remote {
+            start["remote"] = id.into();
+        }
+        start.to_string()
+    }
+
+    /// What a remote client hears of the person's confirm: the line it gets before a marker relayed after it.
+    fn heard_of(hub: &RemoteHub, reader: &mut BufReader<TcpStream>) -> String {
+        hub.relay(PERSONS_CONFIRM);
+        hub.relay(r#"{"dir":"event","type":"thinking","task":"marker"}"#);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let mut marker = String::new();
+        reader.read_line(&mut marker).unwrap();
+        assert!(marker.contains("marker"), "{marker}");
+        line
+    }
+
+    fn listening_hub() -> (RemoteHub, TcpStream, BufReader<TcpStream>) {
+        let hub = RemoteHub::start("secret".into(), |_, _| {}).unwrap();
+        let (stream, mut reader) = connect(hub.port(), "secret");
+        let mut hello = String::new();
+        reader.read_line(&mut hello).unwrap();
+        (hub, stream, reader)
+    }
+
+    #[test]
+    fn a_request_the_overlay_never_took_up_does_not_make_the_persons_next_task_a_remote_one() {
+        let (hub, _stream, mut reader) = listening_hub();
+        let waiting = Waiting::default();
+        let t0 = Instant::now();
+        // The overlay was still showing a task and ignored the request; the MCP server gave up on it.
+        let _ignored = waiting.hold("reply of the ignored run_task", t0).unwrap();
+        for later in [t0 + Duration::from_millis(10), t0 + ACCEPT_WITHIN * 3] {
+            assert_eq!(overlay_sends(&persons_start(None), &waiting, &hub, later), None);
+            let line = heard_of(&hub, &mut reader);
+            let heard: Value = serde_json::from_str(line.trim()).unwrap();
+            assert_eq!(heard, serde_json::json!({"dir":"event","type":"confirm","task":"user-1"}));
+            assert!(!line.contains("120k"));
+        }
+    }
+
+    #[test]
+    fn a_person_who_starts_a_task_while_a_remote_request_waits_keeps_it_and_the_agent_hears_it_was_not_taken() {
+        let (hub, _stream, mut reader) = listening_hub();
+        let waiting = Waiting::default();
+        let t0 = Instant::now();
+        let id = waiting.hold("reply of the run_task", t0).unwrap();
+        // The person pressed Return first: their start names no request.
+        assert_eq!(overlay_sends(&persons_start(None), &waiting, &hub, t0), None);
+        assert!(!heard_of(&hub, &mut reader).contains("120k"));
+        // The overlay, now running, turns the request down; the agent is told, once.
+        assert_eq!(waiting.take(&id, t0), Some("reply of the run_task"));
+        assert_eq!(waiting.take(&id, t0), None);
+        assert_eq!(serde_json::from_str::<Value>(&rejected(NOT_TAKEN)).unwrap()["type"], "rejected");
+    }
+
+    #[test]
+    fn a_request_from_before_the_door_closed_and_opened_again_is_not_taken_up() {
+        let (hub, _stream, mut reader) = listening_hub();
+        let waiting = Waiting::default();
+        let t0 = Instant::now();
+        let id = waiting.hold("reply on the old door", t0).unwrap();
+        waiting.clear();
+        assert_eq!(overlay_sends(&persons_start(Some(&id)), &waiting, &hub, t0), None);
+        assert!(!heard_of(&hub, &mut reader).contains("120k"));
+    }
+
+    #[test]
+    fn a_start_that_names_the_waiting_request_in_time_is_the_agents_task() {
+        let (hub, _stream, mut reader) = listening_hub();
+        let waiting = Waiting::default();
+        let t0 = Instant::now();
+        let id = waiting.hold("reply of the run_task", t0).unwrap();
+        assert_eq!(overlay_sends(&persons_start(Some("not-the-id")), &waiting, &hub, t0), None);
+        assert_eq!(
+            overlay_sends(&persons_start(Some(&id)), &waiting, &hub, t0 + Duration::from_secs(1)),
+            Some("reply of the run_task")
+        );
+        assert!(heard_of(&hub, &mut reader).contains("120k"));
+        // Too late: the MCP server stopped waiting, so the start is the person's.
+        let late = waiting.hold("reply of the next run_task", t0).unwrap();
+        assert_eq!(overlay_sends(&persons_start(Some(&late)), &waiting, &hub, t0 + ACCEPT_WITHIN), None);
+    }
+
+    #[test]
+    fn one_request_waits_at_a_time_and_a_new_one_may_wait_once_the_old_one_is_over() {
+        let waiting = Waiting::default();
+        let t0 = Instant::now();
+        let first = waiting.hold(1, t0).unwrap();
+        assert_eq!(waiting.hold(2, t0 + Duration::from_secs(1)), Err(2));
+        let second = waiting.hold(3, t0 + ACCEPT_WITHIN).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(waiting.take(&first, t0 + ACCEPT_WITHIN), None);
+        assert_eq!(waiting.take(&second, t0 + ACCEPT_WITHIN), Some(3));
+    }
+
+    #[test]
+    fn the_request_id_is_taken_off_the_line_and_other_lines_pass_unchanged() {
+        let (line, id) = without_request(r#"{"dir":"command","type":"drive","task":"t1","text":"x","mode":"act","remote":"r1"}"#.into());
+        assert_eq!(id.as_deref(), Some("r1"));
+        assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), serde_json::json!({"dir":"command","type":"drive","task":"t1","text":"x","mode":"act"}));
+        for line in [r#"{"dir":"command","type":"stop","task":"t1"}"#, "not json"] {
+            assert_eq!(without_request(line.into()), (line.to_string(), None));
+        }
     }
 
     #[test]
