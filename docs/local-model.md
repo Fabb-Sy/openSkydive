@@ -491,14 +491,34 @@ Instead of clicking without that check, `watch_and_click` does not run, and noth
   openSkydive started, "restart openSkydive to use it" (the bridge looks for it once, when it starts);
 - the stream cannot be opened or used: no window in the helper's list matches the driver's, the helper does not
   answer or fails to start, the window moved before the helper started, no first frame came (in the area mode, also
-  a first frame that does not agree with the driver's picture), or the helper is older than the bridge (other cover
+  a first frame that does not agree with the driver's picture: in both modes, as the helper finds the window by
+  its title and size), or the helper is older than the bridge (other cover
   rules, another shared memory layout). A failed open is tried once more, with the same checks, before it ends:
   a compositor's fade or the question's own window can make the first try fail. The control mode opens the
   stream before it asks you, the area mode after your yes;
 - a stream in use stops during the run (the helper ended, its check came too late, or it could not be read).
 
-Each ends with `unsafe` and says why. macOS and Windows are unchanged (without the stream, the driver every
-cycle). Without RapidOCR (the `local-ocr` extra), Linux does not offer `watch_and_click` at all.
+Each ends with `unsafe` and says why, except a stream that stops in the control mode: its next cover read finds no
+answer, and the run ends with `cover_unknown`. The reasons name no path of this computer. macOS and Windows are
+unchanged (without the stream, the driver every cycle). Without RapidOCR (the `local-ocr` extra), Linux does not
+offer `watch_and_click` at all.
+
+In the control mode openSkydive's own bar, question and mascot count as over the control (the area mode asks the
+bar to step aside; the control mode does not): the run then ends with `covered`, and says to move it or use the
+area mode.
+
+What the cover check does not see, on Linux:
+
+- **What the desktop shell draws itself**: GNOME's Activities overview and its top-bar menus, the Alt-Tab
+  switcher, notification banners, on-screen displays (volume, brightness) and the lock screen's shield are drawn
+  by the compositor, not as windows over the target, so no check tells them. Opened with your keyboard or mouse,
+  your input stops the run first; opened another way (a timer, a notification, a program), a click can go
+  into them. On GNOME 46 in a VM, with the overview opened without input, the area mode was stopped by its
+  check of the app in front in 2 runs of 4, and the control mode in none; each time one click went into the
+  overview, closing it.
+- **The time between the last check and the click**: the click leaves after the last check, and the X server
+  delivers it to whatever is there then; a window that appears in that time (a few ms, more on a busy machine)
+  gets it.
 
 ## Memory
 

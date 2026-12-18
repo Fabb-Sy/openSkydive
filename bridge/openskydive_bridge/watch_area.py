@@ -62,6 +62,7 @@ import dataclasses
 import json
 import logging
 import math
+import re
 import sys
 import time
 from io import BytesIO
@@ -710,7 +711,7 @@ class AreaClicker:
                             record["frames_first"] = record.get("frames")  # fade or the question's own window
                             opened = await self._open_source(looked, window, area, block, reference, record)
                         if isinstance(opened, Refused):  # not the driver instead: it cannot see what covers
-                            ended, detail = "unsafe", str(opened)
+                            ended, detail = "unsafe", _no_paths(str(opened))
                             break
                         if opened is None and self._linux():  # the same: the driver's pixels do not show covers
                             ended, detail = "unsafe", (f"on Linux the area mode clicks only with the screen stream, "
@@ -1203,9 +1204,16 @@ async def cover_now(source: FrameSource, run, clock, cycle: dict) -> tuple[tuple
 
 
 def _tries(record: dict) -> str:
-    """Why the stream could not be used, and why it could not the first time when that was another reason."""
+    """Why the stream could not be used, and why it could not the first time when that was another reason: with
+    no path of this machine in it (it goes to the model)."""
     first, last = record.get("frames_first"), record.get("frames")
-    return f"{last}; the first try: {first}" if first and first != last else str(last)
+    return _no_paths(f"{last}; the first try: {first}" if first and first != last else str(last))
+
+
+def _no_paths(text: str) -> str:
+    """``text`` with every absolute path left out (the helper's, from ``offered`` or an OSError's words)."""
+    text = re.sub(r"\s*[\(\[]\s*'?(?:/|~/)[^)\]]*[\)\]]", "", text)  # "(/usr/lib/...)", "[helper /x, exit 1]"
+    return re.sub(r"(?<![\w.~/-])'?(?:/|~/)[^\s'\",;)\]]+'?", "a file", text)
 
 
 def _window_part(looked: Look) -> tuple[tuple[int, int], Any]:
