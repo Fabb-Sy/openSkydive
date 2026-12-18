@@ -26,7 +26,7 @@ is missing to the runtime that came with the app, not to a checkout's `bridge/.v
 | --- | --- | --- |
 | macOS, Apple silicon (the DMG) | inside the app, with the MLX backend | only [step 2](#2-download-the-files-about-45-gb-at-the-pinned-revision) |
 | Windows (`build-exe.ps1`'s installer, installed for the current user) | `%LOCALAPPDATA%\openSkydive\bridge\runtime\python.exe` | PyTorch as below, then step 2 |
-| Linux (`build-linux.sh`'s `.deb`) | `/usr/lib/openSkydive/bridge/runtime/bin/python3` | PyTorch as below (not verified), then step 2 |
+| Linux (`build-linux.sh`'s `.deb`) | `/usr/lib/openSkydive/bridge/runtime/bin/python3` | PyTorch as below (installed and found without a GPU; not run with an NVIDIA card), then step 2 |
 
 **Windows, with an NVIDIA card.** In PowerShell, with [uv](https://docs.astral.sh/uv/) installed:
 
@@ -42,16 +42,24 @@ CUDA 12.8 build. For another card or driver, take the index URL from pytorch.org
 `torchvision` from the same one. Uninstalling the app removes its folder, and these packages with it. Whether an
 update of the app keeps them has not been checked.
 
-**Linux, with an NVIDIA card (not verified).** Nobody has yet installed PyTorch into an installed `.deb` and run
-the model from it. By analogy with Windows, it would be:
+**Linux, with an NVIDIA card.** By analogy with Windows:
 
 ```bash
 sudo uv pip install --python /usr/lib/openSkydive/bridge/runtime/bin/python3 --break-system-packages --extra-index-url https://download.pytorch.org/whl/cu128 --index-strategy unsafe-best-match "torch==2.11.0+cu128" "torchvision==0.26.0+cu128" "transformers==5.27.1" "safetensors==0.8.0"
 ```
 
-The runtime is under `/usr`, so this writes files that the package manager does not know about. Removing or
-upgrading the package may leave them behind or remove them. Until this is checked, a checkout with
-`bridge/.venv` (step 1) is the tested way on Linux.
+This command, with an NVIDIA card, has not been run. What was checked, on 2026-12-18, is the same install without
+a GPU: an arm64 Ubuntu 24.04.5 virtual machine, the `.deb` built from main `7c8f066`, and the CPU index
+(`--index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple`, with the same
+versions). It installed `torch 2.11.0+cpu` into the app's runtime in about a minute, and `/usr/lib/openSkydive`
+grew from 701 MB to 1.4 GB. The bridge then found PyTorch and said why it does not offer `locate` (no GPU; on the
+CPU only with `OPENSKYDIVE_LOCATE_DEVICE=cpu`). The model was not downloaded or run there.
+
+The runtime is under `/usr`, so this writes files that the package manager does not know about. In that check,
+`sudo apt install --reinstall` of the same `.deb` kept them, and `sudo apt remove open-skydive` left them behind:
+689 MB in `/usr/lib/openSkydive/bridge`. Delete that folder by hand after removing the package
+(`sudo rm -rf /usr/lib/openSkydive`). An upgrade to a newer version has not been checked. A checkout with
+`bridge/.venv` (step 1) is still the tested way to run the model on Linux.
 
 The PyTorch backend on Linux and Windows still needs the model's files from step 2; step 3 says what the bridge
 checks. The rest of this page applies to the installed app too.

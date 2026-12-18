@@ -64,7 +64,10 @@ removes it again. It asks for your password twice. It passes when it ends with "
 DISPLAY=:0 scripts/check-linux-install.sh src-tauri/target/release/bundle/deb/openSkydive_0.1.0_arm64.deb
 ```
 
-The nightly build runs it on x86_64, on ubuntu-24.04 (the `linux-deb-install` job). No arm64 machine runs it yet.
+The nightly build runs it on x86_64, on ubuntu-24.04 (the `linux-deb-install` job). No arm64 machine runs it in
+CI. On arm64 it passed once by hand, on 2026-12-18: the `.deb` built with `xvfb-run -a scripts/build-linux.sh` from
+main `7c8f066` in an Ubuntu 24.04.5 virtual machine (Apple silicon host; about 6 minutes, 198 MiB), and checked
+there under `xvfb-run -a -s "-screen 0 1920x1080x24"`. Nothing was left in `/usr` after the removal.
 
 `.github/workflows/build.yml` builds the installers for all three systems on GitHub
 every night from `main`, and on demand with `gh workflow run build.yml --ref <branch>`. It attaches them to the
