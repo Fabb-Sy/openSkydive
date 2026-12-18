@@ -83,7 +83,7 @@ class RealAgent:
             await self._task_ended()
         finally:
             self._runs -= 1
-        return answer_text(result)
+        return answer_text(result) if self._task_going else self._worker.told(answer_text(result))
 
     async def _task_ended(self) -> None:
         """A task ended (answered or failed): what its code left running in the worker ends with it."""

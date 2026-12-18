@@ -12,7 +12,7 @@ def _package(monkeypatch, tmp_path, files):
     package = tmp_path / "computer_use_mcp"
     package.mkdir()
     for name in files:
-        (package / name).write_text("")
+        (package / name).write_text(files[name] if isinstance(files, dict) else "")
 
     class Spec:
         submodule_search_locations = [str(package)]
@@ -21,7 +21,7 @@ def _package(monkeypatch, tmp_path, files):
 
 
 def test_a_driver_with_the_patch_is_used(monkeypatch, tmp_path):
-    _package(monkeypatch, tmp_path, ["__init__.py", "leftover.py"])
+    _package(monkeypatch, tmp_path, {"__init__.py": "", "leftover.py": "import os\n\nREVISION = 4\n"})
     assert driver_patches.missing() == []
     driver_patches.require()
 
@@ -35,6 +35,13 @@ def test_a_driver_without_the_patch_is_refused_with_what_to_do(monkeypatch, tmp_
     assert "scripts/setup-agent.sh" in str(failed.value)
 
 
+@pytest.mark.parametrize("text", ["", "REVISION = 3\n", "# REVISION = 4\n"])
+def test_repro_an_older_version_of_the_patch_is_refused(monkeypatch, tmp_path, text):
+    """Review 12-18: the check looked for the patch's file only, so a driver with an older 0003 passed."""
+    _package(monkeypatch, tmp_path, {"__init__.py": "", "leftover.py": text})
+    assert driver_patches.missing() == ["0003-end-what-a-call-leaves-running.patch"]
+
+
 def test_no_driver_found_counts_as_unpatched(monkeypatch):
     monkeypatch.setattr(driver_patches, "_find", lambda name: None)
     assert driver_patches.missing() == list(driver_patches.REQUIRED)
@@ -44,8 +51,10 @@ def test_the_marker_is_the_file_the_patch_adds():
     from pathlib import Path
 
     patch = Path(__file__).parents[2] / "scripts" / "computer-use-patches" / "0003-end-what-a-call-leaves-running.patch"
-    assert "+++ b/interface_adapter/mcp/leftover.py" in patch.read_text()
-    assert driver_patches.REQUIRED == {patch.name: "leftover.py"}
+    text = patch.read_text()
+    assert "+++ b/interface_adapter/mcp/leftover.py" in text
+    assert driver_patches.REQUIRED == {patch.name: ("leftover.py", 4)}
+    assert "+REVISION = 4\n" in text  # the patch in the repository is the revision the bridge asks for
 
 
 def test_each_way_to_the_driver_checks_it(monkeypatch):

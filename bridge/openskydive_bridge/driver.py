@@ -90,7 +90,7 @@ class Driver:
             watching.cancel()
         self._answer_rest("no_task", NO_TASK)
         await self._worker.clear()  # the task ended: what its steps left running ends with it
-        return summary
+        return self._worker.told(summary)
 
     async def close(self) -> None:
         """The desktop belongs to the session, which closes it."""

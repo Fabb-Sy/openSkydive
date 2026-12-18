@@ -187,7 +187,9 @@ class JiuwenAgent(RealAgent):
             while left := self._steering.take():
                 answer = await super().run("\n\n".join(left), conversation_id, on_event, authorize)
             result = "answered"
-            return answer
+            self._task_going = False
+            await self._worker.clear()  # the task ended: what its code left running ends with it
+            return self._worker.told(answer)
         except asyncio.CancelledError:
             result = "stopped"
             raise
@@ -199,7 +201,7 @@ class JiuwenAgent(RealAgent):
             self._task_going = False
             if result == "stopped":
                 self._worker.clear_soon()
-            else:
+            elif result != "answered":
                 await self._worker.clear()
             self._steering.ended()
             log.mark("run_ended", result=result)

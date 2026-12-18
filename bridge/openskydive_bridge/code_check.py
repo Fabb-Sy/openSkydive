@@ -20,6 +20,7 @@ Code that does not parse is left to the driver, which answers it itself.
 """
 
 import ast
+import string
 from dataclasses import dataclass
 
 from .code_loop import loop_refusal, tree_watches_and_clicks
@@ -137,11 +138,18 @@ SAFE_DUNDERS = frozenset(
         "int float complex bytes reversed missing post_init"
     ).split())
 _NAME_DUNDERS = frozenset({"__name__"})
+# Attributes checked by how they are used, so not to be read any other way (getattr, a match pattern): .save writes
+# a file; .format and .format_map read attributes and items by the names in their template.
+_SYNTAX_ONLY = frozenset({"save", "format", "format_map"})
+_FORMATS = ("format", "format_map")
+_FORMAT_FIX = ("build text with an f-string (f\"{x}\") or with a template written in the call whose fields are "
+               "plain: \"{} {name}\".format(a, name=b); fields such as {0.x} or {0[k]} read attributes past this check")
+_SCOPE_FIX = ("assign the name where it is used instead; a function cannot change names outside it here")
 _REACH_FIX = ("computer_use code may not start threads or other programs, load native code, or reach the system "
               "past the computer object: what it left running would act after the call with nobody checking. Do "
               "the step through the computer object, one computer_use call at a time")
-_PRIVATE_FIX = ("use the SDK's public methods and attributes; names that start with _ are open only on objects "
-                "of a class this code defines")
+_PRIVATE_FIX = ("use the SDK's public methods and attributes, and name your own without a leading _ (raw, not "
+                "_raw): which object a private name is read from cannot be told here")
 _DUNDER_FIX = "call the operation itself (len(x), str(x), x == y); this attribute is not open to computer_use code"
 _MODULE_VALUE_FIX = ("use the module's members where they are needed (as {name}.{example}(...)); a module cannot be "
                      "kept in a variable, passed on or returned")
@@ -198,33 +206,14 @@ def _imports(tree: ast.AST, found: list[_Finding]) -> dict[str, str]:
 
 
 class _Reader:
-    """What the names in one code stand for: modules and their members (``of``), objects of the code's own
-    classes (``own``), and in-memory files (``in_memory``)."""
+    """What the names in one code stand for: modules and their members (``of``) and in-memory files
+    (``in_memory``)."""
 
-    def __init__(self, tree: ast.AST, names: dict[str, str]):
+    def __init__(self, tree: ast.AST, names: dict[str, str], parents: dict[int, ast.AST]):
         self.names = names
         self.paths: dict[int, str] = {}
-        classes = {node.name for node in ast.walk(tree) if isinstance(node, ast.ClassDef)}
-        self.own = {"self", "cls"} if classes else set()
-        memory: dict[str, bool] = {}
-        for node in ast.walk(tree):
-            targets: list[tuple[ast.AST, ast.AST]] = []
-            if isinstance(node, ast.Assign):
-                targets = [(target, node.value) for target in node.targets]
-            elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
-                targets = [(node.target, node.value)]
-            elif isinstance(node, (ast.With, ast.AsyncWith)):
-                targets = [(item.optional_vars, item.context_expr) for item in node.items if item.optional_vars]
-            elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension, ast.AugAssign)):
-                targets = [(node.target, None)]
-            for target, value in targets:
-                if isinstance(target, ast.Name):
-                    made = value is not None and self._made_in_memory(value)
-                    memory[target.id] = memory.get(target.id, True) and made
-                    if (isinstance(value, ast.Call) and isinstance(value.func, ast.Name)
-                            and value.func.id in classes):
-                        self.own.add(target.id)
-        self.memory = {name for name, made in memory.items() if made}
+        self.parents = parents
+        self.bindings = _bindings(tree)
 
     def of(self, node: ast.AST) -> str | None:
         """The dotted name of the module or member ``node`` stands for (``re``, ``PIL.Image``,
@@ -246,8 +235,97 @@ class _Reader:
         return isinstance(value, ast.Call) and self.of(value.func) in ("io.BytesIO", "io.StringIO")
 
     def in_memory(self, node: ast.AST | None) -> bool:
-        return node is not None and (self._made_in_memory(node)
-                                     or (isinstance(node, ast.Name) and node.id in self.memory))
+        """``io.BytesIO()`` itself, or a name that is certainly one where ``node`` reads it: every binding of the
+        name in this code makes an in-memory file, and one of them runs before ``node`` in the same scope, in
+        the same block or one around it (review 12-18: a parameter, a later or conditional assignment, or a
+        closure run by a later call, would read another value: an earlier call's, perhaps a path)."""
+        if node is None:
+            return False
+        if self._made_in_memory(node):
+            return True
+        if not isinstance(node, ast.Name):
+            return False
+        made = []
+        for binding in self.bindings.get(node.id, []):
+            statement = self._makes_in_memory(binding)
+            if statement is None:
+                return False
+            made.append(statement)
+        scope = _scope(node, self.parents)
+        return any(_scope(statement, self.parents) is scope and _runs_before(statement, node, self.parents)
+                   for statement in made)
+
+    def _makes_in_memory(self, binding: ast.AST) -> ast.stmt | None:
+        """The statement that binds ``binding`` (a Name stored) to a new in-memory file, else None."""
+        parent = self.parents.get(id(binding))
+        if isinstance(parent, ast.Assign) and binding in parent.targets and self._made_in_memory(parent.value):
+            return parent
+        if (isinstance(parent, ast.AnnAssign) and parent.target is binding and parent.value is not None
+                and self._made_in_memory(parent.value)):
+            return parent
+        if isinstance(parent, ast.withitem) and parent.optional_vars is binding and \
+                self._made_in_memory(parent.context_expr):
+            return self.parents.get(id(parent))
+        return None
+
+
+# Where a name is looked up: a function's body (also a lambda's and a generator's, which run later), a class body,
+# or the code itself. A list, set or dict comprehension runs at once, so it is not one.
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.GeneratorExp, ast.ClassDef)
+
+
+def _scope(node: ast.AST, parents: dict[int, ast.AST]) -> ast.AST | None:
+    at = parents.get(id(node))
+    while at is not None and not isinstance(at, _SCOPES):
+        at = parents.get(id(at))
+    return at
+
+
+def _runs_before(statement: ast.stmt, node: ast.AST, parents: dict[int, ast.AST]) -> bool:
+    """Whether ``statement`` has run whenever ``node`` runs: ``node`` is in its body (a with), or in a statement
+    after it in the same block."""
+    at = node
+    while at is not None:
+        parent = parents.get(id(at))
+        if parent is statement:
+            return isinstance(statement, (ast.With, ast.AsyncWith)) and at in statement.body
+        if parent is not None:
+            for field in ("body", "orelse", "finalbody", "handlers"):
+                block = getattr(parent, field, None)
+                if isinstance(block, list) and statement in block and at in block:
+                    return block.index(statement) < block.index(at)
+        at = parent
+    return False
+
+
+def _bindings(tree: ast.AST) -> dict[str, list[ast.AST]]:
+    """Every node that binds each name, in any scope: assignments, deletions, parameters, imports, function and
+    class names, exception and match captures, global and nonlocal statements."""
+    found: dict[str, list[ast.AST]] = {}
+
+    def add(name: str | None, node: ast.AST) -> None:
+        if name:
+            found.setdefault(name, []).append(node)
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            add(node.id, node)
+        elif isinstance(node, ast.arg):
+            add(node.arg, node)
+        elif isinstance(node, ast.alias):
+            add((node.asname or node.name).split(".")[0], node)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            add(node.name, node)
+        elif isinstance(node, ast.ExceptHandler):
+            add(node.name, node)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)):
+            add(node.name, node)
+        elif isinstance(node, ast.MatchMapping):
+            add(node.rest, node)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            for name in node.names:
+                add(name, node)
+    return found
 
 
 def _file_argument(call: ast.Call) -> ast.AST | None:
@@ -262,7 +340,47 @@ def _plain_getattr(node: ast.Call) -> bool:
         return False
     name = node.args[1]
     return (isinstance(name, ast.Constant) and isinstance(name.value, str) and name.value.isidentifier()
-            and not name.value.startswith("_") and name.value not in _REACH)
+            and not name.value.startswith("_") and name.value not in _REACH and name.value not in _SYNTAX_ONLY)
+
+
+def _attribute_finding(name: str, line: int) -> _Finding | None:
+    """What is wrong with reading the attribute ``name`` of an object whose kind is not known here, else None."""
+    if name.startswith("__"):
+        return None if name in SAFE_DUNDERS else _Finding(line, f"the attribute `{name}` is not allowed", _DUNDER_FIX)
+    if name.startswith("_"):
+        return _Finding(line, f"the private attribute `{name}` is not allowed", _PRIVATE_FIX)
+    if name in _REACH:
+        return _Finding(line, f"`.{name}` is not allowed", _REACH_FIX)
+    return None
+
+
+def _plain_template(template: str) -> bool:
+    """Whether a str.format template only places its arguments: no field reads an attribute or an item."""
+    try:
+        parts = list(string.Formatter().parse(template))
+    except ValueError:
+        return False
+    for _text, field, spec, _conversion in parts:
+        if field is None:
+            continue
+        if "." in field or "[" in field or (spec and not _plain_template(spec)):
+            return False
+    return True
+
+
+def _format_finding(node: ast.Attribute, parent: ast.AST | None) -> _Finding | None:
+    """``.format``/``.format_map``: called on a template written in the call whose fields are plain, or only read
+    (compared, printed, put in an f-string: an image's ``im.format``); else a finding."""
+    called = isinstance(parent, ast.Call) and parent.func is node
+    if called:
+        template = node.value
+        if (node.attr == "format" and isinstance(template, ast.Constant) and isinstance(template.value, str)
+                and _plain_template(template.value)):
+            return None
+    elif isinstance(parent, (ast.Compare, ast.FormattedValue)) or (
+            isinstance(parent, ast.Call) and isinstance(parent.func, ast.Name) and parent.func.id == "print"):
+        return None
+    return _Finding(node.lineno, f"`{ast.unparse(node)}` is not allowed here", _FORMAT_FIX)
 
 
 def outside_note(tree: ast.AST, known: dict[str, str] | None = None) -> str | None:
@@ -270,11 +388,11 @@ def outside_note(tree: ast.AST, known: dict[str, str] | None = None) -> str | No
     names earlier calls' imports bound (``KNOWN``); this code's own imports are added to it when nothing is found."""
     found: list[_Finding] = []
     imported = _imports(tree, found)
-    reader = _Reader(tree, {**(known or {}), **imported})
     parents: dict[int, ast.AST] = {}
     for node in ast.walk(tree):
         for child in ast.iter_child_nodes(node):
             parents[id(child)] = node
+    reader = _Reader(tree, {**(known or {}), **imported}, parents)
     for node in ast.walk(tree):
         parent = parents.get(id(node))
         path = reader.of(node) if isinstance(node, (ast.Name, ast.Attribute)) else None
@@ -288,23 +406,37 @@ def outside_note(tree: ast.AST, known: dict[str, str] | None = None) -> str | No
                     found.append(_Finding(node.lineno, f"`{ast.unparse(node)}` is changed",
                                           "a module's members cannot be changed; use a name of your own"))
                     continue
-            elif node.attr.startswith("__"):
-                if node.attr not in SAFE_DUNDERS:
-                    found.append(_Finding(node.lineno, f"the attribute `{node.attr}` is not allowed", _DUNDER_FIX))
-            elif node.attr.startswith("_"):
-                root = _root(node.value)
-                if root not in reader.own:
-                    found.append(_Finding(node.lineno, f"the private attribute `{node.attr}` is not allowed",
-                                          _PRIVATE_FIX))
-            elif node.attr in _REACH:
-                found.append(_Finding(node.lineno, f"`.{node.attr}` is not allowed", _REACH_FIX))
+            elif (finding := _attribute_finding(node.attr, node.lineno)) is not None:
+                found.append(finding)
+            elif node.attr in _FORMATS:
+                if (finding := _format_finding(node, parent)) is not None:
+                    found.append(finding)
             elif node.attr == "save" and not (isinstance(parent, ast.Call) and parent.func is node):
                 found.append(_Finding(node.lineno, "`.save` is used as a value", _FILE_FIX.format(what=".save")))
-        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
-            if node.id in _NAMES and not (node.id == "getattr" and isinstance(parent, ast.Call)
-                                          and parent.func is node and _plain_getattr(parent)):
+        elif isinstance(node, ast.MatchClass):
+            # case object(__globals__=g) reads that attribute of the subject as obj.__globals__ would (review 12-18).
+            for name in node.kwd_attrs:
+                finding = _attribute_finding(name, node.lineno)
+                if finding is None and name in _SYNTAX_ONLY:
+                    finding = _Finding(node.lineno, f"`{name}=` in a class pattern is not allowed",
+                                       _FILE_FIX.format(what=".save") if name == "save" else _FORMAT_FIX)
+                if finding is not None:
+                    found.append(finding)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)) and isinstance(_scope(node, parents), ast.ClassDef):
+            # An import in a class body makes the module the class's attribute (K.r.enum ...), past the member rules.
+            found.append(_Finding(node.lineno, "an import inside a class body is not allowed",
+                                  "import at the top of the code and use the module's members there"))
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            # A function that changes a name outside it could swap a checked value (an in-memory file) for another,
+            # also when a later call runs it.
+            found.append(_Finding(node.lineno, f"`{type(node).__name__.lower()}` is not allowed", _SCOPE_FIX))
+        elif isinstance(node, ast.Name):
+            if isinstance(node.ctx, ast.Load) and node.id in _NAMES and not (
+                    node.id == "getattr" and isinstance(parent, ast.Call) and parent.func is node
+                    and _plain_getattr(parent)):
                 found.append(_Finding(node.lineno, f"`{node.id}` is not allowed", _NAMES[node.id]))
-            elif node.id.startswith("__") and node.id not in _NAME_DUNDERS:
+            elif node.id.startswith("__") and not (node.id in _NAME_DUNDERS and isinstance(node.ctx, ast.Load)):
+                # Assigned too: __match_args__ or __slots__ in a class body set how attributes are read.
                 found.append(_Finding(node.lineno, f"the name `{node.id}` is not allowed", _DUNDER_FIX))
         elif isinstance(node, ast.Call):
             callee = reader.of(node.func)

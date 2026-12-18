@@ -1,40 +1,46 @@
 What: a computer_use call's code can leave a thread or another program running after the call returns (osascript,
   xdotool, ctypes in a thread), which goes on acting with nobody checking; the SDK refuses only SDK commands after
   a call. This ends them:
-  - at the end of each call the worker reports every thread and child process that is not the driver's own, told
-    by what it is, not by where its code came from (text run through exec, a Timer, a _thread thread running a
-    built-in function, a child started later by a Timer all count): threads against those running when the worker
-    had started, its event loop's executor threads, asyncio's watcher thread for a process the SDK started, and
-    the SDK's session thread by name; processes against those the worker had at start and those the SDK started.
-    The session then kills those processes and resets the worker, and tells the model why.
+  - at the end of each call the worker counts its threads that are not the driver's, told by what they are, not
+    by where their code came from (text run through exec, a Timer, a _thread thread running a built-in function
+    all count): against the threads running when the worker had started, its event loop's executor threads,
+    asyncio's watcher thread for a process the SDK started, and the SDK's session thread by name.
+  - the session lists the processes from outside the worker, so code cannot hide one by changing what the worker
+    reports: on POSIX the worker's process group and its descendants (also a grandchild orphaned by
+    `sh -c "x &"`, which stays in the group, and a child that called setsid, which stays a descendant); on Windows
+    the worker's Job Object. Not the code's: the worker (on Windows also the launcher a virtual environment's
+    python.exe is, by the pid the worker sends once before any code runs, taken only as that launcher's child),
+    the native helper and what it opened (taken only where it fits: a direct child of the worker leading its own
+    session, or macOS's `open` launcher; on Windows a direct child of the worker with the helper's image name),
+    and the console hosts Windows attaches to these.
+  - the session ends those processes, resets the worker and says why in the call's result; it says so too when it
+    could not list them or could not end one, and a reset that could not end one fails (it was a debug log).
   - POSIX: the worker leads its own process group, and a reset kills the group (before, it killed the worker's
-    pid only); so does the worker's own exit (os._exit), once it is reaped, unless its pid then belongs to
-    another process. The native helper leads its own group too, so that it still finishes its cleanup after a
-    reset, as before.
-  - Windows: a reset ends the processes in the worker's Job Object that are not the driver's, then the worker;
-    and at the end of each call the job is listed for such processes too. The driver's: the worker, with the
-    launcher a virtual environment's python.exe is (the worker reports its own pid, a "worker" diagnostic), the
-    native helpers and what they opened (a helper unwinds held input when the worker's end closes its stdin, so
-    it is left to do so), and the console hosts Windows attaches to these. Before, the reset killed the worker only and
-    then waited for the job to empty, which a child the code started kept from happening.
+    pid only), after ending what left it; so does the worker's own exit (os._exit), once it is reaped, unless its
+    pid then belongs to another process. The native helper leads its own group too, so that it still finishes its
+    cleanup after a reset, as before.
+  - Windows: a reset ends the code's processes in the job (not the native helper, which unwinds held input when
+    the worker's end closes its stdin), then the worker. When the worker exits by itself, what its code left in
+    the job is ended the same way, and the wait for the job to empty is bounded (before, a child of the code kept
+    the job open and the reset waiting).
+  - leftover.REVISION, which openSkydive's bridge checks before it uses the driver.
 Default behaviour changed: yes, only for code that leaves threads or processes running: its call is marked an
   error and the worker is reset (its Python variables are cleared). A call that leaves nothing behaves as before.
-Systems: macOS and Linux (process group, child listing: libproc, /proc); Windows (job listing, Toolhelp parent
-  map). Checked on macOS; on Windows the first version (whole job ended) was run, and the second found the
-  venv launcher and console hosts as leftovers on every call, which this version leaves.
+Systems: macOS (libproc), Linux (/proc), Windows (job listing, Toolhelp parent and image map).
 Driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (scripts/computer-use.ref).
 Upstream: issue/PR: TODO (not filed yet).
 Remove when: the pinned commit ends what a call leaves running, upstream.
-Order: independent of 0002 (click-and-read-without-waits, #156): no file in common; applies with or without it.
+Order: independent of 0002 (click-and-read-without-waits): no file in common; applies with or without it.
 Tests added: tests/regression/compatibility/test_worker_job_strays.py (the Windows rule, from the process tree
-  measured there).
+  measured there; the POSIX listing, with real processes).
 Tests changed: two driver test stand-ins for the native helper (a plain child holding its lifetime pipe) start in
   a group of their own, as the helper now does: test_cancel_during_send_drain_preserves_pending_native_cleanup and
   the held-lifetime fixture of tests/fixtures/mcp_worker_errors.py.
-Not covered: on macOS a program that leaves the worker's process group and its children (setsid and a double
-  fork, also open -a, launchctl, osascript asking another app); native threads made through ctypes; on Windows a
-  process started outside the job (WMI, schtasks, COM). openSkydive's bridge refuses code that could do any of
-  these before it runs (code_check.py); this patch is the next line, not a sandbox.
+Not covered: native threads made through ctypes; the thread count, which only the worker can see (code past
+  openSkydive's check could change it); a program that leaves both the worker's process group and its
+  descendants (setsid and a double fork, open -a, launchctl, osascript asking another app); on Windows a process
+  started outside the job (WMI, schtasks, COM). openSkydive's bridge refuses code that could do any of these
+  before it runs (code_check.py); this patch is the next line, not a sandbox.
 
 diff --git a/computer_use_engine/native/connection.py b/computer_use_engine/native/connection.py
 index da4e5ff..7465437 100644
@@ -99,10 +105,10 @@ index 43a49c4..948f488 100644
 +    own(pid)
 diff --git a/interface_adapter/mcp/leftover.py b/interface_adapter/mcp/leftover.py
 new file mode 100644
-index 0000000..3af2dd1
+index 0000000..0351eb7
 --- /dev/null
 +++ b/interface_adapter/mcp/leftover.py
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,229 @@
 +"""What a call's code left running in the worker after it ended: threads and child processes that are not the
 +driver's own.
 +
@@ -117,11 +123,18 @@ index 0000000..3af2dd1
 +  executor (each call's code runs in one, which then waits for the next), asyncio's thread that waits for a
 +  process the SDK started (its native helper), and the threads the driver starts by itself later, by name
 +  (``DRIVER_THREADS``). Every other thread counts, with or without Python frames;
-+- processes: those the worker had when it started, and those the SDK started (``own``: its native helper, an app
-+  launcher). Every other child counts, whenever it was started.
++- processes: listed by the session (below), less those the SDK started (``own``: its native helper, an app
++  launcher). Every other one counts, whenever it was started.
 +
-+Not seen here: native threads made through ctypes; and on macOS a program that left the worker's process group
-+and its children (setsid, a double fork). Both need the code to reach the system past the SDK first.
++Threads can be seen only from inside the worker, so they are counted there. Processes are listed by the session,
++from outside the worker (``posix_strays``, ``job_strays``): code that got past openSkydive's check could change
++what the worker reports, but not the process table. The worker's report says only which processes the SDK started
++(``owned``), and the session takes that only for a process whose place fits (a direct child of the worker that
++leads its own session, as the native helper does; macOS's ``open`` launcher).
++
++Not seen: native threads made through ctypes; a program that left both the worker's process group and its
++descendants (setsid and a double fork, ``open -a``, ``launchctl``); on Windows one started outside the worker's job
++(WMI, schtasks, COM). All need the code to reach the system past the SDK first.
 +"""
 +
 +import _thread
@@ -135,10 +148,13 @@ index 0000000..3af2dd1
 +# default executor (asyncio.to_thread), told apart by that executor.
 +DRIVER_THREADS = frozenset({"computer-use-session"})
 +
++# openSkydive's patch 0003, as its bridge checks for it (bridge/openskydive_bridge/driver_patches.py): raised with
++# each change to the patch that the bridge relies on.
++REVISION = 4
++
 +# Processes the SDK itself started from the worker (its native helper, an app launcher): not the code's.
 +OWNED: set[int] = set()
 +_STARTED_THREADS: set[int] = set()
-+_STARTED_CHILDREN: set[int] = set()
 +
 +
 +def own(pid: int | None) -> None:
@@ -150,8 +166,6 @@ index 0000000..3af2dd1
 +    """What runs once the worker has started and set itself up, before its first call: the driver's."""
 +    _STARTED_THREADS.clear()
 +    _STARTED_THREADS.update(thread.ident for thread in threading.enumerate())
-+    _STARTED_CHILDREN.clear()
-+    _STARTED_CHILDREN.update(_children())
 +
 +
 +def _waits_for_owned(thread: threading.Thread) -> bool:
@@ -191,57 +205,22 @@ index 0000000..3af2dd1
 +    return max(len(framed), _thread._count() - started_drivers)
 +
 +
-+def _children_macos() -> set[int]:
-+    import ctypes
-+
-+    libproc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
-+    size = 256
-+    while True:
-+        buffer = (ctypes.c_int * size)()
-+        count = libproc.proc_listchildpids(os.getpid(), buffer, ctypes.sizeof(buffer))
-+        if count < 0:
-+            return set()
-+        # The call returns the number of pids on macOS 14+; older systems returned bytes.
-+        pids = count if count <= size else count // ctypes.sizeof(ctypes.c_int)
-+        if pids < size:
-+            return {buffer[i] for i in range(pids) if buffer[i] > 0}
-+        size *= 4
-+
-+
-+def _children_linux() -> set[int]:
-+    pids = set()
-+    try:
-+        for task in os.listdir("/proc/self/task"):
-+            with open(f"/proc/self/task/{task}/children") as children:
-+                pids.update(int(pid) for pid in children.read().split())
-+    except OSError:
-+        return set()
-+    return pids
-+
-+
-+def _children() -> set[int]:
-+    if sys.platform == "darwin":
-+        return _children_macos()
-+    if sys.platform.startswith("linux"):
-+        return _children_linux()
-+    return set()  # Windows: the session lists the worker's Job Object instead (session.py)
-+
-+
-+def children() -> set[int]:
-+    """The worker's child processes that are not the driver's (see the module)."""
-+    return _children() - _STARTED_CHILDREN - OWNED
-+
-+
-+def job_strays(members, processes, workers, helpers):
++def job_strays(members, processes, spawned, reported, helpers, helper_image=None):
 +    """Windows: the processes in the worker's job that are not the driver's, from a listing of the job (``members``)
 +    and of all processes (``processes``: {pid: (parent, image name)}).
 +
-+    The driver's: the worker as spawned and as it reports itself (``workers``; a virtual environment's python.exe is
-+    a launcher that starts the real interpreter as its child) and every process between them; the native helpers
-+    (``helpers``) and what they started, as an app opened; and the console host Windows attaches to any of those."""
++    The driver's: the process spawned as the worker and the worker as it reported itself before any code ran
++    (``reported``; a virtual environment's python.exe is a launcher that starts the real interpreter as its child),
++    taken only as that launcher's child; the native helpers (``helpers``, from the SDK's connection diagnostic),
++    taken only as a direct child of the worker with the helper's image name (``helper_image``), and what they
++    started, as an app opened; and the console host Windows attaches to any of those."""
 +    def parent(pid):
 +        entry = processes.get(pid)
 +        return entry[0] if entry else None
++
++    def image(pid):
++        entry = processes.get(pid)
++        return entry[1] if entry else ""
 +
 +    def chain(pid):
 +        seen = []
@@ -250,24 +229,117 @@ index 0000000..3af2dd1
 +            pid = parent(pid)
 +        return seen
 +
-+    workers = {pid for pid in workers if pid is not None}
-+    drivers = set(workers)
-+    for pid in workers:  # from the real worker up to the one spawned: the launchers between them
-+        path = chain(pid)
-+        for spawned in workers:
-+            if spawned in path:
-+                drivers.update(path[: path.index(spawned) + 1])
++    worker = reported if reported is not None and parent(reported) == spawned else spawned
++    drivers = {spawned, worker}
++    helpers = {pid for pid in helpers if parent(pid) == worker
++               and (helper_image is None or image(pid) == helper_image.lower())}
 +    stray = set()
-+    for pid in set(members) - drivers - set(helpers):
++    for pid in set(members) - drivers - helpers:
 +        if any(at in helpers for at in chain(pid)[1:]):
 +            continue  # a helper's (it unwinds held input once the worker ends; what it opened stays)
-+        name = (processes.get(pid) or (None, ""))[1]
-+        if name == "conhost.exe" and parent(pid) in drivers | set(helpers):
++        if image(pid) == "conhost.exe" and parent(pid) in drivers | helpers:
 +            continue
 +        stray.add(pid)
 +    return stray
++
++
++def _libproc():
++    import ctypes
++
++    return ctypes, ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
++
++
++def _macos_list(function, argument) -> set[int]:
++    ctypes, libproc = _libproc()
++    size = 256
++    while True:
++        buffer = (ctypes.c_int * size)()
++        count = getattr(libproc, function)(argument, buffer, ctypes.sizeof(buffer))
++        if count < 0:
++            raise OSError(ctypes.get_errno(), f"{function} failed")
++        # The calls return the number of pids on macOS 14+; older systems returned bytes.
++        pids = count if count <= size else count // ctypes.sizeof(ctypes.c_int)
++        if pids < size:
++            return {buffer[i] for i in range(pids) if buffer[i] > 0}
++        size *= 4
++
++
++def _macos_path(pid: int) -> str:
++    ctypes, libproc = _libproc()
++    buffer = ctypes.create_string_buffer(4096)
++    return buffer.value.decode(errors="replace") if libproc.proc_pidpath(pid, buffer, 4096) > 0 else ""
++
++
++def _macos_table(worker: int) -> tuple[set[int], set[int]]:
++    """The worker's process group and its descendants; and its direct children."""
++    found = _macos_list("proc_listpgrppids", worker)
++    direct = _macos_list("proc_listchildpids", worker)
++    todo = list(direct)
++    found |= direct
++    while todo:
++        for child in _macos_list("proc_listchildpids", todo.pop()):
++            if child not in found:
++                found.add(child)
++                todo.append(child)
++    return found, direct
++
++
++def _linux_table(worker: int) -> tuple[set[int], set[int]]:
++    parents: dict[int, int] = {}
++    group = set()
++    for name in os.listdir("/proc"):
++        if not name.isdigit():
++            continue
++        try:
++            with open(f"/proc/{name}/stat", "rb") as stat:
++                fields = stat.read().rsplit(b")", 1)[1].split()
++        except OSError:
++            continue  # it ended meanwhile
++        pid, parent, pgid = int(name), int(fields[1]), int(fields[2])
++        parents[pid] = parent
++        if pgid == worker:
++            group.add(pid)
++    children: dict[int, set[int]] = {}
++    for pid, parent in parents.items():
++        children.setdefault(parent, set()).add(pid)
++    found, todo = set(group), [worker]
++    while todo:
++        for child in children.get(todo.pop(), ()):
++            if child not in found:
++                found.add(child)
++                todo.append(child)
++    return found, children.get(worker, set())
++
++
++def posix_strays(worker: int, owned) -> set[int]:
++    """POSIX, from outside the worker: what its code left running. The worker's process group (its pid: it leads a
++    session of its own) with what left it but is still a descendant (setsid), and what left the descendants but not
++    the group (a grandchild orphaned by ``sh -c "x &"``); less the worker and the processes the SDK started
++    (``owned``, as the worker reports them, taken only for a direct child of the worker that leads its own session,
++    as the native helper does, or is macOS's ``open`` launcher of it), with what they started. Raises OSError when
++    the processes cannot be listed."""
++    found, direct = _macos_table(worker) if sys.platform == "darwin" else _linux_table(worker)
++    found.discard(worker)
++    sdk = set()
++    for pid in set(owned) & direct:
++        try:
++            leads = os.getsid(pid) == pid
++        except OSError:
++            continue
++        if leads or (sys.platform == "darwin" and _macos_path(pid) == "/usr/bin/open"):
++            sdk.add(pid)
++    if not sdk:
++        return found
++    table = _macos_table if sys.platform == "darwin" else _linux_table
++    for pid in list(sdk):
++        try:
++            under, _ = table(pid)
++        except OSError:
++            continue
++        sdk |= under
++    return found - sdk
 diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
-index b4c172e..20d83b5 100644
+index b4c172e..0695738 100644
 --- a/interface_adapter/mcp/runtime.py
 +++ b/interface_adapter/mcp/runtime.py
 @@ -18,6 +18,8 @@ import sys
@@ -283,10 +355,10 @@ index b4c172e..20d83b5 100644
          scope = application_activity_scope.get()
          if scope:
              result["activityRetained"] = self.executor.has_activity_scope(scope)
++        # Threads are seen only from here; the processes are listed by the session, from outside (leftover.py).
 +        threads = _leftover.threads()
-+        pids = sorted(_leftover.children())
-+        if threads or pids:
-+            result["leftover"] = {"threads": threads, "processes": len(pids), "pids": pids}
++        if threads or _leftover.OWNED:
++            result["leftover"] = {"threads": threads, "owned": sorted(_leftover.OWNED)}
          self.send(result)
          return result
  
@@ -302,7 +374,7 @@ index b4c172e..20d83b5 100644
          messages.send(dict(ready=True))
          await writer.drain()
 diff --git a/interface_adapter/mcp/session.py b/interface_adapter/mcp/session.py
-index 6024dba..6e86a1c 100644
+index 6024dba..5e8cb2c 100644
 --- a/interface_adapter/mcp/session.py
 +++ b/interface_adapter/mcp/session.py
 @@ -6,6 +6,7 @@
@@ -313,7 +385,7 @@ index 6024dba..6e86a1c 100644
  import socket
  import sys
  from collections import deque
-@@ -29,6 +30,33 @@ from .worker_transport import (
+@@ -29,6 +30,47 @@ from .worker_transport import (
  CLEANUP_TIMEOUT_SECONDS = 5
  
  RESET_NOTICE = "Execution session cleared. Python variables and handles cleared."
@@ -321,6 +393,20 @@ index 6024dba..6e86a1c 100644
 +    "The code left {what} running after it ended. The worker was reset to end them: Python variables and handles "
 +    "cleared. Do not start threads or other programs in computer_use code."
 +)
++# What the session could not do about it is said too, never left to a log (review 12-18).
++LEFTOVER_UNLISTED = "The driver could not list the processes the code may have left; it reset the worker to be safe."
++LEFTOVER_NOT_ENDED = "The driver could not end {count} of the processes the code left: they may still be running."
++
++
++def _helper_image():
++    """The native helper's image name on Windows (computer-use-driver.exe), to tell it in the worker's job; None
++    when not known (a driver given in its place, as in tests)."""
++    try:
++        from computer_use.paths import native_driver
++
++        return os.path.basename(native_driver()["command"]).lower() or None
++    except Exception:  # noqa: BLE001 - not known: the helpers are taken by their place alone
++        return None
 +
 +
 +def _kill_group(child):
@@ -347,27 +433,42 @@ index 6024dba..6e86a1c 100644
  USER_STOP_NOTICE = "Execution stopped by the user (Esc)."
  
  _LOG = logging.getLogger(__name__)
-@@ -71,6 +99,9 @@ class ExecutionSession:
+@@ -71,6 +113,10 @@ class ExecutionSession:
          self.timeout_ms, self.on_preview = timeout_ms, on_preview
          self.preview_stream = None
          self._child = self._pending = self._retiring = self._resetting = self._exited = None
 +        self._job = None  # Windows: the worker's Job Object
 +        self._helpers: set[int] = set()  # the native helpers the worker's SDK started (their connection diagnostic)
 +        self._worker_pid = None  # the worker as it reports itself: on Windows a venv's python.exe is a launcher
++        self._owned: set[int] = set()  # the processes the worker's SDK started, as the worker reports them
          self._writer = self._reader = None
          self._closed = self._starting = False
          self._start_task = None
-@@ -401,6 +432,9 @@ class ExecutionSession:
+@@ -401,12 +447,22 @@ class ExecutionSession:
  
              def spawned(child, job, listener):
                  self._child = child
 +                self._job = job
 +                self._helpers = set()
 +                self._worker_pid = None
++                self._owned = set()
                  worker.attach(child)
  
                  async def exited():
-@@ -454,6 +488,7 @@ class ExecutionSession:
+                     try:
+                         await worker.exited
+-                        await job.wait_empty()
++                        # The worker ended by itself too (os._exit): what its code left in the job ends here, not
++                        # with the job's close, so the native helper still unwinds held input first.
++                        self._end_leftovers(child)
++                        try:
++                            await asyncio.wait_for(job.wait_empty(), CLEANUP_TIMEOUT_SECONDS)
++                        except TimeoutError:
++                            _LOG.warning("The worker's job did not empty; closing it ends what is left.")
+                     finally:
+                         job.close()
+                         await listener.wait_closed()
+@@ -454,6 +510,7 @@ class ExecutionSession:
                  stderr=asyncio.subprocess.PIPE,
                  pass_fds=(child_socket.fileno(), life_write),
                  env=env,
@@ -375,16 +476,17 @@ index 6024dba..6e86a1c 100644
              )
          except BaseException:
              parent_value.close()
-@@ -463,6 +498,8 @@ class ExecutionSession:
+@@ -463,6 +520,9 @@ class ExecutionSession:
              child_socket.close()
              os.close(life_write)
          self._child = child
 +        self._helpers = set()
 +        self._worker_pid = None
++        self._owned = set()
          worker.attach(child)
          parent_value.setblocking(False)
          self._reader, self._writer = await asyncio.open_connection(sock=parent_value, limit=12 * 1024 * 1024)
-@@ -474,6 +511,7 @@ class ExecutionSession:
+@@ -474,6 +534,7 @@ class ExecutionSession:
          async def exited():
              try:
                  await worker.exited
@@ -392,94 +494,117 @@ index 6024dba..6e86a1c 100644
                  while await lifetime.read(65536):
                      pass
              finally:
-@@ -529,6 +567,10 @@ class ExecutionSession:
+@@ -529,6 +590,11 @@ class ExecutionSession:
                              _LOG.debug("Worker cleanup or notification did not complete.", exc_info=True)
                  elif "diagnostic" in message:
                      event = message["diagnostic"]
 +                    if isinstance(event, dict) and event.get("kind") == "connection" and type(event.get("pid")) is int:
 +                        self._helpers.add(event["pid"])  # the SDK's native helper (computer_use_engine/native)
-+                    if isinstance(event, dict) and event.get("kind") == "worker" and type(event.get("pid")) is int:
-+                        self._worker_pid = event["pid"]  # runtime.main, at its start
++                    if (isinstance(event, dict) and event.get("kind") == "worker" and type(event.get("pid")) is int
++                            and self._worker_pid is None):
++                        self._worker_pid = event["pid"]  # runtime.main's, sent before any code runs; not a later one
                      if isinstance(event, dict):
                          self._journal.record({**event, "executionId": message.get("executionId")})
                          pending = self._pending
-@@ -568,7 +610,28 @@ class ExecutionSession:
+@@ -568,7 +634,28 @@ class ExecutionSession:
                          not is_output(block) for block in message["content"]
                      ):
                          raise ValueError("Execution process returned invalid output.")
 +                    left = message.pop("leftover", None)
-+                    if os.name == "nt":
-+                        stray = self._job_leftovers(child)
-+                        if stray:
-+                            left = dict(left or {}, processes=len(stray))
-+                    if left:
-+                        parts = [f"{left.get(kind, 0)} {kind}" for kind in ("threads", "processes") if left.get(kind)]
-+                        message["content"].append({"type": "text", "text": LEFTOVER_NOTICE.format(what=" and ".join(parts))})
++                    left = left if isinstance(left, dict) else {}
++                    threads = left.get("threads") if type(left.get("threads")) is int else 0
++                    self._owned = {pid for pid in left.get("owned", ()) if type(pid) is int and pid > 1}
++                    stray = self._leftovers(child)  # listed here, from outside the worker (leftover.py)
++                    notes = []
++                    if stray is None:
++                        notes.append(LEFTOVER_UNLISTED)
++                    elif stray or threads:
++                        parts = [f"{count} {kind}" for kind, count in (("threads", threads), ("processes", len(stray)))
++                                 if count]
++                        notes.append(LEFTOVER_NOTICE.format(what=" and ".join(parts)))
++                        not_ended = self._end(child, stray)
++                        if not_ended:
++                            notes.append(LEFTOVER_NOT_ENDED.format(count=not_ended))
++                    for note in notes:
++                        message["content"].append({"type": "text", "text": note})
++                    if notes:
 +                        message["isError"] = True
                      self._finish(message)
-+                    if left:
-+                        # A child that left the worker's process group (setsid) is not killed with the group.
-+                        for pid in left.get("pids", ()) if os.name != "nt" else ():
-+                            if isinstance(pid, int) and pid > 1:
-+                                try:
-+                                    os.killpg(pid, signal.SIGKILL)
-+                                except OSError:
-+                                    try:
-+                                        os.kill(pid, signal.SIGKILL)
-+                                    except OSError:
-+                                        pass
++                    if notes:
 +                        self.reset("The code left threads or processes running after it ended.")
          except Exception as failure:
              error = failure
          if self._child is not child:
-@@ -683,6 +746,31 @@ class ExecutionSession:
+@@ -683,6 +770,52 @@ class ExecutionSession:
          if not pending["future"].done():
              pending["future"].set_result(result)
  
-+    def _job_leftovers(self, child):
-+        """Windows: the processes in the worker's job that its code started (leftover.job_strays: all but the worker
-+        with its launcher, the native helpers with what they started, and their console hosts); empty when the job
-+        cannot be listed."""
-+        job = self._job
-+        if job is None or not hasattr(job, "pids") or child is None:
++    def _leftovers(self, child):
++        """The processes the code left: not the worker's, not the SDK's (leftover.py); None when they cannot be
++        listed. POSIX: the worker's process group and descendants; Windows: the worker's Job Object."""
++        if child is None:
 +            return set()
++        from . import leftover as _leftover
++
 +        try:
-+            from . import leftover as _leftover
++            if os.name != "nt":
++                return _leftover.posix_strays(child.pid, self._owned)
++            job = self._job
++            if job is None or not hasattr(job, "pids"):
++                return None
 +            from .windows_worker import parents
 +
-+            members, parent = job.pids(), parents()  # {pid: (parent, image name)}
++            members, table = job.pids(), parents()  # {pid: (parent, image name)}
 +        except OSError:
-+            _LOG.debug("Worker job listing did not complete.", exc_info=True)
-+            return set()
-+        return _leftover.job_strays(members, parent, {child.pid, self._worker_pid}, self._helpers)
++            _LOG.warning("The worker's processes could not be listed.", exc_info=True)
++            return None
++        return _leftover.job_strays(members, table, child.pid, self._worker_pid, self._helpers, _helper_image())
 +
-+    def _end_job_leftovers(self, child):
-+        job = self._job
-+        for pid in self._job_leftovers(child):
++    def _end(self, child, pids):
++        """End ``pids`` (what the code left); how many could not be ended."""
++        failed = 0
++        for pid in pids:
 +            try:
-+                job.end(pid)
++                if os.name == "nt":
++                    self._job.end(pid)
++                else:
++                    os.kill(pid, signal.SIGKILL)
++            except ProcessLookupError:
++                pass  # it ended meanwhile
 +            except OSError:
-+                _LOG.debug("Ending a process in the worker's job did not complete.", exc_info=True)
++                _LOG.warning("A process the code left could not be ended.", exc_info=True)
++                failed += 1
++        return failed
++
++    def _end_leftovers(self, child):
++        """At a reset or the worker's exit: end what the code left that a kill of the worker's group would not
++        reach (POSIX: what left the group; Windows: anything in the job but the helpers'). A problem, or None."""
++        stray = self._leftovers(child)
++        if stray is None:
++            return "Leftover processes: could not be listed."
++        failed = self._end(child, stray)
++        return f"Leftover processes: {failed} could not be ended." if failed else None
 +
      def reset(self, reason="Execution reset requested."):
          if self._resetting is not None:
              return asyncio.shield(self._resetting)
-@@ -705,8 +793,13 @@ class ExecutionSession:
+@@ -705,7 +838,15 @@ class ExecutionSession:
              worker.stop_startup()
          starting = self._start_task
          child, self._child = self._child, None
--        if child is not None and child.returncode is None:
++        ended = None
+         if child is not None and child.returncode is None:
++            # What the code left ends first, while it is still found from the worker: what left the worker's group
++            # (POSIX), or anything in its job (Windows) but the native helper, which unwinds held input when the
++            # worker's end closes its stdin. exited() then finds the job empty.
++            ended = self._end_leftovers(child)
 +        if child is not None and os.name != "nt":
 +            _kill_group(child)
 +        elif child is not None and child.returncode is None:
              try:
-+                # What the code started in the worker's job ends first; the native helper does not, as it unwinds
-+                # held input when the worker's end closes its stdin. exited() then finds the job empty.
-+                self._end_job_leftovers(child)
                  child.kill()
              except ProcessLookupError:
-                 _LOG.debug("Worker cleanup or notification did not complete.", exc_info=True)
-@@ -736,7 +829,7 @@ class ExecutionSession:
+@@ -736,7 +877,7 @@ class ExecutionSession:
                  late_worker.stop_startup()
              if late is not None and late.returncode is None:
                  try:
@@ -488,6 +613,15 @@ index 6024dba..6e86a1c 100644
                  except ProcessLookupError:
                      _LOG.debug("Worker cleanup or notification did not complete.", exc_info=True)
              if self._writer is not None:
+@@ -764,6 +905,8 @@ class ExecutionSession:
+                 failure = "Native cleanup: pending. Capture stop: unknown."
+             except Exception as error:
+                 failure = str(error)
++            if ended is not None:
++                failure = ended if failure is None else f"{failure}\n{ended}"
+             if retired is None or retired.done():
+                 if self._retiring is retired:
+                     self._retiring = None
 diff --git a/interface_adapter/mcp/windows_worker.py b/interface_adapter/mcp/windows_worker.py
 index 3754ad3..1342a7c 100644
 --- a/interface_adapter/mcp/windows_worker.py
@@ -623,56 +757,138 @@ index 1dfd74b..f9adb38 100644
                  await asyncio.wait_for(entered.wait(), 3)
 diff --git a/tests/regression/compatibility/test_worker_job_strays.py b/tests/regression/compatibility/test_worker_job_strays.py
 new file mode 100644
-index 0000000..4849337
+index 0000000..e20f20c
 --- /dev/null
 +++ b/tests/regression/compatibility/test_worker_job_strays.py
-@@ -0,0 +1,49 @@
-+"""Windows: which processes in the worker's job a call's code left (interface_adapter/mcp/leftover.job_strays).
+@@ -0,0 +1,131 @@
++"""Which processes a call's code left, as the session lists them from outside the worker
++(interface_adapter/mcp/leftover.py).
 +
-+Measured on Windows (12-18): a virtual environment's python.exe is a launcher that starts the real interpreter as
-+its child, and Windows attaches a conhost.exe to console processes; both are in the job and are the driver's."""
++Windows, measured on a Windows machine (12-18): a virtual environment's python.exe is a launcher that starts the
++real interpreter as its child, and Windows attaches a conhost.exe to console processes; both are in the job and
++are the driver's. POSIX: the worker's process group and descendants, run here with real processes."""
 +
-+from interface_adapter.mcp.leftover import job_strays
++import os
++import signal
++import subprocess
++import sys
++import time
++
++import pytest
++
++from interface_adapter.mcp.leftover import job_strays, posix_strays
 +
 +LAUNCHER, WORKER, HELPER, HELPER_CONSOLE, LAUNCHER_CONSOLE, SERVER = 6080, 7780, 10468, 5456, 9872, 100
++IMAGE = "computer-use-driver.exe"
 +TREE = {
 +    LAUNCHER: (SERVER, "python.exe"),
 +    WORKER: (LAUNCHER, "python.exe"),
-+    HELPER: (WORKER, "computer-use-driver.exe"),
++    HELPER: (WORKER, IMAGE),
 +    HELPER_CONSOLE: (HELPER, "conhost.exe"),
 +    LAUNCHER_CONSOLE: (LAUNCHER, "conhost.exe"),
 +}
 +DRIVERS = {LAUNCHER, WORKER, HELPER, HELPER_CONSOLE, LAUNCHER_CONSOLE}
 +
 +
++def strays(members, tree=TREE, reported=WORKER, helpers=(HELPER,), image=IMAGE):
++    return job_strays(members, tree, LAUNCHER, reported, set(helpers), image)
++
++
 +def test_the_launcher_the_worker_the_helper_and_their_consoles_are_the_driver_s():
-+    assert job_strays(DRIVERS, TREE, {LAUNCHER, WORKER}, {HELPER}) == set()
++    assert strays(DRIVERS) == set()
 +
 +
 +def test_before_any_helper_the_launcher_chain_is_still_the_driver_s():
 +    tree = {pid: entry for pid, entry in TREE.items() if pid in (LAUNCHER, WORKER, LAUNCHER_CONSOLE)}
-+    assert job_strays(set(tree), tree, {LAUNCHER, WORKER}, set()) == set()
++    assert strays(set(tree), tree, helpers=()) == set()
 +
 +
 +def test_what_the_code_started_is_a_stray_with_its_own_console():
 +    tree = {**TREE, 1: (WORKER, "python.exe"), 2: (1, "conhost.exe"), 3: (1, "cmd.exe")}
-+    assert job_strays(DRIVERS | {1, 2, 3}, tree, {LAUNCHER, WORKER}, {HELPER}) == {1, 2, 3}
++    assert strays(DRIVERS | {1, 2, 3}, tree) == {1, 2, 3}
 +
 +
 +def test_an_app_the_helper_opened_is_left_to_it():
 +    tree = {**TREE, 4: (HELPER, "notepad.exe")}
-+    assert job_strays(DRIVERS | {4}, tree, {LAUNCHER, WORKER}, {HELPER}) == set()
++    assert strays(DRIVERS | {4}, tree) == set()
 +
 +
 +def test_a_console_host_of_another_process_is_not_the_driver_s():
 +    tree = {**TREE, 5: (WORKER, "python.exe"), 6: (5, "conhost.exe")}
-+    assert job_strays(DRIVERS | {6}, tree, {LAUNCHER, WORKER}, {HELPER}) == {6}
++    assert strays(DRIVERS | {6}, tree) == {6}
 +
 +
 +def test_without_the_worker_s_own_pid_its_interpreter_counts():
-+    """A worker that did not report itself: its interpreter under the launcher is not taken for the driver's."""
-+    assert job_strays(DRIVERS, TREE, {LAUNCHER, None}, {HELPER}) == {WORKER}
++    """A worker that did not report itself: its interpreter under the launcher is not taken for the driver's, nor
++    a helper under that interpreter."""
++    assert strays(DRIVERS, reported=None) == {WORKER, HELPER, HELPER_CONSOLE}
++
++
++def test_a_worker_reported_out_of_place_is_not_taken():
++    """Review 12-18: code past the check could report its own process as the worker; one that is not the
++    launcher's child is not taken, and the real interpreter then counts too."""
++    tree = {**TREE, 7: (WORKER, "python.exe")}
++    assert strays(DRIVERS | {7}, tree, reported=7) == {WORKER, HELPER, HELPER_CONSOLE, 7}
++
++
++def test_a_helper_reported_out_of_place_or_by_another_image_is_not_taken():
++    tree = {**TREE, 8: (WORKER, "python.exe"), 9: (8, IMAGE)}
++    assert strays(DRIVERS | {8, 9}, tree, helpers=(HELPER, 8, 9)) == {8, 9}
 +
 +
 +def test_a_process_gone_from_the_listing_is_still_counted_once():
-+    assert job_strays({LAUNCHER, WORKER, 7}, TREE, {LAUNCHER, WORKER}, set()) == {7}
++    assert strays({LAUNCHER, WORKER, 7}, helpers=()) == {7}
++
++
++posix = pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
++
++
++def _worker(script):
++    """A stand-in worker leading its own session, running ``script``; its pid once it has said it is ready."""
++    child = subprocess.Popen([sys.executable, "-c", script], start_new_session=True, stdout=subprocess.PIPE)
++    assert child.stdout.readline().strip() == b"ready"
++    return child
++
++
++def _done(child):
++    try:
++        os.killpg(child.pid, signal.SIGKILL)
++    except OSError:
++        pass
++    child.wait()
++
++
++@posix
++def test_a_grandchild_orphaned_in_the_worker_s_group_is_found():
++    """Review 12-18: `sh -c "sleep 999 &"` leaves the sleep to init; it stays in the worker's process group."""
++    child = _worker("import subprocess, time\nsubprocess.run(['sh', '-c', 'sleep 60 &'])\nprint('ready', flush=True)"
++                    "\ntime.sleep(60)")
++    try:
++        found = posix_strays(child.pid, set())
++        assert len(found) == 1
++        pid = next(iter(found))
++        assert os.getpgid(pid) == child.pid
++    finally:
++        _done(child)
++
++
++@posix
++def test_the_sdk_s_helper_is_taken_only_in_its_place():
++    script = ("import subprocess, time\n"
++              "helper = subprocess.Popen(['sleep', '60'], start_new_session=True)\n"
++              "plain = subprocess.Popen(['sleep', '60'])\n"
++              "print(helper.pid, plain.pid, flush=True)\ntime.sleep(60)")
++    child = subprocess.Popen([sys.executable, "-c", script], start_new_session=True, stdout=subprocess.PIPE)
++    helper, plain = (int(pid) for pid in child.stdout.readline().split())
++    try:
++        assert posix_strays(child.pid, {helper}) == {plain}
++        # the plain child reported as the SDK's: it does not lead a session of its own, so it is not taken
++        assert posix_strays(child.pid, {helper, plain}) == {plain}
++        assert posix_strays(child.pid, set()) == {helper, plain}
++    finally:
++        _done(child)
++        for pid in (helper, plain):
++            try:
++                os.kill(pid, signal.SIGKILL)
++            except OSError:
++                pass

@@ -90,7 +90,7 @@ def test_every_finding_is_told_at_once_in_line_order():
     "for i in range(3):\n    app.scroll(direction='down')\n    print(app.read().text)",
     "try:\n    app.element(4).click()\nexcept ComputerUseError as e:\n    print(e)",
     "class Box:\n    def __init__(self, x):\n        self.x = x\nprint(Box(1).x)",
-    "x = '{0.__class__}'.format(1)",  # text only: format gives back a string, not the object
+    "x = '{0} and {name:>{width}}'.format(1, name='n', width=4)",  # the template only places its arguments
     "print_image(captured_image_1)",
 ])
 def test_ordinary_code_is_let_through(code):
@@ -415,6 +415,9 @@ async def test_repro_a_stop_with_no_task_going_resets_the_worker(leftover, monke
     await overlay.until("done")
     await _until(lambda: driver.resets == 1)
     assert await driver.settled() > 0  # the failed reset left it clicking
+    from openskydive_bridge.code_loop import NOT_CLEARED_TOLD
+
+    assert NOT_CLEARED_TOLD in overlay.of("done")[0].fields["summary"]  # the user is told it was not confirmed
     await overlay.send("stop", task="t1")
     await _until(lambda: driver.resets == 2)
     assert await driver.settled() == 0
@@ -454,6 +457,47 @@ async def test_a_driven_step_after_a_pause_is_told_the_variables_are_gone():
     await driven.answered(2)
     assert driven.answer(2).content[0] == {"type": "text", "text": CLEARED_SAID}
     assert all(block.get("text") != CLEARED_SAID for block in driven.answer(1).content)
+
+
+async def test_repro_a_reset_the_driver_did_not_confirm_is_told_and_tried_again():
+    """Review 12-18: a failed reset between calls was only logged. The model is told with the next call, the user
+    with the task's summary, each once, and the next call first tries the reset again."""
+    from openskydive_bridge.code_loop import NOT_CLEARED_SAID, NOT_CLEARED_TOLD
+
+    answers = [SimpleNamespace(isError=True), SimpleNamespace(isError=False)]
+    resets = []
+
+    async def reset():
+        resets.append(1)
+        return answers.pop(0)
+
+    worker = Worker(reset)
+    await worker.running(lambda: asyncio.sleep(0))
+    await worker.clear()
+    assert worker.unconfirmed and resets == [1]
+    assert worker.cleared_note() == NOT_CLEARED_SAID and worker.cleared_note() is None
+    assert worker.told("Done.") == f"Done.\n\n{NOT_CLEARED_TOLD}" and worker.told("Done.") == "Done."
+    await worker.running(lambda: asyncio.sleep(0))  # tries again first, and the driver confirms this time
+    assert resets == [1, 1] and not worker.unconfirmed
+
+
+async def test_repro_a_confirmed_reset_forgets_the_earlier_imports_and_a_failed_one_keeps_them():
+    """Review 12-18: KNOWN outlived a reset, so a later `r = 5` was refused as a module used as a value."""
+    from openskydive_bridge import code_check
+
+    answers = [SimpleNamespace(isError=True), SimpleNamespace(isError=False)]
+
+    async def reset():
+        return answers.pop(0)
+
+    assert check("import re as r", known=code_check.KNOWN) is None
+    worker = Worker(reset)
+    await worker.running(lambda: asyncio.sleep(0))
+    await worker.clear()
+    assert code_check.KNOWN == {"r": "re"}  # not confirmed: `r` may still be the module there
+    await worker.clear(again=True)
+    assert code_check.KNOWN == {}
+    assert check("r = 5\nprint(r)", known=code_check.KNOWN) is None
 
 
 async def test_a_worker_without_a_reset_clears_nothing():
@@ -512,7 +556,10 @@ def test_an_earlier_calls_import_is_known_to_a_later_call():
     "print(hasattr(obj, 'name'))",
     "if __name__ == '__main__':\n    print(1)",
     "print(x.__len__(), f.__name__)",
-    "class A:\n    def __init__(self):\n        self._raw = 1\n    def get(self):\n        return self._raw\na = A()\nprint(a._raw)",
+    "class A:\n    def __init__(self):\n        self.raw = 1\n    def get(self):\n        return self.raw\na = A()\nprint(a.raw)",
+    "from PIL import Image\nim = Image.new('RGB', (1, 1))\nprint(im.format, f'{im.format}', im.format == 'PNG')",
+    "import io\ndef png(im):\n    buf = io.BytesIO()\n    im.save(buf, 'PNG')\n    return buf.getvalue()",
+    "import io\ntry:\n    buf = io.BytesIO(); im.save(buf, format='PNG')\nexcept Exception as e:\n    print(e)",
     "class B(A):\n    def __init__(self):\n        super().__init__()",
     "import io\nfrom PIL import Image\nim = Image.open(io.BytesIO(bytes(obs.screenshot)))\n"
     "buf = io.BytesIO(); im.crop((1, 2, 3, 4)).save(buf, format='PNG')\nprint_image(buf.getvalue())",
@@ -544,6 +591,52 @@ def test_plain_code_is_not_refused(code):
 ])
 def test_what_stays_refused_with_the_new_openings(code, said):
     note = check(code, known={})
+    assert note is not None and said in note, note
+
+
+# Review 12-18 (third pass): attributes and names reached without an attribute written out, and a file argument
+# that is not the in-memory one it looks like.
+@pytest.mark.parametrize("code, said", [
+    # a class pattern reads the attributes it names
+    ("match random.seed:\n    case object(__globals__=g):\n        print(g)", "the attribute `__globals__`"),
+    ("match object:\n    case type(__subclasses__=s):\n        print(s())", "the attribute `__subclasses__`"),
+    ("match computer:\n    case object(_client=c):\n        print(c)", "the private attribute `_client`"),
+    ("match x:\n    case object(system=s):\n        s('true')", "`.system` is not allowed"),
+    ("match t:\n    case str(format=f):\n        f(random.seed)", "`format=` in a class pattern"),
+    ("match im:\n    case object(save=s):\n        s('/tmp/x.png')", "`save=` in a class pattern"),
+    ("class K:\n    __match_args__ = ('__globals__',)", "the name `__match_args__` is not allowed"),
+    # an import in a class body is the class's attribute
+    ("class K:\n    import re as r\nK.r.enum.bltns.exec('1')", "an import inside a class body"),
+    ("class K:\n    from PIL import Image\nK.Image.os", "an import inside a class body"),
+    # a format template reads the attributes and items its fields name
+    ("import random\nprint('{0.__globals__[_os].environ}'.format(random.seed))", "is not allowed here"),
+    ("print('{0:{1.__globals__}}'.format(1, f))", "is not allowed here"),
+    ("print('{0[x]}'.format(d))", "is not allowed here"),
+    ("print('{a.b}'.format_map(d))", "is not allowed here"),
+    ("t = '{0.__globals__}'\nprint(t.format(f))", "is not allowed here"),
+    ("print(str.format('{0.x}', f))", "is not allowed here"),
+    ("fill = '{0.x}'.format\nprint(fill(f))", "is not allowed here"),
+    ("print(getattr('{0.__globals__}', 'format')(f))", "`getattr` is not allowed"),
+    ("getattr(im, 'save')('/tmp/x.png')", "`getattr` is not allowed"),
+    # private attributes: which object they are read from cannot be told (A.m(computer) passes it as self)
+    ("class A:\n    def m(self):\n        return self._client\nprint(A.m(computer))", "the private attribute `_client`"),
+    ("class A: pass\nself = computer\nprint(self._client)", "the private attribute `_client`"),
+    ("class A: pass\nx = A()\nx = computer\nprint(x._client)", "the private attribute `_client`"),
+    # the file argument: the in-memory name must be the one bound before, in the same scope, and never rebound
+    ("import io\nbuf = io.BytesIO()\ndef w(buf):\n    im.save(buf, 'PNG')\nw('/tmp/x.png')", "not in memory"),
+    ("import io\nbuf = io.BytesIO()\ndef w():\n    im.save(buf, 'PNG')\nw()", "not in memory"),
+    ("import io\nim.save(buf, 'PNG')\nbuf = io.BytesIO()", "not in memory"),
+    ("import io\nif ok:\n    buf = io.BytesIO()\nim.save(buf, 'PNG')", "not in memory"),
+    ("import io\nbuf = io.BytesIO()\nfor buf in paths:\n    pass\nim.save(buf, 'PNG')", "not in memory"),
+    ("import io\nbuf = io.BytesIO()\nw = lambda: im.save(buf, 'PNG')", "not in memory"),
+    ("import io\nbuf = io.BytesIO()\ng = (im.save(buf, 'PNG') for _ in [0])", "not in memory"),
+    ("import io\ntry:\n    buf = io.BytesIO()\nexcept Exception:\n    pass\nim.save(buf, 'PNG')", "not in memory"),
+    # a function that changes a name outside it, also one a later call runs
+    ("def swap():\n    global buf\n    buf = '/tmp/x.png'", "`global` is not allowed"),
+    ("def f():\n    b = 1\n    def g():\n        nonlocal b\n        b = 2", "`nonlocal` is not allowed"),
+])
+def test_repro_what_reaches_attributes_or_files_past_the_written_syntax_is_refused(code, said):
+    note = check(code, known={"random": "random", "io": "io"})
     assert note is not None and said in note, note
 
 

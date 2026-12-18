@@ -278,6 +278,14 @@ def may_send_input(code: str) -> bool:
 CLEARED_SAID = ("Note: the computer_use worker was reset before this call (after a pause, a stop or the end of a "
                 "task): Python variables, functions and imports from earlier calls are gone; define again what the "
                 "code uses.")
+# A reset the driver did not confirm (review 12-18: it was silent): the model is told with its next call, the user
+# with the task's summary, and the next call first tries the reset again.
+NOT_CLEARED_SAID = ("Note: the driver did not confirm that the computer_use worker was reset (after a pause, a stop "
+                    "or the end of a task): code of an earlier call may still be running in it, and its variables "
+                    "may or may not be there. Do not rely on either, and do not start threads or other programs.")
+NOT_CLEARED_TOLD = ("openSkydive could not confirm that the computer-use driver ended what this task's code left "
+                    "running. If the computer does something you did not ask for, press Stop, or quit and restart "
+                    "openSkydive.")
 RESET_SAID = ("The code's worker was reset: its Python variables are gone, and some of its input may have been "
               "sent; read the window before acting again.")
 NOT_RESET_SAID = ("The driver did not confirm that the code's worker was reset: the code may still be running, and "
@@ -416,16 +424,32 @@ class Worker:
         self._clearing: asyncio.Future | None = None
         self._soon: asyncio.Future | None = None
         self._cleared = False  # cleared between calls, not yet said with a call's result
+        self.unconfirmed = False  # the last reset was not confirmed by the driver: earlier code may still run
+        self._told_model = self._told_user = True
 
     def set_reset(self, reset: Callable[[], Awaitable[Any]] | None) -> None:
         self._reset = reset
 
     async def reset(self) -> Any:
-        """The driver's reset, as ``limited`` asks for it: a worker it reset is fresh."""
-        result = await self._reset()
-        if getattr(result, "isError", None) is not True:
-            self.fresh = True
+        """The driver's reset, as ``limited`` asks for it: a worker it reset is fresh, and the imports earlier calls
+        made are gone from it (code_check.KNOWN); one it did not confirm is said (``cleared_note``, ``told``)."""
+        try:
+            result = await self._reset()
+        except BaseException:
+            self._not_confirmed()
+            raise
+        if getattr(result, "isError", None) is True:
+            self._not_confirmed()
+            return result
+        from .code_check import KNOWN  # code_check imports this module
+
+        KNOWN.clear()
+        self.fresh, self.unconfirmed = True, False
         return result
+
+    def _not_confirmed(self) -> None:
+        _LOG.warning("The driver did not confirm a reset of its worker: code of an earlier call may still run.")
+        self.unconfirmed, self._told_model, self._told_user = True, False, False
 
     @property
     def resets(self) -> Callable[[], Awaitable[Any]] | None:
@@ -436,6 +460,8 @@ class Worker:
         """Run one call in the worker, counted as under way until it ends; after a clear under way ends."""
         if self._clearing is not None and not self._clearing.done():
             await asyncio.shield(self._clearing)
+        if self.unconfirmed and not self.calls:
+            await self.clear(again=True)  # the last reset failed: try once more before code runs in that worker
         self.calls += 1
         self.fresh = False
         try:
@@ -443,10 +469,10 @@ class Worker:
         finally:
             self.calls -= 1
 
-    async def clear(self) -> None:
-        """Reset the worker unless a call is under way in it or nothing ran since its last reset; one reset at a
-        time, which a cancelled caller does not end."""
-        if self.calls or self.fresh or self._reset is None:
+    async def clear(self, again: bool = False) -> None:
+        """Reset the worker unless a call is under way in it or nothing ran since its last reset (``again``: also
+        then, after a reset that was not confirmed); one reset at a time, which a cancelled caller does not end."""
+        if self.calls or (self.fresh and not again) or self._reset is None:
             return
         if self._clearing is None or self._clearing.done():
             self._clearing = asyncio.ensure_future(self._clear_once())
@@ -457,11 +483,22 @@ class Worker:
             self._cleared = True
 
     def cleared_note(self) -> str | None:
-        """What the next call's result starts with after the worker was cleared between calls, once; else None."""
+        """What the next call's result starts with after the worker was cleared between calls, or after a reset the
+        driver did not confirm, once; else None."""
+        if self.unconfirmed and not self._told_model:
+            self._told_model = True
+            return NOT_CLEARED_SAID
         if not self._cleared:
             return None
         self._cleared = False
         return CLEARED_SAID
+
+    def told(self, summary: str) -> str:
+        """The task's summary for the user, with a line when a reset was not confirmed, once."""
+        if not self.unconfirmed or self._told_user:
+            return summary
+        self._told_user = True
+        return f"{summary}\n\n{NOT_CLEARED_TOLD}" if summary else NOT_CLEARED_TOLD
 
     def clear_soon(self) -> None:
         """``clear`` without waiting for it, for a stop: the stop does not wait on the driver (it is logged if it
