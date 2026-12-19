@@ -195,10 +195,19 @@ fn cover_screen(win: &Window) {
 fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
     // Only the core answers an area agreement, and a new instruction ends one. A task another agent asked for is
     // started by the overlay while that agent's request waits, and gets no agreement. It is that agent's task only
-    // when the overlay's start names the waiting request's id; any other start is the person's.
+    // when the overlay's start names the waiting request's id, and the person's when it names none. A start that
+    // names a request no longer waited for is neither: it is not made, and the overlay hears so.
     let (line, asked) = remote::without_request(line);
-    let take_remote = || asked.as_deref().and_then(|id| core.pending_remote.take(id, Instant::now()));
-    let Some(command) = hands::from_webview(line, take_remote, &hands_on_main(&app)) else {
+    let reply = match remote::asker(&line, asked.as_deref(), &core.pending_remote, Instant::now()) {
+        remote::Asker::Person => None,
+        remote::Asker::Agent(reply) => Some(reply),
+        remote::Asker::Lapsed(to_overlay) => {
+            eprintln!("openSkydive: did not start another agent's task: its request was no longer waited for");
+            let _ = app.emit_to(BAR, "agent-event", to_overlay);
+            return;
+        }
+    };
+    let Some(command) = hands::from_webview(line, move || reply, &hands_on_main(&app)) else {
         eprintln!("openSkydive: dropped a hands_ready from the overlay's page");
         return;
     };

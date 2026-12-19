@@ -185,6 +185,13 @@ const NO_SHARED_APP: &str = "Private mode is on and no app is picked. Pick one i
 /// What a remote client hears when the overlay did not take its task up (it was still showing another one).
 pub const NOT_TAKEN: &str = "The overlay could not start it now. Check the app, then try again.";
 
+/// What a refused start changed: the overlay shows it as the failure's detail.
+pub const NOT_STARTED: &str = "nothing was started";
+
+/// Why the overlay's start of another agent's task was not made: the agent had stopped waiting for it, or other
+/// agents were turned off meanwhile.
+pub const LAPSED: &str = "Another agent's request ran out before it could start";
+
 /// A reply that turns a task from another agent down for this reason.
 pub fn rejected(reason: &str) -> String {
     serde_json::json!({ "type": "rejected", "reason": reason }).to_string()
@@ -236,6 +243,34 @@ impl<R> Waiting<R> {
     /// Forgets whatever waits, as when the door for other agents closes or opens again.
     pub fn clear(&self) {
         *self.held.lock().unwrap() = None;
+    }
+}
+
+/// Whose start a command line from the overlay is, by the request id it names.
+pub enum Asker<R> {
+    /// It names no request: the person's.
+    Person,
+    /// It names the waiting request, in time: the task of the agent whose reply this is.
+    Agent(R),
+    /// It names a request no longer waited for (too late, a wrong id, or other agents turned off meanwhile). It is
+    /// not made, neither as the agent's nor as the person's; the overlay gets this line, so it shows no task.
+    Lapsed(String),
+}
+
+/// Decides whose start `line` is (`asked` is the request id taken off it), and takes the waiting request it names.
+/// Only a `start` or `drive` can answer a request; an id on any other line is ignored.
+pub fn asker<R>(line: &str, asked: Option<&str>, waiting: &Waiting<R>, now: Instant) -> Asker<R> {
+    let Some(id) = asked else { return Asker::Person };
+    let Ok(command) = serde_json::from_str::<Value>(line) else { return Asker::Person };
+    if !matches!(command.get("type").and_then(Value::as_str), Some("start" | "drive")) {
+        return Asker::Person;
+    }
+    match waiting.take(id, now) {
+        Some(reply) => Asker::Agent(reply),
+        None => {
+            let task = command.get("task").cloned().unwrap_or(Value::Null);
+            Asker::Lapsed(serde_json::json!({ "dir": "event", "type": "failed", "task": task, "reason": LAPSED, "detail": NOT_STARTED }).to_string())
+        }
     }
 }
 
@@ -657,18 +692,36 @@ mod tests {
         assert_eq!(task_taken_up("not json"), None);
     }
 
+    /// What became of a command line from the overlay that `send_command` was given.
+    #[derive(Debug, PartialEq)]
+    enum Sent {
+        /// To the bridge, as the person's.
+        Persons,
+        /// To the bridge, as the task of the agent whose reply this is.
+        Agents(&'static str),
+        /// Not to the bridge: it named a request no longer waited for. The overlay gets this line.
+        Refused(String),
+    }
+
     /// What `send_command` does with a command line from the overlay: its start is another agent's task only when it
     /// names the waiting request. The hub then follows the task as `send_command` tells it.
-    fn overlay_sends(line: &str, waiting: &Waiting<&'static str>, hub: &RemoteHub, now: Instant) -> Option<&'static str> {
+    fn overlay_sends(line: &str, waiting: &Waiting<&'static str>, hub: &RemoteHub, now: Instant) -> Sent {
         let (line, asked) = without_request(line.to_string());
+        let reply = match asker(&line, asked.as_deref(), waiting, now) {
+            Asker::Person => None,
+            Asker::Agent(reply) => Some(reply),
+            Asker::Lapsed(to_overlay) => return Sent::Refused(to_overlay),
+        };
         let on_main: crate::hands::OnMain = Arc::new(|_| {});
-        let take = || asked.as_deref().and_then(|id| waiting.take(id, now));
-        let command = crate::hands::from_webview(line, take, &on_main).unwrap();
+        let command = crate::hands::from_webview(line, move || reply, &on_main).unwrap();
         assert!(!command.line.contains("\"remote\""), "the request id reached the bridge: {}", command.line);
         if let Some(task) = task_taken_up(&command.line) {
             hub.started(&task, command.remote.is_some());
         }
-        command.remote.map(|(_, reply)| reply)
+        match command.remote {
+            Some((_, reply)) => Sent::Agents(reply),
+            None => Sent::Persons,
+        }
     }
 
     const PERSONS_CONFIRM: &str = r#"{"dir":"event","type":"confirm","task":"user-1","id":"c1","question":"Send this reply to Mara: 'I accept 120k'?","allow":"Send"}"#;
@@ -709,7 +762,7 @@ mod tests {
         // The overlay was still showing a task and ignored the request; the MCP server gave up on it.
         let _ignored = waiting.hold("reply of the ignored run_task", t0).unwrap();
         for later in [t0 + Duration::from_millis(10), t0 + ACCEPT_WITHIN * 3] {
-            assert_eq!(overlay_sends(&persons_start(None), &waiting, &hub, later), None);
+            assert_eq!(overlay_sends(&persons_start(None), &waiting, &hub, later), Sent::Persons);
             let line = heard_of(&hub, &mut reader);
             let heard: Value = serde_json::from_str(line.trim()).unwrap();
             assert_eq!(heard, serde_json::json!({"dir":"event","type":"confirm","task":"user-1"}));
@@ -724,7 +777,7 @@ mod tests {
         let t0 = Instant::now();
         let id = waiting.hold("reply of the run_task", t0).unwrap();
         // The person pressed Return first: their start names no request.
-        assert_eq!(overlay_sends(&persons_start(None), &waiting, &hub, t0), None);
+        assert_eq!(overlay_sends(&persons_start(None), &waiting, &hub, t0), Sent::Persons);
         assert!(!heard_of(&hub, &mut reader).contains("120k"));
         // The overlay, now running, turns the request down; the agent is told, once.
         assert_eq!(waiting.take(&id, t0), Some("reply of the run_task"));
@@ -732,15 +785,48 @@ mod tests {
         assert_eq!(serde_json::from_str::<Value>(&rejected(NOT_TAKEN)).unwrap()["type"], "rejected");
     }
 
+    /// The overlay is told the start was not made, so it does not show a task the bridge never got.
+    fn refused_start() -> Sent {
+        Sent::Refused(serde_json::json!({"dir":"event","type":"failed","task":"user-1","reason":LAPSED,"detail":NOT_STARTED}).to_string())
+    }
+
     #[test]
-    fn a_request_from_before_the_door_closed_and_opened_again_is_not_taken_up() {
+    fn a_start_naming_a_request_from_before_the_door_closed_is_refused_not_made_the_persons() {
         let (hub, _stream, mut reader) = listening_hub();
         let waiting = Waiting::default();
         let t0 = Instant::now();
         let id = waiting.hold("reply on the old door", t0).unwrap();
+        // The person turned other agents off before the overlay took the request up.
         waiting.clear();
-        assert_eq!(overlay_sends(&persons_start(Some(&id)), &waiting, &hub, t0), None);
+        assert_eq!(overlay_sends(&persons_start(Some(&id)), &waiting, &hub, t0), refused_start());
         assert!(!heard_of(&hub, &mut reader).contains("120k"));
+    }
+
+    #[test]
+    fn only_a_start_or_drive_answers_a_request_and_a_refused_one_is_the_line_the_overlay_parses() {
+        let waiting: Waiting<()> = Waiting::default();
+        let drive = r#"{"dir":"command","type":"drive","task":"r1","text":"x","mode":"act"}"#;
+        let Asker::Lapsed(line) = asker(drive, Some("gone"), &waiting, Instant::now()) else { panic!("not refused") };
+        // tests/controller.test.ts feeds the overlay this same line.
+        let overlay_test = r#"{"detail":"nothing was started","dir":"event","reason":"Another agent's request ran out before it could start","task":"r1","type":"failed"}"#;
+        assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), serde_json::from_str::<Value>(overlay_test).unwrap());
+        let stop = r#"{"dir":"command","type":"stop","task":"r1"}"#;
+        assert!(matches!(asker(stop, Some("gone"), &waiting, Instant::now()), Asker::Person));
+    }
+
+    #[test]
+    fn a_start_naming_a_request_that_ran_out_of_time_is_refused_not_made_the_persons() {
+        let (hub, _stream, mut reader) = listening_hub();
+        let waiting = Waiting::default();
+        let t0 = Instant::now();
+        let id = waiting.hold("reply of the run_task", t0).unwrap();
+        // The agent's text would become a task the person started, with an area agreement open to it.
+        assert_eq!(overlay_sends(&persons_start(Some(&id)), &waiting, &hub, t0 + ACCEPT_WITHIN), refused_start());
+        assert!(!heard_of(&hub, &mut reader).contains("120k"));
+        // A wrong id is no better than a late one.
+        let next = waiting.hold("reply of the next run_task", t0 + ACCEPT_WITHIN).unwrap();
+        assert_eq!(overlay_sends(&persons_start(Some("not-the-id")), &waiting, &hub, t0 + ACCEPT_WITHIN), refused_start());
+        assert_eq!(waiting.take(&next, t0 + ACCEPT_WITHIN), Some("reply of the next run_task"));
     }
 
     #[test]
@@ -749,15 +835,11 @@ mod tests {
         let waiting = Waiting::default();
         let t0 = Instant::now();
         let id = waiting.hold("reply of the run_task", t0).unwrap();
-        assert_eq!(overlay_sends(&persons_start(Some("not-the-id")), &waiting, &hub, t0), None);
         assert_eq!(
             overlay_sends(&persons_start(Some(&id)), &waiting, &hub, t0 + Duration::from_secs(1)),
-            Some("reply of the run_task")
+            Sent::Agents("reply of the run_task")
         );
         assert!(heard_of(&hub, &mut reader).contains("120k"));
-        // Too late: the MCP server stopped waiting, so the start is the person's.
-        let late = waiting.hold("reply of the next run_task", t0).unwrap();
-        assert_eq!(overlay_sends(&persons_start(Some(&late)), &waiting, &hub, t0 + ACCEPT_WITHIN), None);
     }
 
     #[test]

@@ -488,8 +488,10 @@ in Settings → Updates → *Check for updates*.
   started, every connected agent gets the step titles, the question a step waits on, why the task paused, and the
   summary or failure. Step titles and reasons are written from what is on your screen, so they can name what is
   there. An agent that drives also gets the screenshots and text its own steps return. openSkydive's MCP server
-  takes keys, your user folder and other local paths out of those titles, questions, reasons, summaries and
-  failures; a program that reads the app's token and talks to the socket itself gets the paths. Of a task you
+  takes keys and your user name out of those titles, questions, reasons, summaries and failures, but not every
+  file name: a path in your user folder becomes `~` plus the rest (`~/Documents/Q3 report.pdf` still names the
+  folder and file), and any other path keeps its last part (`…/plan.txt`). A program that reads the app's token
+  and talks to the socket itself gets the full paths. Of a task you
   started yourself, an agent learns only that the task is working, waiting for you, paused or over. No agent gets
   the picture or window text shown with a question, where a guide mark sits on your screen, what voice heard, or
   the keys you use.

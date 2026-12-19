@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentCommand, AgentEvent } from "../src/core/protocol";
+import { parseEvent, type AgentCommand, type AgentEvent } from "../src/core/protocol";
 import type { OverlayState, Sharing } from "../src/core/overlayState";
 import type { AgentTransport, EventListener } from "../src/transport/transport";
 import { Controller } from "../src/ui/controller";
@@ -121,6 +121,18 @@ describe("Controller", () => {
       remote.handle({ type: "declineRemote", request: "q3" });
       expect(declined).toEqual(["q1", "q2", "q3"]);
       expect(transport.sent.some((command) => "remote" in command)).toBe(false);
+    });
+
+    it("leaves no task on screen when the core did not make a start whose request ran out", () => {
+      remote.handle({ type: "open" });
+      remote.handle({ type: "submit", text: "Export it", remote: "q1" });
+      // The line the core sends the overlay instead of starting the task (remote.rs, LAPSED).
+      const refused = parseEvent(
+        '{"detail":"nothing was started","dir":"event","reason":"Another agent\'s request ran out before it could start","task":"r1","type":"failed"}',
+      );
+      expect(refused).not.toBeNull();
+      transport.deliver(refused as AgentEvent);
+      expect(last()).toMatchObject({ phase: "failed", detail: "nothing was started" });
     });
 
     it("is never named by the person's own start", () => {
