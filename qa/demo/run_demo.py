@@ -298,7 +298,7 @@ def run_real_worker(a) -> None:
     scratch = tempfile.mkdtemp(prefix="qa-demo-")
     label = a.agent
     bridge = bt.Bridge(out, label.replace("+", "-"), False, a.confirm)
-    server = DemoServer().start()
+    server = DemoServer(port=18438 if os.getenv("DEMO_PRIVATE_XVFB") else 0).start()
     try:
         for item in a.items.split(","):
             spec = ITEMS[item]

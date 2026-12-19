@@ -14,6 +14,8 @@ from openskydive_bridge.model_config import DEFAULT_MODEL, KEY_VARIABLES
 
 import model_proxy
 import run_demo
+sys.path.insert(0, str(run_demo.HERE.parent))
+from isolated_x11 import require_test_display
 from cassette import Tape, replay_handler
 
 ITEMS = ("calc", "form", "inbox", "export", "whiteboard")
@@ -46,31 +48,33 @@ def run(item, record):
         if rec["item"] != item or not all(rec[k] for k in ("ok", "valid", "oracle_ok")):
             raise SystemExit(f"{item}: failed demo or invalid run")
         if record:
+            tape.rows[0]["confirmations"] = rec["asked"]
             tape.finish()
+        elif rec["asked"] != tape.rows[0]["confirmations"]:
+            raise SystemExit(f"{item}: confirmation count changed")
         print(f"{item}: PASS ({len(tape.rows)} calls)", flush=True)
 
 
-def main(*, bootstrap=False):
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--record-cassettes", action="store_true")
     parser.add_argument("--item", choices=ITEMS)
     args = parser.parse_args()
-    display = os.getenv("DISPLAY", "")
-    if (sys.platform != "linux" or not re.fullmatch(r":\d+", display)
-            or subprocess.run(["pgrep", "-f", f"^(/usr/bin/)?Xvfb {display} "],
-                              stdout=subprocess.DEVNULL).returncode):
-        parser.error("requires a private local Xvfb")
+    credential = os.environ.get(run_demo.KEY_VARIABLE) if args.record_cassettes else None
+    require_test_display()
+    if credential:
+        os.environ[run_demo.KEY_VARIABLE] = credential
     if args.item in (None, "calc") and subprocess.run(
             ["pgrep", "-u", str(os.getuid()), "-x", "gnome-calculato"], stdout=subprocess.DEVNULL).returncode != 1:
         parser.error("use an isolated account with no running Calculator")
     if args.record_cassettes:
-        if (os.getenv("CI") and not (bootstrap and model_proxy.TEST_UPSTREAM)) or not os.getenv(run_demo.KEY_VARIABLE):
+        if os.getenv("CI") or not os.getenv(run_demo.KEY_VARIABLE):
             parser.error("recording needs a local credential outside CI")
         if model_proxy.TEST_UPSTREAM and not re.fullmatch(r"127\.0\.0\.1:\d+", model_proxy.TEST_UPSTREAM):
             parser.error("only a loopback relay is permitted")
         FOLDER.mkdir(exist_ok=True)
     else:
-        for name in KEY_VARIABLES:
+        for name in set(KEY_VARIABLES) | {k for k in os.environ if k.endswith("_API_KEY")}:
             os.environ.pop(name, None)
         # OpenRouter profile validation requires a nonempty value even for loopback.
         os.environ[run_demo.KEY_VARIABLE] = secrets.token_hex(16)
