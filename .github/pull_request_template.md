@@ -28,5 +28,4 @@
      or when the agent asks first, pauses or stops. -->
 
 - [ ] `scripts/test.sh` passes on my machine.
-- [ ] The five live demos pass on the reviewed head (code changes only; see CONTRIBUTING.md). Run by: <!-- who, which system, which commit, the summary lines; or "docs/qa/CI only" -->
 - [ ] I read every line of the diff, including lines an AI tool wrote. AI tools used: <!-- none, or which and for what -->

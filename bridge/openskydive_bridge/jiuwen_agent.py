@@ -31,7 +31,7 @@ from . import driver_patches
 from .confirmation import STEERED_NOTE
 from .openjiuwen_shapes import AgentFailed
 from .plan_runner import HELD, Held, PlanState, Reply
-from .plan_steps import LOOKS_SECTION, PROMPT_SECTION
+from .plan_steps import PROMPT_SECTION
 from .real_agent import NOT_INSTALLED, RealAgent, _authorize_rail, send_openjiuwen_logs_to_root
 from .run_log import RunLog, folder
 from .steering import Steering
@@ -99,17 +99,6 @@ def area_possible(env, system: str | None = None) -> bool:
     return not isinstance(choose(env), Unavailable)
 
 
-def local_eye(env):
-    """The local eye for run_plan's looks checks (eye_model), or None where it is off or cannot run here."""
-    from .eye_model import Unavailable, choose
-
-    eye = choose(env)
-    if isinstance(eye, Unavailable):
-        _LOG.info("run_plan's looks check is not offered: %s", eye.reason)
-        return None
-    return eye
-
-
 class JiuwenAgent(RealAgent):
     """The default agent's port, model, configuration and authorize rail, around a loop assembled here."""
 
@@ -119,7 +108,6 @@ class JiuwenAgent(RealAgent):
         self._log_folder = folder(env)
         self._run_log = RunLog.off()
         self._steering = Steering()
-        self._eye = None  # the local eye for run_plan's looks checks, once built, where it is on and can run
 
     def steer(self, text: str) -> bool:
         """A new instruction for the run going on: read at its next model call. False when none is going."""
@@ -173,10 +161,6 @@ class JiuwenAgent(RealAgent):
                 started = log.now()
                 await self._built()  # off the event loop: a pause or a stop during it is heard (RealAgent._built)
                 log.mark("agent_built", ms=log.ms_since(started))
-            if self._eye is not None:
-                # In the background, without holding up the task: a looks check before the eye is ready cannot
-                # tell and stops the plan, and the load takes 9 to 30 s. Nothing happens once it is loaded.
-                self._eye.start()
             answer = await super().run(query, conversation_id, on_event, authorize)
             # Instructions that came after the last model call: the next turn of the same run.
             while left := self._steering.take():
@@ -255,14 +239,12 @@ class JiuwenAgent(RealAgent):
             look=self._looked, **self._agreement_hooks())
         self._offers_watch = any(getattr(getattr(tool, "card", None), "name", None) == "watch_and_click"
                                  for tool in local)
-        eye = self._eye = local_eye(self._env)
         options = {
             "card": card,
             "tools": [*toolkit.tools,
-                      RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self, lambda: frames,
-                                  eye=eye),
+                      RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self, lambda: frames),
                       *local],
-            "system_prompt": toolkit.system_prompt + PROMPT_SECTION + (LOOKS_SECTION if eye else "") + local_prompt,
+            "system_prompt": toolkit.system_prompt + PROMPT_SECTION + local_prompt,
             "rails": self._rails(toolkit),
             "max_iterations": config.max_iterations,
             "context_engine_config": ContextEngineConfig(context_window_tokens=config.context_window),

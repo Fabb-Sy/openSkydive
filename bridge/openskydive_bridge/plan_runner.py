@@ -43,7 +43,6 @@ import time
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Protocol
 
-from . import eye_check
 from .app_selector import Selector, ambiguity_note, ambiguous, candidates, candidates_code
 from .authorizer import NOT_RUN
 from .element_labels import tree_labels
@@ -82,8 +81,7 @@ from .window_frames import FrameSource
 log = logging.getLogger(__name__)
 
 # How long a check may take to hold, by kind; the tree is read again every POLL seconds until then.
-TIMEOUTS = {"tree_text": 2.5, "screen_change": 2.0, REGION_CHANGE: REGION_TIMEOUT, eye_check.KIND: eye_check.TIMEOUT,
-            "none": 0.0}
+TIMEOUTS = {"tree_text": 2.5, "screen_change": 2.0, REGION_CHANGE: REGION_TIMEOUT, "none": 0.0}
 # How long one plan may take, waiting for the user's answers and pauses included. It ends itself
 # within this, with its result, before the framework's hard limit for a tool (3600 s) would cut it off
 # with none.
@@ -196,15 +194,11 @@ class PlanRun:
         watch: Watch | None = None,
         budget: float = PLAN_BUDGET,
         frames: FrameSource | None = None,
-        eye: "eye_check.Eye | None" = None,
-        run: Callable[..., Awaitable] = asyncio.to_thread,
     ):
         self._desktop = desktop
         self._deadline = clock() + budget
         self._budget = budget
-        self._frames = frames  # pictures of the window, for region_change and looks
-        self._eye = eye  # the local eye, for looks checks; None: looks is not offered
-        self._run = run  # how the eye's blocking answer runs off the event loop
+        self._frames = frames  # pictures of the window, for region_change
         self._watch = watch or Unwatched()
         self._holds = self._watch.holds()  # the holds the tree last read has seen
         self._clock = clock
@@ -256,7 +250,7 @@ class PlanRun:
         return outcome
 
     async def _plan(self, arguments: object) -> Plan:
-        plan = read_plan(arguments, None, eye=self._eye is not None)
+        plan = read_plan(arguments, None)
         # One read before any step: the window's state, and the tree element numbers are checked against.
         started = self._clock()
         self._tree = await self._read(plan.app)
@@ -279,7 +273,7 @@ class PlanRun:
                 f"no window of {plan.app} is on screen: it is minimized, hidden or on another desktop space, "
                 "where the app's tree and background input are not to be trusted. Bringing it back changes what "
                 "the user has in front; do that with computer_use if the task needs it")
-        return read_plan(arguments, self._tree, eye=self._eye is not None)
+        return read_plan(arguments, self._tree)
 
     async def _on_screen(self, app: Selector) -> str:
         """"no" only when the driver lists, with nothing held back, no window of the app on screen.
@@ -354,15 +348,11 @@ class PlanRun:
             record["result"] = "refused"
             raise _Stop(reply if isinstance(reply, str) else "stopped")
         picture_before = None
-        seen_before = eye_check.Seen(eye_check.UNKNOWN, "the eye did not look before the click")
 
         async def ready() -> None:
             # The picture a region_change compares with: after the bridge's yes, just before the step runs,
             # so a change while the question was open is not taken for the step's.
-            nonlocal picture_before, seen_before
-            if step.expect.kind == eye_check.KIND:
-                seen_before = await self._looks_before(app, step, record)
-                return
+            nonlocal picture_before
             picture_before = await self._picture_before(app, step, record)
 
         while True:
@@ -372,11 +362,10 @@ class PlanRun:
                 await self._sleep(step.seconds)
                 reply: Reply | str | Held = Reply(True, "")
             else:
-                hook = ready if step.expect.kind in (REGION_CHANGE, eye_check.KIND) else None
+                hook = ready if step.expect.kind == REGION_CHANGE else None
                 reply = await self._act(step, step_code(app, step), why is not None, record, hook)
             if not isinstance(reply, Held):
                 break
-        ran_at = self._clock()  # a looks check judges only pictures taken from here on
         record["execute_ms"] = round((self._clock() - started) * 1000, 1)
         if isinstance(reply, str) and reply in _SHOWN:
             # Dry run or guide: the bridge showed the step (as the plan, or for the user to do), as it does a
@@ -409,8 +398,6 @@ class PlanRun:
         try:
             if step.expect.kind == REGION_CHANGE:
                 held, detail = await self._region_check(app, step, picture_before, record)
-            elif step.expect.kind == eye_check.KIND:
-                held, detail = await self._looks_check(app, step, ran_at, record, seen_before)
             else:
                 held, detail = await self._check(app, step, reply)
         except _Told:
@@ -552,78 +539,6 @@ class PlanRun:
         if odd is not None:
             return False, f"{odd}, which this step did not expect"
         return True, detail
-
-    async def _looks_before(self, app: Selector, step: Step, record: dict) -> "eye_check.Seen":
-        """Just before a looks step (after the bridge's yes): a box that already shows the wanted state is not
-        clicked. A click there may undo it, and a picture after it that came before the redraw would then pass.
-        What the eye saw is returned: only a box seen in the other state before the click can pass after it.
-        The eye not sure, not ready or with no picture does not stop the click (as region_change's picture
-        before does): its check after it then cannot tell, and the model looks."""
-        call = eye_check.eye_verdict(self._eye, self._frames, app, step.expect.box, step.expect.state,
-                                     after=float("-inf"), timeout=0.0, clock=self._clock, sleep=self._sleep,
-                                     run=self._run)
-        try:
-            seen = await self._within_budget(asyncio.wait_for(call, eye_check.ANSWER_TIMEOUT + REGION_READ_TIMEOUT))
-        except (TimeoutError, _DriverTimeout):
-            return eye_check.Seen(eye_check.UNKNOWN, "the look before it did not finish in time")
-        except Exception as error:  # noqa: BLE001 - the check after the step cannot pass then
-            return eye_check.Seen(eye_check.UNKNOWN, f"the look before it failed ({type(error).__name__})")
-        finally:
-            call.close()
-        if seen.state == eye_check.MATCH:
-            record["result"] = "already"
-            raise _Stop(f"not run: {seen.detail} already, before the step; clicking may undo it. Read the app and "
-                        "decide whether the step is needed")
-        return seen
-
-    async def _looks_check(self, app: Selector, step: Step, ran_at: float, record: dict,
-                           before: "eye_check.Seen") -> tuple[bool, str]:
-        """The local eye on the step's box, in pictures taken after it ran (``eye_check``).
-
-        Cannot tell (the eye loading, failed, unsure, no picture) ends the plan as region_change's "cannot tell"
-        does: the step ran, the model reads the app once and goes on step by step. The eye seeing the other
-        state is a failed check. Once it sees the wanted state the tree is read, as after any check, so a dialog
-        that came to block the window still ends the plan.
-        """
-        timeout = self._timeouts.get(eye_check.KIND, eye_check.TIMEOUT)
-        call = eye_check.eye_verdict(self._eye, self._frames, app, step.expect.box, step.expect.state,
-                                     after=ran_at, timeout=timeout, clock=self._clock, sleep=self._sleep,
-                                     run=self._run)
-        try:
-            seen = await self._within_budget(asyncio.wait_for(
-                call, timeout + eye_check.ANSWER_TIMEOUT + REGION_READ_TIMEOUT))
-        except (TimeoutError, _DriverTimeout):
-            seen = eye_check.Seen(eye_check.UNKNOWN, "the local check did not finish in time")
-        except Exception as error:  # noqa: BLE001 - the step ran: the model hears that, never a failure
-            seen = eye_check.Seen(eye_check.UNKNOWN, f"the local check failed ({type(error).__name__})")
-        finally:
-            call.close()
-        if seen.p_yes is not None:
-            record["eye_p"] = round(seen.p_yes, 3)
-        if seen.state == eye_check.UNKNOWN:
-            record["result"] = "cannot tell"
-            raise _Told(told(Verdict(UNKNOWN, seen.detail)))
-        if before.size is not None and seen.size != before.size:
-            # The window changed size between the looks: the same box may now hold another row or button.
-            record["result"] = "cannot tell"
-            raise _Told(told(Verdict(UNKNOWN, f"the window's picture changed size between the looks before and "
-                                              f"after the click ({_size(before.size)} to {_size(seen.size)} px), "
-                                              "so its box may hold something else now")))
-        if seen.state == eye_check.MISMATCH:
-            return False, seen.detail
-        if before.state != eye_check.MISMATCH:
-            # The box may have shown the wanted state before, the click undone it, and this picture come before
-            # the redraw: only the other state before and the wanted one after prove the step.
-            record["result"] = "cannot tell"
-            raise _Told(told(Verdict(UNKNOWN, f"{seen.detail} after the click, but before the click the local "
-                                              f"eye could not tell its state ({before.detail})")))
-        tree_before = self._tree
-        tree = await self._read(app)
-        odd = None if tree_before is None else surprise(window_state(tree_before), window_state(tree))
-        self._tree, self._fresh = tree, True
-        if odd is not None:
-            return False, f"{odd}, which this step did not expect"
-        return True, seen.detail
 
     async def _check(self, app: Selector, step: Step, reply: Reply) -> tuple[bool, str]:
         expect = step.expect
@@ -796,7 +711,3 @@ class PlanState:
             self.finished = outcome.summary or "Done"
         elif not outcome.complete:
             self.halted = "an earlier run_plan in this reply stopped before its end"
-
-
-def _size(size: tuple[int, int] | None) -> str:
-    return "unknown" if size is None else f"{size[0]}x{size[1]}"

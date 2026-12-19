@@ -12,14 +12,11 @@ needs, password fields); the label comparison is its ``labels_match`` with the s
 the tree writes beside a name.
 """
 
-import copy
 import json
 import os
 import math
 import re
 from dataclasses import dataclass
-
-from . import eye_check
 
 from .app_selector import DESCRIPTION as APP_DESCRIPTION
 from .app_selector import MAX_CANDIDATES, Selector, candidates, selector
@@ -27,9 +24,6 @@ from .app_selector import MAX_CANDIDATES, Selector, candidates, selector
 TOOL = "run_plan"
 KINDS = ("click", "double_click", "type", "key", "scroll", "wait")
 EXPECT_KINDS = ("tree_text", "screen_change", "region_change", "none")
-# Offered only where the local eye runs (eye_model): a state the eye was measured to read, in a box of the picture.
-LOOKS = eye_check.KIND
-LOOKS_STATES = tuple(eye_check.STATES)
 DIRECTIONS = ("up", "down", "left", "right")
 MAX_STEPS = 12
 MAX_WAIT = 10.0
@@ -101,26 +95,6 @@ TOOL_SCHEMA = {
     },
 }
 
-
-
-def tool_schema(eye: bool = False) -> dict:
-    """run_plan's input schema; with the local eye, ``expect`` may also be ``looks``."""
-    if not eye:
-        return TOOL_SCHEMA
-    schema = copy.deepcopy(TOOL_SCHEMA)
-    expect = schema["properties"]["steps"]["items"]["properties"]["expect"]
-    expect["properties"]["kind"]["enum"] = [*EXPECT_KINDS[:-1], LOOKS, EXPECT_KINDS[-1]]
-    expect["properties"]["state"] = {
-        "type": "string", "enum": list(LOOKS_STATES),
-        "description": "looks: the state the box will then show, as the local eye reads it."}
-    expect["properties"]["box"] = {
-        "type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4,
-        "description": ("looks: [x0, y0, x1, y1] in the app's latest screenshot's pixels, holding `at`: the whole "
-                        "row, card or button, not just the checkbox (a list row from its left edge to its right "
-                        "edge, at its full height).")}
-    return schema
-
-
 TOOL_DESCRIPTION = (
     "Use this instead of a computer_use code block whenever you can already write two or more steps in one "
     "app (keys of a keypad, fields of a form, a row of checkboxes), from its tree or its latest screenshot "
@@ -129,10 +103,6 @@ TOOL_DESCRIPTION = (
     "the user is asked before a step marked risky, "
     "and reports which steps ran. The app keeps working in the background."
 )
-
-# One rule for a scroll in a plan, for run_plan's section and the looks section alike.
-SCROLL_RULE = ("A scroll may be a plan's last step, never one with steps after it: after a scroll the list's rows "
-               "have moved, so read the app again before you place more.")
 
 PROMPT_SECTION = f"""
 
@@ -144,7 +114,7 @@ row of checkboxes, a sequence of buttons or points) as one `run_plan` call, rath
 call per step or the same steps batched in one computer_use code block: run_plan checks each step without
 a model turn. Where the tree does not show the targets (a page drawn in a canvas), place the steps with
 `at` and check them with `region_change`. Stop the plan where the screen will change in a way you cannot
-predict (a page loads, a menu or dialog opens). {SCROLL_RULE}
+predict (a page loads, a menu or dialog opens, a list scrolls).
 
 - `app` is the exact selector you passed to computer.app(...); element numbers are that App's.
 - Each step: `kind` ({", ".join(KINDS)}), `title`, and its place: `element` with `label` (the words
@@ -180,24 +150,6 @@ predict (a page loads, a menu or dialog opens). {SCROLL_RULE}
   in the task that listed it: in a new task, or after the driver was reset, list the windows again.
 - A step that failed with `target process exited or changed` did not run: the app quit or restarted,
   and run_plan listed the apps once. Read the app before you do it again.
-"""
-
-LOOKS_SECTION = f"""
-- `looks` (only for a click or double_click at `at`): a local model looks at a part of the window just
-  before and right after the step, with no model turn, for what neither the tree nor `region_change` can tell
-  (a page drawn in a canvas). Give `state` and `box`, [x0, y0, x1, y1] in the latest screenshot's pixels, holding
-  `at`, around the whole row, card or button, not just the checkbox: a list row from its left edge to its right
-  edge (checkbox, sender, subject and date) and its full height, such as 600x40 px rather than 40x40 or the
-  checkbox and sender alone; a card with all of its text; a button with a few pixels around it (at least
-  {eye_check.MIN_SIDE} px each way, at most {eye_check.MAX_BOX[0]}x{eye_check.MAX_BOX[1]}). It reads
-  only these states: `ticked` / `not_ticked` (the checkbox in that row), `pending` / `not_pending` (that item
-  is still waiting to be dealt with), `pressed` / `not_pressed` (that button is selected). It cannot tell
-  unread, whether anything is left on the screen, whether a save, submit, download, drag or drawing worked, or
-  which toolbar icon is selected: check those yourself. A box that already shows the state is not clicked. With `looks` you can write the next steps after a
-  click whose result you can predict: tick each matching row you can see in one plan, and end the plan with the
-  scroll to the next rows, if any. When the
-  local model cannot tell (it is loading, unsure, or has no picture), the plan stops there and says so: read
-  the app once and go on.
 """
 
 # Key chords that do something hard to take back, recognised from the chord alone, on any of the three
@@ -250,12 +202,8 @@ class InvalidStep(ValueError):
 class Expect:
     kind: str = "none"
     text: str | None = None
-    state: str | None = None  # looks: one of LOOKS_STATES
-    box: tuple[float, float, float, float] | None = None  # looks: the part of the picture the eye sees
 
     def describe(self) -> str:
-        if self.kind == "looks":
-            return f"the local eye sees {self.state}"
         return f"tree shows {self.text!r}" if self.kind == "tree_text" else self.kind
 
 
@@ -742,7 +690,7 @@ def _number(data: dict, name: str) -> float | None:
     return float(value)
 
 
-def read_step(data: object, tree: str | None, *, eye: bool = False) -> Step:
+def read_step(data: object, tree: str | None) -> Step:
     """One step of the tool input, checked against the app's tree when steps name elements."""
     if not isinstance(data, dict):
         raise InvalidStep("a step must be an object")
@@ -769,19 +717,7 @@ def read_step(data: object, tree: str | None, *, eye: bool = False) -> Step:
     risky = data.get("risky", False)
     if not isinstance(risky, bool):
         raise InvalidStep("risky must be true or false")
-    expect = _expect(data.get("expect"), eye)
-    if expect.kind == LOOKS and kind not in ("click", "double_click"):
-        raise InvalidStep("looks checks what a click did: only a click or double_click has one")
-    if expect.kind == LOOKS and at is None:
-        raise InvalidStep("looks needs the click placed with `at`: the tree gives no element's place, so the box "
-                          "could not be held to it")
-    if expect.kind == LOOKS and at is not None and expect.box is not None:
-        # As the picture's crop is cut, rounded and half-open, [x0, x1) by [y0, y1), and as the click lands: on
-        # the rounded point.
-        x0, y0, x1, y1 = (round(v) for v in expect.box)
-        x, y = round(at[0]), round(at[1])
-        if not (x0 <= x < x1 and y0 <= y < y1):
-            raise InvalidStep("looks: the box must hold the step's `at` point: the row, card or button it clicks")
+    expect = _expect(data.get("expect"))
     if kind in ("click", "double_click") and (element is None) == (at is None):
         raise InvalidStep(f"{kind} needs exactly one of element or at")
     if kind == "scroll" and (element is None) == (at is None):
@@ -820,20 +756,9 @@ def read_step(data: object, tree: str | None, *, eye: bool = False) -> Step:
     return Step(kind, title, expect, element, label, at, text, direction, pages, seconds, risky)
 
 
-def _expect(data: object, eye: bool = False) -> Expect:
-    kinds = (*EXPECT_KINDS, LOOKS) if eye else EXPECT_KINDS
-    if not isinstance(data, dict) or data.get("kind") not in kinds:
-        raise InvalidStep(f"expect.kind must be one of {list(kinds)}")
-    if data["kind"] == LOOKS:
-        state = data.get("state")
-        if state not in LOOKS_STATES:
-            raise InvalidStep(f"looks needs state, one of {list(LOOKS_STATES)}: the only states the local eye reads")
-        if data.get("box") is None:
-            raise InvalidStep("looks needs box, [x0, y0, x1, y1] around the row, card or button")
-        why = eye_check.box_problem(data.get("box"))
-        if why is not None:
-            raise InvalidStep(f"looks: {why}")
-        return Expect(LOOKS, state=state, box=tuple(float(v) for v in data["box"]))
+def _expect(data: object) -> Expect:
+    if not isinstance(data, dict) or data.get("kind") not in EXPECT_KINDS:
+        raise InvalidStep(f"expect.kind must be one of {list(EXPECT_KINDS)}")
     text = data.get("text")
     if data["kind"] == "tree_text":
         if not isinstance(text, str) or not text.strip():
@@ -923,7 +848,7 @@ def unchecked_then_focus(before: list[Step], step: Step) -> bool:
     return False
 
 
-def read_plan(data: object, tree: str | None, *, eye: bool = False) -> Plan:
+def read_plan(data: object, tree: str | None) -> Plan:
     """The plan in a tool input: every step is checked; the valid ones before the first invalid one run, except that a
     type step longer than MAX_TYPE_CHARS anywhere in the plan stops all of it."""
     if isinstance(data, str):
@@ -953,7 +878,7 @@ def read_plan(data: object, tree: str | None, *, eye: bool = False) -> Plan:
     steps, cut = [], ""
     for number, item in enumerate(raw, 1):
         try:
-            step = read_step(item, tree, eye=eye)
+            step = read_step(item, tree)
             if unchecked_then_focus(steps, step):
                 raise InvalidStep(
                     f"it {step.kind}s into whatever has the focus, and since the last check a click or key may have "

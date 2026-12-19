@@ -244,48 +244,6 @@ def loop_refusal(offers_watch: bool) -> str:
             "window, new text, the user moving the mouse). " + (WATCH_HINT if offers_watch else STEP_HINT))
 
 
-# Clicks and keys a run_plan step can take. Not a scroll (how a list is read), nor what no plan step does: a drag,
-# a right-click (its menu pick is where a plan stops), an element's perform_action or invoke.
-_BATCHED = frozenset({"click", "double_click", "press_key"})
-BATCH_HINT = ("Note: this code sent two or more clicks or keys to one app in a single computer_use call, with "
-              "nothing checked between them. Next time, give steps you can already predict as one run_plan call "
-              "instead: it checks each step right after it, with no model turn, and stops at the first that "
-              "fails.")
-
-
-def _opens_app(node: ast.AST) -> bool:
-    """Whether the expression is ``<something>.app(...)``, as ``computer.app('Chrome')``."""
-    return isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "app"
-
-
-def batches_input(code: str) -> bool:
-    """Whether the code sends two or more clicks or keys to one app handle (the same receiver, such as ``app`` in
-    ``app.click``): written twice, or once inside a loop. An app handle is ``computer.app(...)``, a name the code
-    sets to one, or a name it does not set (kept from an earlier call); a name it sets to anything else (an
-    element, a loop's item) is not. Strings and comments do not count. Guidance only."""
-    try:
-        tree = ast.parse(code or "")
-    except (SyntaxError, ValueError):
-        return False  # the driver answers unreadable code itself
-    repeated = {id(node) for loop in ast.walk(tree) if _is_loop(loop)
-                for part in _repeated(loop) for node in ast.walk(part)}
-    set_names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)}
-    handles = {target.id for node in ast.walk(tree) if isinstance(node, ast.Assign) and _opens_app(node.value)
-               for target in node.targets if isinstance(target, ast.Name)}
-    sent: dict[str, int] = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _BATCHED:
-            value = node.func.value
-            if isinstance(value, ast.Name):
-                if value.id in set_names and value.id not in handles:
-                    continue
-            elif not _opens_app(value):
-                continue
-            receiver = ast.unparse(value)
-            sent[receiver] = sent.get(receiver, 0) + (2 if id(node) in repeated else 1)
-    return any(count >= 2 for count in sent.values())
-
-
 def may_send_input(code: str) -> bool:
     """Whether the code may send input, as far as can be told from its text: what the gate counts as input, any
     input method's name (an attribute, a name, a string), or one of the usual indirect ways to reach one

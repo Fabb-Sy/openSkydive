@@ -63,48 +63,11 @@ that is never on screen (no model, no input). Run it yourself on a Mac when you 
 `driver-patches` also checks that the patches in `scripts/computer-use-patches` apply to the pinned computer-use
 commit, on Ubuntu and Windows (see that folder's README.md).
 
-A pull request that changes code also needs [the five live demos](#the-five-live-demos-required-before-code-is-merged)
-to pass before it merges.
-
 CI does not run on draft pull requests. Mark yours ready for review when you want the checks. Until your first
 pull request is merged, the checks on a pull request from a fork start after a maintainer approves the run.
 
 `scripts/test-live.sh` runs the real agent and model in Dry run. It needs `OPENROUTER_API_KEY`, the macOS
 permissions and a few cents of credit. It is optional; say in the pull request whether you ran it.
-
-### The five live demos: required before code is merged
-
-CI uses fakes, so it cannot show that the agent still does real work. Five tasks show that: the everyday tasks in
-the v2 demo video. Before a pull request that changes what the app runs is merged, all five must pass on its
-reviewed head. A pull request that changes only docs, `qa/` or CI does not need them.
-
-| Task | What the agent is asked | Passes when |
-| --- | --- | --- |
-| `inbox` | tick every unread ticket of 40, then 归档 | the ticked set is exactly the unread set, nothing deleted |
-| `calc` | work out 12 × 7 in the calculator | the calculator shows 84 |
-| `form` | fill in the form (Ada, Banana, the star) and submit it | the page received exactly those values |
-| `export` | wait for the report export, then click 下载 once | one click on 下载, after it became ready |
-| `whiteboard` | draw a red rectangle over the box, drag the 预算 note into it, save | the page judges the rectangle and the note right at save |
-
-One command runs all five, each once, on the real desktop with a real model (details in
-[qa/demo/README.md](qa/demo/README.md#the-five-live-demos)):
-
-```bash
-python3 qa/demo/run_demo.py --agents jiuwen+local --items inbox,calc,form,export,whiteboard --runs 0 --seeds 1 \
-  --model anthropic/claude-haiku-5.5 --src jiuwen+local=<reviewed head>
-```
-
-It takes the desktop for about five minutes and costs a few cents of OpenRouter credit (US$0.03 for all five
-on Linux when the video was recorded). Each run ends ok in `summary.md`, or the pull request does not merge.
-
-Who runs them: a maintainer, or someone a maintainer asks, after reviewing the change, on the head they
-reviewed. This does not change [Safety when you review](#safety-when-you-review): nobody runs an unreviewed
-branch on their own desktop or with their own key to pass this check. A contributor may run them on their own
-change, on their own machine, with their own key. Coding agents run them only when the person asks
-([AGENTS.md](AGENTS.md)). The pull request says who ran them, on which system, at which commit, with which
-configuration (`jiuwen+local`, or `jiuwen` on a machine without the local model), and pastes the summary's
-lines for the five tasks. If a run fails because of the model service (a 429, for example), run that task again
-and say so. A failure for any other reason means the change is not ready.
 
 ## Where things live
 
