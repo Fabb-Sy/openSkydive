@@ -25,7 +25,7 @@ FOLDER = Path(__file__).resolve().parent / "cassettes"
 def run(item, record):
     tape = Tape(FOLDER / f"{item}.jsonl", record=record)
     with tempfile.TemporaryDirectory() as out:
-        # Export runs on a real timer. The recorded seven calls took about 14 s longer
+        # Export runs on a real timer. The recorded seven calls took about 13 s longer
         # than instant replies. Restore that cadence without touching the page clock.
         handler = (model_proxy.handler(DEFAULT_MODEL, "anthropic", Path(out) / "proxy.jsonl", tape=tape)
                    if record else replay_handler(tape, delay=2 if item == "export" else 0))
@@ -50,7 +50,7 @@ def run(item, record):
                 env["OPENSKYDIVE_RUN_LOGS"] = "off"
                 result = subprocess.run([
                     sys.executable, str(run_demo.HERE / "run_demo.py"), "--worker", "--agent", "jiuwen",
-                    "--items", item, "--runs", "0", "--seeds", "12", "--out", out,
+                    "--items", item, "--runs", "0", "--seeds", "2" if item == "export" else "12", "--out", out,
                 ], cwd=run_demo.REPO / "bridge", env=env)
             finally:
                 proxy.shutdown()

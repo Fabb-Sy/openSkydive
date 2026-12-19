@@ -242,11 +242,39 @@ def make_system_load(m):
 
 # ---------------------------------------------------------------- the driver's tree of the page's window
 
+def wait_for_apps(read, title, *, attempts=40):
+    """AT-SPI assigns references in registration order. Never reorder what the agent sees."""
+    expected = [("xdg-desktop-portal-gtk", 0, ())]
+    if title:
+        expected.append(("Google Chrome for Testing", 1, (title,)))
+    previous = None
+    for _ in range(attempts):
+        apps = read()
+        running = [(a.display_name, a.visible_window_count, a.window_titles) for a in apps if a.is_running]
+        if running == expected and previous == repr(apps):
+            return
+        previous = repr(apps) if running == expected else None
+        time.sleep(0.15)
+    raise RuntimeError("Demo desktop did not settle: check the GTK portal, Chrome window and title")
+
+
+def prepare_portal():
+    from computer_use import Computer
+
+    subprocess.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.portal.Desktop",
+                    "--object-path", "/org/freedesktop/portal/desktop", "--method", "org.freedesktop.DBus.Peer.Ping"],
+                   check=True, timeout=15, stdout=subprocess.DEVNULL)
+    with Computer() as c:
+        wait_for_apps(c.list_apps, None)
+
+
 def driver_tree(title: str) -> dict:
     """The accessibility tree of the one window titled `title` (as on macOS), looked for among all running apps."""
     try:
         from computer_use import Computer
         with Computer() as c:
+            if os.getenv("DEMO_PRIVATE_XVFB"):
+                wait_for_apps(c.list_apps, title)
             # The driver's app list says "(running) · 1 window 'TITLE'" for an app with one window; the suite's
             # throwaway browser profile has exactly the page's window.
             refs = [i for i, a in enumerate(c.list_apps()) if f"1 window {title!r}" in repr(a)]
@@ -356,7 +384,12 @@ def install_calc(bt) -> None:
 
     def prepare(task, scratch):
         if task != "calc":
-            return original_prepare(task, scratch)
+            result = original_prepare(task, scratch)
+            if os.getenv("DEMO_PRIVATE_XVFB"):
+                from computer_use import Computer
+                with Computer() as c:
+                    wait_for_apps(c.list_apps, "Planner test page")
+            return result
         if not os.getenv("DEMO_PRIVATE_XVFB"):
             quit_calc()
         open_calc()

@@ -103,12 +103,15 @@ done
 ```
 
 For one item use `for item in calc; do`. Each item has a separate X server, D-Bus session and
-desktop menu with Calculator installed. The driver also sees running apps. Form uses loopback
-port 18437 and the demo server uses 18438. Export spaces replies two seconds apart to preserve
-the time the real model took while the page was preparing the download.
+desktop menu with Calculator installed. The driver also sees running apps. Before launching
+Chrome the worker starts the GTK portal over D-Bus. It waits for the driver to see the portal,
+then one Chrome window with the expected title in two consecutive app lists. An unexpected
+window or registration order stops the test before the agent starts. Form uses loopback
+port 18437 and the demo server uses 18438. Export spaces replies two seconds apart to approximate
+the 13.3 seconds the seven recorded calls added to the instant replay. The page timer is unchanged.
 
 The worker runs this checkout's jiuwen
-agent without local models, one cold run per item, seed 12. It uses the demo pages' scores,
+agent without local models, one cold run per item, seed 2 for export and 12 for the other items. It uses the demo pages' scores,
 the form server's state and Calculator's accessible display (84). Replay sends model requests
 to loopback only. It tests how the product acts on recorded replies. It cannot assess how a
 live model would react to a different picture.

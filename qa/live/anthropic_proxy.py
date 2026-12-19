@@ -29,10 +29,6 @@ def point_anthropic_at_proxy() -> None:
 
 
 if __name__ == "__main__":
-    if os.getenv("DEMO_PRIVATE_XVFB"):
-        # The MCP subprocess normally inherits DISPLAY but drops the demo's XDG menu.
-        from computer_use_agent import connection
-        connection._DESKTOP_ENV += ("XDG_DATA_DIRS", "XDG_DATA_HOME")
     point_anthropic_at_proxy()
     sys.argv = ["openskydive_bridge", *sys.argv[1:]]
     runpy.run_module("openskydive_bridge", run_name="__main__", alter_sys=True)

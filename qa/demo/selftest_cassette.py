@@ -15,6 +15,8 @@ from unittest.mock import patch
 from PIL import Image
 
 import model_proxy
+import demo_platform
+from types import SimpleNamespace
 from cassette import browser_id, clean_reply, Tape, fingerprint, replay_handler, RERECORD
 
 REQ = dict(model="fixture", messages=[dict(role="system", content="synthetic prompt")],
@@ -131,6 +133,21 @@ class Tests(unittest.TestCase):
         self.assertNotEqual(fingerprint({"messages": [user]}), fingerprint({"messages": [other]}))
         self.assertNotEqual(fingerprint(request(chrome.replace("Window 0", "Window 1"))),
                             fingerprint(request(chrome)))
+
+    def test_wait_for_one_stable_demo_window(self):
+        def app(name, *titles):
+            return SimpleNamespace(display_name=name, visible_window_count=len(titles),
+                                   window_titles=titles, is_running=True)
+        portal = app("xdg-desktop-portal-gtk")
+        chrome = app("Google Chrome for Testing", "inbox")
+        ready = [portal, chrome]
+        reads = iter([[chrome, portal], [portal, app("Google Chrome for Testing", "Loading")],
+                      ready, [portal, chrome, app("Other")], ready, ready])
+        with patch.object(demo_platform.time, "sleep"):
+            demo_platform.wait_for_apps(lambda: next(reads), "inbox", attempts=6)
+            self.assertEqual(list(reads), [])
+            with self.assertRaises(RuntimeError):
+                demo_platform.wait_for_apps(lambda: [chrome, portal], "inbox", attempts=2)
 
     def test_images(self):
         def digest(color, size, count=1):
