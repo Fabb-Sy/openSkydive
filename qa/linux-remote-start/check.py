@@ -6,7 +6,8 @@
 WebKitGTK runs the bar's page only once its window is first shown, so a request the core sent the page before then
 was lost and the client waited in vain (NoAnswer). The app starts in demo mode (OPENSKYDIVE_FAKE=1) with its settings
 and data in a temporary folder and the MCP link on; no model, no key, no input is sent. Exits 0 when the task begins
-within 20 s and the app is still running, 1 otherwise. The app's output is left in --out.
+within 5 s, as long as the MCP server's client waits (remote_control.ACCEPT_TIMEOUT), and the app is still running,
+1 otherwise; it prints how long the answer took. The app's output is left in --out.
 """
 
 import argparse
@@ -20,9 +21,9 @@ import time
 from pathlib import Path
 
 from openskydive_bridge.app_link import AppLink, read_endpoint
-from openskydive_bridge.remote_control import NoAnswer, RemoteControl
+from openskydive_bridge.remote_control import ACCEPT_TIMEOUT, NoAnswer, RemoteControl
 
-ANSWER_S = 20
+ANSWER_S = ACCEPT_TIMEOUT
 
 
 def wait_for(what, seconds: float):
@@ -36,10 +37,12 @@ def wait_for(what, seconds: float):
 
 async def begin(mcp_file: Path) -> tuple[bool, str]:
     remote = RemoteControl(lambda: AppLink.open(read_endpoint(mcp_file)), accept_timeout=ANSWER_S)
+    asked = time.monotonic()
     try:
         started = await remote.begin("Linux check: begin before the bar was shown", "act")
+        took = time.monotonic() - asked
         await remote.finish("Check done")
-        return True, f"a task began through the MCP link on the freshly started app: {started}"
+        return True, f"a task began through the MCP link on the freshly started app in {took:.2f} s: {started}"
     except NoAnswer:
         return False, f"a task begun through the MCP link on the freshly started app got no answer within {ANSWER_S} s"
     finally:
