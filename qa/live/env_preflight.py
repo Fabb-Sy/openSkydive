@@ -78,10 +78,13 @@ def judge(facts: Facts, title: str, browser: str) -> list[Check]:
     if facts.windows is None:
         out += [Check("page", None, "the window list could not be read"), Check("browser", None, "see page")]
     else:
-        pages = [w for w in facts.windows if w.get("title") == title and w.get("layer", 0) == 0]
+        pages = [w for w in facts.windows if is_page(w, title)]
+        hidden = [w for w in facts.windows if w.get("title") == title and w.get("on_screen") is False]
         if not pages:
             near = sorted({str(w.get("title")) for w in facts.windows if title and title[:12] in str(w.get("title"))})
-            out.append(Check("page", False, f"no window titled {title!r}" + (f" (close: {near})" if near else "")
+            out.append(Check("page", False, f"no window titled {title!r} on screen"
+                             + (f" ({len(hidden)} minimized or hidden)" if hidden else "")
+                             + (f" (close: {near})" if near else "")
                              + "; the page has not loaded, or the window list has no titles (Screen Recording)"))
             out.append(Check("browser", None, "no page window to look at"))
         else:
@@ -96,6 +99,12 @@ def judge(facts: Facts, title: str, browser: str) -> list[Check]:
         out.append(Check("cpu", facts.cpu_busy <= CPU_BUSY_MOST,
                          f"{facts.cpu_busy:.0f}% busy over {CPU_SAMPLE_S:g} s (want at most {CPU_BUSY_MOST:g}%)"))
     return out
+
+
+def is_page(window: dict, title: str) -> bool:
+    """A normal window with the page's title that is on screen. The Windows and Linux helpers say on_screen=false
+    for a minimized, hidden or cloaked window; the macOS helper lists on-screen windows only."""
+    return window.get("title") == title and window.get("layer", 0) == 0 and window.get("on_screen") is not False
 
 
 def valid(checks: list[Check]) -> bool:
@@ -193,7 +202,7 @@ def stream_request(platform: str, displays: list[dict], windows: list[dict], tit
     region and no scale (bridge/native/screen-stream-linux/screen_stream.c). The offline tests check the arguments
     these give against those limits."""
     if platform.startswith("linux"):
-        pages = [w for w in windows if w.get("title") == title and w.get("layer", 0) == 0]
+        pages = [w for w in windows if is_page(w, title)]
         if len(pages) != 1:
             return f"{len(pages)} windows titled {title!r}: the Linux helper captures one window only"
         return {"window_id": int(pages[0]["id"]), "fps": 5}

@@ -19,8 +19,11 @@ def check(name, cond, detail=""):
         failures.append(name)
 
 
-def page(app="Google Chrome", title=TITLE, layer=0):
-    return {"app": app, "title": title, "layer": layer}
+def page(app="Google Chrome", title=TITLE, layer=0, on_screen=None):
+    w = {"app": app, "title": title, "layer": layer}
+    if on_screen is not None:
+        w["on_screen"] = on_screen
+    return w
 
 
 def fit(**changes):
@@ -46,6 +49,7 @@ def verdicts():
         "no stream": (fit(stream_error="ScreenStreamUnavailable: not built", frame_spread=None), "stream"),
         "the page not loaded": (fit(windows=[page("Google Chrome", "New Tab")]), "page"),
         "two windows of the page": (fit(windows=[page(), page()]), "page"),
+        "the page's only window minimized or hidden (on_screen false)": (fit(windows=[page(on_screen=False)]), "page"),
         "#181: the page in Edge": (fit(windows=[page("Microsoft Edge")]), "browser"),
         "busy processors": (fit(cpu_busy=97.0), "cpu"),
     }
@@ -53,6 +57,11 @@ def verdicts():
         checks = by_name(ep.judge(facts, TITLE, "Google Chrome"))
         check(f"invalid: {name} fails {failing}", checks[failing].ok is False and not ep.valid(list(checks.values())),
               str(checks[failing]))
+    checks = by_name(ep.judge(fit(windows=[page(on_screen=True), page(on_screen=False)]), TITLE, "Google Chrome"))
+    check("one window of the page on screen and one hidden of the same title: the page is the one on screen",
+          checks["page"].ok is True and ep.valid(list(checks.values())), str(checks["page"]))
+    check("a hidden page window is named in the failure",
+          "1 minimized or hidden" in by_name(ep.judge(fit(windows=[page(on_screen=False)]), TITLE, "x"))["page"].detail)
     checks = by_name(ep.judge(fit(windows=[page(layer=25), page()]), TITLE, "Google Chrome"))
     check("a window of the page's title on another layer (a menu, a tooltip) is not the page", checks["page"].ok is True)
     unknown = ep.judge(fit(locked=None, display_off=None, windows=None, cpu_busy=None), TITLE, "Google Chrome")
@@ -139,6 +148,12 @@ def stream_requests():
           all(helper_refuses(p, ss.ScreenStream(region=(0, 0, 1920, 1080), fps=5, scale=0.25)._args)
               for p in ("win32", "linux")))
     check("linux: the stream is the page's window", ep.stream_request("linux", DISPLAYS, WINDOWS, TITLE)["window_id"] == 4194307)
+    hidden = {**WINDOWS[0], "id": 77, "on_screen": False}
+    check("linux: only a hidden page window, no stream to ask for",
+          isinstance(ep.stream_request("linux", DISPLAYS, [hidden] + WINDOWS[1:], TITLE), str))
+    check("linux: a shown and a hidden page window of the same title, the stream is the shown one",
+          ep.stream_request("linux", DISPLAYS, [hidden, {**WINDOWS[0], "on_screen": True}], TITLE).get("window_id")
+          == 4194307)
     check("linux: no page window, no stream to ask for (said, not guessed)",
           isinstance(ep.stream_request("linux", DISPLAYS, WINDOWS[1:], TITLE), str))
     said = ep.reason(OSError(r"no screen stream helper at /Users/zhangwei/.openskydive/screen-stream or C:\Users\张伟\x.exe"))
