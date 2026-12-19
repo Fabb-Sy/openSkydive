@@ -28,7 +28,7 @@ Driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (after patches 0001-0003
 Upstream: TODO
 Remove when: the pinned commit starts the helper outside the worker upstream.
 diff --git a/computer_use_engine/native/connection.py b/computer_use_engine/native/connection.py
-index 7465437..1a1d59c 100644
+index 7465437..d37b864 100644
 --- a/computer_use_engine/native/connection.py
 +++ b/computer_use_engine/native/connection.py
 @@ -20,7 +20,7 @@ from pathlib import Path
@@ -49,7 +49,7 @@ index 7465437..1a1d59c 100644
          if bundle:
              from computer_use.native.macos_app import start_app
  
-@@ -295,6 +297,43 @@ class Connection:
+@@ -295,6 +297,45 @@ class Connection:
              self._track(read_previews(reader, preview))
          self._track_child(child, command, provenance)
  
@@ -63,6 +63,10 @@ index 7465437..1a1d59c 100644
 +        picker_windows = self._picker_windows
 +        preview = get_preview_handler() if not bundle else None
 +        provenance = startup_provenance(command)
++        if picker_windows is not None:
++            # Spent before the start, as below: a reconnect or a retry has neither this process's filter nor consent
++            # to show the picker again.
++            self._picker_windows = ()
 +        try:
 +            async with asyncio.timeout_at(deadline / 1000 if deadline is not None else None):
 +                child = await helper_broker.start_helper(
@@ -71,10 +75,8 @@ index 7465437..1a1d59c 100644
 +        except TimeoutError as error:
 +            raise local_failure("Jiuwen CUA launch timed out", "execution_failed", "connection") from error
 +        if child is None:
++            self._picker_windows = picker_windows  # nothing was started: the worker starts it, with the same windows
 +            return False
-+        if picker_windows is not None:
-+            # A reconnect has neither this process's filter nor consent to show the picker again.
-+            self._picker_windows = ()
 +        self._child = child
 +        self._child_uses_eof = child.uses_eof
 +        if child.preview_fd is not None:
@@ -95,10 +97,10 @@ index 7465437..1a1d59c 100644
              dict(
 diff --git a/computer_use_engine/native/helper_broker.py b/computer_use_engine/native/helper_broker.py
 new file mode 100644
-index 0000000..68912b7
+index 0000000..a7d6fdc
 --- /dev/null
 +++ b/computer_use_engine/native/helper_broker.py
-@@ -0,0 +1,541 @@
+@@ -0,0 +1,543 @@
 +# coding: utf-8
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
@@ -226,16 +228,18 @@ index 0000000..68912b7
 +
 +
 +def _picker(value):
++    """The worker's picker windows: None (no window sharing), or the windows shared, which are none on a reconnect
++    after sharing (``()``: the helper stays limited to sharing and shows no picker again)."""
 +    if value is None:
 +        return None
++    if not isinstance(value, list):
++        raise ValueError("helper broker: invalid picker windows")
 +    pairs = []
-+    for pair in value if isinstance(value, list) else ():
++    for pair in value:
 +        window, pid = pair if isinstance(pair, list) and len(pair) == 2 else (None, None)
 +        if not (type(window) is int and 0 < window <= 0xFFFFFFFF and type(pid) is int and 1 < pid <= 0x7FFFFFFF):
 +            raise ValueError("helper broker: invalid picker window")
 +        pairs.append((window, pid))
-+    if not pairs:
-+        raise ValueError("helper broker: invalid picker windows")
 +    return tuple(pairs)
 +
 +
@@ -741,10 +745,10 @@ index 8f02b6e..36f28f3 100644
          self._worker_pid = None
 diff --git a/tests/unit_tests/test_helper_broker.py b/tests/unit_tests/test_helper_broker.py
 new file mode 100644
-index 0000000..ef58c1c
+index 0000000..d544811
 --- /dev/null
 +++ b/tests/unit_tests/test_helper_broker.py
-@@ -0,0 +1,363 @@
+@@ -0,0 +1,449 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""The MCP session starts the native helper for its worker (computer_use_engine/native/helper_broker.py)."""
@@ -1050,6 +1054,86 @@ index 0000000..ef58c1c
 +    asyncio.run(run())
 +
 +
++def _picker_connection(monkeypatch, tmp_path, modes):
++    """A real Connection with a broker whose app bundle is a fixture: each launch takes the next of ``modes``
++    ("argsapp" records its arguments and serves, "fail" exits before it connects)."""
++    from computer_use.native import connection, macos_app
++
++    report = tmp_path / "launches"
++    launches = iter(modes)
++    monkeypatch.setattr(macos_app, "_launch", lambda bundle: [sys.executable, FIXTURE, next(launches), str(report)])
++    monkeypatch.setattr(connection, "startup_provenance", lambda command: None)
++    driver = {"command": str(tmp_path / "Jiuwen CUA.app/Contents/MacOS/computer-use-driver"), "args": []}
++    session_end, worker_end = socket.socketpair()
++    broker = HelperBroker(session_end, env=os.environ, driver=driver).start()
++    monkeypatch.setattr(helper_broker, "_BROKER", worker_end)
++    client = connection.Connection(lambda *args: None, driver)
++    client._picker_windows = ((5, 77),)  # as _prepare_picker leaves it after the user shared a window
++    return client, driver, broker, worker_end, report
++
++
++async def _end(client):
++    client._child.stdin.close()
++    await asyncio.wait_for(client._child.wait(), 10)
++
++
++def _launched(report):
++    return [json.loads(line)[4:] for line in report.read_text().splitlines()]
++
++
++@pytest.mark.skipif(sys.platform != "darwin", reason="window sharing is the macOS app bundle's")
++@POSIX
++def test_a_reconnect_after_window_sharing_keeps_the_restriction_without_the_windows(monkeypatch, tmp_path):
++    # Review 12-19 (P2): () after the first start means "still only the shared windows, no new picker"; the broker
++    # sent it as [] and refused it, so a reconnect failed with "invalid picker windows".
++    async def run():
++        client, driver, broker, worker_end, report = _picker_connection(monkeypatch, tmp_path, ["argsapp"] * 2)
++        try:
++            assert await client._start_brokered(driver, driver["command"], True, None)
++            await _end(client)
++            assert await client._start_brokered(driver, driver["command"], True, None)
++            await _end(client)
++            assert _launched(report) == [
++                ["--capture-picker-only", "--capture-picker-window", "5:77"],
++                ["--capture-picker-only"],  # kept narrow: not None, which would lift the restriction
++            ]
++        finally:
++            worker_end.close()
++            await broker.close()
++
++    asyncio.run(run())
++
++
++@pytest.mark.skipif(sys.platform != "darwin", reason="window sharing is the macOS app bundle's")
++@POSIX
++def test_a_retry_after_a_failed_first_start_does_not_ask_for_the_windows_again(monkeypatch, tmp_path):
++    # Review 12-19 (P2): the worker's own path spends the one-time windows before it waits for the start, so a
++    # retry after a failed start does not send them again; the broker path sent them again.
++    async def run():
++        client, driver, broker, worker_end, report = _picker_connection(monkeypatch, tmp_path, ["fail", "argsapp"])
++        try:
++            with pytest.raises(RuntimeError):
++                await client._start_brokered(driver, driver["command"], True, None)
++            assert await client._start_brokered(driver, driver["command"], True, None)
++            await _end(client)
++            assert _launched(report) == [["--capture-picker-only"]]
++        finally:
++            worker_end.close()
++            await broker.close()
++
++    asyncio.run(run())
++
++
++@POSIX
++def test_the_broker_reads_picker_windows_as_the_worker_meant_them():
++    assert helper_broker._picker(None) is None
++    assert helper_broker._picker([]) == ()  # the restriction stays, with no window to offer
++    assert helper_broker._picker([[5, 77]]) == ((5, 77),)
++    for wrong in ("5:77", {}, [[5]], [[0, 77]], [[5, 1]]):
++        with pytest.raises(ValueError):
++            helper_broker._picker(wrong)
++
++
 +def _echo():
 +    preview = os.environ.get("COMPUTER_USE_PREVIEW_FD", "")
 +    if preview:
@@ -1106,5 +1190,11 @@ index 0000000..ef58c1c
 +        _echo()
 +    elif sys.argv[1] == "app":
 +        _app()
++    elif sys.argv[1] == "argsapp":
++        with open(sys.argv[2], "a") as report:
++            report.write(json.dumps(sys.argv[3:]) + "\n")
++        _app()
++    elif sys.argv[1] == "fail":
++        sys.exit(1)
 +    elif sys.argv[1] == "driver":
 +        _fixture_driver(sys.argv[2])
