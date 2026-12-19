@@ -197,3 +197,15 @@ def test_the_eye_never_runs_on_the_cpu_and_says_when_memory_is_short():
     with pytest.raises(NotNow, match="eye needs"):
         settings({}, mps, system=lambda: 2_000_000_000)
     assert settings({}, mps, system=lambda: None).device == "mps"
+
+
+def test_an_eye_let_go_while_asked_says_so():
+    from types import SimpleNamespace
+
+    from openskydive_bridge.eye_torch import GuiOwlTorch
+
+    owl = GuiOwlTorch.__new__(GuiOwlTorch)
+    owl.torch, owl.model, owl._lock = SimpleNamespace(inference_mode=lambda: threading.Lock()), None, threading.Lock()
+    owl.processor = SimpleNamespace(apply_chat_template=lambda *args, **kwargs: "text")
+    with pytest.raises(EyeNotReady):
+        owl.answer(SimpleNamespace(convert=lambda mode: None), "q")

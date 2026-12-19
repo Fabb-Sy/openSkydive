@@ -34,6 +34,7 @@ from before it never confirms it; the eye's pictures are never clicked on, so th
 """
 
 import asyncio
+import math
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Awaitable, Callable, Protocol
@@ -104,6 +105,8 @@ def box_problem(box: object) -> str | None:
     if not (isinstance(box, (list, tuple)) and len(box) == 4
             and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in box)):
         return "box must be [x0, y0, x1, y1], four numbers in the app's latest screenshot's pixels"
+    if not all(math.isfinite(v) for v in box):
+        return "box must be four finite numbers"
     x0, y0, x1, y1 = box
     if x1 - x0 < MIN_SIDE or y1 - y0 < MIN_SIDE:
         return f"box must be at least {MIN_SIDE} px each way, with x0 < x1 and y0 < y1"

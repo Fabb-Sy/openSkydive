@@ -359,6 +359,9 @@ class PlanRun:
             # The picture a region_change compares with: after the bridge's yes, just before the step runs,
             # so a change while the question was open is not taken for the step's.
             nonlocal picture_before
+            if step.expect.kind == eye_check.KIND:
+                await self._looks_before(app, step, record)
+                return
             picture_before = await self._picture_before(app, step, record)
 
         while True:
@@ -368,7 +371,7 @@ class PlanRun:
                 await self._sleep(step.seconds)
                 reply: Reply | str | Held = Reply(True, "")
             else:
-                hook = ready if step.expect.kind == REGION_CHANGE else None
+                hook = ready if step.expect.kind in (REGION_CHANGE, eye_check.KIND) else None
                 reply = await self._act(step, step_code(app, step), why is not None, record, hook)
             if not isinstance(reply, Held):
                 break
@@ -548,6 +551,26 @@ class PlanRun:
         if odd is not None:
             return False, f"{odd}, which this step did not expect"
         return True, detail
+
+    async def _looks_before(self, app: Selector, step: Step, record: dict) -> None:
+        """Just before a looks step (after the bridge's yes): a box that already shows the wanted state is not
+        clicked. A click there may undo it, and a picture after it that came before the redraw would then pass.
+        The eye not sure, not ready or with no picture leaves the step to its check after it."""
+        call = eye_check.eye_verdict(self._eye, self._frames, app, step.expect.box, step.expect.state,
+                                     after=float("-inf"), timeout=0.0, clock=self._clock, sleep=self._sleep,
+                                     run=self._run)
+        try:
+            seen = await self._within_budget(asyncio.wait_for(call, eye_check.ANSWER_TIMEOUT + REGION_READ_TIMEOUT))
+        except (TimeoutError, _DriverTimeout):
+            return
+        except Exception:  # noqa: BLE001 - the check after the step decides
+            return
+        finally:
+            call.close()
+        if seen.state == eye_check.MATCH:
+            record["result"] = "already"
+            raise _Stop(f"not run: {seen.detail} already, before the step; clicking may undo it. Read the app and "
+                        "decide whether the step is needed")
 
     async def _looks_check(self, app: Selector, step: Step, ran_at: float, record: dict) -> tuple[bool, str]:
         """The local eye on the step's box, in pictures taken after it ran (``eye_check``).

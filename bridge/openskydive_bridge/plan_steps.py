@@ -762,6 +762,10 @@ def read_step(data: object, tree: str | None, *, eye: bool = False) -> Step:
     expect = _expect(data.get("expect"), eye)
     if expect.kind == LOOKS and kind not in ("click", "double_click"):
         raise InvalidStep("looks checks what a click did: only a click or double_click has one")
+    if expect.kind == LOOKS and at is not None and expect.box is not None:
+        x0, y0, x1, y1 = expect.box
+        if not (x0 <= at[0] <= x1 and y0 <= at[1] <= y1):
+            raise InvalidStep("looks: the box must hold the step's `at` point: the row, card or button it clicks")
     if kind in ("click", "double_click") and (element is None) == (at is None):
         raise InvalidStep(f"{kind} needs exactly one of element or at")
     if kind == "scroll" and (element is None) == (at is None):

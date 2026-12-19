@@ -126,13 +126,14 @@ async def test_each_step_is_asked_about_run_and_confirmed_by_the_eye_with_no_mod
     outcome = await runner(canvas, eye, run=run_in_thread)(plan(tick(0), tick(1), tick(2)))
     assert outcome.complete, outcome.text
     assert acts(canvas) == 3  # every click went through act (the bridge's authorize), one at a time
-    assert len(eye.asked) == 3 and all("打勾" in question for question in eye.asked)
+    assert len(eye.asked) == 6 and all("打勾" in question for question in eye.asked)  # before and after each
     assert [r["result"] for r in outcome.records] == ["ok", "ok", "ok"]
     assert all(r["expect"] == LOOKS and r["eye_p"] >= 0.9 and "check_ms" in r for r in outcome.records)
     assert "1. Tick row 1 -> ok: the local eye sees ticked" in outcome.text
-    # Per step: asked, run, a picture after it, the tree read (a dialog that came would end the plan).
+    # Per step: asked, a picture before it (after the yes), run, a picture after it, the tree read (a dialog that
+    # came would end the plan).
     order = [kind for kind, _ in canvas.log]
-    assert order[:2] == ["read", "list"] and order[2:6] == ["act", "picture", "read", "act"]
+    assert order[:2] == ["read", "list"] and order[2:7] == ["act", "picture", "picture", "read", "act"]
 
 
 async def test_a_state_the_eye_does_not_see_ends_the_plan_and_the_model_decides():
@@ -148,7 +149,7 @@ async def test_an_eye_still_loading_falls_back_to_the_model_without_failing_the_
     canvas = Canvas()
     eye = Eye(ready=False)
     outcome = await runner(canvas, eye, run=run_in_thread)(plan(tick(0), tick(1)))
-    assert not outcome.complete and acts(canvas) == 1 and eye.started == 1
+    assert not outcome.complete and acts(canvas) == 1 and eye.started >= 1
     assert "1. Tick row 1 -> ran; whether it took effect cannot be told" in outcome.text
     assert "Do not repeat this step" in outcome.text and "check failed" not in outcome.text
     assert outcome.records[0]["result"] == "cannot tell"
@@ -158,9 +159,9 @@ async def test_an_eye_still_loading_falls_back_to_the_model_without_failing_the_
 async def test_without_a_picture_after_the_step_it_falls_back_too():
     canvas = Canvas()
     eye = Eye()
-    outcome = await runner(canvas, eye, answers=["Not run: the run is paused."], run=run_in_thread)(
+    outcome = await runner(canvas, eye, answers=[None, "Not run: the run is paused."], run=run_in_thread)(
         plan(tick(0), tick(1)))
-    assert not outcome.complete and acts(canvas) == 1 and eye.asked == []
+    assert not outcome.complete and acts(canvas) == 1 and len(eye.asked) == 1  # only the look before the step
     assert "cannot be told" in outcome.text and outcome.records[0]["result"] == "cannot tell"
 
 
@@ -168,7 +169,7 @@ async def test_a_refused_step_is_not_run_and_the_eye_is_not_asked():
     canvas = Canvas(refuse={"Tick row 2": "Not run: the user chose Skip."})
     eye = Eye()
     outcome = await runner(canvas, eye, run=run_in_thread)(plan(tick(0), tick(1), tick(2)))
-    assert acts(canvas) == 2 and len(eye.asked) == 1 and not outcome.complete
+    assert acts(canvas) == 2 and len(eye.asked) == 2 and not outcome.complete
     assert "2. Tick row 2 -> Not run: the user chose Skip." in outcome.text
 
 
@@ -185,6 +186,27 @@ async def test_a_risky_step_is_still_passed_on_as_risky():
     assert outcome.complete and canvas.risky == [False, True]
 
 
+async def test_a_row_already_ticked_is_not_clicked_since_the_click_may_undo_it():
+    canvas = Canvas()
+    canvas.painted.append(ROWS[0])  # row 1 already shows a tick
+    outcome = await runner(canvas, Eye(), run=run_in_thread)(plan(tick(0), tick(1)))
+    assert not outcome.complete and canvas.painted == [ROWS[0]]  # the step did not run
+    assert "1. Tick row 1 -> not run: the local eye sees ticked" in outcome.text and "already" in outcome.text
+    assert outcome.records[0]["result"] == "already"
+
+
+async def test_an_eye_not_sure_before_the_step_leaves_it_to_the_check_after():
+    canvas = Canvas()
+
+    class Unsure(Eye):
+        def answer(self, image, question):
+            self.asked.append(question)
+            return 0.5 if len(self.asked) == 1 else super().answer(image, question)
+
+    outcome = await runner(canvas, Unsure(), run=run_in_thread)(plan(tick(0)))
+    assert outcome.complete, outcome.text
+
+
 @pytest.mark.parametrize("expect, why", [
     ({"kind": LOOKS, "state": "ticked"}, "box"),
     ({"kind": LOOKS, "state": "unread", "box": [0, 0, 100, 30]}, "state"),
@@ -192,6 +214,8 @@ async def test_a_risky_step_is_still_passed_on_as_risky():
     ({"kind": LOOKS, "state": "ticked", "box": [0, 0, 1300, 30]}, "box"),
     ({"kind": LOOKS, "state": "ticked", "box": [50, 0, 10, 30]}, "box"),
     ({"kind": LOOKS, "state": "ticked", "box": [0, 0, "a", 30]}, "box"),
+    ({"kind": LOOKS, "state": "ticked", "box": [float("nan"), 0, float("nan"), 30]}, "finite"),
+    ({"kind": LOOKS, "state": "ticked", "box": [50, 0, 200, 30]}, "hold the step's `at`"),
 ])
 def test_a_looks_check_must_ask_a_tested_question_about_a_box_of_sensible_size(expect, why):
     step = {"kind": "click", "title": "Tick", "at": [10, 10], "expect": expect}

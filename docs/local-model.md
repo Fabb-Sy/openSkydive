@@ -613,7 +613,10 @@ Unread, whether anything is left on the screen, whether a save, submit or downlo
 drawing did, and which toolbar icon is selected were measured too, at 40 to 68 %: the model checks those
 itself.
 
-When the eye sees the wanted state the plan goes on to the next step, which is asked about like any step (the
+Just before the click (after the bridge's yes) the eye looks once too: a box that already shows the wanted state
+is not clicked, since the click may undo it; the plan stops there. The box must hold the step's `at` point.
+
+When the eye sees the wanted state after the click the plan goes on to the next step, which is asked about like any step (the
 gate, Private mode, pause, your hands on the mouse, Esc). When it sees the other state the plan stops there.
 When it cannot tell (still loading, unsure, out of memory, no picture taken after the step) the plan stops and
 the model is told the step ran and to look once: the task goes on one step at a time, as without the eye.
@@ -655,7 +658,7 @@ The device follows `OPENSKYDIVE_LOCATE_DEVICE`; the precision `OPENSKYDIVE_LOCAT
 ### Memory and speed (GB10, December 2026)
 
 - Hand alone 4.5 GB; hand and eye 8.75 GB; back to 4.5 GB once the eye is let go.
-- One answer: 44 ms (70 ms for the larger `pending` cards).
+- One answer: 44 ms (70 ms for the larger `pending` cards); a `looks` step makes two, with two window pictures.
 - With the eye loaded but not asked, the hand's look takes as long as alone (67 ms). Asked while the hand clicks,
   the eye slows it to 116 ms; the eye is asked only in a `run_plan` check, and the agent's tools run one at a
   time, so that does not happen.

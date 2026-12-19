@@ -13,7 +13,7 @@ import threading
 from pathlib import Path
 from typing import Callable, Iterable, Mapping
 
-from .eye_check import EyeError
+from .eye_check import EyeError, EyeNotReady
 from .locate_model import BackendError, NotNow, release
 from .locate_torch import BYTES, GB, WORKING, Settings, free_bytes, pick_device, pick_dtype, system_available
 
@@ -80,6 +80,8 @@ class GuiOwlTorch:
         text = self.processor.apply_chat_template(messages, add_generation_prompt=True, tokenize=False,
                                                   enable_thinking=False)
         with self._lock, torch.inference_mode():
+            if self.model is None:
+                raise EyeNotReady("the local eye was let go")
             encoded = self.processor(text=[text], images=[image.convert("RGB")], return_tensors="pt")
             logits = self.model(**encoded.to(self.settings.device)).logits[0, -1].float()
             probabilities = torch.softmax(logits, -1)

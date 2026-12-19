@@ -20,8 +20,13 @@ What it assumes, item by item (only what the eye was measured to read right coun
   dragging results are not its questions. Nothing.
 
 Time: a saved call saves its model time (``ms``) and ``ROUND`` of the agent's own turn around it. Each eye check
-adds a fresh window picture (``PICTURE``, desktop 12-16 p50), one answer (``ANSWER``, GB10 12-19) and the tree read
-run_plan makes after every check (``TREE``). Ticks named in a step title are counted from it.
+adds two window pictures and two answers (one look before the click, so a row already ticked is not clicked, and
+one after it; ``PICTURE``, desktop 12-16 p50; ``ANSWER``, GB10 12-19) and the tree read run_plan makes after every
+check (``TREE``). Ticks named in a step title are counted from it.
+
+Runs: one per head and item; where an item was run again on a head (inbox on 1f125cb, whose first run failed),
+the rerun replaces it. The numbers are an upper bound under the assumption above (the model chains the steps);
+whether it does is for a live run to show.
 
 Two cases for the eye's load: preloaded (``OPENSKYDIVE_EYE_PRELOAD=1``), ready before the task; and loaded at its
 first check, which then cannot tell (the plan goes back to the model, as without the eye) and makes the eye ready
@@ -68,14 +73,15 @@ def estimate(run: dict, preloaded: bool) -> dict:
         for i, call in enumerate(calls[:-1]):
             if not ticks_rows(call):
                 continue
+            done_at = call["at_s"] + call["ms"] / 1000  # the plan's checks run after the call's answer
             if ready_at is None:  # the first looks check: it starts the load when not preloaded
-                ready_at = call["at_s"] if preloaded else call["at_s"] + LOAD
-            if call["at_s"] < ready_at:
+                ready_at = done_at if preloaded else done_at + LOAD
+            if done_at < ready_at:
                 continue  # the eye is loading: the check cannot tell at once, and the model looks as before
             checks += sum(ticks(s) for s in call["steps"] if s.startswith("勾选"))
             if follows_on(calls[i + 1]):
                 saved.append(calls[i + 1])
-    eye_s = checks * (PICTURE + ANSWER + TREE)
+    eye_s = checks * (2 * (PICTURE + ANSWER) + TREE)
     saved_s = sum(c["ms"] / 1000 + ROUND for c in saved)
     steps = sum(len(c["steps"]) for c in calls) or 1
     after_wall = run["wall_s"] - saved_s + eye_s
@@ -87,7 +93,7 @@ def estimate(run: dict, preloaded: bool) -> dict:
 
 def main(path: Path) -> None:
     data = json.loads(path.read_text())
-    runs = data["runs"]
+    runs = list({(r["head"], r["item"]): r for r in data["runs"]}.values())  # a rerun replaces its first run
     heads = sorted({r["head"] for r in runs})
     print(f"Source: {data['source']}. {len(runs)} runs, heads {', '.join(heads)}.\n")
     for preloaded in (True, False):
@@ -115,7 +121,7 @@ def main(path: Path) -> None:
     print("| Head | Calls before → after (preloaded) | → after (loaded at first check) |")
     print("|---|---|---|")
     for head in heads:
-        mine = list({r["item"]: r for r in runs if r["head"] == head}.values())  # a rerun replaces its first run
+        mine = [r for r in runs if r["head"] == head]
         if {r["item"] for r in mine} != set(ITEMS):
             continue
         hot = [estimate(r, True) for r in mine]
