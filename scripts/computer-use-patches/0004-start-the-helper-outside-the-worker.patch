@@ -95,10 +95,10 @@ index 7465437..1a1d59c 100644
              dict(
 diff --git a/computer_use_engine/native/helper_broker.py b/computer_use_engine/native/helper_broker.py
 new file mode 100644
-index 0000000..18eabe8
+index 0000000..68912b7
 --- /dev/null
 +++ b/computer_use_engine/native/helper_broker.py
-@@ -0,0 +1,534 @@
+@@ -0,0 +1,541 @@
 +# coding: utf-8
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
@@ -121,6 +121,7 @@ index 0000000..18eabe8
 +"""
 +
 +import asyncio
++import contextlib
 +import json
 +import logging
 +import os
@@ -382,18 +383,24 @@ index 0000000..18eabe8
 +            )
 +            transports.append(transport)
 +            readers.append(reader)
++        helper = BrokeredHelper(lines, pid, reply.get("usesEof") is True, stdin, readers[0], readers[1], preview_fd)
 +        owned, files, transports = [], [], []
-+        return BrokeredHelper(lines, pid, reply.get("usesEof") is True, stdin, readers[0], readers[1], preview_fd)
++        return helper
 +    except BaseException:
++        # Each one on its own: one that fails to close must not keep the rest open or replace the original error.
 +        for transport in transports:
-+            transport.close()
++            with contextlib.suppress(Exception):
++                transport.close()
 +        for file in files:
-+            file.close()
++            with contextlib.suppress(OSError):
++                file.close()
 +        for fd in owned:
 +            if fd is not None:
-+                os.close(fd)
-+        lines.close()
-+        ours.close()
++                with contextlib.suppress(OSError):
++                    os.close(fd)
++        for close in (lines.close, ours.close):
++            with contextlib.suppress(OSError):
++                close()
 +        raise
 +
 +
