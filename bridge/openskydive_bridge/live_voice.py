@@ -297,6 +297,7 @@ class LiveVoice:
         idle_close_s: float = IDLE_CLOSE_S,
         clock: Callable[[], float] = time.monotonic,
         detector=None,
+        detector_factory: Callable[[], object] | None = None,
         reply_timeout_s: float = REPLY_TIMEOUT_S,
         ledger: Ledger | None = None,
         spotter: Callable[[], Spotter | None] | None = None,
@@ -329,6 +330,8 @@ class LiveVoice:
         self._idle: asyncio.Task | None = None
         self._lock = asyncio.Lock()
         self._detector = detector or FloorDetector()
+        # Built when voice is first wanted (the switch, or audio), not with the bridge: voice off loads no model.
+        self._detector_factory = detector_factory
         self._reply_timeout_s = reply_timeout_s
         self._waiting: asyncio.Task | None = None
         self._spotter_factory = spotter
@@ -348,13 +351,19 @@ class LiveVoice:
         from .local_words import available as spotter_available
         from .speech_detect import SileroDetector
 
+        self._load_detector()
         if not isinstance(self._detector, SileroDetector):
             return NO_VAD_MODEL
         if self._spotter_factory is None or not spotter_available():
             return NO_COMMAND_MODEL
         return ""
 
+    def _load_detector(self) -> None:
+        if self._detector_factory is not None:
+            self._detector, self._detector_factory = self._detector_factory(), None
+
     def turn_on(self) -> None:
+        self._load_detector()
         self.on = True
         self._on_epoch += 1
         if self._spotter_factory is not None and self._spotter is None and self._loading is None:

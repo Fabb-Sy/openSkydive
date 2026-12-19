@@ -89,7 +89,7 @@ def _live_voice(args):
     from .app_link import mcp_file
     from .live_voice import Ledger, LiveVoice
     from .local_words import default_spotter
-    from .speech_detect import default_detector
+    from . import speech_detect
     from .run_log import RunLog, folder
 
     def build(hands, emit):
@@ -102,7 +102,8 @@ def _live_voice(args):
 
         ledger = Ledger(mcp_file(os.environ, sys.platform, Path.home()).parent / "live-voice-spend.jsonl")
         return LiveVoice(lambda: live_gemini.GeminiLive(os.environ), hands, emit, mark, ledger=ledger,
-                         spotter=default_spotter, detector=default_detector(), require_local=True)
+                         spotter=default_spotter, detector_factory=lambda: speech_detect.default_detector(),
+                         require_local=True)
 
     return build
 

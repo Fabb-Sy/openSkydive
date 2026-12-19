@@ -382,3 +382,40 @@ async def test_a_spoken_change_the_app_does_not_send_is_told_not_taken(monkeypat
     assert intent.fields["done"] is False and "not taken" in intent.fields["note"]
     assert any(s[0] == "tool_result" and s[2].startswith("not done") for s in app.backend.sent)
     await app.session.close()
+
+
+# The inbox demo, voice off: the agent must see and do exactly what it does on a bridge without cloud voice.
+
+
+from openskydive_bridge.fake_agent import FakeAgent  # noqa: E402
+
+
+class Recording(FakeAgent):
+    def __init__(self):
+        super().__init__([("Reading", "app.read()"), ("Scrolling", "app.scroll('down')")])
+        self.queries = []
+
+    async def run(self, query, conversation_id, on_event, authorize):
+        self.queries.append(query)
+        return await super().run(query, conversation_id, on_event, authorize)
+
+
+async def _one_task(with_voice):
+    agent = Recording()
+    app = App(agent=agent, with_voice=with_voice, spotter=FakeSpotter(""))
+    await app.send("start", task="t1", text="把收件箱里所有未读工单归档", mode="act")
+    for _ in range(200):
+        if app.of("done") or app.of("failed"):
+            break
+        await asyncio.sleep(0.01)
+    await app.session.close()
+    seen = [(e.type, {k: v for k, v in e.fields.items() if k not in ("ms", "t", "at", "elapsed_ms")})
+            for e in app.events if e.type != "live_voice"]
+    return agent.queries, seen
+
+
+async def test_with_voice_off_the_agent_sees_and_does_what_it_does_without_voice():
+    without = await _one_task(with_voice=False)
+    off = await _one_task(with_voice=True)
+    assert off[0] == without[0]  # the request: byte for byte
+    assert off[1] == without[1]  # every event the app hears, in order

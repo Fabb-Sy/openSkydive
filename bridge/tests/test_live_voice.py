@@ -701,6 +701,26 @@ def test_with_a_key_but_voice_off_the_bridge_writes_no_run_log(tmp_path, monkeyp
     assert not (tmp_path / "runs").exists()
 
 
+async def test_with_a_key_but_voice_off_no_local_voice_model_is_loaded(tmp_path, monkeypatch):
+    # Voice off is what a bridge without voice does: no speech model (sherpa-onnx, onnxruntime) loads beside the
+    # agent's own until the switch is turned on.
+    from openskydive_bridge import speech_detect
+
+    loaded = []
+    monkeypatch.setattr(speech_detect, "default_detector", lambda: loaded.append(1) or speech_detect.FloorDetector())
+    monkeypatch.setenv("GEMINI_API_KEY", KEY)
+    monkeypatch.setenv("OPENSKYDIVE_RUN_LOGS", str(tmp_path / "runs"))
+    monkeypatch.setenv("OPENSKYDIVE_MCP_FILE", str(tmp_path / "mcp.json"))
+    session = Session(FakeAgent([]), lambda event: None, scope=EveryApp(),
+                      live_voice=bridge_main._live_voice(type("Args", (), {"fake": False})()))
+    await session.handle(parse_command(json.dumps({"dir": "command", "type": "start", "task": "t1", "text": "x",
+                                                   "mode": "act"})))
+    await session.close()
+    assert loaded == []
+    session.live.missing_local()  # asked when the switch is clicked: now it loads
+    assert loaded == [1]
+
+
 class FakeSocket:
     def __init__(self, sent):
         self.sent = sent
