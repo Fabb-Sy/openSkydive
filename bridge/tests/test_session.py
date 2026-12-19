@@ -769,6 +769,16 @@ def test_the_same_spot_previewed_then_clicked_is_shown_once():
     assert len(guides()) == 1
 
 
+def test_the_same_spot_after_a_new_instruction_is_shown_again():
+    """The overlay drops the old guide's pointers once the agent takes a new instruction (as the session says it,
+    ``steer`` ``taken``): a pointer for the new one at the same spot is a new guide step, not a repeat."""
+    run, guides = _guide_run()
+    run.guided("Click Delete", "computer.click(at=computer.point((640, 700)))")
+    run.say("steer", state="taken")
+    run.guided("Click Delete", "computer.click(at=computer.point((640, 700)))")
+    assert len(guides()) == 2
+
+
 @pytest.mark.parametrize("mode, shown", [("guide", ["Click Chrome in the Dock"]), ("act", []), ("dry", [])])
 async def test_only_guide_mode_offers_an_allowed_call_as_a_spot_to_circle(mode, shown):
     from openskydive_bridge import session as session_module

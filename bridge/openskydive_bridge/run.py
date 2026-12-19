@@ -39,6 +39,8 @@ class Run:
 
     def say(self, kind: str, **fields: Any) -> None:
         if not self.ended:
+            if kind == "steer" and fields.get("state") == "taken":
+                self._last_spot = None  # the overlay drops the old guide: the same spot is a new step again
             self._emit(Event(kind, {"task": self.task, **fields}))
 
     def planned(self, title: str) -> None:
