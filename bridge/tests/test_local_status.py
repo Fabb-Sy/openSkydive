@@ -115,6 +115,12 @@ def test_a_second_users_folder_on_the_line_is_left_out_too(said) -> None:
 @pytest.mark.parametrize("said", [
     r"\\Alice-PC\Users\Bob Lee", r"cannot open \\Alice-PC\Users\Bob Lee now", r"\\Alice-PC\Users\Bob",
     r"\\Alice-PC\Users\Bob Lee\notes.txt", r"\\Alice-PC/Users/Bob Lee", r"\\Alice-PC\Users\Bob Lee and \\Carol-PC\Users\Dan",
+    # "Users" further in: an administrative share, a long UNC path, a share's own folder, an IP address for the host.
+    r"\\Alice-PC\c$\Users\Bob Lee", r"\\?\UNC\Alice-PC\Users\Bob Lee", r"\\Alice-PC\share\sub\Users\Bob Lee",
+    r"\\10.0.0.5\Users\Bob Lee", r"\\10.0.0.5\c$\Users\Bob Lee\notes.txt",
+    # Then quotes or punctuation.
+    r'open "\\Alice-PC\c$\Users\Bob Lee" now', r"(\\Alice-PC\c$\Users\Bob Lee).", r"at \\Alice-PC\c$\Users\Bob Lee, then",
+    r"'\\Alice-PC\c$\Users\Bob Lee'",
 ])
 def test_a_users_folder_on_a_unc_share_leaves_out_the_host_and_the_name(said) -> None:
     from openskydive_bridge.watch_area import _no_paths
@@ -122,6 +128,16 @@ def test_a_users_folder_on_a_unc_share_leaves_out_the_host_and_the_name(said) ->
     for left in (without_paths(said, "/nobody"), _no_paths(said)):
         for word in ("Alice", "Bob", "Lee", "Carol", "Dan"):
             assert word not in left, (said, left)
+
+
+@pytest.mark.parametrize("said", [
+    r"cannot open \Users\Bob Lee\notes.txt", r"\Users\Bob Lee", r'open "\Users\Bob Lee" now', r"(\Users\Bob Lee)",
+])
+def test_a_users_folder_with_no_drive_leaves_out_the_name(said) -> None:
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, "/nobody"), _no_paths(said)):
+        assert "Bob" not in left and "Lee" not in left, (said, left)
 
 
 @pytest.mark.parametrize("said", [
