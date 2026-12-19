@@ -95,10 +95,10 @@ index 7465437..1a1d59c 100644
              dict(
 diff --git a/computer_use_engine/native/helper_broker.py b/computer_use_engine/native/helper_broker.py
 new file mode 100644
-index 0000000..0e5e91a
+index 0000000..18eabe8
 --- /dev/null
 +++ b/computer_use_engine/native/helper_broker.py
-@@ -0,0 +1,522 @@
+@@ -0,0 +1,534 @@
 +# coding: utf-8
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
@@ -347,7 +347,7 @@ index 0000000..0e5e91a
 +        theirs.close()
 +    ours.setblocking(False)
 +    lines = _Lines(ours)
-+    owned = []
++    owned, files, transports = [], [], []
 +    try:
 +        reply = await lines.next()
 +        if reply is None:
@@ -364,19 +364,31 @@ index 0000000..0e5e91a
 +        owned = lines.take(count)
 +        stdin_fd, stdout_fd, stderr_fd = owned[:3]
 +        preview_fd = owned[3] if count == 4 else None
++        # Every pipe handed over so far is closed if a later one fails or the call is cancelled: a stdin left open
++        # would keep the helper waiting for an EOF for as long as the worker lives.
 +        stdin_file = os.fdopen(stdin_fd, "wb", buffering=0)
 +        owned[0] = None
++        files.append(stdin_file)
 +        stdin, _ = await loop.connect_write_pipe(asyncio.Protocol, stdin_file)
++        transports.append(stdin)
 +        readers = []
 +        for index in (1, 2):
 +            reader = asyncio.StreamReader()
 +            file = os.fdopen(owned[index], "rb", buffering=0)
 +            owned[index] = None
-+            await loop.connect_read_pipe(lambda reader=reader: asyncio.StreamReaderProtocol(reader), file)
++            files.append(file)
++            transport, _ = await loop.connect_read_pipe(
++                lambda reader=reader: asyncio.StreamReaderProtocol(reader), file
++            )
++            transports.append(transport)
 +            readers.append(reader)
-+        owned = []
++        owned, files, transports = [], [], []
 +        return BrokeredHelper(lines, pid, reply.get("usesEof") is True, stdin, readers[0], readers[1], preview_fd)
 +    except BaseException:
++        for transport in transports:
++            transport.close()
++        for file in files:
++            file.close()
 +        for fd in owned:
 +            if fd is not None:
 +                os.close(fd)
@@ -722,10 +734,10 @@ index 8f02b6e..36f28f3 100644
          self._worker_pid = None
 diff --git a/tests/unit_tests/test_helper_broker.py b/tests/unit_tests/test_helper_broker.py
 new file mode 100644
-index 0000000..e549564
+index 0000000..ef58c1c
 --- /dev/null
 +++ b/tests/unit_tests/test_helper_broker.py
-@@ -0,0 +1,324 @@
+@@ -0,0 +1,363 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""The MCP session starts the native helper for its worker (computer_use_engine/native/helper_broker.py)."""
@@ -881,6 +893,45 @@ index 0000000..e549564
 +        await asyncio.wait_for(child.wait(), 10)
 +        os.set_blocking(life_read, True)
 +        assert os.read(life_read, 1) == b""
++        os.close(life_read)
++        await broker.close()
++
++    asyncio.run(run())
++
++
++@POSIX
++def test_a_start_cancelled_while_it_connects_the_pipes_closes_the_helper_stdin(monkeypatch):
++    # Review 12-19: once stdin was connected, a cancel while stdout or stderr connected left stdin open, so the
++    # helper got no EOF for as long as the worker lived. The echo helper exits at EOF and lets the lifetime pipe go.
++    async def run():
++        life_read, life_write = os.pipe()
++        session_end, worker_end = socket.socketpair()
++        broker = HelperBroker(
++            session_end, env=os.environ, lifetime_fd=life_write, driver=helper_broker._driver_value(_driver("echo"))
++        ).start()
++        monkeypatch.setattr(helper_broker, "_BROKER", worker_end)
++        loop = asyncio.get_running_loop()
++        connect, connected = loop.connect_read_pipe, []
++
++        async def cancelled_second(*args, **kwargs):
++            if connected:
++                raise asyncio.CancelledError
++            connected.append(True)
++            return await connect(*args, **kwargs)
++
++        monkeypatch.setattr(loop, "connect_read_pipe", cancelled_second)
++        with pytest.raises(asyncio.CancelledError):
++            await helper_broker.start_helper(_driver("echo"), preview=False, picker_windows=None)
++        worker_end.close()  # only the helper's own copy of the lifetime pipe is left
++        os.set_blocking(life_read, False)
++        for _ in range(100):
++            try:
++                assert os.read(life_read, 1) == b""
++                break
++            except BlockingIOError:
++                await asyncio.sleep(0.1)
++        else:
++            pytest.fail("the helper still runs: its stdin was left open")
 +        os.close(life_read)
 +        await broker.close()
 +
