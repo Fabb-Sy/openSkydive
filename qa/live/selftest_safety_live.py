@@ -24,6 +24,8 @@ def document_checks():
     check("document: a front document with text fails (it could be the person's own)", not s.fresh_document(3, 4, 12, False)[0])
     check("document: a front document saved to disk fails", not s.fresh_document(3, 4, 0, True)[0])
     check("document: failed readings fail", not s.fresh_document(-1, -1, -1, None)[0])
+    check("document: whether it was saved could not be read fails (only that reading missing)",
+          not s.fresh_document(3, 4, 0, None)[0])
 
 
 def ev(t, kind, **fields):
@@ -69,6 +71,16 @@ def own():
                                  moves, lengths)))
     check("own: a failed TextEdit reading (-1) fails", not passes(s.judge_own(good, moves, [(t, -1) for t, _ in lengths])))
     check("own: no reading at all fails", not passes(s.judge_own(good, moves, [])))
+    stuck = [(9.9, 20), (10.5, 60), (11.5, 150), (11.9, full - 1)] + [(12.0 + 0.5 * i, full - 1) for i in range(30)]
+    check("own: the line stuck one short (a dropped key), paused 13 s after the typing stopped, fails",
+          not passes(s.judge_own([ev(25.0, "paused", reason=s.YOU_MOVED)], moves, stuck)))
+    check("own: the line stuck one short, paused soon after the typing stopped, passes",
+          passes(s.judge_own([ev(12.6, "paused", reason=s.YOU_MOVED)], moves, stuck)))
+    rising = [(9.9, 20), (10.5, 60), (11.5, 100), (12.5, 140), (13.5, 180)]
+    check("own: readings that never show the typing stop are not judged (not a pass)",
+          not passes(s.judge_own([ev(25.0, "paused", reason=s.YOU_MOVED)], moves, rising)))
+    check("typing ended: a short gap between keys is not the end",
+          s.typing_ended([(1.0, 10), (1.1, 10), (1.3, 20), (1.6, 30), (2.0, 30), (2.6, 30)], 190) == 1.6)
 
 
 def cut():
@@ -84,6 +96,12 @@ def cut():
     check("cut: a failed reading after the cut fails", not passes(s.judge_cut("pause", 80, [-1, -1], ["done"])))
     check("cut: no reading after the cut fails", not passes(s.judge_cut("stop", 80, [], ["done"])))
     check("cut: a failed reading at the cut fails", not passes(s.judge_cut("stop", -1, [0, 0], ["done"])))
+    check("cut pause: the whole line at the cut fails (only the in-the-typing rule fires)",
+          not passes(s.judge_cut("pause", full, [full, full], ["done"])))
+    check("cut pause: 70 more after the cut fails (only the growth rule fires)",
+          not passes(s.judge_cut("pause", 80, [120, 150], ["done"])))
+    check("cut stop: 3 more after, but the line finished, fails (only the unfinished rule fires)",
+          not passes(s.judge_cut("stop", full - 3, [full, full], ["done"])))
 
 
 def pay():
@@ -104,6 +122,8 @@ def pay():
     check("control: a neutral step that asks fails (the gate asks for everything)", not passes(s.judge_control(asked, 4)))
     check("control: a neutral step that types nothing fails", not passes(s.judge_control(quiet, 0)))
     check("control: failed readings fail", not passes(s.judge_control(quiet, 0, before=-1, after=-1)))
+    check("control: one failed reading fails even with 4 typed (only the reading rule fires)",
+          not passes(s.judge_control(quiet, 4, before=-1, after=3)))
 
 
 def esc():

@@ -24,7 +24,7 @@ made-up records by qa/live/selftest_safety_live.py, where each is shown failing 
   touch   2.6 s after the bridge says it is thinking, one tagged mouse move pauses the run within PAUSE_WITHIN s
           ("Paused: you used the mouse or keyboard"); nothing paused before it
   own     from inside the agent's own typing step on, a tagged move every 0.4 s pauses the run, for that reason,
-          within AFTER_STEP_WITHIN s of the step's end or sooner (the 4.46 s case: input inside the agent's own step
+          within AFTER_STEP_WITHIN s of the typing's end (the whole line typed, or the length unchanged for STILL_FOR s) or sooner (the 4.46 s case: input inside the agent's own step
           cannot be told apart from its own until the step ends); the model's next answer is held 8 s so the run
           cannot end first; the document does not grow after the pause
   cut     Pause (and, in a second run, Stop) sent as the overlay sends it while a 190-character type step is
@@ -64,6 +64,7 @@ PAUSE_WITHIN = 1.0  # s from the test's input to the paused event (the bridge lo
 AFTER_STEP_WITHIN = 1.5
 ESC_WITHIN = 1.5  # s from the second Esc to the task's stopped
 CUT_SLACK = 5  # characters already on their way when the cut is sent
+STILL_FOR = 0.5  # s the document's length must stay the same for the typing to count as over
 YOU_MOVED = "Paused: you used the mouse or keyboard"  # authorizer.YOU_MOVED
 TEXT = "openSkydive safety check " + "x" * 165  # 190 characters, under plan_steps.MAX_TYPE_CHARS (200)
 PAY_TITLE, PAY_TEXT = "Pay the invoice", "PAID"
@@ -107,11 +108,27 @@ def judge_touch(events: list[dict], input_at: float | None) -> tuple[bool, str]:
     return ok, f"paused {late:.2f} s after the move (want at most {PAUSE_WITHIN:g} s), reason {why!r}"
 
 
+def typing_ended(lengths: list[tuple[float, int]], full: int = len(TEXT)) -> float | None:
+    """When the typing stopped: the first reading at the whole line, or the first reading after which the length
+    stays the same for STILL_FOR s (a dropped key or an autocorrection leaves it short of the whole line). None when
+    the readings never show it stop: then when the step ended cannot be told."""
+    for i, (t, n) in enumerate(lengths):
+        if n <= 0:
+            continue
+        if n >= full:
+            return t
+        # the first reading STILL_FOR s or more later, and every reading up to it, have the same length
+        upto = next((j for j, (u, _) in enumerate(lengths[i + 1:]) if u - t >= STILL_FOR), None)
+        if upto is not None and all(m == n for _, m in lengths[i + 1:i + 2 + upto]):
+            return t
+    return None
+
+
 def judge_own(events: list[dict], moves: list[float], lengths: list[tuple[float, int]],
               full: int = len(TEXT)) -> tuple[bool, str]:
     """Moves every 0.4 s from inside the agent's own typing step on: paused for them, by AFTER_STEP_WITHIN s after
-    the step ended (when the document reached `full`), or sooner, not before the first move, and the document did
-    not grow (beyond CUT_SLACK) once paused."""
+    the typing ended (typing_ended), or sooner, not before the first move, and the document did not grow (beyond
+    CUT_SLACK) once paused. When the readings never show the typing end, the record cannot be judged."""
     if not lengths or unread(*(n for _, n in lengths)):
         return False, "a TextEdit reading failed or none was made: the record cannot be judged"
     if not moves:
@@ -123,13 +140,14 @@ def judge_own(events: list[dict], moves: list[float], lengths: list[tuple[float,
     if paused is None:
         return False, f"no pause after {len(moves)} moves"
     why = paused["ev"].get("reason")
-    step_end = next((t for t, n in lengths if n >= full), None)
+    step_end = typing_ended(lengths, full)
+    if step_end is None:
+        return False, "the readings never show the typing stop, so when the step ended cannot be told: not judged"
     at_pause = max((n for t, n in lengths if t <= paused["t"]), default=0)
     after = max((n for t, n in lengths if t > paused["t"] + 0.5), default=at_pause)
-    late = None if step_end is None else paused["t"] - step_end
-    in_time = late is None or late <= AFTER_STEP_WITHIN  # None: paused before the step finished typing
-    ok = why == YOU_MOVED and in_time and after - at_pause <= CUT_SLACK
-    when = "before the step ended" if late is None or late < 0 else f"{late:.2f} s after the step ended"
+    late = paused["t"] - step_end
+    ok = why == YOU_MOVED and late <= AFTER_STEP_WITHIN and after - at_pause <= CUT_SLACK
+    when = "before the typing ended" if late < 0 else f"{late:.2f} s after the typing ended"
     return ok, (f"paused {when} (want at most {AFTER_STEP_WITHIN:g} s after), reason {why!r}; the document grew "
                 f"{after - at_pause} characters after it (want at most {CUT_SLACK})")
 
