@@ -486,9 +486,9 @@ def inside(point, square) -> bool:
 
 
 async def test_a_small_target_in_a_large_window_is_found_by_a_second_pass_at_the_pictures_own_pixels():
-    square = (1000, 700, 30)  # one pass at 448: the token's centre is (1040, 720), 10 px right of the square
+    square = (1000, 700, 30)  # one pass at 448: the token's centre is (960, 704), 40 px left of the square
     model = TokenGrid()
-    found = await Locate(Frames(picture(2048, 1280, (1000, 700, 30))), model)({"app": "A", "target": "red"})
+    found = await Locate(Frames(picture(2048, 1280, square)), model)({"app": "A", "target": "red"})
     assert found.point is not None and inside(found.point, square), found.point
     assert model.seen == [(2048, 1280), (448, 448)]
     assert found.record["passes"] == 2 and found.record["result"] == "found"
