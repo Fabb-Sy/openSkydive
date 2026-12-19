@@ -834,6 +834,33 @@ describe("changing course while the task works", () => {
     expect(reduce(taken, mark(1, "Click Archive"))).toMatchObject({ phase: "guiding", guide: { title: "Click Archive" } });
   });
 
+  it("drops the old guide's pointers too when the words come while the guide is paused", () => {
+    const mark = { type: "guide", task: "t1", n: 1, total: 2, title: "Click Delete", shape: "circle", x: 1, y: 2, w: 3, h: 4, label: "1" } as const;
+    const paused = run([mark, { type: "paused", task: "t1", reason: "Paused", resumable: true }], submitted("guide"));
+    const taken = run(
+      [
+        { type: "ui/steer", text: "Archive it instead" },
+        { type: "steer", task: "t1", state: "taken" },
+      ],
+      paused,
+    );
+    expect(taken).toMatchObject({ phase: "paused", resumeTo: "thinking", guide: null, guides: [], guideIndex: 0 });
+    expect(reduce(taken, { type: "resumed", task: "t1" })).toMatchObject({ phase: "thinking", guide: null });
+  });
+
+  it("gives back several words as one line, with spaces", () => {
+    const state = run(
+      [
+        { type: "ui/steer", text: "Not 30" },
+        { type: "steer", task: "t1", state: "taken" },
+        { type: "ui/steer", text: "Make it 20" },
+        { type: "done", task: "t1", summary: "Typed 30", steps: 1 },
+      ],
+      working(),
+    );
+    expect(state.steering).toMatchObject({ text: "Not 30 Make it 20", state: "ended" });
+  });
+
   it("takes no new instruction for a guide the agent has finished, while the person goes through it", () => {
     const mark = { type: "guide", task: "t1", n: 1, total: 1, title: "Click Delete", shape: "circle", x: 1, y: 2, w: 3, h: 4, label: "1" } as const;
     const live = run([mark], submitted("guide"));

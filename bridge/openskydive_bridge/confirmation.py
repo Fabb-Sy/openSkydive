@@ -57,6 +57,10 @@ def allow_label(title: str) -> str:
     return verb.capitalize() if verb else PLAIN_ALLOW
 
 
+# What the model is told of a call a new instruction withdrew, in every mode: not run, and why.
+STEERED_NOTE = "Not run: the user gave a new instruction, which comes next. Read it before acting again."
+
+
 class Confirmations:
     """Open questions, each waiting for the answer that carries its id."""
 

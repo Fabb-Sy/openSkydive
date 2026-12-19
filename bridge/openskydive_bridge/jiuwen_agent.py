@@ -28,6 +28,7 @@ from typing import Any
 from .agent_choice import AGENT_VARIABLE, CHOICE, CLASSIC, DEFAULT_CHOICES, chosen  # noqa: F401 - used by __main__ and tests
 from .model_config import from_env
 from . import driver_patches
+from .confirmation import STEERED_NOTE
 from .openjiuwen_shapes import AgentFailed
 from .plan_runner import HELD, Held, PlanState, Reply
 from .plan_steps import PROMPT_SECTION
@@ -40,8 +41,6 @@ NAME = "openskydive_agent"
 DESCRIPTION = "Operates desktop applications for the user through their user interfaces."
 # How long a stop waits for the framework to wind its loop down before the cancellation alone ends it.
 ABORT_WAIT = 0.5
-# What a computer_use call of a reply gets in place of running once the user gave a new instruction.
-STEERED_NOTE = "Not run: the user gave a new instruction, which comes next. Read it before acting again."
 # How long one driver call of a plan may take; the bridge's question before it is not counted.
 DRIVER_TIMEOUT = 120.0
 

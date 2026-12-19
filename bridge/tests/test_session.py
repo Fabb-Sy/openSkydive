@@ -1723,6 +1723,47 @@ async def test_a_follow_up_while_paused_after_a_yes_means_the_step_does_not_run(
     assert len(answers) == 1 and answers[0] is not None
 
 
+async def test_a_follow_up_while_paused_for_your_hands_means_the_step_does_not_run():
+    """Asked nothing (confirmations off), paused because you used the mouse, then a new instruction: the click
+    planned for the old one does not run once resumed."""
+    answers = []
+
+    async def clicks(on_event, authorize):
+        answers.append(await authorize(*CLICK))
+        return "done"
+
+    hands = Hands(active=True)
+    overlay = Overlay(SteerableScript(clicks), confirm=False, hands_off=hands)
+    await overlay.start()
+    await overlay.until("paused")
+    await overlay.send("follow_up", task="t1", text="Don't click it")
+    assert overlay.of("steer") == [event("steer", state="taken")]
+    hands.active = False
+    await overlay.send("resume", task="t1")
+    await overlay.until("done")
+    assert len(answers) == 1 and answers[0] is not None
+
+
+async def test_a_follow_up_in_a_dry_run_is_told_to_the_model_as_a_new_instruction_not_as_a_plan_step():
+    from openskydive_bridge.confirmation import STEERED_NOTE
+
+    answers = []
+
+    async def waits_then_asks(on_event, authorize):
+        await asyncio.sleep(0.05)
+        answers.append(await authorize(*SEND))
+        return "done"
+
+    overlay = Overlay(SteerableScript(waits_then_asks))
+    await overlay.start(mode="dry")
+    await overlay.send("pause", task="t1")
+    await asyncio.sleep(0.1)
+    await overlay.send("follow_up", task="t1", text="Don't send it")
+    await overlay.send("resume", task="t1")
+    await overlay.until("done")
+    assert answers == [STEERED_NOTE]
+
+
 async def test_a_follow_up_while_the_run_is_being_stopped_starts_nothing():
     from openskydive_bridge.arbiter import stop
 

@@ -14,7 +14,7 @@ from typing import Any, Callable, Mapping
 from uuid import uuid4
 
 from .arbiter import Arbiter, user_input
-from .confirmation import TAKE_OVER_ALLOW, Confirmations, allow_label, question_for, take_over_question
+from .confirmation import STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_label, question_for, take_over_question
 from .foreground import Foreground
 from .gate import (
     Decision,
@@ -391,7 +391,7 @@ class Authorizer:
         await self._noted()  # where the last step left the front app is in before anything this call decides
         await self._arbiter.admit()
         if self._confirmations.withdrawals != withdrawn:
-            return NOT_RUN[self._gate.mode]
+            return STEERED_NOTE
         agreed = repeat is not None and not always_ask
         if repeat is not None and not repeat.covers(code):
             return REPEAT_ENDED
@@ -419,10 +419,10 @@ class Authorizer:
         if asked and not await self._ask(title, taking_over, keys and not aimed_here, shown):
             return NOT_RUN[self._gate.mode]
         await self._arbiter.admit()
-        if self._confirmations.withdrawals != withdrawn:
-            return NOT_RUN[self._gate.mode]  # a new instruction came while it waited (a pause): it never runs
         if is_input(code):
             await self._hands_off_first()
+        if self._confirmations.withdrawals != withdrawn:
+            return STEERED_NOTE  # a new instruction came while it waited (a pause, your hands): it never runs
         if agreed and not (self._agreed(repeat) and repeat.covers(code)):
             return REPEAT_ENDED  # paused, stopped or revoked while it waited: the agreement does not outlast that
         if keys and not aimed_here and not await self._in_front(self._keys_go_to, settle=asked):

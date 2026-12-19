@@ -321,6 +321,9 @@ function steered(state: OverlayState, said: SteerState): OverlayState {
   // The pointers were for the old instruction: they go, and the agent's new ones take their place.
   if (state.phase === "guiding") return { ...next, phase: "thinking", guide: null, guides: [], guideIndex: 0 };
   if (state.phase === "paused" && state.resumeTo === "confirm") return { ...next, resumeTo: "thinking" };
+  if (state.phase === "paused" && state.resumeTo === "guiding") {
+    return { ...next, resumeTo: "thinking", guide: null, guides: [], guideIndex: 0 };
+  }
   return next;
 }
 
@@ -335,7 +338,7 @@ function unsent(state: OverlayState): OverlayState {
   const back = [...unread, ...sending].map((given) => given.text);
   if (back.length === 0) return state;
   const instructions = state.instructions.filter((given) => given.after !== null);
-  return { ...state, instructions, steering: { text: back.join("\n"), state: "ended", after: null } };
+  return { ...state, instructions, steering: { text: back.join(" "), state: "ended", after: null } };
 }
 
 /** True once no more pointers can come: the known total is shown, or the agent has finished. */

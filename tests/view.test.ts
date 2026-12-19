@@ -1516,6 +1516,13 @@ describe("changing course while the task works", () => {
     expect(note()).toBe("The task ended before your change reached it. Press Enter to send it as a follow-up.");
   });
 
+  it("puts given-back words after what was typed since, so the note that they are back is true", () => {
+    show(state([...working, { type: "ui/steer", text: "Not 30" }]));
+    input().value = "and save it";
+    show(state([...working, { type: "ui/steer", text: "Not 30" }, { type: "steer", task: "t1", state: "not_taken" }]));
+    expect(input().value).toBe("and save it Not 30");
+  });
+
   it("takes the question's buttons away once the words withdrew it", () => {
     const ask: OverlayInput = { type: "confirm", task: "t1", id: "c1", question: "Send the reply?", allow: "Send" };
     show(state([...working, ask, { type: "ui/steer", text: "Not 30" }, { type: "steer", task: "t1", state: "taken" }]));

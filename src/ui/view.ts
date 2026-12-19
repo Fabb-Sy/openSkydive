@@ -825,7 +825,8 @@ class Panel {
     if (steering !== this.shownSteering && steering !== null) {
       if (steering.state === "sending") this.input.value = "";
       const givenBack = steering.state === "not_taken" || steering.state === "ended";
-      if (givenBack && this.input.value === "") this.input.value = steering.text;
+      // After anything typed since, never in its place: the note says the words are back in the box.
+      if (givenBack) this.input.value = this.input.value === "" ? steering.text : `${this.input.value} ${steering.text}`;
     }
     this.shownSteering = steering;
     const note = steerNote(state);
