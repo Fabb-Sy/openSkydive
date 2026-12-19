@@ -139,6 +139,9 @@ pub fn task_taken_up(line: &str) -> Option<String> {
 /// The task of a bridge line saying the agent took the person's new words for it (`steer`, `taken`).
 fn steered(line: &str) -> Option<String> {
     let value: Value = serde_json::from_str(line).ok()?;
+    if value.get("dir").and_then(Value::as_str) != Some("event") {
+        return None;
+    }
     let taken = value.get("type")?.as_str()? == "steer" && value.get("state")?.as_str()? == "taken";
     taken.then(|| value.get("task")?.as_str().map(str::to_string)).flatten()
 }
@@ -613,6 +616,8 @@ mod tests {
                 format!(r#"{{"dir":"event","type":"hands","task":"{task}","state":"free","agreement":"a1"}}"#),
                 format!(r#"{{"dir":"event","type":"undone","task":"{task}","summary":"Moved 3 files back"}}"#),
                 format!(r#"{{"dir":"event","type":"steer","task":"{task}","state":"taken"}}"#),
+                format!(r#"{{"dir":"event","type":"steer","task":"{task}","state":"read"}}"#),
+                format!(r#"{{"dir":"event","type":"steer","task":"{task}","state":"not_taken"}}"#),
                 format!(r#"{{"dir":"reply","type":"step","task":"{task}","id":"s1","content":[]}}"#),
                 format!(r#"{{"type":"confirm","task":"{task}","question":"Send?"}}"#),
             ] {
@@ -710,6 +715,21 @@ mod tests {
                 serde_json::json!({"dir":"event","type":"done","task":"t1"}),
             ]
         );
+    }
+
+    #[test]
+    fn only_a_steer_event_from_the_bridge_says_the_agent_took_the_words() {
+        assert_eq!(steered(r#"{"dir":"event","type":"steer","task":"t1","state":"taken"}"#).as_deref(), Some("t1"));
+        for line in [
+            r#"{"dir":"command","type":"steer","task":"t1","state":"taken"}"#,
+            r#"{"dir":"reply","type":"steer","task":"t1","state":"taken"}"#,
+            r#"{"type":"steer","task":"t1","state":"taken"}"#,
+            r#"{"dir":"event","type":"steer","task":"t1","state":"read"}"#,
+            r#"{"dir":"event","type":"steer","task":"t1","state":"not_taken"}"#,
+            "not json",
+        ] {
+            assert_eq!(steered(line), None, "{line}");
+        }
     }
 
     #[test]
