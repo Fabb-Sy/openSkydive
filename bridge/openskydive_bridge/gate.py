@@ -21,7 +21,7 @@ _INPUT_CALL = re.compile(
 _RISKY = re.compile(
     r"\b(?:send(?:s|ing)?|delet(?:e|es|ing)|remov(?:e|es|ing)|eras(?:e|es|ing)|empt(?:y|ies|ying)"
     r"|pay(?:s|ing)?|purchas(?:e|es|ing)|buy(?:s|ing)?|submit(?:s|ting)?|transfer(?:s|ring)?"
-    r"|publish(?:es|ing)?|post(?:s|ing)?|password|passcode)\b",
+    r"|publish(?:es|ing)?|post(?:s|ing)?|expedit(?:e|es|ing)|password|passcode)\b",
     re.IGNORECASE,
 )
 # The same in the languages a request or an app's own labels are most often in, since the model may write
@@ -59,9 +59,10 @@ _RISKY_ELSEWHERE = re.compile(
 # "Оформить" alone is not risky ("Оформить документ").
 _CHECKOUT = re.compile(r"\bоформи(?:ть|те)?\s+заказ\b", re.IGNORECASE)
 # Chinese, Japanese and Korean have no spaces between words, so these are found anywhere in the text;
-# not 删除线 (strikethrough).
+# not 删除线 (strikethrough). 付费 (pay for) and 加急 (expedite, a paid rush order) since desktop 12-19, when
+# "加急 +¥30" was clicked unasked.
 _RISKY_CJK = re.compile(
-    "提交|发送|發送|送出|支付|付款|删除(?!线)|刪除(?!線)|购买|購買|发布|發布|转账|轉帳|下单|下單"
+    "提交|发送|發送|送出|支付|付款|付费|付費|加急|删除(?!线)|刪除(?!線)|购买|購買|发布|發布|转账|轉帳|下单|下單"
     "|送信|提出|支払|削除|購入|投稿|公開|振込|注文"
     "|제출|전송|보내기|결제|지불|삭제|구매|게시|송금|주문"
 )
@@ -119,9 +120,22 @@ _HINDI_PHRASE_STARTS = frozenset((
 _RISKY_LABEL = re.compile(
     r"\b(?:send(?:s|ing)?|delet(?:e|es|ing)|remov(?:e|es|ing)|eras(?:e|es|ing)|empt(?:y|ies|ying)"
     r"|pay(?:s|ing)?|purchas(?:e|es|ing)|buy(?:s|ing)?|submit(?:s|ting)?|transfer(?:s|ring)?"
-    r"|publish(?:es|ing)?|post(?:s|ing)?)\b",
+    r"|publish(?:es|ing)?|post(?:s|ing)?|expedit(?:e|es|ing))\b",
     re.IGNORECASE,
 )
+# A price: a currency sign or code next to a number ("¥30", "+¥30", "$5", "US$5", "€3", "5.99 €", "₩1,000"), or a
+# number before 元, 円 or 원 ("30元", "30 円"; not 元素, element). Desktop 12-19: the counter's "+ 加一件" turned
+# into "加急 +¥30" at the stock limit, and a loop clicked it. Read in an element's label only, and only on an
+# element that is pressed and is not a row or a cell (_LISTED): a list row or a table cell that shows a price is
+# how a shop or a sheet lists things the user may want ticked or opened, not a pay button. Not read in a title or
+# the code: typing a price into a sheet or a form ("Type $5 in cell B2") is not paying, and code holds "$" for
+# other reasons.
+_PRICE = re.compile(
+    r"(?:[$¥￥€£₩₹]|\b(?:US|USD|EUR|CNY|RMB|JPY|GBP)\s?\$?)\s?\d"
+    r"|\d(?:[\d,.]*\d)?\s?(?:[€£¥￥₩₹]|元(?!素)|円|원|\b(?:USD|EUR|CNY|RMB|JPY|GBP)\b)"
+)
+# Rows, cells and lists (their first word, as _role_and_name gives it): a price on one does not ask.
+_LISTED = {"row", "cell", "outline", "list", "table", "行", "单元格", "列表", "表格"}
 
 # What the tree writes after an element's role and label, and around them (plan_steps' own patterns).
 _TAIL = re.compile(
@@ -168,7 +182,7 @@ def _may_be_risky(label: str) -> bool:
     runs of letters (the role, the states and what follows a comma are cut at characters that are not
     letters), so one of them is a risky word, or starts the checkout phrase or a Hindi phrase or
     compound (जमा करें, भेज दो: no single word of theirs is risky), or a CJK word is in it."""
-    return bool(_RISKY_CJK.search(label) or _CONFIRM_CJK.search(label)) or any(
+    return bool(_RISKY_CJK.search(label) or _CONFIRM_CJK.search(label) or _PRICE.search(label)) or any(
         _risky_label_word(w) or w in _HINDI_PHRASE_STARTS or w[:6].casefold() == "оформи"
         for w in _LETTERS.findall(label))
 
@@ -181,7 +195,7 @@ def risky_element(label: str) -> bool:
     at its start ("Оформить заказ", "जमा करें", "भेज दो"), anywhere in a label of up to four words ("Yes, delete
     everything", "Save and send", "Click here to submit"), but "post" only in one of up to two ("Read the blog
     post", "Find a post office" do not ask); not inside a longer one; Chinese, Japanese and Korean words
-    anywhere."""
+    anywhere; a price ("+¥30", "$5", "30元") anywhere, on an element that is not a row or a cell."""
     if not label or not _may_be_risky(label):
         return False
     for line in label.splitlines():
@@ -189,6 +203,9 @@ def risky_element(label: str) -> bool:
         if role in _NOT_PRESSED or not name:
             continue
         if _RISKY_CJK.search(name) or _CONFIRM_CJK.search(name):
+            return True
+        # A price in brackets counts too ("Gift wrap (+$5)"): _role_and_name drops brackets as states.
+        if role not in _LISTED and _PRICE.search(_TAIL.sub("", line)):
             return True
         words = _LETTERS.findall(name)
         if words and (_risky_label_word(words[0]) or _CHECKOUT.match(" ".join(words))

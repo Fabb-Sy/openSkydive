@@ -27,7 +27,7 @@ import ast
 import string
 from dataclasses import dataclass
 
-from .code_loop import loop_refusal, tree_watches_and_clicks
+from .code_loop import loop_refusal, repeat_refusal, tree_clicks_repeatedly, tree_watches_and_clicks
 
 # Tools of their own that a model wrote as methods inside computer_use code (desktop 12-18:
 # computer.app("Google Chrome").watch_and_click(...) failed in the driver in 5 ms and cost a model call).
@@ -622,4 +622,6 @@ def check(code: str, offers_watch: bool = False, known: dict[str, str] | None = 
     note = own_tool_note(tree) or outside_note(tree, known)
     if note is None and tree_watches_and_clicks(tree):
         note = loop_refusal(offers_watch)
+    if note is None and tree_clicks_repeatedly(tree):
+        note = repeat_refusal(offers_watch)
     return note

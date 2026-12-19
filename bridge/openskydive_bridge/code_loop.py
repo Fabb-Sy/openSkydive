@@ -13,7 +13,9 @@ Two things here, for every path that runs the model's computer_use code:
   Space) inside a loop that also reads the screen is not run, and the model is told why and what to use
   instead. Loops of keys alone, scrolling or paging and reading, filling fields, or reading alone, still run.
   It reads the code's syntax tree, not its text, and follows functions the code defines; code that does not
-  parse is left to the driver. Code written to get past it (aliases, ``getattr``, ``exec``, a loop spread
+  parse is left to the driver. Code that clicks the same way more than once, with no read in between
+  (``clicks_repeatedly``: a loop, recursion, the same click written again) is not run either, since the gate
+  checks the call once, before any click (desktop 12-19: a loop clicked a button after it turned paid). Code written to get past it (aliases, ``getattr``, ``exec``, a loop spread
   over calls) is not found: ``limited`` covers that code.
 - ``limited`` bounds every computer_use call, whatever its code looks like: it is cancelled at its limit, or as
   soon as the run is paused or stopped. ``INPUT_CALL_LIMIT`` is for code that may send input, as far as
@@ -230,6 +232,48 @@ def tree_watches_and_clicks(tree: ast.AST) -> bool:
     if any(all(kinds.of(_repeated(node))) for node in ast.walk(tree) if _is_loop(node)):
         return True
     return any(all(kinds.of(list(node.body))) for node in kinds.recursive())
+
+
+def clicks_repeatedly(code: str) -> bool:
+    """Whether the code clicks, or presses Enter, Return or Space, more than once the same way: inside a loop (a read
+    in it or not), in a function that reaches itself, or the same call written out again (``app.click(at=p)`` seven
+    times). Strings and comments do not count."""
+    try:
+        tree = ast.parse(code or "")
+    except (SyntaxError, ValueError):
+        return False  # the driver answers unreadable code itself
+    return tree_clicks_repeatedly(tree)
+
+
+def tree_clicks_repeatedly(tree: ast.AST) -> bool:
+    """``clicks_repeatedly`` of code already parsed.
+
+    Desktop 12-19: the counter's "+ 加一件" turned into "加急 +¥30" (a paid rush order) at the stock limit, in the
+    middle of ``for i in range(7): app.click(at=p)``. The gate looks at a call once, before it runs, when the button
+    still read "+ 加一件"; nothing in the driver looks again before each click. So a click that repeats is not run:
+    run_plan checks each step's element and watch_and_click checks the screen before each click."""
+    kinds = _Kinds(tree)
+    if any(kinds.of(_repeated(node))[1] for node in ast.walk(tree) if _is_loop(node)):
+        return True
+    if any(kinds.of(list(node.body))[1] for node in kinds.recursive()):
+        return True
+    seen: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and _acts(node):
+            written = ast.dump(node)
+            if written in seen:
+                return True
+            seen.add(written)
+    return False
+
+
+def repeat_refusal(offers_watch: bool) -> str:
+    """What the model is told in place of running code that clicks the same way more than once."""
+    return ("Not run: this code clicks the same way more than once (in a loop, or the same click written again). "
+            "What is under the pointer can change between clicks (a button may turn into a paid one), and only the "
+            "first is checked before the code runs. Click once per computer_use call and read the result, or use "
+            "run_plan, whose steps are each checked against their element"
+            + (", or watch_and_click for a target that keeps changing." if offers_watch else "."))
 
 
 def loop_note(code: str, offers_watch: bool) -> str | None:

@@ -349,3 +349,43 @@ def test_a_drag_begun_in_one_step_is_continued_by_its_methods_in_the_next():
 def test_a_held_press_does_not_say_where_keys_go():
     assert not points_globally("g = computer.begin_drag(p)")
     assert not aims_its_keys("g = computer.begin_drag(p)\ncomputer.type_text('x')")
+
+
+# --- Paid words and prices (desktop 12-19: the counter's button turned into "加急 +¥30" and was clicked) ------
+
+from openskydive_bridge.gate import risky_element, risky_words  # noqa: E402
+
+
+@pytest.mark.parametrize("label", [
+    'button "加急 +¥30"', 'button "付费加急"', 'button "库存不足，可付费加急补货"', 'button "付費"',
+    'button "Expedite"', 'button "Expedite shipping"',
+    # a price on something pressed: it costs money
+    'button "+¥30"', 'button "Upgrade $5"', 'button "Add €3"', 'button "30元"', 'button "Rush +¥30"',
+    'button "£4.99"', 'button "₩1,000"', 'button "US$5 more"', 'button "5.99 €"', 'link "Get it for $9"',
+    'check box "Gift wrap (+$5)"', 'radio button "Express +30元"', 'button "30 円で購入"',
+])
+def test_paid_words_and_prices_on_a_pressed_element_ask(label):
+    assert risky_element(label)
+    assert needs_confirmation("点击加一件", "app.element(3).click()", label=label)
+
+
+@pytest.mark.parametrize("title", ["点击付费加急", "加急处理这一单", "付費下載", "Expedite the order"])
+def test_paid_words_in_a_title_ask(title):
+    assert risky_words(title) and needs_confirmation(title, "app.element(3).click()")
+
+
+@pytest.mark.parametrize("label", [
+    # A price shown in a list row or a cell the user wanted ticked or opened: a row is not a pay button.
+    'row "Coffee mug ¥30"', 'cell "$5.00"', 'row (clickable) "Notebook 30元"',
+    # text that only shows a price, and words near a price that are not one
+    'static text "Total: $5"', 'text "¥30"', 'button "元素"', 'button "3 items"', 'button "$"',
+    'button "+ 加一件"', 'button "Step 2 of 5"',
+])
+def test_a_price_in_a_row_cell_or_text_and_lookalikes_do_not_ask(label):
+    assert not risky_element(label)
+
+
+@pytest.mark.parametrize("text", ["Type $5 in cell B2", 'app.element(2).type_text("¥30")', "Enter 30元 as the price"])
+def test_a_price_in_a_title_or_code_alone_does_not_ask(text):
+    """Typing a price into a sheet or a form is not paying: a price is read in an element's label only."""
+    assert not risky_words(text)
