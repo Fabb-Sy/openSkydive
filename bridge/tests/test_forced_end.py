@@ -7,8 +7,10 @@ the same two ends itself, so it runs alike on macOS, Linux and Windows without k
 
 import json
 import os
+import queue
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -19,12 +21,40 @@ FIXTURES = (HERE.parents[1] / "protocol" / "fixtures.jsonl").read_text(encoding=
 START = next(line for line in FIXTURES if '"type":"start"' in line)
 # The bridge's own limit, and time for Python to start and to end.
 ENDS_WITHIN = CLOSE_SECONDS + 4
+ASKS_WITHIN = 30  # seconds to the question: a hung bridge fails the test, not the CI job's time limit
 
 
 def _calls(path: Path) -> list[tuple[str, float]]:
     if not path.exists():
         return []
     return [(kind, float(at)) for kind, at in (line.split() for line in path.read_text(encoding="utf-8").splitlines())]
+
+
+def _events_until_confirm(bridge, log: Path) -> list[dict]:
+    """The bridge's events, read by a thread, up to its question. Fails when it closes its output first or when
+    ASKS_WITHIN seconds pass; the caller kills the bridge. The thread reads nothing after the question: the test
+    then closes the pipe itself."""
+    lines: queue.Queue[bytes] = queue.Queue()
+
+    def read():
+        for line in iter(bridge.stdout.readline, b""):
+            lines.put(line)
+            if b'"confirm"' in line:
+                return
+        lines.put(b"")
+
+    threading.Thread(target=read, daemon=True).start()
+    deadline = time.monotonic() + ASKS_WITHIN
+    events: list[dict] = []
+    while not events or events[-1]["type"] != "confirm":
+        try:
+            line = lines.get(timeout=max(0.0, deadline - time.monotonic()))
+        except queue.Empty:
+            raise AssertionError(f"no question from the bridge within {ASKS_WITHIN} s: "
+                                 f"{log.read_text(errors='replace')[-2000:]}") from None
+        assert line, f"the bridge closed its output before asking: {log.read_text(errors='replace')[-2000:]}"
+        events.append(json.loads(line))
+    return events
 
 
 def test_the_bridge_ends_and_calls_nothing_more_when_the_app_is_ended_during_a_confirmation(tmp_path):
@@ -38,11 +68,7 @@ def test_the_bridge_ends_and_calls_nothing_more_when_the_app_is_ended_during_a_c
     try:
         bridge.stdin.write((START + "\n").encode())
         bridge.stdin.flush()
-        events = []
-        while not events or events[-1]["type"] != "confirm":
-            line = bridge.stdout.readline()
-            assert line, f"the bridge closed its output before asking: {log.read_text(errors='replace')}"
-            events.append(json.loads(line))
+        _events_until_confirm(bridge, log)
 
         gone = time.time()
         # Counted, not timed: on Windows time.time() moves in steps of about 15 ms, so a call made just before the
