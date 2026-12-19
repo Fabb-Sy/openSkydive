@@ -84,7 +84,8 @@ class Steerable(FakeAgent):
 class App:
     """The overlay's side: a session with cloud voice wired in, as __main__ wires it, with a fake model."""
 
-    def __init__(self, agent=None, scope=EveryApp(), cap=5.0, idle=60.0, log=None, with_voice=True, spotter=None):
+    def __init__(self, agent=None, scope=EveryApp(), cap=5.0, idle=60.0, log=None, with_voice=True, spotter=None,
+                 **voice):
         self.events = []
         self.backends = []
         self.marks = []
@@ -97,7 +98,8 @@ class App:
 
         def build(hands, emit):
             return LiveVoice(factory, hands, emit, mark, cap_usd_per_hour=cap, idle_close_s=idle,
-                             spotter=(lambda: spotter) if spotter is not None else None)
+                             spotter=voice.pop("spotter_factory", (lambda: spotter) if spotter is not None else None),
+                             **voice)
 
         self.session = Session(agent or FakeAgent([("Reading", "app.read()")] * 3, step_delay=SLOW), self.events.append,
                                scope=scope, live_voice=build if with_voice else None)
@@ -149,7 +151,7 @@ async def test_a_call_in_reply_to_frames_alone_is_dropped_and_logged():
     await app.session.close()
 
 
-async def test_the_screen_goes_only_while_a_task_runs_and_never_in_private_mode():
+async def test_the_screen_goes_only_while_a_task_runs_unpaused_and_never_in_private_mode():
     app = App(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW))
     await app.voice_on()
     await app.speak("hello")  # connects
@@ -157,6 +159,9 @@ async def test_the_screen_goes_only_while_a_task_runs_and_never_in_private_mode(
     await app.live.frame(b"jpeg: before any task")
     await app.start()
     await app.live.frame(b"jpeg: the task's window")
+    await app.send("pause", task="t1")
+    await app.live.frame(b"jpeg: while the task is paused")
+    await app.send("resume", task="t1")
     await app.send("private_mode", on=True)
     await app.live.frame(b"jpeg: after Private mode was chosen")
     frames = [item for item in app.backend.sent if item[0] == "frame"]
@@ -535,21 +540,6 @@ async def test_a_call_while_the_user_is_still_speaking_is_dropped():
     await app.session.close()
 
 
-async def test_the_screen_goes_only_while_a_task_runs_and_never_in_private_mode():
-    app = App(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW))
-    await app.voice_on()
-    await app.speak("hello")  # connects
-    await app.backend.says(LiveEvent("turn_done"))
-    await app.live.frame(b"jpeg: before any task")
-    await app.start()
-    await app.live.frame(b"jpeg: the task's window")
-    await app.send("private_mode", on=True)
-    await app.live.frame(b"jpeg: after Private mode was chosen")
-    frames = [item for item in app.backend.sent if item[0] == "frame"]
-    assert frames == [("frame", b"jpeg: the task's window")]
-    await app.session.close()
-
-
 async def test_the_models_own_words_never_become_a_task():
     app = App()
     await app.voice_on()
@@ -765,7 +755,9 @@ async def test_a_sentence_over_the_last_one_keeps_the_hold_and_lets_it_go_at_its
     await app.live.speech_end()  # the first sentence waits for its reply
     await app.speak("hmm")  # a second one starts before it
     assert app.live._turn.held
-    await app.backend.says(LiveEvent("turn_done"))
+    await app.backend.says(LiveEvent("turn_done"))  # the first sentence's reply: the second one still holds
+    assert app.session._arbiter.holder == "voice_soft"
+    await app.backend.says(LiveEvent("turn_done"))  # the second sentence's reply lets go
     assert not app.session._arbiter.paused
     await app.session.close()
 
@@ -861,7 +853,12 @@ async def test_a_resume_needs_the_user_to_say_go_on():
 
 
 @pytest.mark.parametrize("heard,yes", [("继续", True), ("好，接着做", True), ("go on", True), ("Continue.", True),
-                                       ("what does that say", False), ("停一下", False)])
+                                       ("OK, go ahead", True), ("please resume", True),
+                                       ("what does that say", False), ("停一下", False),
+                                       # a word for going on inside another word, or said with a no, is no go-on
+                                       ("不要继续", False), ("别继续了", False), ("don't go online yet", False),
+                                       ("discontinue that", False), ("do not continue", False), ("never resume", False),
+                                       ("stop, don't go on", False), ("the go only button", False)])
 def test_go_on_words(heard, yes):
     assert asks_to_go_on(heard) is yes
 
@@ -936,3 +933,161 @@ async def test_a_turn_stops_when_another_bridge_spends_past_the_cap(tmp_path):
     clock[0] = 2.0
     await app.live.audio(b"\0" * 640)
     assert app.live.on is False
+
+
+# --- one call per sentence, and replies matched to their sentences ------------------------------------------
+async def test_a_sentence_gets_one_call_and_calls_after_its_tool_result_are_dropped():
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent)
+    await app.voice_on()
+    await app.start()
+    await app.speak("use my work email please")
+    # the model pauses, reads the tool result, then steers and stops without the user saying another word
+    await app.backend.says(call("pause"))
+    await app.backend.says(call("steer", text="use my work email please"))
+    await app.backend.says(call("stop"), LiveEvent("turn_done"))
+    assert [e.fields["intent"] for e in app.of("voice_intent")] == ["pause"]
+    assert agent.steered == [] and app.session._running()
+    assert ("tool_result", "steer", "ignored: one call per sentence") in app.backend.sent
+    await app.session.close()
+
+
+async def test_a_late_reply_to_the_last_sentence_does_not_end_the_next_one():
+    app = App(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW))
+    await app.voice_on()
+    await app.start()
+    await app.speak("first sentence here please")
+    await app.speak("停下来，停下来")  # no reply to the first yet: the user speaks again
+    await app.backend.says(LiveEvent("turn_done"))  # the first sentence's reply ends late
+    await app.backend.says(call("pause"), LiveEvent("turn_done"))  # the second sentence's reply
+    assert [(e.fields["intent"], e.fields["done"]) for e in app.of("voice_intent")] == [("pause", True)]
+    assert app.session._arbiter.holder == "voice"
+    await app.session.close()
+
+
+async def test_a_late_reply_to_the_last_sentence_may_hold_but_not_steer_or_resume():
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent)
+    await app.voice_on()
+    await app.start()
+    await app.speak("use my work email please")
+    await app.speak("what does that button say")
+    await app.backend.says(call("steer", text="use my work email please"), LiveEvent("turn_done"))
+    assert agent.steered == []
+    assert ("tool_result", "steer", "ignored: the user spoke again") in app.backend.sent
+    await app.backend.says(LiveEvent("turn_done"))
+    await app.session.close()
+
+
+async def test_a_late_transcript_stays_with_its_own_sentence():
+    app = App()
+    await app.voice_on()
+    await app.speak("open the")
+    await app.speak()  # the user speaks again before the first reply; then the first transcript comes
+    await app.backend.says(LiveEvent("heard", text="calculator please"), LiveEvent("turn_done"))
+    await app.backend.says(LiveEvent("heard", text="open the notes app"), call("start_task", text="open the notes app"),
+                           LiveEvent("turn_done"))
+    assert [e.fields["heard"] for e in app.of("voice_intent")] == ["open the notes app"]
+
+
+# --- the app's bridge needs both local models ----------------------------------------------------------------
+def _silero_stand_in():
+    from openskydive_bridge.speech_detect import SileroDetector
+
+    detector = SileroDetector.__new__(SileroDetector)  # the type is what is checked; nothing is fed to it here
+    return detector
+
+
+async def test_cloud_voice_will_not_turn_on_without_both_local_models(monkeypatch):
+    from openskydive_bridge import local_words
+    from openskydive_bridge.live_voice import NO_COMMAND_MODEL, NO_VAD_MODEL
+    from openskydive_bridge.speech_detect import FloorDetector
+    from .test_local_words import FakeSpotter
+
+    monkeypatch.setattr(local_words, "available", lambda: True)
+    app = App(require_local=True, detector=FloorDetector(), spotter=FakeSpotter())
+    await app.voice_on()
+    assert not app.live.on and app.of("live_voice")[-1].fields["reason"] == NO_VAD_MODEL
+    monkeypatch.setattr(local_words, "available", lambda: False)
+    app = App(require_local=True, detector=_silero_stand_in(), spotter=FakeSpotter())
+    await app.voice_on()
+    assert not app.live.on and app.of("live_voice")[-1].fields["reason"] == NO_COMMAND_MODEL
+    monkeypatch.setattr(local_words, "available", lambda: True)
+    app = App(require_local=True, detector=_silero_stand_in(), spotter=FakeSpotter())
+    await app.voice_on()
+    assert app.live.on
+    await app.live.turn_off()
+
+
+async def test_while_the_command_model_loads_nothing_leaves_and_the_task_stays_paused(monkeypatch):
+    import threading
+
+    from openskydive_bridge import local_words
+    from .test_local_words import FakeSpotter
+
+    monkeypatch.setattr(local_words, "available", lambda: True)
+    loaded = threading.Event()
+
+    def slow_spotter():
+        loaded.wait(5)
+        return FakeSpotter("停")
+
+    app = App(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW), require_local=True,
+              detector=_silero_stand_in(), spotter_factory=slow_spotter)
+    await app.send("set_live_voice", on=True)
+    await app.start()
+    await app.live.speech_start()
+    await app.live.audio(b"\0" * 3200)
+    await app.live.speech_end()
+    assert app.backends == []  # no connection, nothing sent
+    assert app.session._arbiter.holder == "voice"  # it may have been "停"
+    loaded.set()
+    await app.live._loading
+    await app.session.close()
+
+
+async def test_a_command_model_that_fails_to_load_turns_cloud_voice_off(monkeypatch):
+    from openskydive_bridge import local_words
+    from openskydive_bridge.live_voice import NO_COMMAND_MODEL
+
+    monkeypatch.setattr(local_words, "available", lambda: True)
+    app = App(require_local=True, detector=_silero_stand_in(), spotter_factory=lambda: None)
+    await app.voice_on()
+    await app.live.speech_start()
+    assert not app.live.on and app.backends == []
+    assert app.of("live_voice")[-1].fields["reason"] == NO_COMMAND_MODEL
+
+
+async def test_what_the_user_said_is_forgotten_when_the_task_ends_or_voice_goes_off():
+    app = App(FakeAgent([("Reading", "app.read()")], step_delay=0))
+    await app.voice_on()
+    await app.start()
+    await app.speak("what does that say")
+    await app.backend.says(LiveEvent("turn_done"))
+    assert list(app.live._lines) == ["what does that say"]
+    await app.session._worker
+    assert list(app.live._lines) == []
+    await app.speak("and this one")
+    await app.backend.says(LiveEvent("turn_done"))
+    await app.live.turn_off()
+    assert list(app.live._lines) == []
+
+
+# --- the cap holds when the price or the usage is unknown ---------------------------------------------------
+async def test_a_model_without_prices_is_refused_before_anything_is_sent():
+    backend = live_gemini.GeminiLive({"GEMINI_API_KEY": KEY, "OPENSKYDIVE_LIVE_MODEL": "gemini-9-live"})
+    with pytest.raises(RuntimeError, match="no prices"):
+        await backend.open("x", TOOLS, None)
+
+
+async def test_a_reply_with_no_usage_report_is_billed_as_the_most_it_may_cost():
+    from openskydive_bridge.live_voice import UNREPORTED_REPLY_USD
+
+    app = App()
+    await app.voice_on()
+    await app.speak("what does that say")
+    await app.backend.says(LiveEvent("turn_done"))
+    assert app.live.spent_usd == pytest.approx(UNREPORTED_REPLY_USD)
+    await app.speak("and this one")
+    await app.backend.says(LiveEvent("usage", usd=0.004), LiveEvent("turn_done"))
+    assert app.live.spent_usd == pytest.approx(UNREPORTED_REPLY_USD + 0.004)

@@ -37,6 +37,8 @@ DEFAULT_MODEL = "gemini-4-live"
 URL = ("wss://generativelanguage.googleapis.com/ws/"
        "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
 # Paid list prices per 1M tokens for gemini-4-live (ai.google.dev pricing, read 2026-12-15); thoughts as text out.
+# The prices below are this model's. Another model is refused: its spend could not be counted against the cap.
+PRICED_MODELS = frozenset({DEFAULT_MODEL})
 PRICES_IN = {"TEXT": 0.75, "AUDIO": 3.00, "IMAGE": 1.00, "VIDEO": 1.00}
 PRICES_OUT = {"TEXT": 4.50, "AUDIO": 12.00}
 COMPRESS_AT, COMPRESS_TO = 8000, 5000
@@ -127,6 +129,8 @@ class GeminiLive:
         key = (self._env.get(KEY_VARIABLE) or "").strip()
         if not key:
             raise RuntimeError("no key")
+        if self.model not in PRICED_MODELS:
+            raise RuntimeError("no prices for this model: its spend could not be held to the cap")
         try:
             import websockets  # the "live" extra; only cloud voice needs it
         except ImportError:

@@ -13,16 +13,21 @@ from recordings (`qa/replay/live_voice.py`). Microphone capture and echo cancell
 
 ## Setup
 
+- Both local models below (Silero VAD and the command model, with the `local-words` extra). Without either, the
+  switch says which is missing and stays off, so speech onset is never loudness alone and a short command is never
+  sent to the cloud. (The test harness may run without them; the app's bridge may not.)
 - `GEMINI_API_KEY` in the bridge's environment. Without it the switch says cloud voice is not set up.
   The key is read only when a connection opens, goes only into the request header, and is scrubbed from
   everything the bridge sends or logs.
 - The `live` extra: `pip install -e "bridge[live]"` (`websockets`).
-- `OPENSKYDIVE_LIVE_MODEL` picks the model; the default is `gemini-4-live`.
-- Optional, for short commands on this machine: the `local-words` extra (`sherpa-onnx`, `numpy`) and the X-ASR
+- `OPENSKYDIVE_LIVE_MODEL` picks the model; the default is `gemini-4-live`, and the only one with known prices: another
+  model is refused, since its spend could not be held to the cap.
+- Required in the app, for short commands on this machine: the `local-words` extra (`sherpa-onnx`, `numpy`) and the X-ASR
   160 ms Chinese and English streaming model (open weights, Apache-2.0) in
   `~/.cache/openskydive/voice/sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05/`, or a
-  folder named by `OPENSKYDIVE_VOICE_MODEL`. The bridge does not fetch it. Without it every sentence goes to the
-  cloud model.
+  folder named by `OPENSKYDIVE_VOICE_MODEL`. The bridge does not fetch it. Without it the app does not turn cloud voice
+  on; until it has loaded (about a second after the switch), a sentence stays on this machine and keeps the task
+  paused.
 
 ## What it can and cannot do
 
@@ -37,13 +42,19 @@ from recordings (`qa/replay/live_voice.py`). Microphone capture and echo cancell
 
 - **Only your voice asks.** The screen is untrusted. A tool call is taken only in the model's reply to a
   turn the local activity detector marked as you speaking; calls in replies to frames, notes or tool
-  results are dropped and logged (`live_intent_dropped`).
+  results are dropped and logged (`live_intent_dropped`). A sentence gets one call: a call after the first one's
+  tool result is the model answering itself, and is dropped. Replies are matched to sentences in order: a reply to a
+  sentence you have since spoken over may still stop or pause, never steer, resume or start, and its late end or
+  transcript never closes or joins the next sentence.
+- **"Go on" means go on.** A spoken resume needs a word for it (继续, continue, go on…), English ones as whole words
+  ("go online", "discontinue" are not), and no word that says no (不, 别, don't, not, stop, wait…): "不要继续" keeps the
+  task paused.
 - **Speaking holds the hands** at once, on this machine's own speech detection (`speech_detect.py`), before any model
   hears a word. The Silero VAD model (`~/.cache/openskydive/voice/silero_vad.onnx` or `OPENSKYDIVE_VAD_MODEL`, read
   only) starts it, some 100-250 ms after you start (about 70 ms slower than loudness), so a click, a key, a knock or a
   fan never holds the hands: a hold cuts the click under way and ends a watch_and_click loop, and noise would do
-  that dozens of times a minute. Very loud steady noise (0-5 dB) can make it miss a short sentence. Without the
-  model, loudness against the quietest tenth of the last 3 s; other people talking nearby hold the hands like you do; they go on after the reply unless it paused or stopped them. Mouse or keyboard input while you speak
+  that dozens of times a minute. Very loud steady noise (0-5 dB) can make it miss a short sentence. Only in tests,
+  without the model, loudness against the quietest tenth of the last 3 s (the app refuses cloud voice then); other people talking nearby hold the hands like you do; they go on after the reply unless it paused or stopped them. Mouse or keyboard input while you speak
   turns the hold into your hands' pause, which only Resume ends.
 - **Short commands are told on this machine** (`local_words.py`). When the sentence ends, a local recognizer's
   transcript is matched as a whole against short lists: 停, 停一下, 等等, 暂停, stop, wait, hold on… (pause);
@@ -54,7 +65,7 @@ from recordings (`qa/replay/live_voice.py`). Microphone capture and echo cancell
   aside ("听一下" is "停一下"); resume and stop only by their exact words, so a mishearing can hold but never act.
 - **A missed stop keeps the hands stopped.** A sentence that was no command but was short, or had a holding word in
   it, keeps the task paused (as a spoken pause, "Didn't catch that") when its turn ends with nothing done, whatever
-  the model answered. Without the local model this guard is off and such a turn lets go as before.
+  the model answered. Only in tests, without the local model, this guard is off and such a turn lets go as before.
 - **Words come from you.** A task or an instruction is the transcript of what you said, never the model's text. No
   transcript, or one shorter than 4 Chinese characters (kana and hangul too) or 3 English words: nothing starts or
   changes ("Didn't catch that"); the hands stay stopped. In a mixed sentence a Latin word counts as two characters
@@ -63,7 +74,7 @@ from recordings (`qa/replay/live_voice.py`). Microphone capture and echo cancell
   run, where your hands do the work, and while a question is open, the end of a sentence just lets go.
 - **On only by your click, before a task.** The switch cannot be turned on while a task runs or in Private mode;
   choosing Private mode turns it off: the app's core tells a bridge that runs a task (`private_mode`), which turns
-  voice off at once and refuses it until it restarts. The overlay's page can neither send `private_mode` nor turn
+  voice off at once and refuses it until Private mode is left. The overlay's page can neither send `private_mode` nor turn
   voice on in Private mode. Its events never reach remote (MCP) clients.
 - **Cost.** The cap is checked before each sentence and each second of it, against this hour's spend and twice the
   last reply's cost; a sentence ends after 30 s. Spend is kept in `live-voice-spend.jsonl` next to the app's MCP

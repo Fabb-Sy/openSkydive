@@ -274,7 +274,7 @@ class Session:
                 self._emit(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": ""}))
             return
         refusal = (PRIVATE_REFUSAL if isinstance(self._scope, OneApp) or self._private else NO_LIVE_VOICE if self.live is None
-                   else RUNNING_REFUSAL if self._running() else "")
+                   else RUNNING_REFUSAL if self._running() else self.live.missing_local())
         if refusal:
             self._emit(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": refusal}))
             return
@@ -327,8 +327,10 @@ class Session:
             running=self._running, status=status, pause=pause, resume=resume, stop=self._halt, steer=steer,
             soft_hold=soft_hold,
             release_soft_hold=release_soft_hold,
-            # The screen goes only for a task that runs, and never while only one app is shared (Private mode).
-            may_show=lambda: self._running() and not self._private and not isinstance(self._scope, OneApp),
+            # The screen goes only for a task that runs and is not paused, never while one app is shared (Private mode).
+            # Not while the task is paused either (the hold while the user speaks is no pause: they may ask about it).
+            may_show=lambda: (self._running() and self._arbiter.holder in (None, VOICE_SOFT) and not self._private
+                              and not isinstance(self._scope, OneApp)),
         )
 
     async def _set_mode(self, command: Command) -> None:
@@ -443,3 +445,5 @@ class Session:
             authorize.ended(stopped)
             if watcher is not None:
                 watcher.cancel()
+            if self.live is not None:
+                self.live.forget()  # what was said about this task is not told to a connection for the next

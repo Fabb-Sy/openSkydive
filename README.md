@@ -522,24 +522,30 @@ in Settings → Updates → *Check for updates*.
   only where WebKitGTK has speech recognition.
 - **Cloud voice** is off by default. Only a click on the panel's **Cloud voice** switch turns it on, never another
   agent, a shortcut or something said, and it cannot be on in Private mode: choosing Private mode turns it off.
-  While it is on, the panel and the pill say so in orange with what it has cost. This version has no microphone
-  capture yet; what follows is what the bridge sends once speech reaches it.
+  It cannot be turned on unless both local models are on your computer (below), so when you start speaking is
+  never told by loudness alone and a short command is never sent. While it is on, the panel and the pill say so in
+  orange with what it has cost. This version has no microphone capture and nothing calls the screen path yet; what
+  follows is what the bridge sends once speech reaches it.
   - *Where:* Google's Gemini Live API, over one WebSocket to `generativelanguage.googleapis.com`, with your
-    `GEMINI_API_KEY` in the request header only. It is billed to that key.
-  - *What:* your voice as 16 kHz mono audio, only from when your Mac hears you start speaking until you stop (no
-    silence in between sentences); low-resolution JPEG pictures of the screen, only when the screen changed;
-    short status lines (a task is running, paused) and the answers to the model's own calls; when a connection
-    opens again, the task's state and the text of what you said earlier while it was on (made on your Mac; the
-    server keeps no session). Short commands ("停一下", "暂停",
-    "wait") are recognised on your Mac and are not sent. When you start speaking is told on your Mac by the Silero
-    VAD model (`silero_vad.onnx`), and short commands by a local speech model, both read from
+    `GEMINI_API_KEY` in the request header only. It is billed to that key. Only `gemini-4-live`, whose prices the
+    bridge knows, is used.
+  - *What:* your voice as 16 kHz mono audio for each sentence that is not a short command: from 300 ms before your
+    Mac hears you start (so the first syllable is whole) to about 500 ms after you stop (the quiet that ends the
+    sentence), and nothing between sentences. Pictures of the screen at the API's low media resolution, only when
+    the screen changed. Short status lines (a task is running, paused) and the answers to the model's own calls.
+    When a connection opens again, the task's state and the text of what you said earlier while it was on (made
+    on your Mac; the server keeps no session; forgotten when the task ends or Cloud voice goes off). Short commands
+    ("停一下", "暂停", "wait") are recognised on your Mac and are not sent. When you start speaking is told on your
+    Mac by the Silero VAD model (`silero_vad.onnx`), and short commands by a local speech model, both read from
     `~/.cache/openskydive/voice/` (or `OPENSKYDIVE_VAD_MODEL`, `OPENSKYDIVE_VOICE_MODEL`); the bridge does not
     download them.
-  - *When:* screen pictures only while a task runs and every app is shared; never before a task, after it, or in
-    Private mode. Audio only while you speak. The connection closes after 60 seconds with nothing said and opens
-    again when you next speak.
-  - *Cost cap:* $5.00 in any rolling hour. At the cap cloud voice turns itself off and says so. What it spent is
-    kept on your computer, amounts and times only, in `live-voice-spend.jsonl` in openSkydive's application data
+  - *When:* screen pictures only while a task runs, is not paused and every app is shared; never before a task,
+    after it, while it is paused, or in Private mode. The picture's size, how often it goes and which display it
+    shows are set when the screen is wired to it, and will be written here then. Audio only while you speak. The
+    connection closes after 60 seconds with nothing said and opens again when you next speak.
+  - *Cost cap:* $5.00 in any rolling hour. At the cap cloud voice turns itself off and says so. A reply whose
+    cost the server does not report is counted as $0.05, several times what one costs. What it spent is kept on
+    your computer, amounts and times only, in `live-voice-spend.jsonl` in openSkydive's application data
     (`~/Library/Application Support/dev.thinkflowlab.openskydive/` on macOS), so a restart does not reset it.
   - Run logs record that a sentence was heard and what was done, with text lengths, never your words.
 

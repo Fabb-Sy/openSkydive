@@ -207,6 +207,13 @@ def model_dir() -> Path | None:
     return path if (path / "tokens.txt").is_file() else None
 
 
+def available() -> bool:
+    """Whether the spotter can be made here: the model on disk and sherpa-onnx and numpy installed. Cheap."""
+    import importlib.util
+
+    return model_dir() is not None and all(importlib.util.find_spec(name) for name in ("sherpa_onnx", "numpy"))
+
+
 def default_spotter() -> Spotter | None:
     """The sherpa-onnx spotter when sherpa-onnx and the model are on this machine, else None. Slow (about a second):
     call it off the event loop."""

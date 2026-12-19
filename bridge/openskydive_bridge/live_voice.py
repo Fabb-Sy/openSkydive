@@ -64,6 +64,9 @@ from .speech_detect import FloorDetector
 log = logging.getLogger(__name__)
 
 CAP_USD_PER_HOUR = 5.0
+# A reply that ends with no usage report is billed this much, so the cap still holds: several times what one reply
+# cost in the real runs (about $0.005; a 30 s sentence with a full context is about $0.012).
+UNREPORTED_REPLY_USD = 0.05
 IDLE_CLOSE_S = 60.0
 REPLY_TIMEOUT_S = 8.0  # a held turn with no reply by then lets the hands go, and takes no more calls
 SUMMARY_LINES = 8
@@ -76,9 +79,16 @@ MIN_WORDS = 3
 # Sounds and fillers are not words of an instruction, however many: "uh uh uh", "嗯嗯嗯嗯".
 FILLERS = frozenset({"uh", "um", "umm", "er", "erm", "ah", "eh", "oh", "hm", "hmm", "mm", "mhm", "huh"})
 FILLER_CHARS = frozenset("嗯啊呃哦唔嘛呀哈噢欸诶")
-# A spoken resume needs one of these in what the user said: the screen cannot talk the model into going on.
+# A spoken resume needs one of these in what the user said: the screen cannot talk the model into going on. Chinese,
+# Japanese and Korean ones are found anywhere in the sentence; English ones only as whole words ("go on" is not in
+# "go online", "continue" not in "discontinue").
 GO_ON_WORDS = ("继续", "接着", "恢复", "开始吧", "往下", "続け", "계속",
                "continue", "resume", "go on", "carry on", "keep going", "go ahead", "proceed", "unpause")
+# A sentence with any of these is no go-on, whatever else it says ("不要继续", "don't go on", "stop, don't resume"). Some
+# sentences that mean go on are refused too ("不错，继续"): the task stays paused, and Resume or "继续" lets it go.
+NO_WORDS_CJK = ("不", "别", "没", "勿", "莫", "停", "等", "ない", "말", "안 ", "마")
+NO_WORDS = frozenset({"no", "not", "don't", "dont", "never", "stop", "wait", "hold", "pause", "cancel", "without",
+                      "can't", "cannot", "won't", "shouldn't", "didn't", "doesn't", "isn't", "aren't", "nor"})
 SAME_WORDS_RATIO = 0.9  # the model's text and the transcript, normalized, must be this alike to run by itself
 # What a command told on this machine may do by itself: hold. Going on and cancelling change what the hands do, and
 # the local recognizer gets them right 18 to 20 times in 20 for some words but 2 in 20 for others ("Resume", 2026-12-19):
@@ -89,8 +99,12 @@ COMMAND_MAX_HAN, COMMAND_MAX_WORDS = 6, 4  # nor is one whose words so far are m
 HELD_NOT_CAUGHT = "Didn't catch that: paused. Say continue, or press Resume"
 MAX_SPEECH_S = 30.0  # a sentence longer than this ends here, held, so a loud room cannot keep a turn open
 DROPPED_NOT_SPOKEN = "not in reply to the user speaking"
+ONE_CALL = "one call per sentence"
+SPOKEN_OVER = "the user spoke again"
 NOT_CAUGHT = "Didn't catch that"
 PRIVATE_REFUSAL = "Cloud voice is off in Private mode"
+NO_VAD_MODEL = "Cloud voice needs the Silero speech model on this computer (docs/live-voice.md)"
+NO_COMMAND_MODEL = "Cloud voice needs the local command model on this computer (docs/live-voice.md)"
 CAPPED = "Cloud voice turned off: it reached ${cap:.2f} in the last hour"
 
 _SYLLABLE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")  # kana, Han, hangul: a sound each
@@ -125,8 +139,14 @@ def same_words(model_text: str, heard: str) -> bool:
 
 
 def asks_to_go_on(heard: str) -> bool:
-    text = " ".join(_WORD.findall(_normal(heard))) + " " + _normal(heard)
-    return any(word in text for word in GO_ON_WORDS)
+    """Whether the user asked to go on: a word for it, and no word that says no (``NO_WORDS``). English words are
+    matched whole, so "go online" and "discontinue" are not "go on" and "continue"."""
+    text = _normal(heard).replace("’", "'")
+    words = _WORD.findall(_SYLLABLE.sub(" ", text))
+    if any(word in NO_WORDS for word in words) or any(no in text for no in NO_WORDS_CJK):
+        return False
+    spaced = " " + " ".join(words) + " "
+    return any((f" {go} " in spaced) if go.isascii() else (go in text) for go in GO_ON_WORDS)
 
 
 @dataclass
@@ -141,7 +161,7 @@ class VoiceHands:
     steer: Callable[[str], bool]
     soft_hold: Callable[[], bool]  # hold the hands while the user speaks
     release_soft_hold: Callable[[], bool]  # only the speaking hold; any other hold stays
-    # Whether the screen may go to the model now: a task runs, and every app is shared (never in Private mode).
+    # Whether the screen may go to the model now: a task runs, is not paused, and every app is shared (not Private mode).
     may_show: Callable[[], bool] = lambda: False
 
 
@@ -158,6 +178,8 @@ class _Turn:
     buffer: list[bytes] = field(default_factory=list)
     started: float = 0.0
     keep_hold: bool = False  # it may have been a holding word, misheard: nothing done keeps the task paused
+    called: bool = False  # the model made its one call for this sentence: any later call came after a tool result
+    withheld: bool = False  # the local command model was still loading: nothing of this sentence leaves the computer
 
 
 class Ledger:
@@ -200,8 +222,10 @@ class Ledger:
             return
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
-            with open(self._path, "a" if append else "w", encoding="utf-8") as file:
+            with open(self._path, "a", encoding="utf-8") as file:  # never "w": that empties it before the lock
                 _lock(file)
+                if not append:
+                    file.truncate(0)  # under the lock: another bridge's lines are not lost between open and lock
                 file.write("".join(json.dumps({"at": at, "mono": mono, "usd": usd}) + "\n" for at, mono, usd in entries))
         except OSError as error:
             log.info("Cloud voice spend ledger not written: %s", type(error).__name__)
@@ -248,6 +272,7 @@ class LiveVoice:
         reply_timeout_s: float = REPLY_TIMEOUT_S,
         ledger: Ledger | None = None,
         spotter: Callable[[], Spotter | None] | None = None,
+        require_local: bool = False,
     ):
         self._factory = backend_factory
         self._hands = hands
@@ -260,6 +285,10 @@ class LiveVoice:
         self._backend: LiveBackend | None = None
         self._turns = 0
         self._turn: _Turn | None = None  # the user's turn whose reply may carry intents
+        # Sentences the model was given, oldest first, each until its reply ends (``turn_done``): the model answers in
+        # order on one socket, so a reply belongs to the oldest. One that is not ``_turn`` the user spoke over.
+        self._pending: deque[_Turn] = deque()
+        self._reported = False  # a usage report came since the last reply ended
         self._ledger = ledger or Ledger(None)
         self._speech_started = clock()
         self._checked = clock()
@@ -275,8 +304,26 @@ class LiveVoice:
         self._spotter_factory = spotter
         self._spotter: Spotter | None = None
         self._loading: asyncio.Task | None = None
+        # The app's bridge: both local models or no cloud voice, so speech onset is never loudness alone and a short
+        # command is never sent whole to the cloud (``missing_local``).
+        self._require_local = require_local
 
     # --- on / off: only the session calls these, for the overlay's switch ------------------------------
+    def missing_local(self) -> str:
+        """Why cloud voice may not be turned on for want of a local model, or "" when nothing is missing (or none is
+        required). Without Silero, speech onset would be loudness alone; without the command model, "停" and "wait"
+        would be sent whole to the cloud and wait for its reply."""
+        if not self._require_local:
+            return ""
+        from .local_words import available as spotter_available
+        from .speech_detect import SileroDetector
+
+        if not isinstance(self._detector, SileroDetector):
+            return NO_VAD_MODEL
+        if self._spotter_factory is None or not spotter_available():
+            return NO_COMMAND_MODEL
+        return ""
+
     def turn_on(self) -> None:
         self.on = True
         if self._spotter_factory is not None and self._spotter is None and self._loading is None:
@@ -296,9 +343,14 @@ class LiveVoice:
     async def turn_off(self, reason: str = "") -> None:
         self.on = False
         self._turn = None
+        self._lines.clear()  # what the user said goes with the switch: a later connection starts knowing nothing
         self._hands.release_soft_hold()  # the hold kept while the user spoke, whichever sentence took it
         await self._close()
         self._say_state(reason)
+
+    def forget(self) -> None:
+        """A task ended: the user's earlier words go, so a later connection is not told them."""
+        self._lines.clear()
 
     def _say_state(self, reason: str = "") -> None:
         self._emit(Event("live_voice", {"on": self.on, "connected": self._backend is not None,
@@ -352,6 +404,14 @@ class LiveVoice:
         self._turn.held = self._hands.soft_hold()  # first, before anything is connected or sent
         self._turn.started = self._speech_started
         spotter = self._ready_spotter()
+        if spotter is None and self._require_local:
+            if self._spotter_factory is None:  # it failed to load: nothing goes to the cloud without it
+                await self.turn_off(NO_COMMAND_MODEL)
+                return
+            # Still loading: this sentence stays here, unheard. It may have been "停": it keeps the task paused.
+            self._turn.local = self._turn.withheld = self._turn.keep_hold = True
+            self._mark("live_speech_start", turn=self._turn.n, held=self._turn.held, withheld=True)
+            return
         if spotter is not None:
             try:
                 spotter.begin()
@@ -389,6 +449,8 @@ class LiveVoice:
         turn = self._turn
         if not (self.on and turn is not None and not turn.spoken):
             return
+        if turn.withheld:
+            return
         if turn.local:
             text = self._spot(turn, pcm16_16k)
             turn.buffer.append(pcm16_16k)
@@ -420,6 +482,10 @@ class LiveVoice:
         self._last_speech = self._clock()
         turn = self._turn
         self._mark("live_speech_end", turn=turn.n)
+        if turn.withheld:
+            turn.spoken = True
+            await self._turn_done()
+            return
         if turn.spotting:
             turn.spotting = False
             said = self._spot(turn, None)
@@ -436,6 +502,7 @@ class LiveVoice:
         turn.spoken = True
         if self._backend is not None:
             await self._backend.speech_end()
+            self._pending.append(turn)
         if self._waiting is not None:
             self._waiting.cancel()
         self._waiting = asyncio.create_task(self._let_go_without_reply(turn))
@@ -512,6 +579,7 @@ class LiveVoice:
 
     async def _close(self) -> None:
         backend, self._backend = self._backend, None
+        self._pending.clear()  # replies still owed by that connection never come
         if backend is not None:
             await self._quietly_close(backend)
             self._mark("live_closed")
@@ -548,12 +616,26 @@ class LiveVoice:
             return
         match event.kind:
             case "heard":
-                if self._turn is not None and event.text.strip():
-                    self._turn.heard.append(event.text.strip())
+                # What the user says now is the sentence being spoken; once it ended, a transcript is the oldest
+                # unanswered sentence's: a late one never joins the next sentence.
+                speaking = self._turn if self._turn is not None and not self._turn.spoken else None
+                turn = speaking or (self._pending[0] if self._pending else self._turn)
+                if turn is not None and event.text.strip():
+                    turn.heard.append(event.text.strip())
             case "call":
                 await self._call(event)
             case "turn_done":
-                await self._turn_done()
+                if not self._reported:  # the server said nothing of what this reply cost: count the most it may be
+                    self._mark("live_usage_unreported")
+                    await self._billed(UNREPORTED_REPLY_USD)
+                self._reported = False
+                if not self.on or not self._pending:
+                    return  # no sentence is owed a reply: nothing of it ends a turn
+                answered = self._pending.popleft()
+                if answered is self._turn:
+                    await self._turn_done()
+                else:
+                    self._mark("live_reply_spoken_over", turn=answered.n)
             case "usage":
                 await self._billed(event.usd)
             case "going_away" | "closed":
@@ -562,10 +644,17 @@ class LiveVoice:
                 self._say_state()
 
     async def _call(self, event: LiveEvent) -> None:
-        turn = self._turn if self.on and self._turn is not None and self._turn.spoken else None
+        # The reply in progress is the oldest unanswered sentence's. It may make one call: anything after that call's
+        # tool result is the model answering itself, not the user. A reply to a sentence the user has since spoken over
+        # may still hold the hands (stop, pause), never steer, resume or start.
+        turn = self._pending[0] if self.on and self._pending else None
         name = event.name
-        if turn is None or name not in INTENTS:
-            why = DROPPED_NOT_SPOKEN if turn is None else "unknown call"
+        why = (DROPPED_NOT_SPOKEN if turn is None else "unknown call" if name not in INTENTS
+               else ONE_CALL if turn.called
+               else SPOKEN_OVER if turn is not self._turn and name not in (STOP, PAUSE) else "")
+        if turn is not None:
+            turn.called = True
+        if why:
             log.warning("Cloud voice dropped a %s call: %s", name if name in INTENTS else "tool", why)
             self._mark("live_intent_dropped", intent=name if name in INTENTS else "other", why=why)
             await self._answer(event, f"ignored: {why}")
@@ -636,6 +725,7 @@ class LiveVoice:
         self._mark("live_turn_done", turn=turn.n, intents=turn.intents)
 
     async def _billed(self, usd: float) -> None:
+        self._reported = True
         self.spent_usd += usd
         self._ledger.add(usd)
         hour = self._ledger.hour()
