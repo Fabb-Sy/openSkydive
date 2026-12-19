@@ -110,7 +110,8 @@ func labels(_ json: String) -> [String]? {
 /// `expectAllow` nil: only recorded, not judged (a result that depends on timing offscreen).
 /// `collapsed`: the panel is the pill, so no button is drawn and the read must be empty. Otherwise the question is
 /// drawn, so a read without Allow passes only when it shows the question's Skip: an empty read says nothing.
-@MainActor func check(_ step: String, expectAllow: Bool?, collapsed: Bool = false, note: String = "") async {
+/// `alsoOk`: what else the step needs, judged by the caller; it fails the step when false.
+@MainActor func check(_ step: String, expectAllow: Bool?, collapsed: Bool = false, alsoOk: Bool = true, note: String = "") async {
     // Allow may come a little later than the step (a part's wait, or timers a hidden page runs late): give it 2 s.
     if expectAllow == true {
         for _ in 0..<20 where !(await json("return qa.buttons()")).contains("\"label\":\"Allow\"") { await settle(100) }
@@ -126,7 +127,7 @@ func labels(_ json: String) -> [String]? {
     // The scroll hint is never shown together with Allow.
     let hintWithAllow = hasAllow && hint.contains("\"shown\":true")
     let drawnAsExpected = collapsed ? read?.isEmpty == true : expectAllow == true || read?.contains("Skip") == true
-    let ok = expectAllow.map { read != nil && hasAllow == $0 && !hintWithAllow && drawnAsExpected }
+    let ok = expectAllow.map { read != nil && hasAllow == $0 && !hintWithAllow && drawnAsExpected && alsoOk }
     if ok == false { failures += 1 }
     let shot = await snapshot(step)
     let verdict = ok.map { $0 ? "PASS" : "FAIL" } ?? "INFO"
@@ -209,12 +210,16 @@ return c.toDataURL('image/png');
     var restRects: [String] = []
     var presses = 0
     var wrongWay = 0
+    // Pressed as from the keyboard: focus on Show the rest, which must still have it at each press.
+    var focusLost = 0
+    _ = await js("document.querySelector('[data-part=\"show-rest\"]')?.focus(); return 0;")
     while presses < 20 {
         let before = await json("return qa.hint()")
         if !before.contains("\"shown\":true") { break }
         let top0 = (await js("return qa.scroller().scrollTop;") as? Double) ?? 0
         let pressed = (await js("return qa.showRest();") as? Bool) ?? false
         if !pressed { print("    Show the rest cannot be pressed: \(before)"); break }
+        if await json("return qa.focused()") != "\"show-rest\"" { focusLost += 1 }
         restRects.append(before)
         presses += 1
         await settle()
@@ -234,8 +239,10 @@ return c.toDataURL('image/png');
     return { ok: overlaps.length === 0 && !String(under).includes('Allow'), allow: a, lastRest: last, under, overlaps: overlaps.length };
     """)
     let apart = verdict.contains("\"ok\":true")
-    if !apart || wrongWay > 0 { failures += 1 }
-    await check(step, expectAllow: true, note: "(\(presses) presses, \(wrongWay) not \(way); Show the rest apart from Allow: \(apart ? "yes" : "NO"))")
+    // Once Allow comes, focus is on the question: not left on the page, and not on Allow.
+    let endFocus = await json("return qa.focused()")
+    let focusOk = focusLost == 0 && endFocus == "\"question\""
+    await check(step, expectAllow: true, alsoOk: apart && wrongWay == 0 && focusOk, note: "(\(presses) presses, \(wrongWay) not \(way); Show the rest apart from Allow: \(apart ? "yes" : "NO"); focus lost before \(focusLost) presses, then on \(endFocus)\(focusOk ? "" : " FOCUS WRONG"))")
     print("    \(verdict)")
 }
 

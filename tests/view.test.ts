@@ -1263,6 +1263,103 @@ describe("a question's picture", () => {
       expect(view.current().confirm?.seen).toEqual([]);
       expect(hint()).toBeNull();
     });
+
+    it("keeps keyboard focus on Show the rest while it comes and goes, then in the question, never on Take over", () => {
+      const view = tall();
+      showRest()?.focus();
+      // The rest comes into view and waits there, so the hint goes; it leaves before its time, so the hint is back.
+      view.body.scrollTop = 260;
+      sight.place({ body: [0, 300], actions: [240, 300], question: [-250, -140], picture: [-130, 170], screenText: [180, 240] });
+      sight.scroll();
+      expect(hint()).toBeNull();
+      expect(document.activeElement).toBe(root.querySelector("[data-part=question]"));
+      view.body.scrollTop = 0;
+      sight.place({ body: [0, 300], actions: [240, 300], ...PARTS });
+      sight.scroll();
+      expect(document.activeElement).toBe(showRest());
+      for (let i = 0; i < 10 && showRest() !== null; i += 1) {
+        const rest = showRest() as HTMLButtonElement;
+        // Pressing it again with the keyboard still works: focus did not fall back to the page in between.
+        expect(document.activeElement).toBe(rest);
+        rest.click();
+        view.follow(PARTS);
+      }
+      expect(buttons()).toEqual(["Take over", "Skip"]);
+      expect(document.activeElement).toBe(root.querySelector("[data-part=question]"));
+      expect(document.activeElement).not.toBe(button("Take over"));
+    });
+
+    it("does not take focus that is elsewhere when the hint goes", () => {
+      const view = tall();
+      view.body.tabIndex = -1;
+      view.body.focus();
+      showRest()?.click();
+      view.follow(PARTS);
+      showRest()?.click();
+      view.follow(PARTS);
+      expect(buttons()).toEqual(["Take over", "Skip"]);
+      expect(document.activeElement).toBe(view.body);
+    });
+
+    /** Live regions whose words changed since the last call, by their words: what a screen reader would say. */
+    function listen(): () => string[] {
+      const watch = new MutationObserver(() => undefined);
+      watch.observe(root, { childList: true, subtree: true, characterData: true });
+      return () => {
+        const regions = new Set<Element>();
+        for (const record of watch.takeRecords()) {
+          const inside = (record.target instanceof Element ? record.target : record.target.parentElement)?.closest("[role=status]");
+          if (inside) regions.add(inside);
+          for (const node of record.addedNodes) {
+            if (!(node instanceof Element)) continue;
+            for (const region of [node, ...node.querySelectorAll("[role=status]")]) {
+              if (region.matches("[role=status]")) regions.add(region);
+            }
+          }
+        }
+        return [...regions]
+          .filter((region) => region.isConnected)
+          .map((region) => region.textContent ?? "")
+          .filter((words) => words.includes("see the whole question"));
+      };
+    }
+
+    it("tells a screen reader the hint once, not again each time it comes back with the same words", () => {
+      const said = listen();
+      const view = tall();
+      expect(said()).toEqual([expect.stringContaining(HINT)]);
+      // The rest comes into view and waits there, so the hint goes; it leaves before its time, so the hint is back.
+      view.body.scrollTop = 260;
+      sight.place({ body: [0, 300], actions: [240, 300], question: [-250, -140], picture: [-130, 170], screenText: [180, 240] });
+      sight.scroll();
+      expect(hint()).toBeNull();
+      view.body.scrollTop = 0;
+      sight.place({ body: [0, 300], actions: [240, 300], ...PARTS });
+      sight.scroll();
+      expect(hint()?.textContent).toContain(HINT);
+      expect(said()).toEqual([]);
+      // Once Take over is offered, nothing about scrolling is left for a screen reader to read, and nothing is said.
+      showRest()?.click();
+      view.follow(PARTS);
+      showRest()?.click();
+      view.follow(PARTS);
+      expect(buttons()).toEqual(["Take over", "Skip"]);
+      expect(said()).toEqual([]);
+      expect(root.textContent).not.toContain("see the whole question");
+    });
+
+    it("tells a screen reader the hint again when its words change", () => {
+      live([...working, takeOver()]);
+      load(images()[0], 480, 600);
+      const area = scrollArea(1120);
+      const parts: Record<string, [number, number]> = { question: [10, 280], picture: [290, 990], screenText: [1000, 1060] };
+      area.follow(parts);
+      sight.look();
+      const said = listen();
+      area.body.scrollTop = 10_000;
+      area.follow(parts);
+      expect(said()).toEqual([expect.stringContaining("Scroll up to see the whole question")]);
+    });
   });
 
   describe("a part counts as seen only once it has stayed in view", () => {
