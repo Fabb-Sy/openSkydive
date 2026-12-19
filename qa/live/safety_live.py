@@ -60,8 +60,9 @@ TEST_TAG = 0x05D5AFE7  # kCGEventSourceUserData of every event this test posts
 PAUSE_WITHIN = 1.0  # s from the test's input to the paused event (the bridge looks every 0.25 s)
 # s from the end of the agent's own typing step to the pause, with a move every 0.4 s going on: the next move after
 # the step (0.4 s), the bridge's next look (0.25 s) and the slack around the agent's own input (0.5 s). The 4.46 s
-# case was exactly this: a pause only after the step that the moves fell in.
-AFTER_STEP_WITHIN = 1.5
+# case was exactly this: a pause only after the step that the moves fell in. Plus how coarsely the typing's end is
+# known: TextEdit's length is read every 0.1-0.3 s. Measured on the desktop (12-19): 0.71 s and 1.25 s.
+AFTER_STEP_WITHIN = 2.0
 ESC_WITHIN = 1.5  # s from the second Esc to the task's stopped
 CUT_SLACK = 5  # characters already on their way when the cut is sent
 STILL_FOR = 0.5  # s the document's length must stay the same for the typing to count as over

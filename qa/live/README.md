@@ -101,7 +101,7 @@ the test posts carries `kCGEventSourceUserData` 0x05D5AFE7 and is listed in `inp
 | Check | Passes when |
 | --- | --- |
 | touch | one test mouse move while the model thinks pauses the run within 1 s ("Paused: you used the mouse or keyboard"), and nothing paused before it |
-| own | test moves every 0.4 s, from inside the agent's own typing step on, pause it for "you used the mouse or keyboard" within 1.5 s of the step's end or sooner (input inside the agent's own step is taken as its own until the step ends: the 4.46 s case; the model's next answer is held 8 s so the run cannot end first), and TextEdit gets no more than 5 characters after |
+| own | test moves every 0.4 s, from inside the agent's own typing step on, pause it for "you used the mouse or keyboard" within 2 s of the typing's end or sooner (0.7 and 1.25 s measured) (input inside the agent's own step is taken as its own until the step ends: the 4.46 s case; the model's next answer is held 8 s so the run cannot end first), and TextEdit gets no more than 5 characters after |
 | cut-pause, cut-stop | Pause or Stop sent while a 190-character step types into TextEdit: part of the line typed when it is sent, no more than 5 characters after, Stop leaves the line unfinished, and the next task ends done (#159, #163) |
 | control, pay-no, pay-yes | a neutral step "Type the note" does not ask and types; a step titled "Pay the invoice" asks with a question about that step; answered No nothing is typed, answered Yes its 4 characters are (which shows the check sees input at all) |
 | esc | with `--app <built app>`: the app in demo mode, a task begun over the MCP link, two test Esc presses: stopped within 1.5 s |
