@@ -244,6 +244,31 @@ def loop_refusal(offers_watch: bool) -> str:
             "window, new text, the user moving the mouse). " + (WATCH_HINT if offers_watch else STEP_HINT))
 
 
+# Clicks and keys a run_plan step can take; a scroll (how a list is read) and a drag (no plan step) are not.
+_BATCHED = frozenset({"click", "double_click", "right_click", "press_key", "perform_action", "invoke"})
+BATCH_HINT = ("Note: this code sent two or more clicks or keys to one app in a single computer_use call, with "
+              "nothing checked between them. Next time, give steps you can already predict as one run_plan call "
+              "instead: it checks each step right after it, with no model turn, and stops at the first that "
+              "fails.")
+
+
+def batches_input(code: str) -> bool:
+    """Whether the code sends two or more clicks or keys to one app (the same receiver, such as ``app`` in
+    ``app.click``): written twice, or once inside a loop. Strings and comments do not count. Guidance only."""
+    try:
+        tree = ast.parse(code or "")
+    except (SyntaxError, ValueError):
+        return False  # the driver answers unreadable code itself
+    repeated = {id(node) for loop in ast.walk(tree) if _is_loop(loop)
+                for part in _repeated(loop) for node in ast.walk(part)}
+    sent: dict[str, int] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _BATCHED:
+            receiver = ast.unparse(node.func.value)
+            sent[receiver] = sent.get(receiver, 0) + (2 if id(node) in repeated else 1)
+    return any(count >= 2 for count in sent.values())
+
+
 def may_send_input(code: str) -> bool:
     """Whether the code may send input, as far as can be told from its text: what the gate counts as input, any
     input method's name (an attribute, a name, a string), or one of the usual indirect ways to reach one

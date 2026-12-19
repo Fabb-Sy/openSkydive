@@ -92,3 +92,19 @@ async def test_screenshots_the_history_no_longer_holds_are_forgotten_between_tur
     await rail.before_invoke(_ctx(None))
     await rail.before_model_call(_ctx(Context([UserMessage(content="task")])))
     assert rail._hints._image_scopes == {}
+
+
+@pytest.mark.parametrize("tool, args, reply, hinted", [
+    ("computer_use", {"code": "app.click(element=1)\napp.click(element=2)"}, "ok", True),
+    ("computer_use", '{"code": "for p in ps:\\n    app.click(at=p)"}', "ok", True),  # arguments as JSON text
+    ("computer_use", {"code": "app.click(element=1)"}, "ok", False),
+    ("computer_use", {"code": "app.click(element=1)\napp.click(element=2)"}, "Not run: asked and refused", False),
+    ("run_plan", {"code": "app.click(element=1)\napp.click(element=2)"}, "ok", False),
+])
+def test_the_run_plan_hint_is_only_added_to_a_batch_that_ran(tool, args, reply, hinted):
+    from openskydive_bridge.code_loop import BATCH_HINT
+    from openskydive_bridge.jiuwen_rails import _hint_run_plan
+
+    message = ToolMessage(content=reply, tool_call_id="t")
+    _hint_run_plan(SimpleNamespace(tool_name=tool, tool_args=args, tool_msg=message))
+    assert message.content == (reply + "\n\n" + BATCH_HINT if hinted else reply)

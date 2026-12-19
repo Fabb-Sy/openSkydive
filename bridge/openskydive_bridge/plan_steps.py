@@ -115,7 +115,9 @@ def tool_schema(eye: bool = False) -> dict:
         "description": "looks: the state the box will then show, as the local eye reads it."}
     expect["properties"]["box"] = {
         "type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4,
-        "description": "looks: [x0, y0, x1, y1] in the app's latest screenshot's pixels: the row, card or button."}
+        "description": ("looks: [x0, y0, x1, y1] in the app's latest screenshot's pixels, holding `at`: the whole "
+                        "row, card or button, not just the checkbox (a list row from its left edge to its right "
+                        "edge, at its full height).")}
     return schema
 
 
@@ -128,6 +130,10 @@ TOOL_DESCRIPTION = (
     "and reports which steps ran. The app keeps working in the background."
 )
 
+# One rule for a scroll in a plan, for run_plan's section and the looks section alike.
+SCROLL_RULE = ("A scroll may be a plan's last step, never one with steps after it: after a scroll the list's rows "
+               "have moved, so read the app again before you place more.")
+
 PROMPT_SECTION = f"""
 
 ## run_plan: several checked steps in one call
@@ -138,7 +144,7 @@ row of checkboxes, a sequence of buttons or points) as one `run_plan` call, rath
 call per step or the same steps batched in one computer_use code block: run_plan checks each step without
 a model turn. Where the tree does not show the targets (a page drawn in a canvas), place the steps with
 `at` and check them with `region_change`. Stop the plan where the screen will change in a way you cannot
-predict (a page loads, a menu or dialog opens, a list scrolls).
+predict (a page loads, a menu or dialog opens). {SCROLL_RULE}
 
 - `app` is the exact selector you passed to computer.app(...); element numbers are that App's.
 - Each step: `kind` ({", ".join(KINDS)}), `title`, and its place: `element` with `label` (the words
@@ -179,13 +185,17 @@ predict (a page loads, a menu or dialog opens, a list scrolls).
 LOOKS_SECTION = f"""
 - `looks` (only for a click or double_click at `at`): a local model looks at a part of the window just
   before and right after the step, with no model turn, for what neither the tree nor `region_change` can tell
-  (a page drawn in a canvas). Give `state` and `box`, [x0, y0, x1, y1] in the latest screenshot's pixels around
-  the row, card or button, holding `at` (at least {eye_check.MIN_SIDE} px each way, at most {eye_check.MAX_BOX[0]}x{eye_check.MAX_BOX[1]}). It reads
+  (a page drawn in a canvas). Give `state` and `box`, [x0, y0, x1, y1] in the latest screenshot's pixels, holding
+  `at`, around the whole row, card or button, not just the checkbox: a list row from its left edge to its right
+  edge (checkbox, sender, subject and date) and its full height, such as 600x40 px rather than 40x40 or the
+  checkbox and sender alone; a card with all of its text; a button with a few pixels around it (at least
+  {eye_check.MIN_SIDE} px each way, at most {eye_check.MAX_BOX[0]}x{eye_check.MAX_BOX[1]}). It reads
   only these states: `ticked` / `not_ticked` (the checkbox in that row), `pending` / `not_pending` (that item
   is still waiting to be dealt with), `pressed` / `not_pressed` (that button is selected). It cannot tell
   unread, whether anything is left on the screen, whether a save, submit, download, drag or drawing worked, or
   which toolbar icon is selected: check those yourself. A box that already shows the state is not clicked. With `looks` you can write the next steps after a
-  click whose result you can predict, such as ticking each matching row you can see, then scrolling. When the
+  click whose result you can predict: tick each matching row you can see in one plan, and end the plan with the
+  scroll to the next rows, if any. When the
   local model cannot tell (it is loading, unsure, or has no picture), the plan stops there and says so: read
   the app once and go on.
 """

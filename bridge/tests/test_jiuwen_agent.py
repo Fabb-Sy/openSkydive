@@ -985,3 +985,51 @@ async def test_once_the_run_has_read_its_last_instruction_it_takes_no_more(monke
     await agent.run("make it 30", "c1", lambda kind, data: None, None)
     assert turns == ["make it 30", "make it 20 instead"]
     assert late == [False]
+
+
+class _LoadingEye:
+    """A local eye that is not ready: what start() was called with, as the model calls so far."""
+
+    def __init__(self, model):
+        self.model, self.starts, self.failed = model, [], None
+
+    def ready(self):
+        return False
+
+    def start(self):
+        self.starts.append(len(self.model.requests))
+
+
+async def test_the_local_eye_starts_loading_when_a_task_starts_not_at_its_first_look(needs_computer_use, monkeypatch):
+    """Loading takes 20 to 30 s: started at the first looks check, every plan before it is ready stops (GPU run 2)."""
+    from openskydive_bridge import jiuwen_agent
+
+    model = ScriptedModel([text_reply("Nothing to do."), text_reply("Still nothing.")])
+    eye = _LoadingEye(model)
+    monkeypatch.setattr(jiuwen_agent, "local_eye", lambda env: eye)
+    agent = _agent(model, Connection())
+    try:
+        await agent.run("Tick the unread rows", "e1", lambda kind, data: None, _allow)
+        assert eye.starts == [0]  # in the background, before the task's first model call, which it did not hold up
+        await agent.run("And again", "e2", lambda kind, data: None, _allow)
+        assert eye.starts == [0, 1]  # again at the next task: an eye let go when idle loads again
+    finally:
+        await agent.close()
+        model.close()
+
+
+async def test_clicks_batched_in_one_code_block_get_a_hint_to_use_run_plan(needs_computer_use):
+    """A hint only: the code runs as written, through the same checks; the hint comes after its result."""
+    code = "app = computer.app('Chrome')\nfor y in (120, 160, 200):\n    app.click(at=app.point((190, y)))"
+    model = ScriptedModel([tool_reply(("computer_use", {"title": "Tick three", "code": code})),
+                           text_reply("Done.")])
+    connection = Connection(lambda name, inputs: "clicked")
+    agent = _agent(model, connection)
+    try:
+        await agent.run("Tick the unread rows", "h1", lambda kind, data: None, _allow)
+    finally:
+        await agent.close()
+        model.close()
+    assert [inputs["code"] for _, inputs in connection.calls if inputs.get("code") == code] == [code]
+    reply = [m for m in _messages(model.requests[1]) if m["role"] == "tool"][-1]["content"]
+    assert reply.startswith("clicked") and "run_plan" in reply

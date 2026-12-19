@@ -28,7 +28,7 @@ Runs: one per head and item; where an item was run again on a head (inbox on 1f1
 the rerun replaces it. The numbers are an upper bound under the assumption above (the model chains the steps);
 whether it does is for a live run to show.
 
-Two cases for the eye's load: preloaded (``OPENSKYDIVE_EYE_PRELOAD=1``), ready before the task; and loaded at its
+Two cases for the eye's load: preloaded (ready before the task, as it is now loaded when a task starts); and loaded at its
 first check, which then cannot tell (the plan goes back to the model, as without the eye) and makes the eye ready
 ``LOAD`` seconds later; a merge before then is not made.
 """

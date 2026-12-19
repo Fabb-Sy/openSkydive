@@ -599,7 +599,9 @@ A second local model, GUI-Owl-1.5-2B-Instruct (mPLUG), can check `run_plan` step
 off unless `OPENSKYDIVE_EYE=on`. The hand (GUI-Actor-2B, above) is unchanged: it still finds targets for
 `locate` and `watch_and_click`; the eye only answers yes or no about a part of the window.
 
-With the eye on, a `run_plan` step may expect `looks`: a `state` and a `box` around a row, card or button. Right
+With the eye on, a `run_plan` step may expect `looks`: a `state` and a `box` around the whole row, card or button
+(a list row from its left edge to its right edge, not just its checkbox: the eye is unsure on a box that holds
+only the checkbox and sender). Right
 after the step, the bridge reads a fresh picture of the window (asked about like every read), cuts out the box
 and asks the eye. Only three questions are asked, the three it was measured to answer right (GB10, December
 2026), in Chinese, as measured:
@@ -657,9 +659,8 @@ code of GUI-Owl is in openSkydive.
 
 | Variable | Effect |
 | --- | --- |
-| `OPENSKYDIVE_EYE=on` | Offer `looks` in `run_plan`. Off by default. |
+| `OPENSKYDIVE_EYE=on` | Offer `looks` in `run_plan`. Off by default. When on, the eye starts loading in the background as each task starts (25 to 30 s on the GB10, about 9 s on an M5 with MPS; nothing once it is loaded), so it is ready by the model's first plan. Until then `looks` checks cannot tell and the plan goes back to the model; the task does not wait for it. |
 | `OPENSKYDIVE_EYE_WEIGHTS=<folder>` | Read the files from this folder instead of the cache. They must be the pinned ones. |
-| `OPENSKYDIVE_EYE_PRELOAD=1` | Load the eye in the background when the agent starts. Without it, it loads at the first `looks` check (25 to 30 s on the GB10); until then those checks cannot tell and the plan goes back to the model. |
 | `OPENSKYDIVE_EYE_IDLE=<seconds>` | Let the eye go after this long without a question (default 600), so the memory goes back to the hand alone. |
 
 The device follows `OPENSKYDIVE_LOCATE_DEVICE`; the precision `OPENSKYDIVE_LOCATE_DTYPE`.
@@ -671,9 +672,10 @@ The device follows `OPENSKYDIVE_LOCATE_DEVICE`; the precision `OPENSKYDIVE_LOCAT
 - With the eye loaded but not asked, the hand's look takes as long as alone (67 ms). Asked while the hand clicks,
   the eye slows it to 116 ms; the eye is asked only in a `run_plan` check, and the agent's tools run one at a
   time, so that does not happen.
-- Not yet measured on a real desktop run, on Apple's MPS or on Windows.
-- Preloading keeps no memory free for the hand: on a card with little room, a hand that loads after the eye may
-  be told "not now, only N GB free".
+- On an Apple M5 with MPS (December 2026, synthetic rows, not a real run): loaded in 9 s (16 s from a cold
+  disk), 4.3 GB; 125 ms an answer after the first (2 s). Not yet measured on Windows.
+- Loading at each task's start keeps no memory free for the hand: on a card with little room, a hand that loads
+  after the eye may be told "not now, only N GB free".
 
 ### What the eye's answers can and cannot do
 

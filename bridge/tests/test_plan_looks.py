@@ -302,3 +302,22 @@ def test_a_looks_box_holds_its_click_point_as_its_picture_crop_does():
     inside = {"kind": "click", "title": "Tick", "at": [0, 15.4],
               "expect": {"kind": LOOKS, "state": "ticked", "box": [0, 0, 16, 16]}}
     assert read_step(inside, None, eye=True).expect.box == (0, 0, 16, 16)
+
+
+def test_the_box_asked_for_is_the_whole_row_card_or_button_not_its_checkbox():
+    """GPU run 2: boxes around only the checkbox and sender left the eye unsure."""
+    box = tool_schema(eye=True)["properties"]["steps"]["items"]["properties"]["expect"]["properties"]["box"]
+    looks = " ".join(LOOKS_SECTION.split())
+    for text in (looks, box["description"]):
+        assert "whole row" in text and "not just the checkbox" in text
+    assert "from its left edge to its right edge" in looks  # the size: the row's width and height
+
+
+def test_the_two_sections_give_one_rule_for_a_scroll():
+    """A scroll may end a plan, never come before more steps: after it the rows have moved."""
+    from openskydive_bridge.plan_steps import PROMPT_SECTION, SCROLL_RULE
+
+    assert SCROLL_RULE in PROMPT_SECTION
+    assert "a list scrolls)" not in PROMPT_SECTION  # no longer a reason to stop before the scroll
+    looks = " ".join(LOOKS_SECTION.split())
+    assert "then scrolling" not in looks and "end the plan with the scroll" in looks

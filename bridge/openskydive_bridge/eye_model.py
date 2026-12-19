@@ -12,9 +12,9 @@ three yes-or-no questions it was measured to answer right. The hand is unchanged
   it loads and staged in a folder of its own (``locate_weights``), as the hand's are. ``docs/local-model.md``
   gives the download command; ``OPENSKYDIVE_EYE_WEIGHTS`` names a folder of one's own instead of the Hugging
   Face cache.
-* **Loaded in the background when first needed** (about 25-30 s on the GB10), or when the agent is built with
-  ``OPENSKYDIVE_EYE_PRELOAD=1``. Until it is ready a ``looks`` check cannot tell, and the plan goes back to the
-  model: nothing waits for the load.
+* **Loaded in the background when a task starts** (about 25-30 s on the GB10, 9 s on an M5 with MPS), so that it
+  is ready by the time the model writes its first plan; and again at a later task once it was let go. Until it is
+  ready a ``looks`` check cannot tell, and the plan goes back to the model: nothing waits for the load.
 * **Let go when idle**: after ``OPENSKYDIVE_EYE_IDLE`` seconds (default 600) with no question, so the memory goes
   back to the hand alone (4.5 GB with the hand, 8.75 GB with both, measured on the GB10).
 
@@ -45,7 +45,6 @@ from .locate_weights import Pinned, Source
 
 SWITCH = "OPENSKYDIVE_EYE"
 WEIGHTS = "OPENSKYDIVE_EYE_WEIGHTS"
-PRELOAD = "OPENSKYDIVE_EYE_PRELOAD"
 IDLE_SETTING = "OPENSKYDIVE_EYE_IDLE"
 IDLE = 600
 STUCK = 2  # answers in a row past eye_check.ANSWER_TIMEOUT after which the eye is taken as failed
@@ -237,11 +236,3 @@ class EyeOnDemand:
         timer.daemon = True
         self._timer = timer
         timer.start()
-
-
-def preload(env: Mapping[str, str], eye) -> bool:
-    """With ``OPENSKYDIVE_EYE_PRELOAD=1``, start loading the eye now; whether it was started."""
-    if (env.get(PRELOAD) or "").strip() != "1" or not isinstance(eye, EyeOnDemand):
-        return False
-    eye.start()
-    return True
