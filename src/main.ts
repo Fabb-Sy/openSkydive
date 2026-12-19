@@ -107,7 +107,8 @@ async function startBar(): Promise<void> {
       for (const intent of routeRemote(request, active.current)) active.handle(intent);
     })
       .then(() => tauriShell.invoke("bar_listening"))
-      // Held requests then go stale in the app (5 s) and are turned down; nothing starts late.
+      // Held requests then stay in the app and are never sent (none older than 5 s is): their clients stop waiting
+      // on their own, and nothing starts late.
       .catch((error: unknown) => console.error("openSkydive: the bar could not listen for other agents", error));
     tauriShell.listen("shortcut", (action) => {
       const intent = routeShortcut(action, active.current);

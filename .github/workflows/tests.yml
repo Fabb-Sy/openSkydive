@@ -226,7 +226,7 @@ jobs:
           python-version: "3.12"
       - run: |
           python -m venv bridge/.venv
-          bridge/.venv/bin/python -m pip install --quiet -e bridge
+          bridge/.venv/bin/python -m pip install --quiet -e "bridge[dev]" numpy
       - run: |
           xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- sh -c \
             'openbox & sleep 1; bridge/.venv/bin/python qa/linux-remote-start/check.py \
