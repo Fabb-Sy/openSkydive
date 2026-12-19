@@ -20,6 +20,9 @@ stream, req_bytes, status, usage, chars) plus:
   cache_write  usage.prompt_tokens_details.cache_write_tokens (None when the response does not say)
   marks        how many cache_control marks the request carried (the body itself is not stored)
   tools        the names of the tools the model called in this response (computer_use, run_plan, locate, ...)
+  watch_ends   how each watch_and_click call answered since the model's last turn ended: the "stopped: ..." or
+               "Not run: ..." sentence of its result, at most 200 characters (qa/demo/local_floor.py reads why it
+               stopped); nothing else of the request is kept
 Headers (the key included) pass through and are never logged; request bodies are not stored.
 """
 from __future__ import annotations
@@ -33,6 +36,30 @@ lock = threading.Lock()
 
 def model_matches(want: str, got: str | None) -> bool:
     return bool(got) and (got == want or re.fullmatch(re.escape(want) + r"-\d{8}", got) is not None)
+
+
+def watch_ends(req) -> list[str]:
+    """The stop sentence of each watch_and_click result sent back since the model's last turn (the tool messages
+    after its last assistant message, matched to that message's watch_and_click calls by id). Only that sentence."""
+    msgs = req.get("messages") if isinstance(req, dict) else None
+    if not isinstance(msgs, list):
+        return []
+    last = max((i for i, m in enumerate(msgs) if isinstance(m, dict) and m.get("role") == "assistant"), default=None)
+    if last is None:
+        return []
+    ids = {tc.get("id") for tc in msgs[last].get("tool_calls") or []
+           if isinstance(tc, dict) and (tc.get("function") or {}).get("name") == "watch_and_click"}
+    out = []
+    for m in msgs[last + 1:]:
+        if not isinstance(m, dict) or m.get("role") != "tool" or m.get("tool_call_id") not in ids:
+            continue
+        content = m.get("content")
+        if isinstance(content, list):
+            content = " ".join(p.get("text", "") for p in content if isinstance(p, dict))
+        text = str(content or "")
+        found = re.search(r"(stopped: .*|Not run: .*)", text)
+        out.append((found.group(1) if found else text)[:200])
+    return out
 
 
 def cache_marks(value) -> int:
@@ -91,7 +118,7 @@ def handler(want: str, pin: str | None, log: str):
             try: req = json.loads(body)
             except ValueError: req = {}
             rec = dict(start=t0, path=self.path, model=req.get("model"), stream=bool(req.get("stream")),
-                       tag=self.headers.get("x-bench-tag"), marks=cache_marks(req))
+                       tag=self.headers.get("x-bench-tag"), marks=cache_marks(req), watch_ends=watch_ends(req))
             if isinstance(req, dict) and req.get("model") != want:
                 msg = json.dumps({"error": {"message": f"demo proxy: model {req.get('model')!r} is not {want!r}"}}).encode()
                 self.send_response(400); self.send_header("Content-Type", "application/json")

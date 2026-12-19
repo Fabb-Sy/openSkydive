@@ -87,6 +87,73 @@ def unit():
         check("| default | 3/3 | 67% |" in md and "失败的轮" in md, "summary.md: row and failures listed")
 
 
+def local_floor_checks():
+    """Item 7: the local model's floor and canary (local_floor.py) on made-up runs, each failure shown failing."""
+    import importlib.util
+    import local_floor as lf
+
+    spec = importlib.util.spec_from_file_location("model_proxy", HERE / "model_proxy.py")
+    mp = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mp)
+    req = {"messages": [
+        {"role": "user", "content": "click the lit cells"},
+        {"role": "assistant", "tool_calls": [{"id": "a", "function": {"name": "watch_and_click"}}]},
+        {"role": "tool", "tool_call_id": "a", "content": "Clicked x 3 times in 2.0 s; stopped: an old answer"},
+        {"role": "assistant", "tool_calls": [{"id": "b", "function": {"name": "watch_and_click"}},
+                                             {"id": "c", "function": {"name": "locate"}}]},
+        {"role": "tool", "tool_call_id": "b", "content": [{"type": "text", "text": "Clicked \"the lit cell\" 41 times "
+                                                           "in 30.0 s; stopped: something came over the control"}]},
+        {"role": "tool", "tool_call_id": "c", "content": "found at 10,20"}]}
+    check(mp.watch_ends(req) == ["stopped: something came over the control"],
+          "proxy watch_ends: only the stop sentence of the newest watch_and_click result", str(mp.watch_ends(req)))
+    check(mp.watch_ends({"messages": [{"role": "user", "content": "x"}]}) == [] and mp.watch_ends({}) == [],
+          "proxy watch_ends: nothing without a watch_and_click result")
+
+    def summary(hits=30, watch=True, cached=500, ends=("stopped: the time limit was reached",)):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            base = dict(item="grid", agent="jiuwen+local", role="fast", valid=True, ok=True, asked=0, seed=1)
+            runs = [dict(base, run=n, cold=n == 0, start=100.0 * (n + 1), end=100.0 * (n + 1) + 40, wall_s=40.0,
+                         page={"metrics": {"hits": hits}}) for n in range(2)]
+            calls = []
+            for r in runs:
+                calls.append({"start": r["start"] + 1, "tools": ["watch_and_click"] if watch else ["computer_use"],
+                              "cached": cached})
+                calls.append({"start": r["start"] + 35, "tools": [], "cached": cached, "watch_ends": list(ends) if watch else []})
+            (out / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in runs))
+            (out / "proxy.jsonl").write_text("".join(json.dumps(c) + "\n" for c in calls))
+            return summarize_demo.summarize(out)
+
+    def verdicts(s, baseline):
+        return {name.split()[-1]: ok for name, ok, _ in lf.judge(s, baseline)}
+
+    base = {"grid": {"hits_median": 32}}
+    v = verdicts(summary(), base)
+    check(v == {"watch": True, "cache": True, "ended": True, "floor": True}, "floor: a good run passes every check", str(v))
+    check(verdicts(summary(watch=False), base)["watch"] is False, "floor: no watch_and_click call fails the canary")
+    check(verdicts(summary(cached=0), base)["cache"] is False, "floor: no cached-read tokens fails the canary")
+    for sentence in ("stopped: the model answered too late for the picture it looked at, twice",
+                     "stopped: something came over the control", "stopped: the pictures were too old to click on, "
+                     "several in a row", "stopped: something came over the area"):
+        check(verdicts(summary(ends=(sentence,)), base)["ended"] is False, f"floor: ended {sentence[9:40]!r}... fails")
+    check(verdicts(summary(ends=()), base)["ended"] is False, "floor: watch ran but no stop recorded fails")
+    check(verdicts(summary(hits=25), base)["floor"] is False, "floor: 25 hits under 80% of 32 fails")
+    check(verdicts(summary(hits=26), base)["floor"] is True, "floor: 26 hits, at least 80% of 32, passes")
+    check(verdicts(summary(), {})["floor"] is None, "floor: no baseline is not judged, not a pass or a failure")
+    rec = lf.record(summary(hits=31), Path("r1"))
+    check(rec.get("grid", {}).get("hits_median") == 31, "floor: --record keeps the run's median", str(rec))
+    try:
+        sys.path.insert(0, str(HERE.parents[1] / "bridge"))
+        from openskydive_bridge import watch_area, watch_click
+        why = {k: [v] for k, v in watch_click._WHY.items()}
+        for k, v in watch_area.WHY.items():
+            why.setdefault(k, []).append(v)
+        check(all(set(lf.BAD_ENDS[k]) == set(why[k]) for k in lf.BAD_ENDS),
+              "floor: the bad endings are still the bridge's own words (watch_click._WHY, watch_area.WHY)")
+    except ImportError as error:
+        print(f"SKIP  floor: the bridge's words are not importable here ({error})")
+
+
 def merged():
     """Two sessions merged into one table; the calc control run in both is the calibration anchor."""
     with tempfile.TemporaryDirectory() as d:
@@ -368,6 +435,7 @@ def end_to_end():
 
 if __name__ == "__main__":
     unit()
+    local_floor_checks()
     merged()
     switches()
     desk_rule()

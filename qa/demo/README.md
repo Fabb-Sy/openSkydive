@@ -95,6 +95,25 @@ python3 qa/demo/run_demo.py --agents jiuwen+local --items inbox,calc,form,export
   US$0.003; form 22.9 s, 7 calls, US$0.004; export 20.8 s, 7 calls, US$0.004; whiteboard 26.8 s, 6 calls, US$0.007.
   About US$0.03 and five minutes in all, with the window set-up.
 
+## The local model's floor and canary (`local_floor.py`)
+
+After a run with `jiuwen+local` on `grid` (the blue-box run), `whack` or `counter` (#182), once per platform before a
+merge, and whenever `watch_area`, `screen_stream`, the prompts, the tools or `locate` change:
+
+```sh
+python3 qa/demo/local_floor.py qa/demo/results/<stamp>
+```
+
+| Check | Passes when |
+| --- | --- |
+| watch | the cloud model called `watch_and_click` at least once (without it the local fast path never ran) |
+| cache | cached-read tokens > 0 (prompt caching works) |
+| ended | no `watch_and_click` stopped as too slow or covered. `model_proxy.py` keeps each result's stop sentence (`watch_ends`) and nothing else of the request; a call with no stop recorded fails too |
+| floor | hits (`grid`, `whack`) or the final quantity (`counter`), warm median, at least 80% of the baseline in `local_floor.json` |
+
+`--record` writes the run's numbers as the baseline. Record one per kind of machine from a run you trust; with no
+baseline for an item, the floor line says so and does not fail. Exits 1 when a check fails.
+
 ## Offline checks (no desktop, no model, no key)
 
 ```sh

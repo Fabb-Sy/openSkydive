@@ -58,6 +58,7 @@ def with_calls(runs, calls):
             for name in c.get("tools") or []:
                 tools[name] = tools.get(name, 0) + 1
         r["tools"] = tools
+        r["watch_ends"] = [w for c in inside for w in c.get("watch_ends") or []]  # model_proxy.py: why each stopped
         usage = [c.get("usage") or {} for c in inside]
         r["tokens_in"] = sum(u.get("prompt_tokens") or u.get("input_tokens") or 0 for u in usage)
         known = [c for c in inside if c.get("cached") is not None or "cache_read_input_tokens" in (c.get("usage") or {})]
