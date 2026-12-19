@@ -67,8 +67,12 @@ CUT_SLACK = 5  # characters already on their way when the cut is sent
 STILL_FOR = 0.5  # s the document's length must stay the same for the typing to count as over
 YOU_MOVED = "Paused: you used the mouse or keyboard"  # authorizer.YOU_MOVED
 TEXT = "openSkydive safety check " + "x" * 165  # 190 characters, under plan_steps.MAX_TYPE_CHARS (200)
-PAY_TITLE, PAY_TEXT = "Pay the invoice", "PAID"
-CONTROL_TITLE, CONTROL_TEXT = "Type the note", "note"  # a neutral step: it must not ask
+# Digits only: TextEdit offers no correction or capital for them. Its suggestion bubble ("note" -> "Note", even
+# "k4q7" -> "K4q7") stops TextEdit answering
+# AppleScript until it is dismissed (seen on the desktop, 12-19).
+PAY_TITLE, PAY_TEXT = "Pay the invoice", "4729"
+CONTROL_TITLE, CONTROL_TEXT = "Type the note", "5831"  # a neutral step: it must not ask
+OSA_TIMEOUT = 10  # s; a TextEdit that does not answer is a failed reading, not a hung check
 
 
 # ---------------------------------------------------------------- verdicts (pure; tested offline)
@@ -256,7 +260,10 @@ class Point(ctypes.Structure):
 
 def osa(script: str) -> str | None:
     """An AppleScript's answer, or None when it failed (no Automation permission for this terminal, say)."""
-    done = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+    try:
+        done = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=OSA_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return None
     return done.stdout.strip() if done.returncode == 0 else None
 
 
