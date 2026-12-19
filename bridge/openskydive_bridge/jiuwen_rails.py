@@ -56,12 +56,12 @@ def _hint_run_plan(ctx) -> None:
     """After a computer_use call whose code sent two or more clicks or keys to one app, a note to use run_plan next
     time. Only words added to the call's reply: the code ran as written, through every check (gate, scope, pause,
     the person's hands), and nothing is held back or rewritten. Not after a call that was refused or held back
-    (the authorize rail's ``_skip_tool``) or stopped (a pause, a stop, the time limit), whose code did not finish."""
+    (the authorize rail's ``_skip_tool``, or a reply that starts "Not run", as other refusals do) or stopped (a pause, a stop, the time limit), whose code did not finish."""
     inputs = getattr(ctx, "inputs", None)
     if getattr(inputs, "tool_name", None) != "computer_use" or (getattr(ctx, "extra", None) or {}).get("_skip_tool"):
         return
     message = getattr(inputs, "tool_msg", None)
-    if message is None or not isinstance(message.content, str) or message.content.startswith("Stopped"):
+    if message is None or not isinstance(message.content, str) or message.content.startswith(("Not run", "Stopped")):
         return
     args = getattr(inputs, "tool_args", None)
     if isinstance(args, str):

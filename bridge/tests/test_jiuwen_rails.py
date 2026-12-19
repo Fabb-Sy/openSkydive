@@ -99,6 +99,7 @@ async def test_screenshots_the_history_no_longer_holds_are_forgotten_between_tur
     ("computer_use", '{"code": "for p in ps:\\n    app.click(at=p)"}', "ok", True, False),  # arguments as JSON text
     ("computer_use", {"code": "app.click(element=1)"}, "ok", False, False),
     ("computer_use", {"code": "app.click(element=1)\napp.click(element=2)"}, "refused, in any words", False, True),
+    ("computer_use", {"code": "app.click(element=1)\napp.click(element=2)"}, "Not run: unreadable", False, False),
     ("computer_use", {"code": "app.click(element=1)\napp.click(element=2)"}, "Stopped: you paused", False, False),
     ("computer_use", {"code": "app.click(element=1)\napp.click(element=2)"}, "Stopped after 30 s: ...", False, False),
     ("run_plan", {"code": "app.click(element=1)\napp.click(element=2)"}, "ok", False, False),
