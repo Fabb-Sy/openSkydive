@@ -8,8 +8,11 @@ MCP link there, and begins a task through it as another agent would, so the edge
 started app gets no answer on Linux today (the bar's page has not run before the bar is first shown): that is printed,
 not judged, and the bar is called up with its shortcut and the task begun again. Then, on the X server:
 - the bar's window shows once the task begins (it has no X window while the app is idle);
-- four ring strips are mapped, each RING_PX (6) px thin at a scale of 1, with an empty input shape, and the pointer at
-  the middle of each lands in the window under it (qa/live/linux_ring_check.py's checks, which this imports);
+- four ring strips are mapped with an empty input shape (qa/live/linux_ring_check.py's checks, which this imports),
+  each where ring.rs puts it on the screen: top and bottom the full width, the sides the height between them, all
+  RING_PX (6) px thin at a scale of 1;
+- the pointer at the middle of each strip lands in the window that was there before the ring showed (the maximized
+  xterm the CI job starts), not in the strip; no window at all there fails, it does not count as going through;
 - the ring goes away once the task is finished;
 - the app wrote no Rust panic to its output.
 The bar's height is printed but not judged: the bar is known to be cut off on Linux, which is being fixed apart.
@@ -64,6 +67,50 @@ def titled(x: "ring.X") -> list[str]:
     return found
 
 
+def edges(width: int, height: int) -> list[tuple[int, int, int, int]]:
+    """Where ring.rs (strips()) puts the four strips on a screen at (0, 0) at a scale of 1: (x, y, width, height)."""
+    t = RING_PX
+    return [(0, 0, width, t), (0, height - t, width, t), (0, t, t, height - 2 * t), (width - t, t, t, height - 2 * t)]
+
+
+def middles(width: int, height: int) -> list[tuple[int, int]]:
+    return [(x + w // 2, y + h // 2) for x, y, w, h in edges(width, height)]
+
+
+def under_points(x: "ring.X", points: list[tuple[int, int]]) -> list[int]:
+    """The child of the root under the pointer at each point (0: none), the pointer put back after."""
+    _, back_x, back_y = x.pointer()
+    found = []
+    try:
+        for px, py in points:
+            x.move(px, py)
+            time.sleep(0.2)
+            found.append(x.pointer()[0])
+    finally:
+        x.move(back_x, back_y)
+    return found
+
+
+def placed(windows: list[dict], width: int, height: int) -> list[tuple[bool, str]]:
+    """Each strip sits at its edge of the screen, with its full length."""
+    shown = sorted((w["rx"], w["ry"], w["width"], w["height"]) for w in windows
+                   if w["title"] == ring.TITLES[0] and w["viewable"])
+    want = sorted(edges(width, height))
+    return [(shown == want, f"ring strips at {shown} on a {width}x{height} screen (want {want})")]
+
+
+def through(x: "ring.X", before: list[int], width: int, height: int) -> list[tuple[bool, str]]:
+    """The pointer at the middle of each strip lands in the window that was there before the ring showed."""
+    if not all(before):
+        return [(False, f"no window under the strips' places before the ring showed ({before}): nothing to land in, "
+                        "so going through cannot be told apart from landing nowhere")]
+    now = under_points(x, middles(width, height))
+    names = ("top", "bottom", "left", "right")
+    return [(was == got, f"{name} strip: the pointer at its middle lands in window {got:#x} "
+                         f"(want {was:#x}, the window there before the ring)")
+            for name, was, got in zip(names, before, now)]
+
+
 def checks(windows: list[dict]) -> list[tuple[bool, str]]:
     """linux_ring_check's verdict, with the strips' exact thickness added and the bar's line not judged."""
     out = []
@@ -112,6 +159,8 @@ async def begin(mcp_file: Path, x: "ring.X", results: list) -> RemoteControl | N
 
 async def begin_and_check(mcp_file: Path, x: "ring.X") -> list[tuple[bool, str]]:
     results: list[tuple[bool, str]] = []
+    _, width, height, _, _ = x.attrs(x.root)
+    before = under_points(x, middles(width, height))
     remote = await begin(mcp_file, x, results)
     if remote is None:
         return results
@@ -123,7 +172,8 @@ async def begin_and_check(mcp_file: Path, x: "ring.X") -> list[tuple[bool, str]]
         shown = await asyncio.to_thread(
             wait_for, lambda: len([w for w in strips(x) if w["viewable"]]) == ring.STRIPS, 20)
         results.append((bool(shown), "the ring showed within 20 s of the task's start"))
-        results += checks(ring.read(x, True))
+        windows = ring.read(x, False)
+        results += checks(windows) + placed(windows, width, height) + through(x, before, width, height)
         await remote.finish("Smoke test done")
         gone = await asyncio.to_thread(wait_for, lambda: not any(w["viewable"] for w in strips(x)), 20)
         results.append((bool(gone), "the ring went away within 20 s of the task's end"))
