@@ -86,8 +86,10 @@ class App:
     """The overlay's side: a session with cloud voice wired in, as __main__ wires it, with a fake model."""
 
     def __init__(self, agent=None, scope=EveryApp(), cap=5.0, idle=60.0, log=None, with_voice=True, spotter=None,
-                 backend=None, overlay=True, **voice):
+                 backend=None, overlay=True, overlay_delay=0.0, **voice):
         self.events = []
+        self.overlay_tasks = []
+        self.overlay_saw_holder = None
         self.backends = []
         self.marks = []
         mark = log.mark if log is not None else (lambda event, **fields: self.marks.append((event, fields)))
@@ -102,12 +104,15 @@ class App:
                              spotter=voice.pop("spotter_factory", (lambda: spotter) if spotter is not None else None),
                              **voice)
 
+        async def overlay_sends(fields):
+            await asyncio.sleep(overlay_delay)  # the app's answer comes over its own line, later
+            self.overlay_saw_holder = self.session._arbiter.holder
+            await self.send("follow_up", task=fields["task"], text=fields["text"], mode="act", steer=True)
+
         def emit(event):
             self.events.append(event)
-            if overlay and event.type == "voice_steer":  # the app sends a spoken change on as typed words, at once
-                said = parse_command(json.dumps({"dir": "command", "type": "follow_up", "task": event.fields["task"],
-                                                 "text": event.fields["text"], "mode": "act", "steer": True}))
-                self.session._steer(said)
+            if overlay and event.type == "voice_steer":  # the app sends a spoken change on as typed words
+                self.overlay_tasks.append(asyncio.get_running_loop().create_task(overlay_sends(event.fields)))
 
         self.session = Session(agent or FakeAgent([("Reading", "app.read()")] * 3, step_delay=SLOW), emit,
                                scope=scope, live_voice=build if with_voice else None)

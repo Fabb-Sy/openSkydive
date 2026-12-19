@@ -42,6 +42,10 @@ export class Controller {
       this.apply(event);
       if (event.type === "voice_request") this.spoken(event.text, event.submit);
       if (event.type === "voice_steer") this.spokenSteer(event.task, event.text);
+      // Turned on just before the overlay closed: it does not listen unseen either.
+      if (event.type === "live_voice" && event.on && this.state.phase === "idle") {
+        this.deps.transport.send({ type: "set_live_voice", on: false });
+      }
     });
     this.ticker = setInterval(() => this.tick(), TICK_MS);
     deps.render(this.state);

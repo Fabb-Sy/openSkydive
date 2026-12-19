@@ -523,20 +523,21 @@ in Settings → Updates → *Check for updates*.
 - **Cloud voice** is off by default. Only a click on the panel's **Cloud voice** switch turns it on, never another
   agent, a shortcut or something said, and it cannot be on in Private mode: choosing Private mode turns it off.
   It cannot be turned on unless both local models are on your computer (below), so when you start speaking is
-  never told by loudness alone and a short command is never sent, also on a slow connection or when the local
-  recognizer fails. While it is on, the panel and the pill say so in orange with what it has cost; closing the
+  never told by loudness alone, and a short holding word (停, 等一下, wait, pause…) is acted on here and never sent,
+  also on a slow connection or when the local recognizer fails. Other short commands (继续, 取消, continue,
+  cancel) go to the model like any sentence, with the hands held. While it is on, the panel and the pill say so in orange with what it has cost; closing the
   overlay turns it off. This version has no microphone capture and nothing calls the screen path yet; what
   follows is what the bridge sends once speech reaches it.
   - *Where:* Google's Gemini Live API, over one WebSocket to `generativelanguage.googleapis.com`, with your
     `GEMINI_API_KEY` in the request header only. It is billed to that key. Only `gemini-4-live`, whose prices the
     bridge knows, is used.
-  - *What:* your voice as 16 kHz mono audio for each sentence that is not a short command: from 300 ms before your
+  - *What:* your voice as 16 kHz mono audio for each sentence that is not a holding word: from 300 ms before your
     Mac hears you start (so the first syllable is whole) to about 500 ms after you stop (the quiet that ends the
     sentence), and nothing between sentences. Pictures of the screen at the API's low media resolution, only when
     the screen changed. Short status lines (a task is running, paused) and the answers to the model's own calls.
     When a connection opens again, the task's state and the text of what you said earlier while it was on (made
-    on your Mac; the server keeps no session; forgotten when the task ends or Cloud voice goes off). Short commands
-    ("停一下", "暂停", "wait") are recognised on your Mac and are not sent. When you start speaking is told on your
+    on your Mac; the server keeps no session; forgotten when the task ends or Cloud voice goes off). Holding words
+    ("停一下", "暂停", "wait") are recognised on your Mac and are not sent; "继续" and "cancel" are sent. When you start speaking is told on your
     Mac by the Silero VAD model (`silero_vad.onnx`), and short commands by a local speech model, both read from
     `~/.cache/openskydive/voice/` (or `OPENSKYDIVE_VAD_MODEL`, `OPENSKYDIVE_VOICE_MODEL`); the bridge does not
     download them.

@@ -493,6 +493,7 @@ describe("cloud voice", () => {
   });
 
   it("stays on when a task finishes and its result is shown", () => {
+    controller.handle({ type: "open" }); // the switch is in the open panel
     on();
     start();
     transport.deliver({ type: "done", task: "t1", summary: "ok", steps: 1 });
@@ -509,7 +510,17 @@ describe("cloud voice", () => {
     expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
   });
 
+  it("asks it off again when the bridge says it is on after the overlay closed", () => {
+    controller.handle({ type: "open" });
+    controller.handle({ type: "toggleLiveVoice" });
+    controller.handle({ type: "close" });
+    expect(last().phase).toBe("idle");
+    on(); // the bridge's answer to the switch, after the overlay closed
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+  });
+
   it("sends a spoken change the way typed words go: one at a time, kept in the task's changes", () => {
+    controller.handle({ type: "open" }); // the switch is in the open panel
     on();
     start();
     transport.deliver({ type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send" });

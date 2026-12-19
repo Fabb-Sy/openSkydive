@@ -34,6 +34,7 @@ PAUSED_BY_USER = "Paused"
 DRIVING_OFF = "This bridge cannot be driven by another agent"
 NO_LIVE_VOICE = "Cloud voice is not set up: no GEMINI_API_KEY"
 RUNNING_REFUSAL = "Cloud voice is turned on before a task, not while one runs"
+VOICE_STEER_WAIT_S = 3.0  # how long a spoken change waits for the app to send it on
 
 
 def _with_recap(command: Command, text: str) -> str:
@@ -127,6 +128,7 @@ class Session:
             "private_mode": self._private_mode,
         }
         self._private = False  # Private mode chosen since this bridge started (its scope is still the one it started with)
+        self._voice_steers: list[tuple[str, str, asyncio.Future]] = []  # spoken changes handed to the app, not yet sent
         self.live: LiveVoice | None = live_voice(self._voice_hands(), emit) if live_voice is not None else None
 
     async def handle(self, command: Command) -> None:
@@ -195,10 +197,11 @@ class Session:
         # it was: the app says so, and nothing is started over. Words the app typed while the task ran
         # ("steer") are never a new run, also when the run has ended meanwhile.
         if self._running() and self._run.task == command.task:
-            self._steer(command)
+            self._voice_steer_sent(command, self._steer(command))
             return
         if command.fields.get("steer") is True:
             self._emit(Event("steer", {"task": command.task, "state": "not_taken"}))
+            self._voice_steer_sent(command, False)
             return
         text = command.text
         if command.task not in self._conversations:
@@ -207,6 +210,15 @@ class Session:
             self._conversations[command.task] = uuid4().hex
             text = _with_recap(command, text)
         await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, text, self._scope))), self._agent, pictures=_shows_pictures(command))
+
+    def _voice_steer_sent(self, command: Command, taken: bool) -> None:
+        """The app sent a change on: if it is the one voice handed it, voice hears whether the agent took it."""
+        if command.fields.get("steer") is not True:
+            return
+        for task, text, answer in self._voice_steers:
+            if task == command.task and text == command.text.strip() and not answer.done():
+                answer.set_result(taken)
+                return
 
     async def _drive_task(self, command: Command) -> None:
         """Start a task whose steps come from another agent, one step command at a time."""
@@ -295,13 +307,23 @@ class Session:
                 self._authorize.resumed()
             return changed
 
-        def steer(text: str) -> bool:
+        async def steer(text: str) -> bool:
             # The same path as an instruction typed while the task runs: the app sends it on as a follow_up with
             # "steer", so its own state has it (one at a time, a question held back meanwhile, kept with the task).
+            # Taken only once that follow_up came and the agent took it; meanwhile the speaking hold stays, so the
+            # agent does not go on with the old plan. The app may not send it (another change is on its way, your
+            # hands have the desk): after VOICE_STEER_WAIT_S it was not taken, and voice says so.
             if not self._running():
                 return False
-            self._emit(Event("voice_steer", {"task": self._run.task, "text": text}))
-            return True
+            waiting = (self._run.task, text.strip(), asyncio.get_running_loop().create_future())
+            self._voice_steers.append(waiting)
+            self._emit(Event("voice_steer", {"task": waiting[0], "text": text}))
+            try:
+                return await asyncio.wait_for(asyncio.shield(waiting[2]), VOICE_STEER_WAIT_S)
+            except TimeoutError:
+                return False
+            finally:
+                self._voice_steers.remove(waiting)
 
         def release_soft_hold() -> bool:
             if self._arbiter.holder != VOICE_SOFT:

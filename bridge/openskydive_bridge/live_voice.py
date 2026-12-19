@@ -101,6 +101,7 @@ MAX_SPEECH_S = 30.0  # a sentence longer than this ends here, held, so a loud ro
 DROPPED_NOT_SPOKEN = "not in reply to the user speaking"
 ONE_CALL = "one call per sentence"
 OTHER_TASK = "said while another task ran"
+STEER_NOT_TAKEN = "not taken: the task goes on as it was"
 SPOKEN_OVER = "the user spoke again"
 NOT_CAUGHT = "Didn't catch that"
 PRIVATE_REFUSAL = "Cloud voice is off in Private mode"
@@ -159,7 +160,7 @@ class VoiceHands:
     pause: Callable[[], bool]
     resume: Callable[[], bool]
     stop: Callable[[], Awaitable[None]]
-    steer: Callable[[str], bool]
+    steer: Callable[[str], Awaitable[bool]]  # whether the agent took it, once the app sent it on
     soft_hold: Callable[[], bool]  # hold the hands while the user speaks
     release_soft_hold: Callable[[], bool]  # only the speaking hold; any other hold stays
     # Whether the screen may go to the model now: a task runs, is not paused, and every app is shared (not Private mode).
@@ -458,7 +459,7 @@ class LiveVoice:
         if self._turn is not turn:  # voice went off, or the sentence ended, while it connected
             return
         if self._backend is not None and not turn.local:
-            await self._backend.speech_start()
+            await self._send(self._backend.speech_start)
 
     def _spot(self, turn: _Turn, pcm: bytes | None) -> str | None:
         """Feeds the spotter (``None``: finish the sentence); its text, or None when it failed (then no spotting)."""
@@ -484,9 +485,28 @@ class LiveVoice:
         self._mark("live_handed_over", turn=turn.n)
         if self._backend is None:
             return
-        await self._backend.speech_start()
+        if not await self._send(self._backend.speech_start):
+            return
         for piece in buffer:
-            await self._backend.audio(piece)
+            if not await self._send(self._backend.audio, piece):
+                return
+
+    async def _send(self, call: Callable[..., Awaitable[None]], *args) -> bool:
+        """One send to the model; False when the connection failed. Then it is closed, and a sentence still being
+        said ends here, as one that got no reply: its hold goes (or stays, if it may have been "停"). Never raises."""
+        try:
+            await call(*args)
+            return True
+        except Exception as error:  # noqa: BLE001 - a dead socket is said, never raised into the audio path
+            log.warning("Cloud voice connection failed: %s", type(error).__name__)
+            self._mark("live_send_failed", error=type(error).__name__)
+            await self._close()
+            self._say_state()
+            turn = self._turn
+            if turn is not None and not turn.spoken:
+                turn.spoken = True
+                await self._turn_done()
+            return False
 
     async def audio(self, pcm16_16k: bytes) -> None:
         turn = self._turn
@@ -512,7 +532,7 @@ class LiveVoice:
             self._checked = self._clock()
             if await self._would_pass_cap():
                 return
-        await self._backend.audio(pcm16_16k)
+        await self._send(self._backend.audio, pcm16_16k)
 
     async def _would_pass_cap(self) -> bool:
         """Turns voice off when the next reply, judged by the last (twice it, to be safe), would pass the cap."""
@@ -532,6 +552,7 @@ class LiveVoice:
             turn.spoken = True
             await self._turn_done()
             return
+        handed = not turn.local  # the model has this sentence's audio already
         if turn.spotting:
             turn.spotting = False
             said = self._spot(turn, None)
@@ -544,22 +565,22 @@ class LiveVoice:
                     await self._local_command(turn, command, said)
                     return
         if turn.withheld:  # the recognizer failed as the sentence ended
+            if handed:  # the model heard its start: that sentence is not left open for the next one to join
+                await self._close()
+                self._say_state()
             turn.spoken = True
             await self._turn_done()
             return
         if turn.local:
             await self._hand_over(turn)
+            if self._turn is not turn:  # the connection failed while it was handed over: it ended there
+                return
         turn.spoken = True
         if self._backend is not None:
-            # Owed a reply before it is asked for: a reply may come before speech_end returns.
+            # Owed a reply before it is asked for: a reply may come before speech_end returns. A failure closes the
+            # connection, and with it the queue: the turn ends below, as one that got no reply.
             self._pending.append(turn)
-            try:
-                await self._backend.speech_end()
-            except Exception as error:  # noqa: BLE001 - the connection broke: no reply comes, the turn ends below
-                log.warning("Cloud voice connection failed: %s", type(error).__name__)
-                self._mark("live_send_failed", error=type(error).__name__)
-                await self._close()
-                self._say_state()
+            await self._send(self._backend.speech_end)
         if self._waiting is not None:
             self._waiting.cancel()
         self._waiting = asyncio.create_task(self._let_go_without_reply(turn))
@@ -760,7 +781,7 @@ class LiveVoice:
                 return False, "no task is running: say it as a new task", False
             if not same_words(model_text, heard):
                 return False, f"{NOT_CAUGHT}: say it again, or type it", False
-            return (True, "", True) if h.steer(heard) else (False, "the running task takes no instruction now", False)
+            return (True, "", True) if await h.steer(heard) else (False, STEER_NOT_TAKEN, False)
         if name == START_TASK:
             if h.running():
                 return False, "a task is running: stop it first", False
@@ -780,7 +801,7 @@ class LiveVoice:
         self._turn = None
         if self._waiting is not None and self._waiting is not asyncio.current_task():
             self._waiting.cancel()
-        if turn.heard:
+        if turn.heard and turn.task_epoch == self._task_epoch:  # an ended task's words are not told again
             self._lines.append(" ".join(turn.heard))
         if turn.task_epoch != self._task_epoch:  # said during a task that has ended: it holds nothing now
             self._hands.release_soft_hold()

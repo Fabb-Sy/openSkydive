@@ -36,7 +36,7 @@ from recordings (`qa/replay/live_voice.py`). Microphone capture and echo cancell
 | Stop | ends the running task |
 | Pause | holds the hands, as the pause button does |
 | Resume | lets go of a pause made by voice, and only when what you said has a word for "go on" (继续, 接着, continue, go on…); never of the pause button, a pause your hands made, a stop or an open question; no grace for input around it |
-| Steer | a follow-up to the running task, in your words (the transcript), only if the model's text says the same; the bridge hands it to the overlay (`voice_steer`), which sends it exactly as words typed while the task runs (`follow_up` with `"steer": true`): one at a time, a question held back meanwhile and withdrawn (answered no) once it is taken, kept with the task's changes for history and Retry |
+| Steer | a follow-up to the running task, in your words (the transcript), only if the model's text says the same; the bridge hands it to the overlay (`voice_steer`), which sends it exactly as words typed while the task runs (`follow_up` with `"steer": true`): one at a time, a question held back meanwhile and withdrawn (answered no) once it is taken, kept with the task's changes for history and Retry. The hands stay held until the overlay has sent it and the agent took it; if the overlay does not send it within 3 s (another change is on its way, your hands have the desk), it was not taken, and the panel and the model are told so |
 | Start a task | your words go to the overlay, which submits them exactly as typed text when the model's text is nearly the same as them (90% alike, after width, case and punctuation); otherwise they wait in the input box for Run |
 | Answer a question, allow a step, pick a choice | **no**: there is no tool for it. Click on the screen |
 
@@ -46,8 +46,8 @@ from recordings (`qa/replay/live_voice.py`). Microphone capture and echo cancell
   tool result is the model answering itself, and is dropped. Replies are matched to sentences in order: a reply to a
   sentence you have since spoken over may still stop or pause, never steer, resume or start, and its late end or
   transcript never closes or joins the next sentence. A reply that has not come 8 s after a sentence ends closes the
-  connection, so the order cannot slip; the next sentence opens a new one. A connection that fails as a sentence ends
-  is closed and the sentence lets go. A reply to anything said before a task began never acts on it.
+  connection, so the order cannot slip; the next sentence opens a new one. A connection that fails while a sentence
+  is sent (its start, its audio or its end) is closed and the sentence ends there, as one with no reply. A reply to anything said before a task began never acts on it.
 - **"Go on" means go on.** A spoken resume needs a word for it (继续, continue, go on…), English ones as whole words
   ("go online", "discontinue" are not), and no word that says no (不, 别, don't, not, stop, wait…): "不要继续" keeps the
   task paused.
