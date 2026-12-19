@@ -33,16 +33,29 @@ async function clickLit(page, { every = 0, other = "empty", once = false, gapMs 
   }
 }
 
+const BOMB_WAIT_MS = 30000;
 let determinism = [];
 
 export const behaviors = {
   good: (page) => clickLit(page),
   // N0's typical mistake: a click on a cell that is not lit (a stale picture), every third click.
   misclick: (page) => clickLit(page, { every: 3, other: "empty" }),
-  // N1a's: a colour-only rule takes a bomb for the target, once.
+  // N1a's: a colour-only rule takes a bomb for the target, once, then plays the run out. A bomb shows for 0.15-0.4 s
+  // at timescale 10, so on a slow runner it can be gone by the time the click lands: the click is tried again on a
+  // bomb until the page counts one, for at most BOMB_WAIT_MS. It is done before the first hit, so the run's 6 s do
+  // not run out meanwhile (a bomb never shows on the lit cell, which stays put until then).
   bomb: async (page) => {
-    for (let i = 0; i < 200 && !Object.keys(await page.targets()).some((k) => k.startsWith("bomb_")); i++) await sleep(20);
-    await clickLit(page, { every: 2, other: Object.keys(await page.targets()).find((k) => k.startsWith("bomb_")), once: true });
+    const counted = () => page.eval("window.__demo.result().metrics.bomb_clicks || 0");
+    const deadline = Date.now() + BOMB_WAIT_MS;
+    while (!(await counted())) {
+      if (Date.now() > deadline) throw new Error(`no click on a bomb counted within ${BOMB_WAIT_MS / 1000} s`);
+      const t = await page.targets();
+      const bomb = Object.keys(t).find((k) => k.startsWith("bomb_"));
+      if (!bomb) { await sleep(20); continue; }
+      const c = ctr(t[bomb]);
+      await page.click(c.x, c.y);
+    }
+    await clickLit(page);
   },
   // N1a with a stale picture: after each hit, one more click where the lit cell just was. It is a wrong click, never
   // a bomb: a bomb does not show where the lit cell was in the last second.
