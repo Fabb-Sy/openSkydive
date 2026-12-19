@@ -49,6 +49,9 @@ remove them in PowerShell with
 Remove-Item -Recurse -Force "$env:LOCALAPPDATA\openSkydive\bridge"
 ```
 
+The empty `%LOCALAPPDATA%\openSkydive` folder stays after that; delete it too if you like. An app installed
+elsewhere with `/D=` has its `bridge` folder there instead.
+
 Installing the app again over them with `/S` kept them on the same day. Not run, read from Tauri's installer: the
 in-app update runs no uninstaller and keeps them; in the installer's window, upgrading with "Uninstall before
 installing" leaves them too. The model's files from step 2 stay as well, in the Hugging Face cache.
