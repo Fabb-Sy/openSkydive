@@ -366,3 +366,65 @@ def test_many_different_user_names_in_a_long_text_are_scrubbed_in_well_under_a_s
         left = scrub(said)
         assert time.monotonic() - began < 1.0
         assert gone not in left
+
+
+@pytest.mark.parametrize(("home", "said"), [
+    ("/Users/ann/Library/Containers/com.x.app/Data", "no data for ann"), ("/Users/ann/Documents", "the owner is ann"),
+    (r"C:\Users\ann\AppData\Roaming", "the owner is ann"), ("/home/ann/.local/share", "the owner is ann"),
+])
+def test_a_home_inside_a_users_folder_gives_that_users_name_not_its_last_folder(home, said) -> None:
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, home), _no_paths(said, home)):
+        assert "ann" not in left and left.startswith(said.split(" ann")[0].split()[0]), (home, left)
+    assert "data" in without_paths("no data for ann", "/Users/ann/Library/Containers/com.x.app/Data")
+
+
+@pytest.mark.parametrize(("home", "said", "kept"), [
+    ("/data", "/database/x and data", "and data"), ("/root", "/rootfs/x; the root cause", "the root cause"),
+    ("/data", "/srv/data/x and app data", "app data"),
+])
+def test_a_home_outside_the_usual_folders_counts_only_as_a_whole_path(home, said, kept) -> None:
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, home), _no_paths(said, home)):
+        assert kept in left, (home, said, left)
+
+
+@pytest.mark.parametrize(("home", "said"), [
+    ("D:/Profiles/ann", r"D:\Profiles\ann\x for ann"), (r"D:\Profiles\ann", "D:/Profiles/ann/x for ann"),
+    ("/var/lib/Jos\u00e9", "/var/lib/Jose\u0301/x for Jose\u0301"), ("/var/lib/ann", "/var/lib/ann; ann"),
+    ("/var/lib/ann", "file:///var/lib/ann/x for ann"),
+])
+def test_a_home_outside_the_usual_folders_is_found_with_either_slash_and_composed(home, said) -> None:
+    import unicodedata
+
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, home), _no_paths(said, home)):
+        folded = unicodedata.normalize("NFC", left).lower()
+        assert "ann" not in folded and "josé" not in folded, (home, said, left)
+
+
+@pytest.mark.parametrize("said", ["scp host:~ann/x.txt .", "cc -I~ann/include x.c", "./~ann/x", "a~ann/y"])
+def test_a_tilde_home_glued_to_a_flag_a_host_or_a_folder_leaves_the_name_out_of_the_path(said) -> None:
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, "/nobody"), _no_paths(said, "/nobody")):
+        assert "ann" not in left, (said, left)
+
+
+@pytest.mark.parametrize("size", [400_000])
+def test_many_user_names_sharing_a_start_stay_quick(size) -> None:
+    # The alternation of names keeps its shared start ("user..."): a full-width copy of each name, added only when
+    # the text has full-width letters, must not break that.
+    import time
+
+    from openskydive_bridge.watch_area import without_user_folders
+
+    said = " ".join(f"/home/user{chr(97 + n % 26)}{chr(97 + n // 26 % 26)}{chr(97 + n // 676 % 26)}q/f some words"
+                    for n in range(30000))[:size]
+    began = time.monotonic()
+    left = without_user_folders(said)
+    assert time.monotonic() - began < 0.5
+    assert "useraaaq" not in left

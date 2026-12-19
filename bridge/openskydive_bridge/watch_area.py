@@ -1252,10 +1252,10 @@ USER_FOLDER = re.compile(r"(?i)(?:\\\\[^\\/\s]+(?:[\\/][^\\/\n;()\"]+)*?[\\/]Use
 _WINDOWS_PATH = r"(?:\b[A-Za-z]:[\\/]|\\\\)(?:[^\\/\n;,()'\"\[\]]+[\\/])*[^\\/\s;,()'\"\[\]]*"
 
 
-# A user's home written "~name/" where a path starts: the name is left out of that path, and not taken out anywhere
-# else, since "~half/full" and "~ms/frame" are written the same way. Not "~/", "~2 GB", "~200/s" or a "~tmp" folder
-# further along a path. The name is bounded and holds no "~", so a long run of tildes is still read once.
-_TILDE_HOME = re.compile(r"(?<![\w~\\/.:-])~[^\W\d_][\w.-]{0,63}(?=[\\/])")
+# A user's home written "~name/", wherever it is ("host:~ann/x", "-I~ann/include"): the name is left out of that
+# path, and not taken out anywhere else, since "~half/full" and "~ms/frame" are written the same way. Not "~/",
+# "~2 GB" or "~200/s". The name is bounded and holds no "~", so a long run of tildes is still read once.
+_TILDE_HOME = re.compile(r"~[^\W\d_][\w.-]{0,63}(?=[\\/])")
 # Scripts written with no spaces between words, or with words glued to the name (Thai, Korean particles): there a
 # name shows again inside a run of other characters.
 _NO_SPACE_CHARS = ("\u0e00-\u0e7f\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af"
@@ -1264,23 +1264,27 @@ _NO_SPACES = re.compile(f"[{_NO_SPACE_CHARS}]")
 # A letter or digit of a script written with spaces: what makes a name part of a longer word ("ann" in "annual",
 # not in "是ann的").
 _SPACED_LETTER = f"[^\\W_{_NO_SPACE_CHARS}]"
-# ASCII as typed full width ("ａｎｎ").
+# ASCII as typed full width ("ａｎｎ"), looked for only in a text that has some.
 _FULL_WIDTH = {code: code + 0xFEE0 for code in range(0x21, 0x7F)}
+_HAS_FULL_WIDTH = re.compile("[\uff01-\uff5e]")
 
 
 def home_names(home: str, text: str) -> list[str]:
-    """This machine's user name, from its home's last folder, to leave out of ``text``. A home in a user's folder
-    ("/Users/ann", "C:\\Users\\ann", "/home/ann") always gives it. One anywhere else ("/var/lib/ann",
-    "D:\\Profiles\\ann") gives it only when that home is in the text: the last folder of a service's home is often a
+    """This machine's user name, to leave out of ``text``. A home in a user's folder ("/Users/ann",
+    "C:\\Users\\ann\\AppData\\Roaming", "/home/ann/.local") always gives that folder's name. One anywhere else
+    ("/var/lib/ann", "D:\\Profiles\\ann") gives its last folder, and only when that home is in the text: the last folder of a service's home is often a
     word ("/srv/agent", "/root", "/var/lib/openskydive"), left alone when nothing in the text points at it."""
-    home = home.strip().rstrip("\\/")
+    home = unicodedata.normalize("NFC", home.strip().rstrip("\\/"))
+    users = USER_FOLDER.match(home + "/")
+    if users:  # "/Users/ann/Library/Containers/x/Data" is ann's
+        return [users.group("folder")] if users.group("folder") else []
     parts = [part for part in re.split(r"[\\/]", home) if part]
     if not parts or re.fullmatch(r"[A-Za-z]:", parts[-1]):
         return []
-    folded = text.lower()
-    if USER_FOLDER.match(home + "/") or any(form.lower() in folded for form in {home, home.replace("\\", "/")}):
-        return [parts[-1]]
-    return []
+    # The whole home, either slash, not part of a longer path ("/data" is not in "/database" or "/srv/data").
+    whole = r"[\\/]".join(map(re.escape, re.split(r"[\\/]", home)))
+    found = re.search(rf"(?i)(?<![\w.-]){whole}(?![\w.-])", unicodedata.normalize("NFC", text))
+    return [parts[-1]] if found else []
 
 
 def without_user_folders(text: str, names: Iterable[str] = ()) -> str:
@@ -1304,7 +1308,8 @@ def without_user_folders(text: str, names: Iterable[str] = ()) -> str:
         words.update((name.strip(), *(run for run in runs if len(run) > 1), "".join(runs) if len(runs) > 1 else ""))
     words.discard("")
     words |= {unicodedata.normalize("NFKC", word) for word in words}  # "Ａｎｎ" in a folder, "Ann" in the text
-    words |= {word.translate(_FULL_WIDTH) for word in words if word.isascii()}  # and the other way round
+    if _HAS_FULL_WIDTH.search(text):  # and the other way round
+        words |= {word.translate(_FULL_WIDTH) for word in words if word.isascii()}
     if not words:
         return text
     # Whole words only, and a one-letter name never as a drive letter: "c" leaves "C:\..." to the path rules. One
