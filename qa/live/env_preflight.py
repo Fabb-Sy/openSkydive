@@ -4,9 +4,13 @@ ENVIRONMENT INVALID, not failed: what went wrong was the desktop, not the agent.
   bridge/.venv/bin/python qa/live/env_preflight.py --title "<the page's window title>" --browser "Google Chrome"
 
 Each check comes from a run that went wrong on a desktop that was not ready:
-  screen     the screen is on and unlocked, and a picture of it is not one flat colour (the display had gone to sleep,
-             and every picture the agent got was blank)
-  stream     the screen stream helper starts and gives a frame (it had not been built, or Screen Recording was off)
+  lock       the screen is not locked (macOS only: elsewhere it is not checked)
+  screen     the display is on, and a picture of it is not one flat colour (the display had gone to sleep, and every
+             picture the agent got was blank)
+  stream     the screen stream helper starts and gives a frame (it had not been built, or Screen Recording was off).
+             It is asked for what each platform's helper offers: the main display at a quarter of its pixels on macOS,
+             the main display at its own pixels on Windows (scale 1 only), the page's window at its own pixels on
+             Linux (a window only, scale 1 only)
   page       a window titled --title is on screen, so the page has loaded (the page sets its title when it is ready)
   browser    that window belongs to --browser (#181: the form opened in Microsoft Edge, while the task named Chrome)
   cpu        the processors are mostly idle (local text recognition had held every core, and the agent was slow)
@@ -20,7 +24,6 @@ from __future__ import annotations
 import argparse
 import ctypes
 import json
-import os
 import re
 import subprocess
 import sys
@@ -55,15 +58,19 @@ class Check:
 def judge(facts: Facts, title: str, browser: str) -> list[Check]:
     """The checks, from what was read. Pure: the offline tests call it with made-up facts."""
     out = []
-    if facts.locked or facts.display_off:
-        out.append(Check("screen", False, "the screen is " + ("locked" if facts.locked else "off")))
+    out.append(Check("lock", None if facts.locked is None else not facts.locked,
+                     {None: "whether the screen is locked could not be read here", True: "the screen is locked",
+                      False: "the screen is not locked"}[facts.locked]))
+    if facts.display_off:
+        out.append(Check("screen", False, "the display is off"))
     elif facts.frame_spread is None:
         out.append(Check("screen", None, "no picture to look at (see stream)"))
     elif facts.frame_spread < FLAT_SPREAD:
         out.append(Check("screen", False, f"the screen's picture is one flat colour (mean {facts.frame_mean:.0f}, "
                                           f"spread {facts.frame_spread:.1f}): asleep, blank or covered"))
     else:
-        out.append(Check("screen", True, f"on, unlocked, a picture with content (spread {facts.frame_spread:.1f})"))
+        out.append(Check("screen", True, f"a picture with content (spread {facts.frame_spread:.1f})"
+                         + (", display on" if facts.display_off is False else "")))
 
     out.append(Check("stream", facts.stream_error is None,
                      "gave a frame" if facts.stream_error is None else f"no frame: {facts.stream_error}"))
@@ -125,10 +132,11 @@ def parse_proc_stat(text: str) -> tuple[int, int]:
     return sum(v) - idle, sum(v)
 
 
-def parse_ps_cpu(text: str, cpus: int) -> float:
-    """macOS: the sum of `ps -A -o %cpu=` over all processors, in % of all of them."""
-    total = sum(float(x) for x in text.split() if re.fullmatch(r"[0-9.]+", x))
-    return min(100.0, total / max(1, cpus))
+def parse_top_cpu(text: str) -> float | None:
+    """macOS: `top -l 2 -n 0 -s N` prints a "CPU usage: u% user, s% sys, i% idle" line per sample. The first is
+    since boot; the last covers the N seconds between the two samples. Busy is 100 - idle of the last."""
+    found = re.findall(r"CPU usage:.*?([0-9.]+)% idle", text)
+    return None if len(found) < 2 else max(0.0, 100.0 - float(found[-1]))
 
 
 def spread_and_mean(gray: bytes) -> tuple[float, float]:
@@ -171,20 +179,42 @@ def read_cpu() -> float | None:
         time.sleep(CPU_SAMPLE_S)
         i1, t1 = times()
         return 100.0 * (1 - (i1 - i0) / max(1, t1 - t0))
-    text = _run(["ps", "-A", "-o", "%cpu="])
-    return parse_ps_cpu(text, os.cpu_count() or 1) if text else None
+    if sys.platform == "darwin":
+        text = _run(["top", "-l", "2", "-n", "0", "-s", f"{CPU_SAMPLE_S:g}"])
+        return parse_top_cpu(text) if text else None
+    return None
 
 
-def read_screen(facts: Facts) -> None:
-    """The window list and one frame of the main display, through the bridge's screen stream helper."""
+def stream_request(platform: str, displays: list[dict], windows: list[dict], title: str) -> dict | str:
+    """What to ask this platform's helper for (ScreenStream's arguments), or why there is nothing to ask for.
+
+    The helpers differ: macOS takes a region at any scale; Windows takes a region at scale 1 only
+    (bridge/native/screen-stream-win/ScreenStream.cs, --scale); Linux takes one window at its own pixels only, no
+    region and no scale (bridge/native/screen-stream-linux/screen_stream.c). The offline tests check the arguments
+    these give against those limits."""
+    if platform.startswith("linux"):
+        pages = [w for w in windows if w.get("title") == title and w.get("layer", 0) == 0]
+        if len(pages) != 1:
+            return f"{len(pages)} windows titled {title!r}: the Linux helper captures one window only"
+        return {"window_id": int(pages[0]["id"]), "fps": 5}
+    if not displays:
+        return "the helper listed no display"
+    display = next((d for d in displays if d.get("main")), displays[0])
+    region = tuple(float(display[k]) for k in ("x", "y", "width", "height"))
+    return {"region": region, "fps": 5, "scale": 1.0 if platform == "win32" else 0.25}
+
+
+def read_screen(facts: Facts, title: str) -> None:
+    """The window list and one frame, through the bridge's screen stream helper."""
     from openskydive_bridge import screen_stream as ss
 
     try:
         facts.windows = ss.list_windows()
-        displays = ss.list_displays()
-        display = next((d for d in displays if d.get("main")), displays[0])
-        region = tuple(float(display[k]) for k in ("x", "y", "width", "height"))
-        with ss.ScreenStream(region=region, fps=5, scale=0.25) as stream:
+        request = stream_request(sys.platform, ss.list_displays(), facts.windows, title)
+        if isinstance(request, str):
+            facts.stream_error = request
+            return
+        with ss.ScreenStream(**request) as stream:
             frame = stream.wait_newer(0, timeout=5)
         if frame is None:
             facts.stream_error = "the helper started but gave no frame within 5 s"
@@ -195,10 +225,10 @@ def read_screen(facts: Facts) -> None:
         facts.stream_error = f"{type(error).__name__}: {str(error)[:200]}"
 
 
-def gather() -> Facts:
+def gather(title: str) -> Facts:
     facts = Facts()
     facts.locked, facts.display_off = read_locked()
-    read_screen(facts)
+    read_screen(facts, title)
     facts.cpu_busy = read_cpu()
     return facts
 
@@ -209,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--browser", default="Google Chrome", help="the browser the task names")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
-    checks = judge(gather(), a.title, a.browser)
+    checks = judge(gather(a.title), a.title, a.browser)
     fit = valid(checks)
     if a.json:
         print(json.dumps({"valid": fit, "checks": [asdict(c) for c in checks]}, ensure_ascii=False))

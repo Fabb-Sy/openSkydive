@@ -5,7 +5,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bridge"))
 import env_preflight as ep  # noqa: E402
+from openskydive_bridge import screen_stream as ss  # noqa: E402  (only its argument list is built: no helper runs)
 
 failures = []
 TITLE = "demo-form-r1"
@@ -37,7 +39,7 @@ def verdicts():
     checks = ep.judge(fit(), TITLE, "Google Chrome")
     check("a ready desktop is fit", ep.valid(checks) and all(c.ok for c in checks), str(checks))
     cases = {
-        "locked screen": (fit(locked=True), "screen"),
+        "locked screen": (fit(locked=True), "lock"),
         "display off (X11 DPMS)": (fit(display_off=True), "screen"),
         "a flat black picture (asleep)": (fit(frame_spread=0.4, frame_mean=0.0), "screen"),
         "a flat grey picture (blank)": (fit(frame_spread=1.0, frame_mean=128.0), "screen"),
@@ -55,10 +57,14 @@ def verdicts():
     check("a window of the page's title on another layer (a menu, a tooltip) is not the page", checks["page"].ok is True)
     unknown = ep.judge(fit(locked=None, display_off=None, windows=None, cpu_busy=None), TITLE, "Google Chrome")
     check("what a platform cannot read is not checked and does not make the run invalid",
-          ep.valid(unknown) and {c.name for c in unknown if c.ok is None} == {"page", "browser", "cpu"}, str(unknown))
+          ep.valid(unknown) and {c.name for c in unknown if c.ok is None} == {"lock", "page", "browser", "cpu"}, str(unknown))
+    no_lock = by_name(unknown)["lock"]
+    check("a lock state that could not be read is not checked and says so, not 'unlocked'",
+          no_lock.ok is None and "not" in no_lock.detail and "unlocked" not in by_name(unknown)["screen"].detail,
+          str(unknown))
+    gone = by_name(ep.judge(fit(stream_error="x", frame_spread=None), TITLE, "Google Chrome"))
     check("a stream that gave no picture leaves the screen not checked, and fails stream",
-          [(c.name, c.ok) for c in ep.judge(fit(stream_error="x", frame_spread=None), TITLE, "Google Chrome")][:2]
-          == [("screen", None), ("stream", False)])
+          (gone["screen"].ok, gone["stream"].ok) == (None, False))
     for app in ("Google Chrome", "chrome.exe", "chrome", "google-chrome", "google-chrome-stable"):
         check(f"{app!r} is Google Chrome", ep._same_browser(app, "Google Chrome"))
     check("msedge.exe is Microsoft Edge, not Chrome",
@@ -81,6 +87,63 @@ DPMS (Energy Star):
 '''
 
 
+TOP = """Processes: 712 total, 3 running, 709 sleeping, 3711 threads
+2026/12/19 10:00:00
+Load Avg: 2.10, 2.30, 2.40
+CPU usage: 3.79% user, 10.84% sys, 85.36% idle
+SharedLibs: 600M resident
+Processes: 712 total, 2 running, 710 sleeping, 3709 threads
+2026/12/19 10:00:02
+Load Avg: 2.10, 2.30, 2.40
+CPU usage: 11.26% user, 9.06% sys, 79.68% idle
+SharedLibs: 600M resident
+"""
+
+
+def helper_refuses(platform, args):
+    """Why that platform's helper would exit with "usage", or None. Copied from the helpers' own argument checks:
+    bridge/native/screen-stream-win/ScreenStream.cs (--scale must be 1; --window refused, a region only) and
+    bridge/native/screen-stream-linux/screen_stream.c (scaling refused; a region refused; --window required)."""
+    def value(flag):
+        return args[args.index(flag) + 1] if flag in args else None
+    scale = value("--scale")
+    if platform == "win32":
+        if scale is not None and abs(float(scale) - 1) > 1e-3:
+            return "--scale must be 1 on Windows"
+        if "--window" in args:
+            return "the Windows screen stream captures a region only"
+        if "--rect" not in args:
+            return "no region"
+    if platform == "linux":
+        if scale is not None and abs(float(scale) - 1) > 1e-6:
+            return "scaling is not offered on Linux"
+        if "--rect" in args:
+            return "a region of the screen is not offered on Linux"
+        if "--window" not in args:
+            return "give --window"
+    return None
+
+
+DISPLAYS = [{"x": 0, "y": 0, "width": 1920, "height": 1080, "main": True}]
+WINDOWS = [{"id": 4194307, "app": "google-chrome", "title": TITLE, "layer": 0}, {"id": 9, "app": "xterm", "title": "~"}]
+
+
+def stream_requests():
+    for platform in ("darwin", "win32", "linux"):
+        request = ep.stream_request(platform, DISPLAYS, WINDOWS, TITLE)
+        args = ss.ScreenStream(**request)._args if isinstance(request, dict) else []
+        refused = helper_refuses(platform, args)
+        check(f"{platform}: the helper accepts what the preflight asks for", isinstance(request, dict) and not refused,
+              f"{request} -> {refused}")
+    check("the old one-size request (the main display at scale 0.25) is refused on Windows and Linux",
+          all(helper_refuses(p, ss.ScreenStream(region=(0, 0, 1920, 1080), fps=5, scale=0.25)._args)
+              for p in ("win32", "linux")))
+    check("linux: the stream is the page's window", ep.stream_request("linux", DISPLAYS, WINDOWS, TITLE)["window_id"] == 4194307)
+    check("linux: no page window, no stream to ask for (said, not guessed)",
+          isinstance(ep.stream_request("linux", DISPLAYS, WINDOWS[1:], TITLE), str))
+    check("macOS: a quarter of the main display", ep.stream_request("darwin", DISPLAYS, [], TITLE)["scale"] == 0.25)
+
+
 def parsers():
     check("ioreg: unlocked", ep.parse_ioreg_locked(IOREG_UNLOCKED) is False)
     check("ioreg: locked", ep.parse_ioreg_locked(IOREG_LOCKED) is True)
@@ -90,8 +153,10 @@ def parsers():
     check("xset: Monitor is in Standby counts as off", ep.parse_xset_monitor(XSET.format("in Standby")) is True)
     check("xset: no DPMS, not known", ep.parse_xset_monitor("Keyboard Control:\n  DPMS is Disabled\n") is None)
     check("/proc/stat: busy and total", ep.parse_proc_stat("cpu  100 0 50 800 50 0 0 0 0 0\ncpu0 1 2 3 4\n") == (150, 1000))
-    check("ps: summed over all processors", abs(ep.parse_ps_cpu(" 0.0\n150.0\n 50.0\n", 4) - 50.0) < 1e-9)
-    check("ps: capped at 100%", ep.parse_ps_cpu("900\n", 4) == 100.0)
+    check("top: busy is 100 - idle of the last sample (the first is since boot)",
+          abs(ep.parse_top_cpu(TOP) - 20.32) < 1e-9, str(ep.parse_top_cpu(TOP)))
+    check("top: one sample only (no interval measured), not known",
+          ep.parse_top_cpu(TOP.split("Processes:")[1]) is None)
     spread, mean = ep.spread_and_mean(bytes([0, 0, 255, 255]))
     check("picture spread: half black, half white", abs(spread - 127.5) < 1e-9 and abs(mean - 127.5) < 1e-9)
     check("picture spread: one colour is 0", ep.spread_and_mean(bytes([7] * 100))[0] == 0.0)
@@ -100,9 +165,9 @@ def parsers():
 def cli_exit_codes():
     orig = ep.gather
     try:
-        ep.gather = lambda: fit()
+        ep.gather = lambda title: fit()
         check("exit 0 on a fit desktop", ep.main(["--title", TITLE]) == 0)
-        ep.gather = lambda: fit(windows=[page("Microsoft Edge")])
+        ep.gather = lambda title: fit(windows=[page("Microsoft Edge")])
         check(f"exit {ep.INVALID} (environment invalid) on an unfit one", ep.main(["--title", TITLE, "--json"]) == ep.INVALID)
     finally:
         ep.gather = orig
@@ -111,6 +176,7 @@ def cli_exit_codes():
 if __name__ == "__main__":
     verdicts()
     parsers()
+    stream_requests()
     cli_exit_codes()
     print(("FAIL  " if failures else "PASS  ") + f"{len(failures)} failed")
     sys.exit(1 if failures else 0)

@@ -79,8 +79,9 @@ bridge/.venv/bin/python qa/live/env_preflight.py --title "<the page's window tit
 
 | Check | Fails when | Seen before |
 | --- | --- | --- |
-| screen | the screen is locked or off (X11 DPMS), or its picture is one flat colour | the display had slept; every picture was blank |
-| stream | the screen stream helper gives no frame | helper not built, or Screen Recording off |
+| lock | the screen is locked (read on macOS only) | |
+| screen | the display is off (X11 DPMS), or its picture is one flat colour | the display had slept; every picture was blank |
+| stream | the screen stream helper gives no frame. Asked for what each helper offers: the main display at a quarter of its pixels (macOS), the main display at its own pixels (Windows), the page's window at its own pixels (Linux) | helper not built, or Screen Recording off |
 | page | no window, or more than one, has the page's title | the page had not loaded |
 | browser | the page's window is not the browser the task names | #181: the form opened in Microsoft Edge |
 | cpu | the processors are more than 50% busy over 2 s | local text recognition had held every core |
