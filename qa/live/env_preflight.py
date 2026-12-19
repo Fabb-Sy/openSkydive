@@ -81,10 +81,12 @@ def judge(facts: Facts, title: str, browser: str) -> list[Check]:
         pages = [w for w in facts.windows if is_page(w, title)]
         hidden = [w for w in facts.windows if w.get("title") == title and w.get("on_screen") is False]
         if not pages:
-            near = sorted({str(w.get("title")) for w in facts.windows if title and title[:12] in str(w.get("title"))})
+            # Counted, not printed: another window's title can name a private document.
+            near = [w for w in facts.windows
+                    if title and title[:12] in str(w.get("title")) and w.get("title") != title]
             out.append(Check("page", False, f"no window titled {title!r} on screen"
                              + (f" ({len(hidden)} minimized or hidden)" if hidden else "")
-                             + (f" (close: {near})" if near else "")
+                             + (f" ({len(near)} other window(s) with a title close to it)" if near else "")
                              + "; the page has not loaded, or the window list has no titles (Screen Recording)"))
             out.append(Check("browser", None, "no page window to look at"))
         else:
@@ -182,12 +184,15 @@ def read_cpu() -> float | None:
     if sys.platform == "win32":
         def times():
             idle, kernel, user = (ctypes.c_ulonglong() for _ in range(3))
-            ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user))
+            if not ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+                return None  # the call failed and wrote nothing: zeros here would read as 100% busy
             return idle.value, kernel.value + user.value  # kernel time includes idle time
-        i0, t0 = times()
+        first = times()
         time.sleep(CPU_SAMPLE_S)
-        i1, t1 = times()
-        return 100.0 * (1 - (i1 - i0) / max(1, t1 - t0))
+        second = times()
+        if first is None or second is None or second[1] <= first[1]:
+            return None
+        return 100.0 * (1 - (second[0] - first[0]) / (second[1] - first[1]))
     if sys.platform == "darwin":
         text = _run(["top", "-l", "2", "-n", "0", "-s", f"{CPU_SAMPLE_S:g}"])
         return parse_top_cpu(text) if text else None

@@ -179,6 +179,55 @@ def parsers():
     check("picture spread: one colour is 0", ep.spread_and_mean(bytes([7] * 100))[0] == 0.0)
 
 
+def private_titles():
+    secret = page("Microsoft Word", TITLE + " notes - salary review.docx")
+    detail = by_name(ep.judge(fit(windows=[secret]), TITLE, "x"))["page"].detail
+    check("no page: other windows' titles are not printed, only how many are close", "salary" not in detail
+          and "1 other window" in detail, detail)
+
+
+class FakeKernel32:
+    """GetSystemTimes as ctypes sees it: writes idle/kernel/user through the pointers and returns non-zero, or
+    returns 0 and writes nothing when the call fails."""
+
+    def __init__(self, samples):
+        self.samples = list(samples)
+
+    def GetSystemTimes(self, *refs):
+        sample = self.samples.pop(0)
+        if sample is None:
+            return 0
+        for ref, value in zip(refs, sample):
+            ref._obj.value = value
+        return 1
+
+
+def windows_cpu(samples):
+    import ctypes
+    had = hasattr(ctypes, "windll")
+    old_windll, old_platform, old_sleep = getattr(ctypes, "windll", None), sys.platform, ep.time.sleep
+    ctypes.windll = type("windll", (), {"kernel32": FakeKernel32(samples)})()
+    sys.platform, ep.time.sleep = "win32", lambda s: None
+    try:
+        return ep.read_cpu()
+    finally:
+        sys.platform, ep.time.sleep = old_platform, old_sleep
+        if had:
+            ctypes.windll = old_windll
+        else:
+            del ctypes.windll
+
+
+def windows_cpu_reads():
+    # idle, kernel (includes idle), user, in 100 ns ticks
+    busy = windows_cpu([(1000, 2000, 500), (1250, 2400, 600)])
+    check("Windows: 250 idle of 500 ticks reads 50% busy", busy is not None and abs(busy - 50.0) < 1e-6, str(busy))
+    for name, samples in (("first", [None, (1250, 2400, 600)]), ("second", [(1000, 2000, 500), None]),
+                          ("both", [None, None])):
+        got = windows_cpu(samples)
+        check(f"Windows: a failed GetSystemTimes ({name} sample) reads as unknown, not as busy", got is None, str(got))
+
+
 def cli_exit_codes():
     orig = ep.gather
     try:
@@ -194,6 +243,8 @@ if __name__ == "__main__":
     verdicts()
     parsers()
     stream_requests()
+    private_titles()
+    windows_cpu_reads()
     cli_exit_codes()
     print(("FAIL  " if failures else "PASS  ") + f"{len(failures)} failed")
     sys.exit(1 if failures else 0)
