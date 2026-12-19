@@ -1342,18 +1342,21 @@ describe("a question's picture", () => {
       expect(seen(view)).toEqual(["question"]);
     });
 
-    it("counts a part that stayed its time when it leaves, even if the look due at the end of its wait came late", () => {
-      // Seen in WebKit offscreen (qa/overlay-webkit, step 5b): the timer for the end of the wait had not run when
-      // Show the rest scrolled on, and the wait was thrown away.
+    it("does not count a part a late look finds gone, however long ago its wait began", () => {
+      // From a review (headless Chrome, real timers and scroll events): in view from 0 ms, out of view at 495.9 ms, the
+      // scroll event handled at 507.5 ms. When it left is not known, so its wait is thrown away.
       const view = live([...working, takeOver()]);
       load(images()[0], 480, 600);
       const lay = area(560);
       lay(PARTS);
       sight.look();
-      sight.late(SEEN_AFTER_MS + 100);
+      sight.late(495);
       body().scrollTop = 200;
+      sight.late(12);
       lay(PARTS);
-      expect(seen(view)).toEqual(["question"]);
+      expect(seen(view)).toEqual([]);
+      sight.wait(2000);
+      expect(seen(view)).not.toContain("question");
     });
 
     it("does not count a part that leaves before its time, when no timer ran meanwhile", () => {
