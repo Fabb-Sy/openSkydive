@@ -875,6 +875,7 @@ class Panel {
             if (this.unfolded.has(i)) this.unfolded.delete(i);
             else this.unfolded.add(i);
             if (this.last !== null) this.foldTurns(this.last);
+            this.seenParts.relook();
           });
           this.more[i] = more;
           return el("li", {}, [

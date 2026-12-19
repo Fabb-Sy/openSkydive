@@ -1399,7 +1399,9 @@ describe("a question's picture", () => {
       sight.look();
       sight.wait(150);
       sight.place({ body: [0, 300], actions: [240, 300], question: [310, 420], picture: [430, 730], screenText: [740, 800] });
-      root.querySelector<HTMLButtonElement>("[data-part=steps-more]")?.click();
+      const stepsMore = root.querySelector<HTMLButtonElement>("[data-part=steps-more]");
+      expect(stepsMore).not.toBeNull();
+      stepsMore!.click();
       sight.wait(2000);
       expect(seen(view)).not.toContain("question");
     });
@@ -1518,6 +1520,23 @@ describe("a question's picture", () => {
       expect(more()?.getAttribute("aria-expanded")).toBe("true");
       more()?.click();
       expect(request().getAttribute("data-folded")).toBe("true");
+    });
+
+    it("unfolded, makes the panel look again: a part it pushes out does not count as seen", () => {
+      // As with Show all steps (from a review): unfolding moves the question with no scroll and no change to the
+      // area's size, and the look due at the end of its wait must not find it gone and count it.
+      const confirm = { type: "confirm", task: "t1", id: "c1", question: QUESTION, allow: "Take over", preview: PNG } as OverlayInput;
+      const view = live(followed([confirm]));
+      load(images()[0], 480, 300);
+      cutOff(request());
+      sight.place({ body: [0, 300], actions: [240, 300], question: [60, 120], picture: [130, 230] });
+      sight.look();
+      sight.wait(150);
+      expect(more()).not.toBeNull();
+      sight.place({ body: [0, 300], actions: [240, 300], question: [310, 370], picture: [380, 480] });
+      more()!.click();
+      sight.wait(2000);
+      expect(view.current().confirm?.seen ?? []).not.toContain("question");
     });
 
     it("offers no Show all for a request that fits in two lines", () => {
