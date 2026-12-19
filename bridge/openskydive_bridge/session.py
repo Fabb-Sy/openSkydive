@@ -296,11 +296,12 @@ class Session:
             return changed
 
         def steer(text: str) -> bool:
-            # The same path as an instruction typed while the task runs: a follow_up with "steer" for that task.
+            # The same path as an instruction typed while the task runs: the app sends it on as a follow_up with
+            # "steer", so its own state has it (one at a time, a question held back meanwhile, kept with the task).
             if not self._running():
                 return False
-            said = Command("follow_up", {"task": self._run.task, "text": text, "mode": self._mode, "steer": True})
-            return self._steer(said)
+            self._emit(Event("voice_steer", {"task": self._run.task, "text": text}))
+            return True
 
         def release_soft_hold() -> bool:
             if self._arbiter.holder != VOICE_SOFT:
@@ -371,6 +372,8 @@ class Session:
     async def _begin(self, task: str, request: str, agent: AgentPort, *, pictures: bool = False) -> None:
         """``pictures``: the overlay that sent the task shows a question's picture (it said so in ``ui``)."""
         await self._halt()
+        if self.live is not None:
+            self.live.forget()  # a reply to words said before this task never acts on it, also if the last one never ran
         if self._app_is_gone:
             return  # nobody would see the run: it does not begin
         self._driver = agent if isinstance(agent, Driver) else None

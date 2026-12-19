@@ -400,7 +400,8 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
       // go off when the bridge says it is off, never before.
       return { ...state, ...action.chosen };
     case "ui/draft":
-      return state.phase === "prompt" ? { ...state, draft: action.text } : state;
+      // The prompt, or a finished task's box, where words run as its follow-up.
+      return ["prompt", "done", "failed"].includes(state.phase) ? { ...state, draft: action.text } : state;
     case "ui/submit":
       return submit(state, action);
     case "ui/steer":
@@ -489,7 +490,7 @@ function reduceHeard(state: OverlayState, event: Extract<AgentEvent, { type: "he
 
 function reduceTaskEvent(
   state: OverlayState,
-  event: Exclude<AgentEvent, { type: "heard" | "live_voice" | "voice_intent" | "voice_request" }>,
+  event: Exclude<AgentEvent, { type: "heard" | "live_voice" | "voice_intent" | "voice_request" | "voice_steer" }>,
 ): OverlayState {
   if (event.task !== state.task || !isRunning(state.phase)) return state;
   switch (event.type) {
@@ -563,7 +564,7 @@ export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
   if (isUiAction(input)) return letGoOfPicture(reduceUi(state, input));
   if (input.type === "live_voice") return reduceLiveVoice(state, input);
   if (input.type === "voice_intent") return { ...state, liveVoice: { ...state.liveVoice, note: intentNote(input) } };
-  if (input.type === "voice_request") return state; // the controller submits it, as typed text
+  if (input.type === "voice_request" || input.type === "voice_steer") return state; // the controller sends them, as typed text
   if (input.type === "heard") return reduceHeard(state, input);
   if (input.type === "hands") return letGoOfPicture(reduceHands(state, input));
   // The bar takes clicks again before a question or an ending is shown.

@@ -171,12 +171,14 @@ async def test_a_missed_stop_that_the_model_heard_right_is_paused_by_the_model()
     await app.session.close()
 
 
-async def test_a_broken_spotter_leaves_the_sentence_to_the_model():
+async def test_a_broken_spotter_sends_nothing_of_the_sentence_to_the_model():
+    # It may have been "停": a short command never leaves the computer, also when the recognizer fails on it
+    # (external review, 2026-12-19); test_live_voice_review.py checks the task stays paused.
     app = App(spotter=FakeSpotter("停一下", fails=True))
     await app.voice_on()
     await app.start()
     await spoken(app)
-    assert to_model(app) == [("speech_start",), ("audio", 640), ("audio", 640), ("speech_end",)]
+    assert to_model(app) == []
     await app.session.close()
 
 

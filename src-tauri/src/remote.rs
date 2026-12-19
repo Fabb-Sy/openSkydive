@@ -696,6 +696,7 @@ mod tests {
             for line in [
                 r#"{"dir":"event","type":"voice_intent","task":"t1","intent":"steer","text":"use my work email","heard":"use my work email","done":true,"note":""}"#,
                 r#"{"dir":"event","type":"voice_request","text":"open the calculator","heard":"open the calculator","submit":true}"#,
+                r#"{"dir":"event","type":"voice_steer","task":"t1","text":"use my work email"}"#,
                 r#"{"dir":"event","type":"live_voice","on":true,"connected":true,"spent_usd":0.1,"reason":""}"#,
                 r#"{"dir":"event","type":"voice_intent","text":"broken"#,
             ] {

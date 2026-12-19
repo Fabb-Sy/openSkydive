@@ -72,7 +72,12 @@ export type AgentEvent =
    * A task the user asked for aloud, in their words: `submit` runs it exactly as if typed; otherwise it waits in the
    * input box for the person to press Run.
    */
-  | { type: "voice_request"; text: string; heard: string; submit: boolean };
+  | { type: "voice_request"; text: string; heard: string; submit: boolean }
+  /**
+   * A change to the running task said aloud, in the user's words: the app sends it on exactly as typed words, a
+   * `follow_up` with `steer`, so it waits its turn, withdraws a question and is kept with the task's changes.
+   */
+  | { type: "voice_steer"; task: string; text: string };
 
 export type HandsState = "busy" | "free";
 export type SteerState = "taken" | "read" | "not_taken";
@@ -140,6 +145,7 @@ const EVENT_FIELDS: Record<EventType, Record<string, FieldKind>> = {
   live_voice: { on: "boolean", connected: "boolean", spent_usd: "number", reason: "string" },
   voice_intent: { intent: "string", text: "string", heard: "string", done: "boolean", note: "string" },
   voice_request: { text: "string", heard: "string", submit: "boolean" },
+  voice_steer: { task: "string", text: "string" },
 };
 
 export const EVENT_TYPES = Object.keys(EVENT_FIELDS) as EventType[];

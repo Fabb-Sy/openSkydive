@@ -523,8 +523,9 @@ in Settings → Updates → *Check for updates*.
 - **Cloud voice** is off by default. Only a click on the panel's **Cloud voice** switch turns it on, never another
   agent, a shortcut or something said, and it cannot be on in Private mode: choosing Private mode turns it off.
   It cannot be turned on unless both local models are on your computer (below), so when you start speaking is
-  never told by loudness alone and a short command is never sent. While it is on, the panel and the pill say so in
-  orange with what it has cost. This version has no microphone capture and nothing calls the screen path yet; what
+  never told by loudness alone and a short command is never sent, also on a slow connection or when the local
+  recognizer fails. While it is on, the panel and the pill say so in orange with what it has cost; closing the
+  overlay turns it off. This version has no microphone capture and nothing calls the screen path yet; what
   follows is what the bridge sends once speech reaches it.
   - *Where:* Google's Gemini Live API, over one WebSocket to `generativelanguage.googleapis.com`, with your
     `GEMINI_API_KEY` in the request header only. It is billed to that key. Only `gemini-4-live`, whose prices the

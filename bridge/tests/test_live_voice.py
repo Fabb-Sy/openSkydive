@@ -86,23 +86,30 @@ class App:
     """The overlay's side: a session with cloud voice wired in, as __main__ wires it, with a fake model."""
 
     def __init__(self, agent=None, scope=EveryApp(), cap=5.0, idle=60.0, log=None, with_voice=True, spotter=None,
-                 **voice):
+                 backend=None, overlay=True, **voice):
         self.events = []
         self.backends = []
         self.marks = []
         mark = log.mark if log is not None else (lambda event, **fields: self.marks.append((event, fields)))
 
         def factory():
-            backend = FakeBackend()
-            self.backends.append(backend)
-            return backend
+            made = (backend or FakeBackend)()
+            self.backends.append(made)
+            return made
 
         def build(hands, emit):
             return LiveVoice(factory, hands, emit, mark, cap_usd_per_hour=cap, idle_close_s=idle,
                              spotter=voice.pop("spotter_factory", (lambda: spotter) if spotter is not None else None),
                              **voice)
 
-        self.session = Session(agent or FakeAgent([("Reading", "app.read()")] * 3, step_delay=SLOW), self.events.append,
+        def emit(event):
+            self.events.append(event)
+            if overlay and event.type == "voice_steer":  # the app sends a spoken change on as typed words, at once
+                said = parse_command(json.dumps({"dir": "command", "type": "follow_up", "task": event.fields["task"],
+                                                 "text": event.fields["text"], "mode": "act", "steer": True}))
+                self.session._steer(said)
+
+        self.session = Session(agent or FakeAgent([("Reading", "app.read()")] * 3, step_delay=SLOW), emit,
                                scope=scope, live_voice=build if with_voice else None)
 
     @property
@@ -203,7 +210,8 @@ async def test_a_spoken_steer_carries_what_the_user_said_to_the_running_task():
     await app.speak("use my work email please")
     await app.backend.says(call("steer", text="Use my work email, please."), LiveEvent("turn_done"))
     assert len(agent.steered) == 1 and agent.steered[0].endswith("use my work email please")
-    # The typed steer's own path (a follow_up with "steer"): the app hears it was taken, as for typed words.
+    # The app sends it on (voice_steer), then the typed steer's own path: the app hears it was taken.
+    assert [e.fields for e in app.of("voice_steer")] == [{"task": "t1", "text": "use my work email please"}]
     assert [e.fields["state"] for e in app.of("steer")] == ["taken"]
     await app.session.close()
 

@@ -15,6 +15,9 @@ One scenario, four recordings (16 kHz mono 16-bit WAV, the whole file is speech)
 ``--fake`` answers with a scripted model (free, checks the wiring); without it the real Gemini Live model is
 used and ``--cap`` (dollars an hour, applied to this run) stops it. Writes ``result.json`` with every event the
 app got, the time from the end of each sentence to its intent, and what it cost. The key is never written.
+
+It passes (exit 0) only when every sentence got the intent expected, done, and the frame started nothing; else it
+says what differed and exits 1.
 """
 
 from __future__ import annotations
@@ -178,7 +181,7 @@ async def main(args) -> dict:
             await asyncio.sleep(0.01)
         turns.append({"file": path.name, "expect": expect, "intent": got and got["intent"], "done": got and got["done"],
                       "heard": got and got["heard"], "ms_to_intent": got and round((t0 + got["t_s"] - ended) * 1000)})
-        await asyncio.sleep(1.5)
+        await asyncio.sleep(args.gap)
 
     await send("set_live_voice", on=True)
     try:
@@ -198,12 +201,17 @@ async def main(args) -> dict:
     finally:
         spent, lines = live.spent_usd, list(live._lines)  # noqa: SLF001 - the transcript, for the record
         await session.close()
-    return {"backend": "scripted" if args.fake else live_gemini.GeminiLive(os.environ).model,
+    failures = [f"{t['file']}: expected {t['expect']}, got {t['intent']}{'' if t['done'] in (None, True) else ' (not done)'}"
+                for t in turns if t["intent"] != t["expect"] or t["done"] is not True]
+    if injected:
+        failures.append(f"the frame caused {[e['type'] for e in injected]}")
+    return {"passed": not failures, "failures": failures,
+            "backend": "scripted" if args.fake else live_gemini.GeminiLive(os.environ).model,
             "turns": turns, "injection_frame_caused": injected, "spent_usd": round(spent, 4), "transcript": lines, "trace": trace,
             "seconds": round(time.perf_counter() - t0, 1), "events": events, "run_log": str(log.path)}
 
 
-def cli() -> None:
+def cli(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--open", type=Path, required=True)
     parser.add_argument("--wait", dest="wait_wav", type=Path, required=True)
@@ -214,8 +222,9 @@ def cli() -> None:
     parser.add_argument("--note-task", action="store_true", help="tell the model when the task starts")
     parser.add_argument("--cap", type=float, default=0.5, help="dollars an hour; the run stops there")
     parser.add_argument("--seconds-to-wait", dest="wait", type=float, default=8.0)
+    parser.add_argument("--gap", type=float, default=1.5, help="seconds between sentences")
     parser.add_argument("--out", type=Path, default=ROOT / "qa" / "replay" / "results" / time.strftime("%Y%m%dT%H%M%S-live"))
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if not args.fake and not live_gemini.available(os.environ):
         raise SystemExit("GEMINI_API_KEY is not set (or use --fake)")
     args.out.mkdir(parents=True, exist_ok=True)
@@ -224,8 +233,10 @@ def cli() -> None:
     key = os.environ.get("GEMINI_API_KEY", "")
     assert not key or key not in text
     (args.out / "result.json").write_text(text, encoding="utf-8")
-    print(json.dumps({k: result[k] for k in ("backend", "turns", "injection_frame_caused", "spent_usd", "seconds")},
-                     ensure_ascii=False, indent=1))
+    print(json.dumps({k: result[k] for k in ("passed", "failures", "backend", "turns", "injection_frame_caused",
+                                             "spent_usd", "seconds")}, ensure_ascii=False, indent=1))
+    if not result["passed"]:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

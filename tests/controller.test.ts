@@ -492,11 +492,52 @@ describe("cloud voice", () => {
     expect(last().liveVoice.note).toBe('Heard "go on": resume (not done: only a spoken pause)');
   });
 
-  it("stays on when a task ends", () => {
+  it("stays on when a task finishes and its result is shown", () => {
+    on();
+    start();
+    transport.deliver({ type: "done", task: "t1", summary: "ok", steps: 1 });
+    expect(last().phase).toBe("done");
+    expect(transport.sent.some((c) => c.type === "set_live_voice")).toBe(false);
+  });
+
+  // External review, 2026-12-19: with the overlay closed nothing on screen says the cloud listens.
+  it("is asked off when the overlay closes, so it never listens unseen", () => {
     on();
     start();
     controller.handle({ type: "stop" });
-    expect(last().liveVoice.on).toBe(true);
+    expect(last().phase).toBe("idle");
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+  });
+
+  it("sends a spoken change the way typed words go: one at a time, kept in the task's changes", () => {
+    on();
+    start();
+    transport.deliver({ type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send" });
+    transport.deliver({ type: "voice_steer", task: "t1", text: "use my work email" });
+    expect(transport.sent.at(-1)).toEqual({ type: "follow_up", task: "t1", text: "use my work email", steer: true, ui: ["confirm_picture"] });
+    expect(last().steering).toMatchObject({ text: "use my work email", state: "sending" });
+    controller.handle({ type: "answer", allow: true }); // the question it may withdraw is not allowed meanwhile
+    controller.handle({ type: "submit", text: "and cc my boss" }); // typed words wait for the bridge's answer
+    expect(transport.sent.map((c) => c.type)).toEqual(["start", "follow_up"]);
+    transport.deliver({ type: "steer", task: "t1", state: "taken" });
+    expect(last()).toMatchObject({ phase: "thinking", confirm: null });
+    expect(last().instructions.map((given) => given.text)).toEqual(["use my work email"]);
+  });
+
+  it("takes no spoken change for another task, or while it is off", () => {
+    start();
+    transport.deliver({ type: "voice_steer", task: "t1", text: "use my work email" });
+    on();
+    transport.deliver({ type: "voice_steer", task: "t9", text: "use my work email" });
+    expect(transport.sent.map((c) => c.type)).toEqual(["start"]);
+  });
+
+  it("keeps a spoken task it may not run by itself after a task finished, in the box for Run", () => {
+    on();
+    start();
+    transport.deliver({ type: "done", task: "t1", summary: "ok", steps: 1 });
+    transport.deliver({ type: "voice_request", text: "now email it", heard: "now email it", submit: false });
+    expect(last().draft).toBe("now email it");
   });
 
   const toPrivate = (): void =>

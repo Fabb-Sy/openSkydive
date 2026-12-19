@@ -41,6 +41,7 @@ export class Controller {
     this.unsubscribe = deps.transport.onEvent((event) => {
       this.apply(event);
       if (event.type === "voice_request") this.spoken(event.text, event.submit);
+      if (event.type === "voice_steer") this.spokenSteer(event.task, event.text);
     });
     this.ticker = setInterval(() => this.tick(), TICK_MS);
     deps.render(this.state);
@@ -118,8 +119,11 @@ export class Controller {
   private apply(input: OverlayInput): void {
     const next = reduce(this.state, input);
     if (next === this.state) return;
+    const closed = this.state.phase !== "idle" && next.phase === "idle";
     this.state = next;
     this.deps.render(next);
+    // A closed overlay shows nothing: cloud voice does not listen unseen. The bridge says when it is off.
+    if (closed && next.liveVoice.on) this.deps.transport.send({ type: "set_live_voice", on: false });
   }
 
   /**
@@ -182,6 +186,12 @@ export class Controller {
     this.apply({ type: "ui/open" });
     if (submit) this.submit(text.trim(), false);
     else this.apply({ type: "ui/draft", text: text.trim() });
+  }
+
+  /** A change said aloud while the task runs: the same path as typed words, so one at a time, kept with the task. */
+  private spokenSteer(task: string, text: string): void {
+    if (!this.state.liveVoice.on || this.state.sharing.kind !== "all" || this.state.task !== task) return;
+    if (takesSteering(this.state) && text.trim() !== "") this.steer(text.trim());
   }
 
   private stop(): void {

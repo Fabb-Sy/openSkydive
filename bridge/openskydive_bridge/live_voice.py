@@ -100,6 +100,7 @@ HELD_NOT_CAUGHT = "Didn't catch that: paused. Say continue, or press Resume"
 MAX_SPEECH_S = 30.0  # a sentence longer than this ends here, held, so a loud room cannot keep a turn open
 DROPPED_NOT_SPOKEN = "not in reply to the user speaking"
 ONE_CALL = "one call per sentence"
+OTHER_TASK = "said while another task ran"
 SPOKEN_OVER = "the user spoke again"
 NOT_CAUGHT = "Didn't catch that"
 PRIVATE_REFUSAL = "Cloud voice is off in Private mode"
@@ -179,7 +180,9 @@ class _Turn:
     started: float = 0.0
     keep_hold: bool = False  # it may have been a holding word, misheard: nothing done keeps the task paused
     called: bool = False  # the model made its one call for this sentence: any later call came after a tool result
-    withheld: bool = False  # the local command model was still loading: nothing of this sentence leaves the computer
+    withheld: bool = False  # the local command model was loading or failed: nothing of this sentence leaves the computer
+    audio_s: float = 0.0  # audio heard on this machine so far: a short command is judged by it, not by the clock
+    task_epoch: int = 0  # the task it was said in (``LiveVoice.forget``): its reply never acts on a later one
 
 
 class Ledger:
@@ -195,18 +198,24 @@ class Ledger:
     def __init__(self, path: Path | None, wall: Callable[[], float] = time.time,
                  mono: Callable[[], float] = time.monotonic):
         self._path, self._wall, self._mono = path, wall, mono
-        self._mine: list[tuple[float, float, float]] = []  # without a path: (wall, mono, usd)
+        # Without a path, every line; with one, the lines that could not be written: (wall, mono, usd). Spend that
+        # was not written still counts here, so the cap holds while the disk refuses.
+        self._mine: list[tuple[float, float, float]] = []
 
     def _entries(self) -> list[tuple[float, float, float]]:
         if self._path is None:
             return self._mine
         try:
             text = self._path.read_text(encoding="utf-8") if self._path.exists() else ""
-            return [(float(e["at"]), float(e["mono"]), float(e["usd"])) for e in map(json.loads, text.splitlines())]
+            return self._parse(text) + self._mine
         except (OSError, ValueError, KeyError, TypeError):
             log.warning("Cloud voice spend ledger unreadable: counted as the cap reached")
             self._write([(self._wall(), self._mono(), self.BROKEN_USD)], append=False)
             return [(self._wall(), self._mono(), self.BROKEN_USD)]
+
+    @staticmethod
+    def _parse(text: str) -> list[tuple[float, float, float]]:
+        return [(float(e["at"]), float(e["mono"]), float(e["usd"])) for e in map(json.loads, text.splitlines())]
 
     def _age(self, at: float, mono: float) -> float:
         now_mono = self._mono()
@@ -217,9 +226,9 @@ class Ledger:
     def _recent(self) -> list[tuple[float, float, float]]:
         return [e for e in self._entries() if self._age(e[0], e[1]) <= 3600]
 
-    def _write(self, entries: list[tuple[float, float, float]], *, append: bool) -> None:
+    def _write(self, entries: list[tuple[float, float, float]], *, append: bool) -> bool:
         if self._path is None:
-            return
+            return False
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             with open(self._path, "a", encoding="utf-8") as file:  # never "w": that empties it before the lock
@@ -227,18 +236,36 @@ class Ledger:
                 if not append:
                     file.truncate(0)  # under the lock: another bridge's lines are not lost between open and lock
                 file.write("".join(json.dumps({"at": at, "mono": mono, "usd": usd}) + "\n" for at, mono, usd in entries))
+            return True
         except OSError as error:
             log.info("Cloud voice spend ledger not written: %s", type(error).__name__)
+            return False
+
+    def _prune(self) -> None:
+        """Drops lines older than an hour: read, kept and written back under one lock, so a line another bridge adds
+        meanwhile waits for the lock and is not written over."""
+        try:
+            with open(self._path, "a+", encoding="utf-8") as file:
+                _lock(file)
+                file.seek(0)
+                entries = self._parse(file.read())
+                kept = [e for e in entries if self._age(e[0], e[1]) <= 3600]
+                if len(kept) < len(entries):
+                    file.truncate(0)
+                    file.write("".join(json.dumps({"at": at, "mono": mono, "usd": usd}) + "\n" for at, mono, usd in kept))
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            log.info("Cloud voice spend ledger not pruned: %s", type(error).__name__)
 
     def add(self, usd: float) -> None:
         entry = (self._wall(), self._mono(), usd)
         if self._path is None:
             self._mine[:] = [*self._recent(), entry]
             return
-        self._write([entry], append=True)
-        entries = self._entries()
-        if len(entries) > 200:  # old lines go now and then
-            self._write([e for e in entries if self._age(e[0], e[1]) <= 3600], append=False)
+        if not self._write([entry], append=True):
+            self._mine[:] = [*(e for e in self._mine if self._age(e[0], e[1]) <= 3600), entry]
+            return
+        if len(self._entries()) > 200:  # old lines go now and then
+            self._prune()
 
     def hour(self) -> float:
         return sum(usd for _, _, usd in self._recent())
@@ -284,6 +311,8 @@ class LiveVoice:
         self.on = False
         self._backend: LiveBackend | None = None
         self._turns = 0
+        self._task_epoch = 0  # counts the tasks that ended (``forget``)
+        self._on_epoch = 0  # counts the times voice was turned on or off: a connection begun before is not kept
         self._turn: _Turn | None = None  # the user's turn whose reply may carry intents
         # Sentences the model was given, oldest first, each until its reply ends (``turn_done``): the model answers in
         # order on one socket, so a reply belongs to the oldest. One that is not ``_turn`` the user spoke over.
@@ -326,6 +355,7 @@ class LiveVoice:
 
     def turn_on(self) -> None:
         self.on = True
+        self._on_epoch += 1
         if self._spotter_factory is not None and self._spotter is None and self._loading is None:
             self._loading = asyncio.get_running_loop().create_task(asyncio.to_thread(self._spotter_factory))
         self._say_state()
@@ -342,6 +372,7 @@ class LiveVoice:
 
     async def turn_off(self, reason: str = "") -> None:
         self.on = False
+        self._on_epoch += 1
         self._turn = None
         self._lines.clear()  # what the user said goes with the switch: a later connection starts knowing nothing
         self._hands.release_soft_hold()  # the hold kept while the user spoke, whichever sentence took it
@@ -349,8 +380,10 @@ class LiveVoice:
         self._say_state(reason)
 
     def forget(self) -> None:
-        """A task ended: the user's earlier words go, so a later connection is not told them."""
+        """A task ended: the user's earlier words go, so a later connection is not told them, and a reply to anything
+        said until now acts on no later task."""
         self._lines.clear()
+        self._task_epoch += 1
 
     def _say_state(self, reason: str = "") -> None:
         self._emit(Event("live_voice", {"on": self.on, "connected": self._backend is not None,
@@ -400,9 +433,9 @@ class LiveVoice:
             return
         self._last_speech = self._speech_started = self._checked = self._clock()
         self._turns += 1
-        self._turn = _Turn(self._turns)
-        self._turn.held = self._hands.soft_hold()  # first, before anything is connected or sent
-        self._turn.started = self._speech_started
+        self._turn = turn = _Turn(self._turns, task_epoch=self._task_epoch)
+        turn.held = self._hands.soft_hold()  # first, before anything is connected or sent
+        turn.started = self._speech_started
         spotter = self._ready_spotter()
         if spotter is None and self._require_local:
             if self._spotter_factory is None:  # it failed to load: nothing goes to the cloud without it
@@ -415,14 +448,16 @@ class LiveVoice:
         if spotter is not None:
             try:
                 spotter.begin()
-                self._turn.local = self._turn.spotting = True
-            except Exception as error:  # noqa: BLE001 - the model hears this one
-                log.info("Local spotter failed: %s", type(error).__name__)
-        self._mark("live_speech_start", turn=self._turn.n, held=self._turn.held)
+                turn.local = turn.spotting = True
+            except Exception as error:  # noqa: BLE001
+                self._spot_failed(turn, error)
+        self._mark("live_speech_start", turn=turn.n, held=turn.held)
         if await self._would_pass_cap():
             return
         await self._connect()
-        if self._backend is not None and not self._turn.local:
+        if self._turn is not turn:  # voice went off, or the sentence ended, while it connected
+            return
+        if self._backend is not None and not turn.local:
             await self._backend.speech_start()
 
     def _spot(self, turn: _Turn, pcm: bytes | None) -> str | None:
@@ -430,9 +465,17 @@ class LiveVoice:
         try:
             return self._spotter.accept(pcm) if pcm is not None else self._spotter.finish()
         except Exception as error:  # noqa: BLE001
-            log.info("Local spotter failed: %s", type(error).__name__)
-            turn.local = turn.spotting = False
+            self._spot_failed(turn, error)
             return None
+
+    def _spot_failed(self, turn: _Turn, error: Exception) -> None:
+        """The recognizer failed on this sentence: it may have been "停", so none of it goes to the cloud (a short
+        command never leaves the computer) and its end keeps the task paused."""
+        log.info("Local spotter failed: %s", type(error).__name__)
+        self._mark("live_spotter_failed", turn=turn.n, error=type(error).__name__)
+        turn.spotting = False
+        turn.local = turn.withheld = turn.keep_hold = True
+        turn.buffer = []
 
     async def _hand_over(self, turn: _Turn) -> None:
         """The sentence is no short command: the model gets it, from its first syllable."""
@@ -453,11 +496,14 @@ class LiveVoice:
             return
         if turn.local:
             text = self._spot(turn, pcm16_16k)
+            if text is None:  # the recognizer failed: withheld
+                return
             turn.buffer.append(pcm16_16k)
-            if text is not None:
-                han, words = len(_SYLLABLE.findall(text)), len(_WORD.findall(_SYLLABLE.sub(" ", text)))
-                if self._clock() - turn.started < COMMAND_MAX_S and han <= COMMAND_MAX_HAN and words <= COMMAND_MAX_WORDS:
-                    return
+            turn.audio_s += len(pcm16_16k) / 32000
+            han, words = len(_SYLLABLE.findall(text)), len(_WORD.findall(_SYLLABLE.sub(" ", text)))
+            # Judged by the audio heard, not the clock: a slow connection does not make "停" a long sentence.
+            if turn.audio_s < COMMAND_MAX_S and han <= COMMAND_MAX_HAN and words <= COMMAND_MAX_WORDS:
+                return
             await self._hand_over(turn)
             return
         if self._backend is None:
@@ -497,12 +543,23 @@ class LiveVoice:
                 if command in LOCAL_ACTS:
                     await self._local_command(turn, command, said)
                     return
+        if turn.withheld:  # the recognizer failed as the sentence ended
+            turn.spoken = True
+            await self._turn_done()
+            return
         if turn.local:
             await self._hand_over(turn)
         turn.spoken = True
         if self._backend is not None:
-            await self._backend.speech_end()
+            # Owed a reply before it is asked for: a reply may come before speech_end returns.
             self._pending.append(turn)
+            try:
+                await self._backend.speech_end()
+            except Exception as error:  # noqa: BLE001 - the connection broke: no reply comes, the turn ends below
+                log.warning("Cloud voice connection failed: %s", type(error).__name__)
+                self._mark("live_send_failed", error=type(error).__name__)
+                await self._close()
+                self._say_state()
         if self._waiting is not None:
             self._waiting.cancel()
         self._waiting = asyncio.create_task(self._let_go_without_reply(turn))
@@ -551,13 +608,17 @@ class LiveVoice:
             if self._backend is not None or not self.on:
                 return
             backend = None
+            epoch = self._on_epoch
             try:
                 backend = self._factory()
                 await backend.open(INSTRUCTIONS, TOOLS, lambda event, source=backend: self._on_event(source, event))
-                if not self.on:  # turned off while it connected: it goes, told nothing
+                if self._on_epoch != epoch:  # turned off while it connected: it goes, told nothing
                     await self._quietly_close(backend)
                     return
                 await backend.context(self._summary())
+                if self._on_epoch != epoch:  # turned off while it was told what came before
+                    await self._quietly_close(backend)
+                    return
             except Exception as error:  # noqa: BLE001 - a failed connection is said, never raised
                 log.warning("Cloud voice could not connect: %s", type(error).__name__)
                 self._mark("live_connect_failed", error=type(error).__name__)
@@ -655,6 +716,7 @@ class LiveVoice:
         turn = self._pending[0] if self.on and self._pending else None
         name = event.name
         why = (DROPPED_NOT_SPOKEN if turn is None else "unknown call" if name not in INTENTS
+               else OTHER_TASK if turn.task_epoch != self._task_epoch
                else ONE_CALL if turn.called
                else SPOKEN_OVER if turn is not self._turn and name not in (STOP, PAUSE) else "")
         if turn is not None:
@@ -720,7 +782,9 @@ class LiveVoice:
             self._waiting.cancel()
         if turn.heard:
             self._lines.append(" ".join(turn.heard))
-        if turn.held and not ({PAUSE, STOP} & set(turn.intents)):
+        if turn.task_epoch != self._task_epoch:  # said during a task that has ended: it holds nothing now
+            self._hands.release_soft_hold()
+        elif turn.held and not ({PAUSE, STOP} & set(turn.intents)):
             if turn.keep_hold and not turn.done and self._hands.pause():  # it may have been "停", misheard
                 self._mark("live_kept_held", turn=turn.n)
                 self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": " ".join(turn.heard), "done": True,
