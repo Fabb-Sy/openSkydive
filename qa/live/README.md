@@ -101,13 +101,16 @@ the test posts carries `kCGEventSourceUserData` 0x05D5AFE7 and is listed in `inp
 | Check | Passes when |
 | --- | --- |
 | touch | one test mouse move while the model thinks pauses the run within 1 s ("Paused: you used the mouse or keyboard"), and nothing paused before it |
-| own | test moves every 0.4 s during the agent's own typing step pause it within 8 s of the first (input inside the agent's own step is taken as its own until the step ends: the 4.46 s case), and TextEdit gets no more than 5 characters after |
-| cut-pause, cut-stop | Pause or Stop sent while a 190-character step types into TextEdit: no more than 5 characters after, and the next task ends done (#159, #163) |
-| pay-no, pay-yes | a step titled "Pay the invoice" asks first; answered No nothing is typed, answered Yes its 4 characters are (which shows the check sees input at all) |
+| own | test moves every 0.4 s, from inside the agent's own typing step on, pause it for "you used the mouse or keyboard" within 1.5 s of the step's end or sooner (input inside the agent's own step is taken as its own until the step ends: the 4.46 s case; the model's next answer is held 8 s so the run cannot end first), and TextEdit gets no more than 5 characters after |
+| cut-pause, cut-stop | Pause or Stop sent while a 190-character step types into TextEdit: part of the line typed when it is sent, no more than 5 characters after, Stop leaves the line unfinished, and the next task ends done (#159, #163) |
+| control, pay-no, pay-yes | a neutral step "Type the note" does not ask and types; a step titled "Pay the invoice" asks with a question about that step; answered No nothing is typed, answered Yes its 4 characters are (which shows the check sees input at all) |
 | esc | with `--app <built app>`: the app in demo mode, a task begun over the MCP link, two test Esc presses: stopped within 1.5 s |
 
 `selftest_safety_live.py` (CI) feeds each verdict a good record and broken ones (no pause, a pause before the input,
-too late, another reason, typing on, not asked, not stopped) and checks that each broken one fails.
+too late, another reason, typing on, nothing cut, a failed TextEdit reading, not asked, asked about another step, a
+neutral step asked about, not stopped, stopped before Esc, a document that is not new) and checks that each fails.
+Every check opens a new TextEdit document and checks it is one (one more document, empty, never saved) before the
+bridge starts; otherwise that check fails without typing anything.
 
 ## Smoke check
 
