@@ -209,3 +209,14 @@ def test_an_eye_let_go_while_asked_says_so():
     owl.processor = SimpleNamespace(apply_chat_template=lambda *args, **kwargs: "text")
     with pytest.raises(EyeNotReady):
         owl.answer(SimpleNamespace(convert=lambda mode: None), "q")
+
+
+def test_an_eye_that_stops_answering_is_marked_failed_so_stuck_threads_do_not_pile_up():
+    eye = EyeOnDemand("eye", Backend, spawn=inline)
+    eye.start()
+    eye.timed_out()
+    assert eye.ready() and eye.failed is None
+    eye.answer(None, "q")  # an answer in between starts the count again
+    eye.timed_out()
+    eye.timed_out()
+    assert not eye.ready() and eye.failed and "stopped answering" in eye.failed

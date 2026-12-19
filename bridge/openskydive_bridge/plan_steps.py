@@ -177,14 +177,14 @@ predict (a page loads, a menu or dialog opens, a list scrolls).
 """
 
 LOOKS_SECTION = f"""
-- `looks` (only for a click or double_click): a local model looks at a part of the window right after the
-  step, with no model turn, for what neither the tree nor `region_change` can tell (a page drawn in a canvas).
-  Give `state` and `box`, [x0, y0, x1, y1] in the latest screenshot's pixels around the row, card or button
-  (at least {eye_check.MIN_SIDE} px each way, at most {eye_check.MAX_BOX[0]}x{eye_check.MAX_BOX[1]}). It reads
+- `looks` (only for a click or double_click at `at`): a local model looks at a part of the window just
+  before and right after the step, with no model turn, for what neither the tree nor `region_change` can tell
+  (a page drawn in a canvas). Give `state` and `box`, [x0, y0, x1, y1] in the latest screenshot's pixels around
+  the row, card or button, holding `at` (at least {eye_check.MIN_SIDE} px each way, at most {eye_check.MAX_BOX[0]}x{eye_check.MAX_BOX[1]}). It reads
   only these states: `ticked` / `not_ticked` (the checkbox in that row), `pending` / `not_pending` (that item
   is still waiting to be dealt with), `pressed` / `not_pressed` (that button is selected). It cannot tell
   unread, whether anything is left on the screen, whether a save, submit, download, drag or drawing worked, or
-  which toolbar icon is selected: check those yourself. With `looks` you can write the next steps after a
+  which toolbar icon is selected: check those yourself. A box that already shows the state is not clicked. With `looks` you can write the next steps after a
   click whose result you can predict, such as ticking each matching row you can see, then scrolling. When the
   local model cannot tell (it is loading, unsure, or has no picture), the plan stops there and says so: read
   the app once and go on.
@@ -762,6 +762,9 @@ def read_step(data: object, tree: str | None, *, eye: bool = False) -> Step:
     expect = _expect(data.get("expect"), eye)
     if expect.kind == LOOKS and kind not in ("click", "double_click"):
         raise InvalidStep("looks checks what a click did: only a click or double_click has one")
+    if expect.kind == LOOKS and at is None:
+        raise InvalidStep("looks needs the click placed with `at`: the tree gives no element's place, so the box "
+                          "could not be held to it")
     if expect.kind == LOOKS and at is not None and expect.box is not None:
         x0, y0, x1, y1 = expect.box
         if not (x0 <= at[0] <= x1 and y0 <= at[1] <= y1):

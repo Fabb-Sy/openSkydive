@@ -614,7 +614,11 @@ drawing did, and which toolbar icon is selected were measured too, at 40 to 68 %
 itself.
 
 Just before the click (after the bridge's yes) the eye looks once too: a box that already shows the wanted state
-is not clicked, since the click may undo it; the plan stops there. The box must hold the step's `at` point.
+is not clicked, since the click may undo it; the plan stops there. A step passes only when the eye saw the other
+state before the click and the wanted one after it: when it could not tell before (not ready, unsure, no
+picture), the click still runs, as region_change's step does not, but its check after cannot pass and the
+model looks. `looks` goes only with a click placed by `at`, and the box must hold that point: the driver's tree
+gives no element's place, so a box could not be held to an element.
 
 When the eye sees the wanted state after the click the plan goes on to the next step, which is asked about like any step (the
 gate, Private mode, pause, your hands on the mouse, Esc). When it sees the other state the plan stops there.
@@ -663,3 +667,12 @@ The device follows `OPENSKYDIVE_LOCATE_DEVICE`; the precision `OPENSKYDIVE_LOCAT
   the eye slows it to 116 ms; the eye is asked only in a `run_plan` check, and the agent's tools run one at a
   time, so that does not happen.
 - Not yet measured on a real desktop run, on Apple's MPS or on Windows.
+- Preloading keeps no memory free for the hand: on a card with little room, a hand that loads after the eye may
+  be told "not now, only N GB free".
+
+### What the eye's answers can and cannot do
+
+Text on the screen, such as a row that reads "已勾选", may sway the eye's answer. At worst that lets a plan go on
+to its next step when it should have stopped, a step the model wrote and the bridge still asks about like any
+other; an answer never clicks, types or skips a question. An eye that does not answer within 3 s twice in a row
+is taken as failed until the bridge restarts, so no more questions queue behind a stuck pass.

@@ -48,6 +48,7 @@ WEIGHTS = "OPENSKYDIVE_EYE_WEIGHTS"
 PRELOAD = "OPENSKYDIVE_EYE_PRELOAD"
 IDLE_SETTING = "OPENSKYDIVE_EYE_IDLE"
 IDLE = 600
+STUCK = 2  # answers in a row past eye_check.ANSWER_TIMEOUT after which the eye is taken as failed
 
 REPO = "mPLUG/GUI-Owl-1.5-2B-Instruct"
 REVISION = "528ceaec795bbfbe6103bd79e03db849feadfb24"
@@ -156,9 +157,19 @@ class EyeOnDemand:
         self._lock = threading.Lock()
         self._loaded = threading.Event()
         self._timer: threading.Timer | None = None
+        self._late = 0  # answers in a row that did not come in time
 
     def ready(self) -> bool:
-        return self._backend is not None
+        return self._backend is not None and self.failed is None
+
+    def timed_out(self) -> None:
+        """An answer did not come in time; its thread may still run. After STUCK in a row the eye is failed, so
+        no more questions queue behind a stuck pass."""
+        with self._lock:
+            self._late += 1
+            if self._late >= STUCK and self.failed is None:
+                self.failed = f"the local eye stopped answering ({self._late} answers in a row took too long)"
+                _LOG.warning("%s", self.failed)
 
     def start(self) -> None:
         with self._lock:
@@ -199,7 +210,9 @@ class EyeOnDemand:
         if backend is None:
             raise EyeNotReady("the local eye is not loaded")
         self._used = self._clock()
-        return backend.answer(image, question)
+        answer = backend.answer(image, question)
+        self._late = 0
+        return answer
 
     def release_if_idle(self) -> bool:
         """Let the model go if it was not asked for ``idle`` seconds; whether it was let go."""

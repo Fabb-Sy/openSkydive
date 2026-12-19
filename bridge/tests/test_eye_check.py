@@ -163,9 +163,13 @@ async def test_an_eye_that_does_not_answer_in_time_cannot_tell():
     async def never(function, *args):
         await asyncio.Event().wait()
 
-    found = await eye_verdict(Eye(), Frames(clock), "Chrome", (10, 20, 110, 60), "ticked", after=clock(),
+    eye = Eye()
+    eye.timeouts = 0
+    eye.timed_out = lambda: setattr(eye, "timeouts", eye.timeouts + 1)
+    found = await eye_verdict(eye, Frames(clock), "Chrome", (10, 20, 110, 60), "ticked", after=clock(),
                               clock=clock, sleep=clock.sleep, run=never, answer_timeout=0.01)
     assert found.state == UNKNOWN and "in time" in found.detail
+    assert eye.timeouts == 1  # the eye is told, so one that keeps hanging is marked failed
 
 
 async def test_without_a_picture_it_cannot_tell():

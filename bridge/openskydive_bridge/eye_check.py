@@ -173,6 +173,9 @@ async def _look(eye: Eye, frames, app, box, question: str, yes_wanted: bool, aft
     try:
         p_yes = float(await asyncio.wait_for(run(eye.answer, crop, QUESTIONS[question]), answer_timeout))
     except TimeoutError:
+        timed_out = getattr(eye, "timed_out", None)
+        if timed_out is not None:
+            timed_out()  # its thread still runs: an eye that keeps hanging is marked failed
         return Seen(UNKNOWN, "the local eye did not answer in time"), True
     except EyeNotReady:
         return Seen(UNKNOWN, "the local eye was let go while looking"), True

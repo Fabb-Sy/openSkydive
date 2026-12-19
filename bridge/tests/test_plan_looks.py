@@ -195,7 +195,9 @@ async def test_a_row_already_ticked_is_not_clicked_since_the_click_may_undo_it()
     assert outcome.records[0]["result"] == "already"
 
 
-async def test_an_eye_not_sure_before_the_step_leaves_it_to_the_check_after():
+async def test_a_state_not_seen_before_the_click_is_never_passed_by_a_match_after_it():
+    """The box may have shown the wanted state before (unseen: unsure), the click undone it, and the picture after
+    it come before the redraw: only "the other state before, the wanted one after" proves the step."""
     canvas = Canvas()
 
     class Unsure(Eye):
@@ -203,8 +205,28 @@ async def test_an_eye_not_sure_before_the_step_leaves_it_to_the_check_after():
             self.asked.append(question)
             return 0.5 if len(self.asked) == 1 else super().answer(image, question)
 
-    outcome = await runner(canvas, Unsure(), run=run_in_thread)(plan(tick(0)))
-    assert outcome.complete, outcome.text
+    outcome = await runner(canvas, Unsure(), run=run_in_thread)(plan(tick(0), tick(1)))
+    assert not outcome.complete and acts(canvas) == 1
+    assert "1. Tick row 1 -> ran; whether it took effect cannot be told" in outcome.text
+    assert "before the click" in outcome.text and outcome.records[0]["result"] == "cannot tell"
+
+
+async def test_an_eye_that_becomes_ready_only_after_the_click_cannot_pass_it():
+    canvas = Canvas()
+
+    class Late(Eye):
+        def ready(self):
+            return self.started > 0  # not ready for the look before the click; ready after it
+
+    outcome = await runner(canvas, Late(), run=run_in_thread)(plan(tick(0), tick(1)))
+    assert not outcome.complete and acts(canvas) == 1 and outcome.records[0]["result"] == "cannot tell"
+
+
+async def test_no_picture_before_the_click_cannot_pass_it_either():
+    canvas = Canvas()
+    outcome = await runner(canvas, Eye(), answers=["Not run: the run is paused."], run=run_in_thread)(
+        plan(tick(0), tick(1)))
+    assert not outcome.complete and acts(canvas) == 1 and outcome.records[0]["result"] == "cannot tell"
 
 
 @pytest.mark.parametrize("expect, why", [
@@ -220,6 +242,14 @@ async def test_an_eye_not_sure_before_the_step_leaves_it_to_the_check_after():
 def test_a_looks_check_must_ask_a_tested_question_about_a_box_of_sensible_size(expect, why):
     step = {"kind": "click", "title": "Tick", "at": [10, 10], "expect": expect}
     with pytest.raises(InvalidStep, match=why):
+        read_step(step, None, eye=True)
+
+
+def test_a_looks_check_goes_only_with_a_click_at_a_point():
+    """The tree gives no element positions, so a box could not be held to an element's place."""
+    step = {"kind": "click", "title": "Tick", "element": 9, "label": "7",
+            "expect": {"kind": LOOKS, "state": "ticked", "box": [0, 0, 100, 30]}}
+    with pytest.raises(InvalidStep, match="`at`"):
         read_step(step, None, eye=True)
 
 

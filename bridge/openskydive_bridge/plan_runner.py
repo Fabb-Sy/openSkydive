@@ -354,13 +354,14 @@ class PlanRun:
             record["result"] = "refused"
             raise _Stop(reply if isinstance(reply, str) else "stopped")
         picture_before = None
+        seen_before = eye_check.Seen(eye_check.UNKNOWN, "the eye did not look before the click")
 
         async def ready() -> None:
             # The picture a region_change compares with: after the bridge's yes, just before the step runs,
             # so a change while the question was open is not taken for the step's.
-            nonlocal picture_before
+            nonlocal picture_before, seen_before
             if step.expect.kind == eye_check.KIND:
-                await self._looks_before(app, step, record)
+                seen_before = await self._looks_before(app, step, record)
                 return
             picture_before = await self._picture_before(app, step, record)
 
@@ -409,7 +410,7 @@ class PlanRun:
             if step.expect.kind == REGION_CHANGE:
                 held, detail = await self._region_check(app, step, picture_before, record)
             elif step.expect.kind == eye_check.KIND:
-                held, detail = await self._looks_check(app, step, ran_at, record)
+                held, detail = await self._looks_check(app, step, ran_at, record, seen_before)
             else:
                 held, detail = await self._check(app, step, reply)
         except _Told:
@@ -552,27 +553,31 @@ class PlanRun:
             return False, f"{odd}, which this step did not expect"
         return True, detail
 
-    async def _looks_before(self, app: Selector, step: Step, record: dict) -> None:
+    async def _looks_before(self, app: Selector, step: Step, record: dict) -> "eye_check.Seen":
         """Just before a looks step (after the bridge's yes): a box that already shows the wanted state is not
         clicked. A click there may undo it, and a picture after it that came before the redraw would then pass.
-        The eye not sure, not ready or with no picture leaves the step to its check after it."""
+        What the eye saw is returned: only a box seen in the other state before the click can pass after it.
+        The eye not sure, not ready or with no picture does not stop the click (as region_change's picture
+        before does): its check after it then cannot tell, and the model looks."""
         call = eye_check.eye_verdict(self._eye, self._frames, app, step.expect.box, step.expect.state,
                                      after=float("-inf"), timeout=0.0, clock=self._clock, sleep=self._sleep,
                                      run=self._run)
         try:
             seen = await self._within_budget(asyncio.wait_for(call, eye_check.ANSWER_TIMEOUT + REGION_READ_TIMEOUT))
         except (TimeoutError, _DriverTimeout):
-            return
-        except Exception:  # noqa: BLE001 - the check after the step decides
-            return
+            return eye_check.Seen(eye_check.UNKNOWN, "the look before it did not finish in time")
+        except Exception as error:  # noqa: BLE001 - the check after the step cannot pass then
+            return eye_check.Seen(eye_check.UNKNOWN, f"the look before it failed ({type(error).__name__})")
         finally:
             call.close()
         if seen.state == eye_check.MATCH:
             record["result"] = "already"
             raise _Stop(f"not run: {seen.detail} already, before the step; clicking may undo it. Read the app and "
                         "decide whether the step is needed")
+        return seen
 
-    async def _looks_check(self, app: Selector, step: Step, ran_at: float, record: dict) -> tuple[bool, str]:
+    async def _looks_check(self, app: Selector, step: Step, ran_at: float, record: dict,
+                           before: "eye_check.Seen") -> tuple[bool, str]:
         """The local eye on the step's box, in pictures taken after it ran (``eye_check``).
 
         Cannot tell (the eye loading, failed, unsure, no picture) ends the plan as region_change's "cannot tell"
@@ -600,6 +605,12 @@ class PlanRun:
             raise _Told(told(Verdict(UNKNOWN, seen.detail)))
         if seen.state == eye_check.MISMATCH:
             return False, seen.detail
+        if before.state != eye_check.MISMATCH:
+            # The box may have shown the wanted state before, the click undone it, and this picture come before
+            # the redraw: only the other state before and the wanted one after prove the step.
+            record["result"] = "cannot tell"
+            raise _Told(told(Verdict(UNKNOWN, f"{seen.detail} after the click, but before the click the local "
+                                              f"eye could not tell its state ({before.detail})")))
         tree_before = self._tree
         tree = await self._read(app)
         odd = None if tree_before is None else surprise(window_state(tree_before), window_state(tree))
