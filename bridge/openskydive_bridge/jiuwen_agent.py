@@ -101,13 +101,12 @@ def area_possible(env, system: str | None = None) -> bool:
 
 def local_eye(env):
     """The local eye for run_plan's looks checks (eye_model), or None where it is off or cannot run here."""
-    from .eye_model import Unavailable, choose, preload
+    from .eye_model import Unavailable, choose
 
     eye = choose(env)
     if isinstance(eye, Unavailable):
         _LOG.info("run_plan's looks check is not offered: %s", eye.reason)
         return None
-    preload(env, eye)
     return eye
 
 
@@ -120,6 +119,7 @@ class JiuwenAgent(RealAgent):
         self._log_folder = folder(env)
         self._run_log = RunLog.off()
         self._steering = Steering()
+        self._eye = None  # the local eye for run_plan's looks checks, once built, where it is on and can run
 
     def steer(self, text: str) -> bool:
         """A new instruction for the run going on: read at its next model call. False when none is going."""
@@ -173,6 +173,10 @@ class JiuwenAgent(RealAgent):
                 started = log.now()
                 await self._built()  # off the event loop: a pause or a stop during it is heard (RealAgent._built)
                 log.mark("agent_built", ms=log.ms_since(started))
+            if self._eye is not None:
+                # In the background, without holding up the task: a looks check before the eye is ready cannot
+                # tell and stops the plan, and the load takes 9 to 30 s. Nothing happens once it is loaded.
+                self._eye.start()
             answer = await super().run(query, conversation_id, on_event, authorize)
             # Instructions that came after the last model call: the next turn of the same run.
             while left := self._steering.take():
@@ -251,7 +255,7 @@ class JiuwenAgent(RealAgent):
             look=self._looked, **self._agreement_hooks())
         self._offers_watch = any(getattr(getattr(tool, "card", None), "name", None) == "watch_and_click"
                                  for tool in local)
-        eye = local_eye(self._env)
+        eye = self._eye = local_eye(self._env)
         options = {
             "card": card,
             "tools": [*toolkit.tools,

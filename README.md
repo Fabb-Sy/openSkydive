@@ -15,6 +15,7 @@ https://github.com/user-attachments/assets/86c48cc8-d33d-4a9b-8b21-6c6cd51c13e8
 <p align="center">
   <b><a href="#download">Download</a></b> ·
   <a href="#what-it-can-do">Demos</a> ·
+  <a href="#openskydive-vs-traditional-computer-use-agents">vs. traditional agents</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#openskydive-vs-openai-skydive">Compare with OpenAI Skydive</a> ·
   <a href="#frequently-asked-questions">FAQ</a> ·
@@ -67,11 +68,66 @@ and screenshots, then clicks and types through those drivers. You pick the model
 Its harness is described in [Towards Hyper Agents for Long-Horizon Computer Use](https://arxiv.org/abs/2611.36988)
 (Yu et al., 2026).
 
+## openSkydive vs. traditional computer-use agents
+
+A traditional computer-use agent calls the model once for every click or keystroke: take a screenshot, ask the
+model, act, and again. openSkydive's agent can carry out several steps in one model call, and with the
+[local model](#the-agent-and-the-local-model-opt-in) installed it clicks a moving target by itself. Below, the left
+side is openSkydive's classic agent ([v1](docs/jiuwen-agent.md#the-classic-agent-v1)), which works the traditional
+way. The right side is openSkydive's agent. Both use Claude Haiku 5.5 through OpenRouter.
+
+<p align="center"><img src="assets/demo/vs-click-test.gif" width="100%" alt="Side by side on Linux: the traditional agent clicks a moving blue square 10 times in one minute, openSkydive 218 times."></p>
+
+<p align="center"><sub>Click the blue square every time it moves. In one minute: 10 clicks for the traditional agent, 218 for openSkydive. Sped up 3.5 times. In repeated runs on Linux: 11 to 13 against 199 to 221.</sub></p>
+
+<p align="center"><img src="assets/demo/vs-inbox.gif" width="100%" alt="Side by side on macOS: both agents archive the unread tickets in a 40-ticket inbox; openSkydive finishes first."></p>
+
+<p align="center"><sub>Archive every unread ticket in a 40-ticket inbox. openSkydive: 57 seconds and 11 model calls. The traditional agent: 98 seconds and 18 model calls. One run each, sped up. Over repeated runs the gap changes, and on macOS it closes: see Benchmarks.</sub></p>
+
+More runs and the method are in [Benchmarks](docs/benchmarks.md#results-at-a-glance).
+
 ## What it can do
+
+These are recordings of the real agent with Claude Haiku 5.5 through OpenRouter. Parts are sped up, and the key
+moments are held and enlarged. In some takes the recording script answered the agent's question in the person's
+place.
+
+<table>
+  <tr>
+    <th width="50%">Say what you want done</th>
+    <th width="50%">Ask before paying</th>
+  </tr>
+  <tr>
+    <td><img src="assets/demo/real-hotkey-form.gif" width="100%" alt="Option+Space opens the bar, the task is typed, the screen edge turns blue while the agent fills in a form, and it asks before it submits."></td>
+    <td><img src="assets/demo/real-ask-first.gif" width="100%" alt="The agent fills in a supplier payment and asks Pay invoice INV-2041 before it presses Pay now."></td>
+  </tr>
+  <tr>
+    <td>Press ⌥Space and type the task. The screen edge is blue while the agent works and amber while it waits for you.</td>
+    <td>Before it pays, sends or deletes, the agent asks and waits for your answer.</td>
+  </tr>
+  <tr>
+    <th>Touch the mouse to pause</th>
+    <th>Driven by Claude Code over MCP</th>
+  </tr>
+  <tr>
+    <td><img src="assets/demo/real-pause-stop.gif" width="100%" alt="The person moves the mouse, the agent pauses, resumes when asked, and Esc Esc stops it."></td>
+    <td><img src="assets/demo/real-mcp.gif" width="100%" alt="Claude Code fills in a form through openSkydive's MCP tools, and Esc Esc stops its second task."></td>
+  </tr>
+  <tr>
+    <td>Move the mouse or press a key and the agent pauses. Resume when you are ready. Esc Esc stops it.</td>
+    <td>Claude Code starts tasks through openSkydive's MCP tools. Esc Esc stops them too.</td>
+  </tr>
+</table>
+
+<p align="center"><img src="assets/demo/real-everyday.gif" width="100%" alt="Five everyday tasks on Linux: archive unread mail, work out 12 times 7 in a calculator, fill in and submit a form, download a report when it is ready, and draw and drag on a whiteboard."></p>
+
+<p align="center"><sub>Not just clicking squares: an inbox, a calculator, a form, a report download and a whiteboard, on Linux. Sped up.</sub></p>
+
+### Longer workflows (scripted)
 
 Each clip is a short slice of a long workflow from [OSWorld 2.0](https://osworld-v2.xlang.ai/), a benchmark of
 computer-use tasks. These are scripted demos. The steps play from a script in `scripts/demo-grid/`. The pill is drawn
-larger than in the app so it stays readable. Recordings of the real agent will replace them.
+larger than in the app so it stays readable.
 
 <table>
   <tr>

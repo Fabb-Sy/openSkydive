@@ -285,6 +285,8 @@ body {
 /* Text on the left, "Show the rest" at the right end: never where Allow, the first answer button, appears below. */
 .scroll-hint { align-self: stretch; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--amber); }
 .scroll-hint-text { flex: 1; min-width: 0; }
+/* Read by screen readers only: the scroll hint's words, kept in place so the same words are not said twice. */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .scroll-hint .show-rest { flex: none; margin-left: auto; height: 28px; padding: 0 10px; font-size: 12px; }
 .scroll-hint .show-rest:disabled { opacity: 0.45; cursor: default; }
 .detail { font-size: 13px; color: var(--meta); }

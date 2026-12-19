@@ -1,8 +1,12 @@
 """The jiuwen agent's own rails. They need openJiuwen and computer-use, so import this module only once they load."""
 
+import json
+
 from computer_use_agent.history import compact_observations, compact_screenshots, trim_screenshots, trim_tool_text
 from computer_use_agent.rails import ComputerUseRail
 from openjiuwen.core.single_agent.rail.base import AgentRail
+
+from .code_loop import BATCH_HINT, batches_input
 
 
 class HintRail(AgentRail):
@@ -28,6 +32,7 @@ class HintRail(AgentRail):
 
     async def after_tool_call(self, ctx):
         await self._hints.after_tool_call(ctx)
+        _hint_run_plan(ctx)
 
     async def before_model_call(self, ctx):
         if not self._turn_begins or ctx.context is None:
@@ -45,6 +50,28 @@ class HintRail(AgentRail):
         if changed:
             ctx.context.set_messages(messages)
             self.compacted_turns += 1
+
+
+def _hint_run_plan(ctx) -> None:
+    """After a computer_use call whose code sent two or more clicks or keys to one app, a note to use run_plan next
+    time. Only words added to the call's reply: the code ran as written, through every check (gate, scope, pause,
+    the person's hands), and nothing is held back or rewritten. Not after a call that was refused or held back
+    (the authorize rail's ``_skip_tool``, or a reply that starts "Not run", as other refusals do) or stopped (a pause, a stop, the time limit), whose code did not finish."""
+    inputs = getattr(ctx, "inputs", None)
+    if getattr(inputs, "tool_name", None) != "computer_use" or (getattr(ctx, "extra", None) or {}).get("_skip_tool"):
+        return
+    message = getattr(inputs, "tool_msg", None)
+    if message is None or not isinstance(message.content, str) or message.content.startswith(("Not run", "Stopped")):
+        return
+    args = getattr(inputs, "tool_args", None)
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            return
+    code = args.get("code") if isinstance(args, dict) else None
+    if isinstance(code, str) and batches_input(code):
+        message.content += "\n\n" + BATCH_HINT
 
 
 class TimingRail(AgentRail):

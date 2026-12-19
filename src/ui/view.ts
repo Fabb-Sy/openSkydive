@@ -746,6 +746,18 @@ class Panel {
   private readonly askFoot: HTMLElement;
   private readonly scrollHint: HTMLElement;
   private readonly scrollHintText: HTMLElement;
+  /**
+   * What a screen reader is told about scrolling: a live region that stays in the footer, so the hint coming and going
+   * with the same words (a part only waiting in view, then leaving) is not said again; only new words are.
+   */
+  private readonly scrollHintSaid: HTMLElement;
+  /** The question the words in `scrollHintSaid` are about. */
+  private scrollHintSaidFor = "";
+  /**
+   * The question whose Show the rest had the keyboard focus when its hint went for a while: it gets the focus back when
+   * the hint comes back for that same question, never for another.
+   */
+  private showRestFocusLentFor = "";
   private readonly showRest: HTMLButtonElement;
   private readonly body: HTMLElement;
   private readonly seenParts: SeenParts;
@@ -828,7 +840,8 @@ class Panel {
       if (this.last !== null) this.updateSteps(this.last, isRunning(this.last.phase));
       this.seenParts.relook();
     });
-    this.question = el("p", { class: "question", "data-part": "question" });
+    // Focusable only from code: where the keyboard focus goes when Show the rest goes, never an answer button.
+    this.question = el("p", { class: "question", "data-part": "question", tabindex: "-1" });
     this.questionBlock = new AskBlock("question-block", BRIDGE_LABEL, this.question);
     this.pictureMissing = el("p", { class: "picture-missing", "data-part": "picture-missing", role: "alert" }, [PICTURE_MISSING]);
     this.screenText = new AskBlock("screen-text", SCREEN_TEXT_LABEL, el("ul", { class: "screen-lines" }));
@@ -838,12 +851,11 @@ class Panel {
     // end from where Allow appears, and the line goes when Allow comes, so pressing it again never lands on Allow.
     this.showRest = el("button", { type: "button", class: "btn show-rest", "data-part": "show-rest" }, [SHOW_REST]);
     this.showRest.addEventListener("click", () => this.showUnseen());
-    this.scrollHintText = el("span", { class: "scroll-hint-text" });
-    this.scrollHint = el("div", { class: "scroll-hint", "data-part": "scroll-hint", role: "status" }, [
-      this.scrollHintText,
-      this.showRest,
-    ]);
-    this.askFoot = el("div", { class: "ask-foot", "data-part": "ask-foot" }, [this.askButtons.node]);
+    // The visible words are hidden from screen readers, which hear them from `scrollHintSaid` instead.
+    this.scrollHintText = el("span", { class: "scroll-hint-text", "aria-hidden": "true" });
+    this.scrollHint = el("div", { class: "scroll-hint", "data-part": "scroll-hint" }, [this.scrollHintText, this.showRest]);
+    this.scrollHintSaid = el("p", { class: "sr-only", "data-part": "scroll-hint-said", role: "status" });
+    this.askFoot = el("div", { class: "ask-foot", "data-part": "ask-foot" }, [this.askButtons.node, this.scrollHintSaid]);
     this.ask = el("div", { class: "ask", "data-part": "ask" }, [
       this.questionBlock.node,
       this.pictureMissing,
@@ -1120,13 +1132,34 @@ class Panel {
     // Not while every part not yet seen is in view and only waiting out SEEN_AFTER_MS: there is nothing to scroll to.
     const shown =
       withheld && this.seenParts.hasLooked(confirm.id) && this.seeing.hidden?.() !== true && !this.seenParts.onlyWaiting();
+    // Nothing about scrolling is left to read once Allow is offered or the question has gone.
+    if (!withheld || confirm.id !== this.scrollHintSaidFor) {
+      setText(this.scrollHintSaid, "");
+      this.scrollHintSaidFor = withheld ? confirm.id : "";
+      this.showRestFocusLentFor = "";
+    }
     if (!shown) {
-      if (this.scrollHint.parentNode !== null) this.scrollHint.remove();
+      if (this.scrollHint.parentNode !== null) {
+        const focused = this.scrollHint.contains(this.node.ownerDocument.activeElement);
+        this.scrollHint.remove();
+        // Not left on the page, and not moved to an answer button: a second Enter must not answer. preventScroll, as
+        // a scroll would change what is in view.
+        if (focused) this.question.focus({ preventScroll: true });
+        this.showRestFocusLentFor = focused && withheld ? confirm.id : "";
+      }
       return;
     }
     const delta = this.towardUnseen();
-    setText(this.scrollHintText, scrollHint(confirm.allow || "Allow", delta < 0 ? "up" : delta > 0 ? "down" : ""));
-    if (this.scrollHint.parentNode !== this.askFoot) this.askFoot.insertBefore(this.scrollHint, this.askButtons.node);
+    const words = scrollHint(confirm.allow || "Allow", delta < 0 ? "up" : delta > 0 ? "down" : "");
+    setText(this.scrollHintText, words);
+    setText(this.scrollHintSaid, words);
+    if (this.scrollHint.parentNode !== this.askFoot) {
+      this.askFoot.insertBefore(this.scrollHint, this.askButtons.node);
+      if (this.showRestFocusLentFor === confirm.id && this.node.ownerDocument.activeElement === this.question) {
+        this.showRest.focus({ preventScroll: true });
+      }
+      this.showRestFocusLentFor = "";
+    }
     // Disabled only when nothing can be scrolled towards a part not yet seen.
     if (this.showRest.disabled !== (delta === 0)) this.showRest.disabled = delta === 0;
   }

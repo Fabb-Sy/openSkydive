@@ -587,3 +587,26 @@ async def test_a_cut_run_plan_step_is_told_as_a_step_and_keeps_the_model_on_run_
     out = await running
     assert out.note.startswith("Stopped: the user paused the task while this run_plan step ran.")
     assert "send the rest of the plan again from this step" in out.note
+
+
+@pytest.mark.parametrize("code, batched", [
+    ("app = computer.app('Chrome')\nfor y in (120, 160):\n    app.click(at=app.point((190, y)))", True),
+    ("app.click(element=3)\napp.click(element=4)", True),
+    ("app.press_key('tab')\napp.press_key('tab')", True),
+    ("app.click(element=3)", False),
+    ("app.click(element=3)\napp.read()", False),
+    ("a = computer.app('Mail'); b = computer.app('Notes')\na.click(element=1)\nb.click(element=2)", False),
+    ("app.scroll(at=(10, 10), dy=-3)\napp.scroll(at=(10, 10), dy=-3)", False),  # reading a list, not a plan
+    ("app.drag((1, 1), (5, 5))\napp.drag((5, 5), (9, 9))", False),  # run_plan has no drag
+    ("app.click(element=3", False),  # unreadable: the driver answers it
+    ("app.right_click(element=3)\napp.click(element=9)", False),  # a right-click and a menu pick: a plan stops there
+    ("app.perform_action(element=3)\napp.invoke(element=4)", False),  # no run_plan step does these
+    ("computer.app('Chrome').click(element=1)\ncomputer.app('Chrome').click(element=2)", True),
+    ("row = app.element(3)\nrow.click()\nrow.click()", False),  # not an app handle
+    ("rows = [1, 2]\nfor r in rows:\n    r.click()", False),
+    ("# app.click(element=1)\n# app.click(element=2)\nprint('app.click(element=3)')", False),
+])
+def test_two_clicks_or_keys_in_one_app_are_a_batch_run_plan_would_check(code, batched):
+    from openskydive_bridge.code_loop import batches_input
+
+    assert batches_input(code) is batched

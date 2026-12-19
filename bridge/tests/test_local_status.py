@@ -222,3 +222,210 @@ def test_other_folders_keep_their_last_part_and_urls_stay() -> None:
     assert without_paths(f"see {GUIDE}", nowhere) == f"see {GUIDE}"
     assert without_paths("on darwin/arm64", nowhere) == "on darwin/arm64"
     assert without_paths("in ~/.cache/openskydive/locate", nowhere) == "in ~/.cache/openskydive/locate"
+
+
+@pytest.mark.parametrize("said", [
+    "/Users/张三/x.txt 是张三的文件", "张三的文档在 /home/张三/文档/a.txt", r"C:\Users\王小明\桌面\a.txt（王小明）",
+    r"C:\Users\王小明\a.txt 和 D:\备份\王小明的照片\b.jpg", "/Users/张三/x 请发给张三丰",
+])
+def test_a_chinese_name_is_left_out_again_with_no_space_around_it(said) -> None:
+    # Chinese is written without spaces between words: the name shows again inside a run of other characters.
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, "/nobody"), _no_paths(said, "/nobody")):
+        assert "张三" not in left and "王小明" not in left, (said, left)
+
+
+@pytest.mark.parametrize(("said", "gone"), [
+    ("/home/Ann Smith/x.txt, sent by AnnSmith", "annsmith"), (r"C:\Users\zhang.san\x and zhangsan@mail", "zhangsan"),
+    (r"C:\Users\ann_smith\x; annsmith", "annsmith"), ("/Users/ann-marie/x then annmarie", "annmarie"),
+])
+def test_a_names_words_written_run_together_are_left_out_too(said, gone) -> None:
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, "/nobody"), _no_paths(said, "/nobody")):
+        assert gone not in left.lower(), (said, left)
+
+
+@pytest.mark.parametrize(("home", "said"), [
+    ("/var/lib/ann", "/var/lib/ann/x; the owner is ann"), ("/data/staff/ann/", "see /data/staff/ann/x and ann again"),
+    (r"D:\Profiles\ann", r"D:\Profiles\ann\x and ann"), (r"\\srv\profiles$\ann", r"\\srv\profiles$\ann\x for ann"),
+    ("/var/lib/张三", "/var/lib/张三/x 张三的"),
+])
+def test_this_machines_home_outside_the_usual_folders_leaves_its_name_out_too(home, said) -> None:
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, home), _no_paths(said, home)):
+        assert "ann" not in left.lower() and "张三" not in left, (home, said, left)
+
+
+@pytest.mark.parametrize("home", ["/", "C:\\", "", "/home/c"])
+def test_a_home_with_no_name_or_a_drive_letter_for_one_leaves_drive_paths_to_their_rule(home) -> None:
+    from openskydive_bridge.watch_area import _no_paths
+
+    said = r"/srv/x and C:\Windows\System32\drivers\etc\hosts"
+    for left in (without_paths(said, home), _no_paths(said, home)):
+        assert "Windows" not in left and "~:" not in left and "srv" not in left, (home, left)
+
+
+@pytest.mark.parametrize("said", ["cd ~ann/projects now", "'~ann/x'", r"~ann\x here", "~张三/文档", "(~ann/x)"])
+def test_a_users_home_written_with_a_tilde_and_their_name_leaves_the_name_out_of_the_path(said) -> None:
+    # The name is left out of the path only: "~half/full" and "~ms/frame" are written the same way, so a word
+    # after "~" is never taken out all over the text.
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, "/nobody"), _no_paths(said, "/nobody")):
+        assert "ann" not in left.lower() and "张三" not in left, (said, left)
+
+
+@pytest.mark.parametrize(("said", "kept"), [
+    ("took ~half/full time; half done", "half done"), ("rate ~ms/frame, 12 ms", "12 ms"),
+    (r"C:\Temp\~tmp\a.bin failed; tmp is full", "tmp is full"), ("/x/~cache/y; the cache is cold", "the cache is cold"),
+])
+def test_a_word_after_a_tilde_is_not_taken_out_elsewhere(said, kept) -> None:
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, "/nobody"), _no_paths(said, "/nobody")):
+        assert kept in left, (said, left)
+
+
+@pytest.mark.parametrize("said", [".~a" * 20000, "=~ab" * 20000, "~" + "a" * 60000, " ~a.b" * 12000])
+def test_a_long_run_of_tildes_is_scrubbed_in_well_under_a_second(said) -> None:
+    import time
+
+    from openskydive_bridge.watch_area import _no_paths
+
+    for scrub in (lambda text: without_paths(text, "/nobody"), lambda text: _no_paths(text, "/nobody")):
+        began = time.monotonic()
+        scrub(said)
+        assert time.monotonic() - began < 1.0, said[:20]
+
+
+@pytest.mark.parametrize(("home", "said"), [
+    ("/var/lib/openskydive", f"see {GUIDE}; set OPENSKYDIVE_AGENT=classic"), ("/srv/agent", "the agent and the model"),
+    ("/root", "the root cause"), ("/data", "the app data"), (r"D:\agent", "the agent and the model"),
+])
+def test_a_home_outside_the_usual_folders_takes_no_word_unless_the_home_itself_is_in_the_text(home, said) -> None:
+    from openskydive_bridge.watch_area import _no_paths
+
+    assert _no_paths(said, home) == _no_paths(said, "/nobody") and without_paths(said, home) == without_paths(said, "/nobody")
+
+
+@pytest.mark.parametrize("home", ["/var/lib/openskydive", "/srv/agent", "/root", "/data"])
+def test_this_files_cases_hold_whatever_this_machines_home_is(home, monkeypatch) -> None:
+    # _no_paths and status take this machine's home when given none: the cases above must not depend on it.
+    monkeypatch.setenv("HOME", home)
+    monkeypatch.setenv("USERPROFILE", home)
+    test_the_classic_agent_comes_first_even_when_both_tools_could_be_offered()
+    test_a_misspelt_agent_is_named_as_the_bridge_names_it()
+    from openskydive_bridge.watch_area import _no_paths
+
+    for said in (f"see {GUIDE}", "OPENSKYDIVE_AGENT=classic", "the agent and the model", "root cause", "app data"):
+        assert _no_paths(said) == _no_paths(said, "/nobody") and without_paths(said) == without_paths(said, "/nobody"), (home, said)
+
+
+@pytest.mark.parametrize(("said", "names"), [
+    ("/Users/ann/x 是ann的文件", ["ann"]), ("/home/zhangsan/x zhangsan的文件", ["zhangsan"]),
+    (r"C:\Users\Ann Smith\x 请发给AnnSmith谢谢", ["ann", "smith"]), ("/Users/张San/x and 张san", ["张san"]),
+    ("/Users/ann/x and ＡＮＮ", ["ann", "ａｎｎ"]), ("/Users/Ａｎｎ/x and Ann", ["ann", "ａｎｎ"]), ("/Users/Jose\u0301/x and Jose\u0301", ["josé", "jose\u0301"]),
+    ("/Users/김철수/x 김철수의 파일", ["김철수"]), ("/home/สมชาย/x ของสมชายครับ", ["สมชาย"]),
+    ("/Users/ﾔﾏﾀﾞ/x ﾔﾏﾀﾞさん", ["ﾔﾏﾀﾞ"]),
+])
+def test_a_name_glued_to_other_scripts_or_written_another_way_is_left_out(said, names) -> None:
+    import unicodedata
+
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, "/nobody"), _no_paths(said, "/nobody")):
+        folded = unicodedata.normalize("NFC", left).lower()
+        assert not any(unicodedata.normalize("NFC", name) in folded for name in names), (said, left)
+
+
+@pytest.mark.parametrize("said", ["about ~2 GB at ~/x", "~/.cache/x is ~5 MB", "use ~ for home, ~200/s"])
+def test_a_tilde_before_a_number_or_alone_takes_no_name(said) -> None:
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, "/nobody"), _no_paths(said, "/nobody")):
+        for word in ("GB", "MB", "home", "about", "use"):
+            assert (word in left) == (word in said), (said, left)
+
+
+@pytest.mark.parametrize(("said", "gone"), [
+    (" ".join(f"/home/u{n:04d}x{chr(97 + n % 26)}/f 张{n % 50}三" for n in range(3000)), "u0042x"),
+    (" ".join(f"/home/{chr(0x4E00 + n)}{chr(0x5000 + n)}/f 是{chr(0x4E00 + n)}{chr(0x5000 + n)}的" for n in range(4000)),
+     chr(0x4E00 + 42) + chr(0x5000 + 42)),
+])
+def test_many_different_user_names_in_a_long_text_are_scrubbed_in_well_under_a_second(said, gone) -> None:
+    import time
+
+    from openskydive_bridge.watch_area import _no_paths
+
+    said = said[:100_000]
+    for scrub in (lambda text: without_paths(text, "/nobody"), lambda text: _no_paths(text, "/nobody")):
+        began = time.monotonic()
+        left = scrub(said)
+        assert time.monotonic() - began < 1.0
+        assert gone not in left
+
+
+@pytest.mark.parametrize(("home", "said"), [
+    ("/Users/ann/Library/Containers/com.x.app/Data", "no data for ann"), ("/Users/ann/Documents", "the owner is ann"),
+    (r"C:\Users\ann\AppData\Roaming", "the owner is ann"), ("/home/ann/.local/share", "the owner is ann"),
+])
+def test_a_home_inside_a_users_folder_gives_that_users_name_not_its_last_folder(home, said) -> None:
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, home), _no_paths(said, home)):
+        assert "ann" not in left and left.startswith(said.split(" ann")[0].split()[0]), (home, left)
+    assert "data" in without_paths("no data for ann", "/Users/ann/Library/Containers/com.x.app/Data")
+
+
+@pytest.mark.parametrize(("home", "said", "kept"), [
+    ("/data", "/database/x and data", "and data"), ("/root", "/rootfs/x; the root cause", "the root cause"),
+    ("/data", "/srv/data/x and app data", "app data"),
+])
+def test_a_home_outside_the_usual_folders_counts_only_as_a_whole_path(home, said, kept) -> None:
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, home), _no_paths(said, home)):
+        assert kept in left, (home, said, left)
+
+
+@pytest.mark.parametrize(("home", "said"), [
+    ("D:/Profiles/ann", r"D:\Profiles\ann\x for ann"), (r"D:\Profiles\ann", "D:/Profiles/ann/x for ann"),
+    ("/var/lib/Jos\u00e9", "/var/lib/Jose\u0301/x for Jose\u0301"), ("/var/lib/ann", "/var/lib/ann; ann"),
+    ("/var/lib/ann", "file:///var/lib/ann/x for ann"), ("/var/lib/ann", "/private/var/lib/ann/y ann"),
+    ("/var/lib/ann", "-L/var/lib/ann/lib ann"),
+])
+def test_a_home_outside_the_usual_folders_is_found_with_either_slash_and_composed(home, said) -> None:
+    import unicodedata
+
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, home), _no_paths(said, home)):
+        folded = unicodedata.normalize("NFC", left).lower()
+        assert "ann" not in folded and "josé" not in folded, (home, said, left)
+
+
+@pytest.mark.parametrize("said", ["scp host:~ann/x.txt .", "cc -I~ann/include x.c", "./~ann/x", "a~ann/y"])
+def test_a_tilde_home_glued_to_a_flag_a_host_or_a_folder_leaves_the_name_out_of_the_path(said) -> None:
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, "/nobody"), _no_paths(said, "/nobody")):
+        assert "ann" not in left, (said, left)
+
+
+@pytest.mark.parametrize("size", [400_000])
+def test_many_user_names_sharing_a_start_stay_quick(size) -> None:
+    # The alternation of names keeps its shared start ("user..."): a full-width copy of each name, added only when
+    # the text has full-width letters, must not break that.
+    import time
+
+    from openskydive_bridge.watch_area import without_user_folders
+
+    said = " ".join(f"/home/user{chr(97 + n % 26)}{chr(97 + n // 26 % 26)}{chr(97 + n // 676 % 26)}q/f some words"
+                    for n in range(30000))[:size]
+    began = time.monotonic()
+    left = without_user_folders(said)
+    assert time.monotonic() - began < 0.5
+    assert "useraaaq" not in left

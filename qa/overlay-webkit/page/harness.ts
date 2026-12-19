@@ -129,6 +129,11 @@ const qa = {
       allow: box(allow ?? null),
     };
   },
+  /** Where the keyboard focus is: the focused element's data-part, or its tag when it has none. */
+  focused: () => {
+    const at = document.activeElement;
+    return at?.getAttribute("data-part") ?? at?.tagName.toLowerCase() ?? null;
+  },
   /** Presses "Show the rest", as a click does. */
   showRest: () => {
     const rest = root.querySelector<HTMLButtonElement>('[data-part="show-rest"]');
