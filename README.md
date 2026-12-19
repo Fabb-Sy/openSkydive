@@ -531,6 +531,10 @@ in Settings → Updates → *Check for updates*.
 - **Notes for one app** stay on your computer and go to the model provider only with a request for that app.
   In Private mode only the shared app's notes are sent.
 - **History** stays on your computer and keeps no screenshots. Private mode writes nothing to it.
+- **Demo recordings** are opt-in developer files. Running the Linux demo with `--record-cassettes`
+  sends synthetic tasks to OpenRouter and writes model replies and request fingerprints under
+  `qa/demo/cassettes/`. These replies may quote screen text. Review them before sharing.
+  Replay uses a local server and does not call a model service.
 - **Run logs** of the agent stay on your computer: one JSONL file per task, the latest 20, in the `runs` folder of
   openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings and step kinds, not your task, window titles, trees or code; typed
   text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off.

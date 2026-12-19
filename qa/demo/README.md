@@ -83,6 +83,59 @@ python3 qa/demo/selftest_platform.py   # the Windows/Linux layer and the key rel
 
 Node 22 or later and Google Chrome (headless, a throwaway profile; `DEMO_CHROME` overrides the path).
 
+## Replay on Linux X11
+
+Use an isolated Ubuntu 24.04 account with no running Calculator. Match the `demo-replay` job in
+`.github/workflows/tests.yml` for packages, fonts and the Chrome for Testing 160.0.8195.19 binary.
+In particular, keep Noto, Cantarell and Ubuntu fonts installed. Use `DEMO_BROWSER` to point to
+that binary. Only where the Chrome sandbox is unavailable, use `DEMO_BROWSER_NO_SANDBOX=1`
+inside a disposable container. Run `scripts/setup-agent.sh` and `scripts/build-screen-stream.sh`
+in the checkout to test. No key is required for replay.
+
+```sh
+bridge/.venv/bin/python qa/demo/selftest_cassette.py
+for item in calc form whiteboard export inbox; do
+  xvfb-run -a -s "-screen 0 1920x1080x24 +extension Composite" dbus-run-session -- sh -ec "
+    openbox &
+    sleep 1
+    bridge/.venv/bin/python qa/demo/run_cassettes.py --item $item" || exit 1
+done
+```
+
+For one item use `for item in calc; do`. Each item has a separate X server, D-Bus session and
+desktop menu with Calculator installed. The driver also sees running apps. Form uses loopback
+port 18437 and the demo server uses 18438. Export spaces replies two seconds apart to preserve
+the time the real model took while the page was preparing the download.
+
+The worker runs this checkout's jiuwen
+agent without local models, one cold run per item, seed 12. It uses the demo pages' scores,
+the form server's state and Calculator's accessible display (84). Replay sends model requests
+to loopback only. It tests how the product acts on recorded replies. It cannot assess how a
+live model would react to a different picture.
+
+Each JSONL row holds one SHA-256 request fingerprint, the reply body and an SSE flag.
+Provider signatures, service IDs and usage are stripped. The first row also stores the confirmation count.
+The fingerprint covers the model, tools and schemas, tool choice, streaming flag, system
+prompt and ordered messages. Message IDs, tool call IDs and message timestamps are omitted.
+UTC timestamps ending in Z and temporary /tmp/qa-demo-*/ directory names in messages are
+normalized, as are the 32 random hex digits in Linux driver application selectors in tool results
+and image captions. A recorded browser selector uses a placeholder. Replay resolves it only
+when the driver's window headers identify a single Chrome for Testing instance. The caller's
+tool name, code, target and arguments still matter. Inline images contribute their position
+and pixel dimensions only. A changed
+fingerprint or an extra or missing call fails the run with “大模型看到的内容变了，需要用真模型重录”.
+Check the change before recording again.
+
+### Refresh a cassette
+
+Use the same browser build, fonts, Linux environment and Xvfb command on an isolated machine
+outside CI. Only use synthetic demo data. With explicit spending approval, supply
+`OPENROUTER_API_KEY` through the local environment or use the loopback relay below for a remote
+machine. Append `--record-cassettes` after `--item $item` in the loop. Limit the loop to the
+items to refresh. Recording calls the default model and incurs charges.
+Review the replies for private data, paths, credentials and usernames before committing
+`qa/demo/cassettes/*.jsonl`. Replay again without the recording flag or credentials.
+
 ## On the desktop
 
 Preconditions are qa/live's (run `python3 qa/live/run.py --preflight-only` first), plus the local model's

@@ -15,7 +15,7 @@ from unittest.mock import patch
 from PIL import Image
 
 import model_proxy
-from cassette import clean_reply, Tape, fingerprint, replay_handler, RERECORD
+from cassette import browser_id, clean_reply, Tape, fingerprint, replay_handler, RERECORD
 
 REQ = dict(model="fixture", messages=[dict(role="system", content="synthetic prompt")],
            tools=[dict(function=dict(description="choose a fruit", parameters={"type": "object"}))])
@@ -114,6 +114,23 @@ class Tests(unittest.TestCase):
         kept = json.loads(result)["choices"][0]["message"]
         self.assertEqual(kept["content"], "visible")
         self.assertEqual(kept["tool_calls"][0]["function"], message["tool_calls"][0]["function"])
+
+    def test_window_selector(self):
+        def header(app, char):
+            return f"""Window 0: "Chrome", App: "{app}"; computer.app('application:{char * 32}').read(window=0)."""
+        def request(text):
+            return {"messages": [{"role": "tool", "content": text}]}
+        chrome = header("Google Chrome for Testing", "a")
+        self.assertEqual(browser_id(request(chrome)), "application:" + "a" * 32)
+        with self.assertRaises(ValueError):
+            browser_id(request(header("Calculator", "a") + "\nbody: Google Chrome for Testing"))
+        with self.assertRaises(ValueError):
+            browser_id(request(chrome + "\n" + header("Google Chrome for Testing", "b")))
+        user = {"role": "user", "content": chrome}
+        other = dict(user, content=header("Google Chrome for Testing", "b"))
+        self.assertNotEqual(fingerprint({"messages": [user]}), fingerprint({"messages": [other]}))
+        self.assertNotEqual(fingerprint(request(chrome.replace("Window 0", "Window 1"))),
+                            fingerprint(request(chrome)))
 
     def test_images(self):
         def digest(color, size, count=1):
