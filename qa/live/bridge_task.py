@@ -144,6 +144,7 @@ def belongs(ev: dict, tag: str) -> bool:
 
 
 FORM_TITLE = "Planner test page"  # form_page.html's <title>: the window the environment check looks for
+BROWSER_APP = "Google Chrome"  # the browser the form opens in; qa/demo/demo_platform.install_calc sets this platform's
 
 
 def run_once(bridge, task, n, out, label, scratch, timeout, confirm="allow", check_env=None):
@@ -153,7 +154,8 @@ def run_once(bridge, task, n, out, label, scratch, timeout, confirm="allow", che
     pre, page, chrome = prepare(task, scratch)
     if check_env is None:
         from env_preflight import before_run as check_env
-    env = check_env(None if task == "calc" else FORM_TITLE)
+    env = check_env(None if task == "calc" else FORM_TITLE, browser=BROWSER_APP,
+                    own=[bridge.p.pid] if getattr(bridge, "p", None) else None)
     if not env["valid"]:
         from env_preflight import void_record
         if page is not None:

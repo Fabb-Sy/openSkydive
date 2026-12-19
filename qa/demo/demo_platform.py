@@ -50,6 +50,12 @@ def browser() -> tuple[str, str]:
     return path, "Google Chrome" if "chrom" in path.lower() or not path else "Chromium"
 
 
+def browser_app(path: str, name: str) -> str:
+    """The browser the pages open in, as the environment check names it (env_preflight.BROWSERS): the task text's
+    name, except Chromium on Linux, which the task text calls Google Chrome but whose windows are Chromium's."""
+    return "Chromium" if not WINDOWS and "chromium" in Path(path).name.lower() else name
+
+
 def browser_flags() -> list[str]:
     if WINDOWS:
         return []
@@ -363,6 +369,7 @@ def install_calc(bt) -> None:
     bt.calc_display = calc_display
     bt.windows = lambda *owners: {"skipped": f"windows.swift is macOS only ({sys.platform})"}
     bt.CHROME, name = browser()
+    bt.BROWSER_APP = browser_app(bt.CHROME, name)
     # The form opens with the same flags and environment as the demo's pages: on Linux without them the driver gets
     # no tree of the window and Chromium may wait on a keyring and never load the page (12-18: all three agents
     # answered that they found no Chrome window).
@@ -387,6 +394,7 @@ def install(m) -> None:
         if "text" in spec:
             spec["text"] = spec["text"].replace("Google Chrome", name)
     m.BROWSER_NAME = name
+    m.BROWSER_APP = browser_app(path, name)
     m.open_chrome = make_open_chrome(m)
     m.chrome_running = make_chrome_running(m)
     m.busy_processes = make_busy_processes(m)

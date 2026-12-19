@@ -108,8 +108,8 @@ def env_gate():
         def terminate(self):
             closed.append(True)
 
-    def unfit(title):
-        asked.append(title)
+    def unfit(title, browser=None, own=None):
+        asked.append((title, browser))
         checks = [ep.Check("screen", False, "the display is off"), ep.Check("cpu", True, "5% busy")]
         return {"valid": False, "checks": [vars(c) for c in checks],
                 "failed": "; ".join(f"{c.name}: {c.detail}" for c in checks if c.ok is False)}
@@ -123,7 +123,8 @@ def env_gate():
             rec = run_demo.run_real_once(None, Bridge(), Server(), "export", 0, 1, out, d, "allow", check_env=unfit)
         finally:
             run_demo.open_chrome, run_demo.time.sleep = saved
-        check(asked == ["osd-demo export r0 s1"], "env gate: checks the run's own page window, by its title", str(asked))
+        check(asked == [("osd-demo export r0 s1", run_demo.BROWSER_APP)], "env gate: checks the run's own page window, "
+              "by its title, in the browser the pages open in", str(asked))
         check(not sent, "env gate: an unfit desktop sends no task (no model or input call)", str(sent))
         check(closed == [True], "env gate: the run's Chrome window is closed")
         check(rec["valid"] is False and rec["ok"] is False and rec["ending"] == "not_run" and rec.get("env_invalid")
@@ -146,6 +147,21 @@ def env_gate():
         md = (out / "summary.md").read_text()
         check("环境无效" in md and "不算失败" in md and "套件在这一轮后停下" not in md,
               "env gate: the report names it environment invalid, not a failure, and does not say the suite stopped")
+
+        # Too few valid runs: 1 of 6 valid, that one a pass, is not "100%" (review of #225)
+        voids = [dict(void, run=i, start=150.0 + i, end=150.0 + i) for i in range(5)]
+        (out / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in voids + [dict(good, run=5)]))
+        s = summarize_demo.summarize(out)
+        c = s["configs"][0]
+        md = (out / "summary.md").read_text()
+        check(c["untrusted"] and "不可信（100%）" in md and "| 100% |" not in md,
+              "validity: 1 of 6 runs valid is UNTRUSTED, its 100% not shown as a result", str(c.get("untrusted")))
+        p = subprocess.run([sys.executable, str(HERE / "summarize_demo.py"), str(out)], capture_output=True, text=True)
+        check(p.returncode == 2, "validity: summarize_demo exits 2 when a configuration is untrusted", str(p.returncode))
+        (out / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in voids[:3] +
+                                                [dict(good, run=i) for i in range(5, 8)]))
+        c = summarize_demo.summarize(out)["configs"][0]
+        check(not c["untrusted"], "validity: 3 of 6 valid (half) is trusted", str(c.get("untrusted")))
 
 
 def merged():

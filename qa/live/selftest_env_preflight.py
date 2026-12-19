@@ -273,9 +273,9 @@ def bridge_task_gate():
 
     asked = []
 
-    def unfit(title):
+    def unfit(title, browser="?", own=None):
         asked.append(title)
-        return ep.before_run(title, read=lambda t: fit(cpu_busy=95.0))
+        return ep.before_run(title, browser, read=lambda t: fit(cpu_busy=95.0))
 
     saved = bt.prepare
     try:
@@ -291,6 +291,83 @@ def bridge_task_gate():
                   str(closed))
     finally:
         bt.prepare = saved
+
+
+def review_225():
+    """From the review of efd44b6: each fails on that code."""
+    # Windows: the pages open in Edge, whose window the helper names msedge.exe
+    edge = ep.before_run(TITLE, "Microsoft Edge", read=lambda t: fit(windows=[page("msedge.exe")]))
+    check("browser: a page in msedge.exe is in Microsoft Edge", edge["valid"], edge["failed"])
+    # Linux: Chromium's windows (WM_CLASS class Chromium or Chromium-browser), when the runner opened Chromium
+    for app in ("Chromium", "Chromium-browser"):
+        r = ep.before_run(TITLE, "Chromium", read=lambda t, app=app: fit(windows=[page(app)]))
+        check(f"browser: a page in {app} is in Chromium", r["valid"], r["failed"])
+    check("browser: Chrome for Testing's WM_CLASS is Google Chrome", ep._same_browser("Google-chrome-for-testing",
+                                                                                     "Google Chrome"))
+    check("browser: Chromium and Google Chrome are still told apart",
+          not ep._same_browser("Chromium", "Google Chrome") and not ep._same_browser("Google-chrome", "Chromium"))
+    check("browser: Edge is still not Chrome (#181)", not ep._same_browser("msedge.exe", "Google Chrome"))
+    # Linux, the Calculator control: no page window, so nothing the Linux helper can capture: not checked
+    check("stream: Linux with no page window asks for nothing (not checked)",
+          ep.stream_request("linux", [], [page()], None) is None)
+    calc = ep.judge(fit(windows=[], stream_skipped="no page window"), None, "Google Chrome")
+    check("stream: not checked on a Linux Calculator run, and the run stays valid",
+          by_name(calc)["stream"].ok is None and ep.valid(calc), str(calc))
+    check("stream: Windows with no page window still captures the main display",
+          isinstance(ep.stream_request("win32", DISPLAYS, [], None),
+                     dict))
+
+    # the bridge cannot be imported: the reason is still given, still without the user's folder name
+    real = sys.modules.get("openskydive_bridge.local_status")
+    sys.modules["openskydive_bridge.local_status"] = None  # import now raises ImportError
+    try:
+        def broken(title):
+            raise FileNotFoundError("/Users/alice/x/screen-stream not found; C:\\Users\\bob\\y; /home/carol/z")
+        err = ep.before_run(TITLE, read=broken)
+    finally:
+        sys.modules["openskydive_bridge.local_status"] = real
+    check("read error with no bridge: invalid, named, and with no user's name", not err["valid"]
+          and err["failed"].startswith("read: the desktop could not be read: FileNotFoundError")
+          and not any(n in err["failed"] for n in ("alice", "bob", "carol")), err["failed"])
+
+    # a busy processor that is the bridge itself (a local model it left running) is the system under test
+    ps = "  10     1  0.0\n 500     1 120.0\n 501   500 200.0\n 502   501  80,0\n 900     1  40.0\n"
+    share = ep.own_share([500], ps=ps)
+    check("own_share: the bridge and everything it started, as % of all processors",
+          abs(share - 400.0 / (__import__("os").cpu_count() or 1)) < 1e-6, str(share))
+    check("own_share: no ps output is not known", ep.own_share([500], ps="") is None)
+    busy = lambda t: fit(cpu_busy=90.0)
+    mine = ep.before_run(TITLE, read=busy, own=[500], share=lambda pids: 60.0)
+    check("cpu: busy because of the bridge itself counts the run", mine["valid"]
+          and "system under test" in by_name([ep.Check(**c) for c in mine["checks"]])["cpu"].detail, str(mine))
+    other = ep.before_run(TITLE, read=busy, own=[500], share=lambda pids: 10.0)
+    check("cpu: busy because of something else is still environment invalid", not other["valid"]
+          and other["failed"].startswith("cpu: 90%"), other["failed"])
+    unknown = ep.before_run(TITLE, read=busy, own=[500], share=lambda pids: None)
+    check("cpu: the bridge's share unknown (Windows) is still environment invalid", not unknown["valid"])
+
+
+def summarize_leaves_out_void_calls():
+    """qa/live/summarize.py: an environment-invalid run sent no task, so no proxy call is its, even one at its time."""
+    import json
+    import tempfile
+
+    import summarize
+
+    with tempfile.TemporaryDirectory() as d:
+        out = Path(d)
+        (out / "tasks").mkdir()
+        void = ep.void_record({"failed": "cpu: 95% busy", "checks": []}, task="form", run=0, cold=True)
+        void.update(start=100.0, end=100.0)
+        good = {"task": "form", "run": 1, "cold": False, "start": 200.0, "end": 210.0, "wall_s": 10.0, "ok": True,
+                "valid": True}
+        (out / "tasks" / "runs.jsonl").write_text(json.dumps(void) + "\n" + json.dumps(good) + "\n")
+        calls = [{"start": t, "ms": 500, "status": 200, "usage": {"input_tokens": 10}} for t in (100.0, 100.02, 205.0)]
+        (out / "proxy.jsonl").write_text("".join(json.dumps(c) + "\n" for c in calls))
+        rows = {r["run"]: r for r in summarize.task_runs(out)}
+    check("summarize: an environment-invalid run counts no call, even ones at its time", rows[0]["calls"] == 0
+          and rows[0]["in_tok"] == 0, str(rows[0].get("calls")))
+    check("summarize: a valid run still counts its call", rows[1]["calls"] == 1, str(rows[1].get("calls")))
 
 
 def cli_exit_codes():
@@ -312,6 +389,8 @@ if __name__ == "__main__":
     windows_cpu_reads()
     before_run_and_void()
     bridge_task_gate()
+    review_225()
+    summarize_leaves_out_void_calls()
     cli_exit_codes()
     print(("FAIL  " if failures else "PASS  ") + f"{len(failures)} failed")
     sys.exit(1 if failures else 0)

@@ -71,8 +71,11 @@ line per run, qa/live's fields: `wall_s`, `ending`, `ok`, `valid`, `paused`, `as
 success rate, time median and worst, cloud calls, questions, and the item's own measures; failed runs
 are listed with the page's reason. A run succeeds when the page says ok and the agent ended as the item
 expects (`done`; `export-fail` also accepts `failed`). A run paused by user input is invalid. A run whose desktop
-failed qa/live's `env_preflight.py` (checked just before its task is sent) is **environment invalid**: no task was
-sent, it is not a failure, and no number counts it (see qa/live/README.md).
+failed qa/live's `env_preflight.py` (checked once, just before its task is sent) is **environment invalid**: no task
+was sent, it is not a failure, and no number counts it (see qa/live/README.md). A display that goes to sleep after
+the task is sent is not caught by that check: the run counts, and its failure is the agent's. A configuration with
+fewer than half of its planned runs valid is **UNTRUSTED** (`不可信` in the table, the success rate shown in
+brackets, not as a result), and `summarize_demo.py` exits 2.
 
 ## The five live demos
 

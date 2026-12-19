@@ -96,6 +96,15 @@ recorded with `valid: false`, `ending: "not_run"`, `env_invalid: true`, `void: "
 check>"` and the checks under `env`. Reports leave it out of every number, and name it as not a failure. The suite
 goes on with the next run.
 
+The check runs once, before the task. What goes wrong after the task is sent (the display going to sleep halfway
+through, say) is not caught by it: that run counts, and a failure in it is the agent's.
+
+The runners pass the browser the page was opened in: Google Chrome on macOS, Microsoft Edge on Windows, Google Chrome
+or Chromium on Linux (whichever `qa/demo/demo_platform.py` started). On Linux a Calculator run has no page window,
+and the Linux helper captures one window only, so the stream is not checked there. The cpu check leaves out the
+bridge itself and what it started (a local model it left running, say): that is the system under test, so such a run
+counts, slow as it may be; elsewhere than macOS and Linux (no `ps`) a busy processor stays environment invalid.
+
 ## Smoke check
 
 After the preflight, `run.py` runs `smoke.py` with the bridge python: each agent's own path to the desktop,

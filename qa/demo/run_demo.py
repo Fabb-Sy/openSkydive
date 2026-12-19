@@ -358,6 +358,9 @@ def model_check(log: Path, t0: float, t1: float) -> str | None:
             f"served by {c.get('served_by')!r}" + (f", {c['refused']}" if c.get("refused") else ""))
 
 
+BROWSER_APP = "Google Chrome"  # the browser the pages open in, for the environment check; demo_platform sets this platform's
+
+
 def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm, check_env=None) -> dict:
     """One run of a demo page. Just before the task is sent, qa/live/env_preflight.py checks the desktop (screen
     on, page loaded in Chrome, processors idle, the screen stream starts); when it is not fit, the task is not sent
@@ -372,7 +375,7 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm, chec
     time.sleep(4.0)
     if check_env is None:
         from env_preflight import before_run as check_env
-    env = check_env(title)
+    env = check_env(title, browser=BROWSER_APP, own=[bridge.p.pid] if getattr(bridge, "p", None) else None)
     if not env["valid"]:
         from env_preflight import void_record
         chrome.terminate()

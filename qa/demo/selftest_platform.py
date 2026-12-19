@@ -117,6 +117,74 @@ def install_on_copy() -> None:
     del os.environ["DEMO_BROWSER"], os.environ["OPENROUTER_API_KEY"]
 
 
+def env_check_per_platform() -> None:
+    """The environment check is told the browser the pages really open in, on Windows (Edge) and on Linux (Chrome or
+    Chromium), and a Linux Calculator run is not voided for having no page window (review of #225)."""
+    import env_preflight as ep
+    import bridge_task
+
+    class Server:
+        url = "http://127.0.0.1:1/"
+
+        def reset(self):
+            pass
+
+    class Chrome:
+        def terminate(self):
+            pass
+
+    def fit(windows):
+        return ep.Facts(locked=None, display_off=None, frame_spread=40.0, frame_mean=120.0, windows=windows,
+                        cpu_busy=10.0)
+
+    cases = ((True, r"C:\fake\msedge.exe", "msedge.exe"), (False, "/usr/bin/google-chrome", "Google-chrome"),
+             (False, "/snap/bin/chromium", "Chromium"), (False, "/opt/fake/chrome-linux-arm64/chrome",
+                                                          "Google-chrome-for-testing"))
+    saved_windows, saved_bt = dp.WINDOWS, (bridge_task.BROWSER_APP, bridge_task.TASKS, bridge_task.prepare,
+                                           bridge_task.calc_tree, bridge_task.calc_display, bridge_task.windows,
+                                           bridge_task.CHROME)
+    try:
+        for windows_os, path, helper_app in cases:
+            dp.WINDOWS = windows_os
+            os.environ["DEMO_BROWSER"] = path
+            rd = load_run_demo(f"run_demo_env_{helper_app}")
+            dp.install(rd)
+            seen = []
+
+            def check_env(title, browser="Google Chrome", own=None):
+                seen.append(browser)
+                return ep.before_run(title, browser, read=lambda t: fit([{"app": helper_app, "title": t, "layer": 0}]))
+
+            real_sleep = rd.time.sleep
+            rd.open_chrome, rd.time.sleep = (lambda url, scratch, tag: (Chrome(), Path(scratch) / "p")), (lambda s: None)
+            with tempfile.TemporaryDirectory() as d:
+                try:
+                    rec = rd.run_real_once(None, None, Server(), "export", 0, 1, Path(d), d, "allow",
+                                           check_env=lambda *a, **k: dict(check_env(*a, **k), valid=False))
+                finally:
+                    rd.time.sleep = real_sleep
+            where = "Windows" if windows_os else f"Linux ({Path(path).name})"
+            env = [c for c in rec["env"] if c["name"] == "browser"][0]
+            check(f"{where}: run_demo checks the page in the browser it opened ({seen[0]})", env["ok"] is True, env)
+            dp.install_calc(bridge_task)
+            env = ep.before_run(bridge_task.FORM_TITLE, bridge_task.BROWSER_APP,
+                                read=lambda t: fit([{"app": helper_app, "title": t, "layer": 0}]))
+            check(f"{where}: the form is checked in the browser it opened ({bridge_task.BROWSER_APP})", env["valid"],
+                  env["failed"])
+        dp.WINDOWS = False
+        check("Linux calc: the Linux helper's stream asks for nothing on a run with no page window",
+              ep.stream_request("linux", [], [], None) is None)
+        facts = fit([])
+        facts.stream_skipped, facts.frame_spread = "no page window", None
+        calc = ep.judge(facts, None, "Google Chrome")
+        check("Linux calc: not checked there, so the run is not voided", ep.valid(calc), [c for c in calc if c.ok is False])
+    finally:
+        dp.WINDOWS = saved_windows
+        (bridge_task.BROWSER_APP, bridge_task.TASKS, bridge_task.prepare, bridge_task.calc_tree,
+         bridge_task.calc_display, bridge_task.windows, bridge_task.CHROME) = saved_bt
+        os.environ.pop("DEMO_BROWSER", None)
+
+
 # ---------------------------------------------------------------- relay end to end
 
 def relay_chain() -> None:
@@ -184,6 +252,7 @@ def relay_chain() -> None:
 
 units()
 install_on_copy()
+env_check_per_platform()
 relay_chain()
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all passed'}")
 sys.exit(1 if failures else 0)

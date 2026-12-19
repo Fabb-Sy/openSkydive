@@ -9,6 +9,9 @@ falls inside the run; for the export items, calls while waiting are those before
 time. The local model's work is not a cloud call and is not counted. Medians and worst values use
 warm, valid runs (all valid runs if no warm one); success rate is over all valid runs. Nothing is
 left out: the controls and the local model's weak cases get their own sections.
+
+A configuration with fewer than half of its planned runs valid (environment invalid, paused, reset failed) is
+UNTRUSTED, as in qa/live/verdict.py: its success rate is not shown as a result, and the exit code is 2.
 """
 from __future__ import annotations
 
@@ -204,6 +207,8 @@ def summarize(out: Path, dirs: list[Path] | None = None) -> dict:
              "role": rs[0].get("role"), "planned": len(rs), "valid": len(valid),
              "skipped": skipped[0]["skipped"] if skipped else None,
              "ok": sum(1 for r in valid if r.get("ok")),
+             "untrusted": (f"{len(valid)} of {len(rs)} planned runs valid, fewer than half"
+                           if not skipped and len(valid) * 2 < len(rs) else None),
              "success_rate": round(sum(1 for r in valid if r.get("ok")) / len(valid), 2) if valid else None,
              "wall_s_median": med([r.get("wall_s") for r in warm]), "wall_s_worst": worst([r.get("wall_s") for r in warm]),
              "calls_median": med([r.get("calls") for r in warm]), "asked_total": sum(r.get("asked") or 0 for r in valid),
@@ -333,6 +338,10 @@ def config_lines(s) -> list[str]:
         lines.append(f"| {agent} | {session} | {c.get('bridge_ref') or '本检出'} @ `{c.get('bridge_commit') or '–'}` | "
                      f"{c.get('model') or '–'} | {', '.join(c['models_seen']) or '–'} | {', '.join(c.get('served_by') or []) or '–'} | "
                      f"{cache} | {c.get('bridge_default_model') or '–'} |")
+    for c in s["configs"]:
+        if c.get("untrusted"):
+            lines.append(f"\n**不可信：{c['agent']} / {c['item']}**：{c['untrusted']}"
+                         f"（有效 {c['valid']}/{c['planned']}，不到一半）。成功率和其他数字不作为结果。")
     voids = [(c["agent"], c["item"], v) for c in s["configs"] for v in c.get("void") or []]
     for agent, item, v in voids:
         if v.startswith("environment invalid"):  # env_preflight: the task was not sent; the suite goes on
@@ -407,7 +416,9 @@ def markdown(s, items) -> str:
                     lines.append(f"| {name} | 跳过：{c['skipped']} |" + " |" * (len(head) - 2))
                     continue
                 row = [name, f"{c['valid']}/{c['planned']}",
-                       "–" if c["success_rate"] is None else f"{round(c['success_rate'] * 100)}%",
+                       "–" if c["success_rate"] is None
+                       else f"不可信（{round(c['success_rate'] * 100)}%）" if c.get("untrusted")
+                       else f"{round(c['success_rate'] * 100)}%",
                        fmt(c["wall_s_median"], " s"), fmt(c["wall_s_worst"], " s"), fmt(c["calls_median"]),
                        fmt(c["asked_total"])] + [fmt(c.get(k), u and " " + u) for k, _, u in cols]
                 lines.append("| " + " | ".join(row) + " |")
@@ -437,5 +448,6 @@ if __name__ == "__main__":
     if len(a.dirs) > 1 and not a.out:
         ap.error("merging several directories needs --out")
     out = a.out or a.dirs[0]
-    summarize(out, a.dirs)
+    s = summarize(out, a.dirs)
     print((out / "summary.md").read_text())
+    sys.exit(2 if any(c.get("untrusted") for c in s["configs"]) else 0)
