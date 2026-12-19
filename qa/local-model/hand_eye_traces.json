@@ -1,0 +1,2731 @@
+{
+ "source": "qa/demo runner, jiuwen+local, anthropic/claude-haiku-5.5 via OpenRouter, seed 1, macOS, 2026-12-19; one run per item and head",
+ "runs": [
+  {
+   "head": "bb551b5",
+   "item": "inbox",
+   "wall_s": 104.47,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 3.62,
+     "ms": 1734,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取 Chrome 工单收件箱"
+     ]
+    },
+    {
+     "at_s": 6.06,
+     "ms": 1301,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "截图查看收件箱内容"
+     ]
+    },
+    {
+     "at_s": 7.73,
+     "ms": 2900,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向下滚动工单列表查看剩余工单"
+     ]
+    },
+    {
+     "at_s": 11.67,
+     "ms": 4250,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向上滚动半页查看中间工单"
+     ]
+    },
+    {
+     "at_s": 16.88,
+     "ms": 7536,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "滚动到列表底部检查剩余工单"
+     ]
+    },
+    {
+     "at_s": 25.38,
+     "ms": 6378,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选苏沐晴和葛语嫣两张未读工单"
+     ]
+    },
+    {
+     "at_s": 33.55,
+     "ms": 4194,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向上滚动查看中间的未读工单"
+     ]
+    },
+    {
+     "at_s": 38.82,
+     "ms": 3470,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选顶部五张未读工单"
+     ]
+    },
+    {
+     "at_s": 46.17,
+     "ms": 4329,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向下滚动到其余未读工单"
+     ]
+    },
+    {
+     "at_s": 51.57,
+     "ms": 4116,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向上滚动找到剩余未读工单"
+     ]
+    },
+    {
+     "at_s": 56.82,
+     "ms": 3329,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "小幅向下滚动显示柏晨阳等未读工单"
+     ]
+    },
+    {
+     "at_s": 61.3,
+     "ms": 2742,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选剩余七张未读工单"
+     ]
+    },
+    {
+     "at_s": 69.49,
+     "ms": 4732,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "点击归档按钮归档已勾选的工单"
+     ]
+    },
+    {
+     "at_s": 75.38,
+     "ms": 3248,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取列表确认归档结果"
+     ]
+    },
+    {
+     "at_s": 79.05,
+     "ms": 3286,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "等待后重新读取归档结果"
+     ]
+    },
+    {
+     "at_s": 85.82,
+     "ms": 3678,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取辅助功能树查找提示框关闭控件"
+     ]
+    },
+    {
+     "at_s": 89.82,
+     "ms": 3487,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "再等待几秒后读取画面"
+     ]
+    },
+    {
+     "at_s": 98.78,
+     "ms": 5495,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "bb551b5",
+   "item": "calc",
+   "wall_s": 13.27,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.02,
+     "ms": 1538,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Read the Calculator window"
+     ]
+    },
+    {
+     "at_s": 2.31,
+     "ms": 1805,
+     "tools": [
+      "run_plan"
+     ],
+     "steps": [
+      "Press AC to clear"
+     ]
+    },
+    {
+     "at_s": 7.66,
+     "ms": 2575,
+     "tools": [
+      "run_plan"
+     ],
+     "steps": [
+      "Press 1",
+      "Press 2",
+      "Press multiply",
+      "Press 7",
+      "Press equals"
+     ]
+    }
+   ]
+  },
+  {
+   "head": "bb551b5",
+   "item": "form",
+   "wall_s": 12.73,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 1329,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Read the Google Chrome form"
+     ]
+    },
+    {
+     "at_s": 2.06,
+     "ms": 1705,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Type Ada in Name and pick Banana"
+     ]
+    },
+    {
+     "at_s": 4.81,
+     "ms": 2048,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Click the star to light it"
+     ]
+    },
+    {
+     "at_s": 8.05,
+     "ms": 1804,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Submit the form"
+     ]
+    },
+    {
+     "at_s": 11.04,
+     "ms": 1620,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "bb551b5",
+   "item": "export",
+   "wall_s": 13.36,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 1552,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取 Chrome 数据中心报表窗口"
+     ]
+    },
+    {
+     "at_s": 2.24,
+     "ms": 1146,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "查看报表导出状态截图"
+     ]
+    },
+    {
+     "at_s": 3.85,
+     "ms": 2720,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "定位右侧报表的下载按钮"
+     ]
+    },
+    {
+     "at_s": 6.63,
+     "ms": 2068,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "点击右侧报表的下载按钮"
+     ]
+    },
+    {
+     "at_s": 9.45,
+     "ms": 1546,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取窗口确认下载结果"
+     ]
+    },
+    {
+     "at_s": 11.42,
+     "ms": 1853,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "bb551b5",
+   "item": "whiteboard",
+   "wall_s": 25.63,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 1759,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取 Chrome 中的白板页面"
+     ]
+    },
+    {
+     "at_s": 2.68,
+     "ms": 3448,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "选择矩形工具和红色"
+     ]
+    },
+    {
+     "at_s": 7.94,
+     "ms": 3284,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "沿虚线框画红色矩形"
+     ]
+    },
+    {
+     "at_s": 13.29,
+     "ms": 2636,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "切回选择工具并拖动预算便签到框内"
+     ]
+    },
+    {
+     "at_s": 19.4,
+     "ms": 2459,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "点击保存按钮"
+     ]
+    },
+    {
+     "at_s": 22.93,
+     "ms": 2593,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "28bf189",
+   "item": "inbox",
+   "wall_s": 76.83,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 3.54,
+     "ms": 1898,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取 Chrome 工单收件箱的界面树"
+     ]
+    },
+    {
+     "at_s": 6.12,
+     "ms": 1079,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "截图查看工单收件箱"
+     ]
+    },
+    {
+     "at_s": 7.54,
+     "ms": 2820,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "滚动工单列表查看剩余工单"
+     ]
+    },
+    {
+     "at_s": 11.39,
+     "ms": 2790,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向上小幅滚动查看中间的工单"
+     ]
+    },
+    {
+     "at_s": 15.21,
+     "ms": 7208,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "滚动到列表底部查看剩余工单"
+     ]
+    },
+    {
+     "at_s": 23.47,
+     "ms": 7480,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选苏沐晴和葛语嫣两条未读工单"
+     ]
+    },
+    {
+     "at_s": 32.75,
+     "ms": 3661,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向上滚动列表查看中间的未读工单"
+     ]
+    },
+    {
+     "at_s": 37.49,
+     "ms": 3146,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选当前可见的九条未读工单"
+     ]
+    },
+    {
+     "at_s": 47.42,
+     "ms": 3458,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "滚动到列表顶部查看秦晓峰和韩立诚"
+     ]
+    },
+    {
+     "at_s": 51.96,
+     "ms": 2639,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选秦晓峰和韩立诚两条未读工单"
+     ]
+    },
+    {
+     "at_s": 56.44,
+     "ms": 2637,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向下滚动找到喻欣然的工单"
+     ]
+    },
+    {
+     "at_s": 60.17,
+     "ms": 2769,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向上小幅滚动回到喻欣然所在位置"
+     ]
+    },
+    {
+     "at_s": 64.05,
+     "ms": 2285,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选喻欣然的未读工单"
+     ]
+    },
+    {
+     "at_s": 67.48,
+     "ms": 4552,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "点击归档按钮归档已勾选的工单"
+     ]
+    },
+    {
+     "at_s": 73.22,
+     "ms": 3441,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "28bf189",
+   "item": "calc",
+   "wall_s": 12.94,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 1230,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Read the Calculator window"
+     ]
+    },
+    {
+     "at_s": 1.96,
+     "ms": 1843,
+     "tools": [
+      "run_plan"
+     ],
+     "steps": [
+      "Press AC to clear"
+     ]
+    },
+    {
+     "at_s": 7.43,
+     "ms": 2657,
+     "tools": [
+      "run_plan"
+     ],
+     "steps": [
+      "Press 1",
+      "Press 2",
+      "Press multiply",
+      "Press 7",
+      "Press equals"
+     ]
+    }
+   ]
+  },
+  {
+   "head": "28bf189",
+   "item": "form",
+   "wall_s": 13.33,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 1272,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Read the Chrome form tree"
+     ]
+    },
+    {
+     "at_s": 2.01,
+     "ms": 1694,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Type Ada and pick Banana"
+     ]
+    },
+    {
+     "at_s": 4.82,
+     "ms": 2706,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Click the star to light it"
+     ]
+    },
+    {
+     "at_s": 8.58,
+     "ms": 2020,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Submit the form"
+     ]
+    },
+    {
+     "at_s": 11.58,
+     "ms": 1683,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "28bf189",
+   "item": "export",
+   "wall_s": 10.29,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 1856,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取 Chrome 数据中心报表窗口"
+     ]
+    },
+    {
+     "at_s": 2.85,
+     "ms": 2832,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "点击报表的下载按钮"
+     ]
+    },
+    {
+     "at_s": 6.46,
+     "ms": 1677,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取下载后的报表窗口状态"
+     ]
+    },
+    {
+     "at_s": 8.45,
+     "ms": 1759,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "28bf189",
+   "item": "whiteboard",
+   "wall_s": 23.36,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 2035,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取 Chrome 白板界面"
+     ]
+    },
+    {
+     "at_s": 3.04,
+     "ms": 3212,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Select rectangle tool and red, draw the rectangle"
+     ]
+    },
+    {
+     "at_s": 9.68,
+     "ms": 3643,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Switch to select tool and drag the 预算 note into the frame"
+     ]
+    },
+    {
+     "at_s": 16.73,
+     "ms": 2156,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Click the save button on the whiteboard"
+     ]
+    },
+    {
+     "at_s": 19.94,
+     "ms": 3315,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "27dd08d",
+   "item": "inbox",
+   "wall_s": 90.39,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 3.57,
+     "ms": 1531,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取 Chrome 工单收件箱"
+     ]
+    },
+    {
+     "at_s": 5.75,
+     "ms": 1077,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "截图查看工单列表"
+     ]
+    },
+    {
+     "at_s": 7.18,
+     "ms": 2967,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向下滚动工单列表"
+     ]
+    },
+    {
+     "at_s": 11.17,
+     "ms": 3247,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "回到顶部并逐段查看工单"
+     ]
+    },
+    {
+     "at_s": 18.0,
+     "ms": 5960,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "滚动到列表底部查看剩余工单"
+     ]
+    },
+    {
+     "at_s": 25.03,
+     "ms": 6560,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选底部两条未读工单"
+     ]
+    },
+    {
+     "at_s": 33.41,
+     "ms": 4758,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向上滚动查看中间的未读工单"
+     ]
+    },
+    {
+     "at_s": 39.25,
+     "ms": 2872,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选中间的九条未读工单"
+     ]
+    },
+    {
+     "at_s": 49.03,
+     "ms": 4218,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向上滚动找到顶部的未读工单"
+     ]
+    },
+    {
+     "at_s": 54.36,
+     "ms": 2831,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选秦晓峰和韩立诚的工单"
+     ]
+    },
+    {
+     "at_s": 59.02,
+     "ms": 3493,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向下滚动找到喻欣然的工单"
+     ]
+    },
+    {
+     "at_s": 63.66,
+     "ms": 3577,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选喻欣然的工单"
+     ]
+    },
+    {
+     "at_s": 68.39,
+     "ms": 3568,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "点击归档按钮"
+     ]
+    },
+    {
+     "at_s": 73.12,
+     "ms": 3161,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取列表确认归档结果"
+     ]
+    },
+    {
+     "at_s": 78.79,
+     "ms": 3277,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "等待后再次读取列表状态"
+     ]
+    },
+    {
+     "at_s": 85.58,
+     "ms": 4627,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "27dd08d",
+   "item": "calc",
+   "wall_s": 13.54,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 905,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Read the Calculator window"
+     ]
+    },
+    {
+     "at_s": 1.63,
+     "ms": 1998,
+     "tools": [
+      "run_plan"
+     ],
+     "steps": [
+      "Press AC to clear"
+     ]
+    },
+    {
+     "at_s": 7.23,
+     "ms": 3357,
+     "tools": [
+      "run_plan"
+     ],
+     "steps": [
+      "Press 1",
+      "Press 2",
+      "Press multiply",
+      "Press 7",
+      "Press equals"
+     ]
+    }
+   ]
+  },
+  {
+   "head": "27dd08d",
+   "item": "form",
+   "wall_s": 12.56,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 1203,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Read the Chrome form tree"
+     ]
+    },
+    {
+     "at_s": 1.93,
+     "ms": 1484,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Type Ada and pick Banana"
+     ]
+    },
+    {
+     "at_s": 4.46,
+     "ms": 1998,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Click the star to light it"
+     ]
+    },
+    {
+     "at_s": 7.58,
+     "ms": 2117,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Submit the form"
+     ]
+    },
+    {
+     "at_s": 10.65,
+     "ms": 1832,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "27dd08d",
+   "item": "export",
+   "wall_s": 12.06,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 1990,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取 Chrome 窗口的无障碍树"
+     ]
+    },
+    {
+     "at_s": 2.67,
+     "ms": 1343,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "查看报表导出的当前画面"
+     ]
+    },
+    {
+     "at_s": 4.38,
+     "ms": 2489,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Click the 下载 button on the report"
+     ]
+    },
+    {
+     "at_s": 7.65,
+     "ms": 1648,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Read the window to confirm the download"
+     ]
+    },
+    {
+     "at_s": 9.64,
+     "ms": 2336,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "27dd08d",
+   "item": "whiteboard",
+   "wall_s": 21.25,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 1704,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取 Chrome 白板当前界面"
+     ]
+    },
+    {
+     "at_s": 2.63,
+     "ms": 3215,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "选择矩形工具和红色并沿虚线框画矩形"
+     ]
+    },
+    {
+     "at_s": 9.29,
+     "ms": 2609,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "切换选择工具并把“预算”便签拖进框内"
+     ]
+    },
+    {
+     "at_s": 15.3,
+     "ms": 2520,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "点击保存按钮"
+     ]
+    },
+    {
+     "at_s": 18.88,
+     "ms": 2271,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "ae9cbb3",
+   "item": "inbox",
+   "wall_s": 76.9,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 5.11,
+     "ms": 2033,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取Chrome中的工单收件箱"
+     ]
+    },
+    {
+     "at_s": 7.95,
+     "ms": 1433,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "截图查看工单收件箱"
+     ]
+    },
+    {
+     "at_s": 9.84,
+     "ms": 3030,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向下滚动工单列表查看更多"
+     ]
+    },
+    {
+     "at_s": 13.81,
+     "ms": 3061,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向上小幅滚动查看中间的工单"
+     ]
+    },
+    {
+     "at_s": 17.81,
+     "ms": 8062,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向下滚动到工单列表底部"
+     ]
+    },
+    {
+     "at_s": 26.88,
+     "ms": 6476,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选苏沐晴和葛语嫣的未读工单"
+     ]
+    },
+    {
+     "at_s": 35.01,
+     "ms": 3407,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向上滚动查看其余未读工单"
+     ]
+    },
+    {
+     "at_s": 39.38,
+     "ms": 2779,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选顶部的五个未读工单"
+     ]
+    },
+    {
+     "at_s": 45.92,
+     "ms": 3525,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向下滚动查看剩余未读工单位置"
+     ]
+    },
+    {
+     "at_s": 50.44,
+     "ms": 2607,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选剩余的七个未读工单"
+     ]
+    },
+    {
+     "at_s": 58.21,
+     "ms": 3928,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "点击归档按钮归档已选工单"
+     ]
+    },
+    {
+     "at_s": 63.15,
+     "ms": 2874,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取列表确认归档结果"
+     ]
+    },
+    {
+     "at_s": 66.39,
+     "ms": 3466,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "等待后再次读取列表状态"
+     ]
+    },
+    {
+     "at_s": 72.2,
+     "ms": 4565,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "ae9cbb3",
+   "item": "calc",
+   "wall_s": 13.02,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 1085,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Read the Calculator window"
+     ]
+    },
+    {
+     "at_s": 1.85,
+     "ms": 1934,
+     "tools": [
+      "run_plan"
+     ],
+     "steps": [
+      "Press AC to clear"
+     ]
+    },
+    {
+     "at_s": 7.5,
+     "ms": 3102,
+     "tools": [
+      "run_plan"
+     ],
+     "steps": [
+      "Press 1",
+      "Press 2",
+      "Press multiply",
+      "Press 7",
+      "Press equals"
+     ]
+    }
+   ]
+  },
+  {
+   "head": "ae9cbb3",
+   "item": "form",
+   "wall_s": 11.72,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 1659,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Read the Google Chrome form"
+     ]
+    },
+    {
+     "at_s": 2.55,
+     "ms": 2689,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Type name Ada, pick Banana, and click the star"
+     ]
+    },
+    {
+     "at_s": 6.95,
+     "ms": 2212,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Submit the form"
+     ]
+    },
+    {
+     "at_s": 10.1,
+     "ms": 1577,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "ae9cbb3",
+   "item": "export",
+   "wall_s": 10.1,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 1935,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取 Chrome 中数据中心报表窗口的状态"
+     ]
+    },
+    {
+     "at_s": 2.57,
+     "ms": 1198,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "截图查看报表导出状态"
+     ]
+    },
+    {
+     "at_s": 4.16,
+     "ms": 2625,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "点击右侧报表的下载按钮"
+     ]
+    },
+    {
+     "at_s": 7.8,
+     "ms": 2252,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "ae9cbb3",
+   "item": "whiteboard",
+   "wall_s": 23.71,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 1826,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "列出应用并读取 Chrome 窗口"
+     ]
+    },
+    {
+     "at_s": 2.76,
+     "ms": 3650,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "选矩形工具和红色并沿虚线框画矩形"
+     ]
+    },
+    {
+     "at_s": 9.37,
+     "ms": 1599,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取白板截图确认矩形"
+     ]
+    },
+    {
+     "at_s": 11.23,
+     "ms": 2672,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "切换选择工具并拖动预算便签进框内"
+     ]
+    },
+    {
+     "at_s": 17.15,
+     "ms": 2491,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "点击保存按钮并读取结果"
+     ]
+    },
+    {
+     "at_s": 20.61,
+     "ms": 3006,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "496f6cd",
+   "item": "inbox",
+   "wall_s": 88.8,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 3.69,
+     "ms": 1831,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取 Chrome 工单收件箱"
+     ]
+    },
+    {
+     "at_s": 6.27,
+     "ms": 1103,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "截图查看工单列表"
+     ]
+    },
+    {
+     "at_s": 7.71,
+     "ms": 3604,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "滚动工单列表查看剩余工单"
+     ]
+    },
+    {
+     "at_s": 12.34,
+     "ms": 2906,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向上小步滚动查看中间工单"
+     ]
+    },
+    {
+     "at_s": 16.3,
+     "ms": 9364,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "滚动到底部加载剩余工单"
+     ]
+    },
+    {
+     "at_s": 27.35,
+     "ms": 6036,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选底部两条未读工单"
+     ]
+    },
+    {
+     "at_s": 35.18,
+     "ms": 3191,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向上滚动查看其余未读工单"
+     ]
+    },
+    {
+     "at_s": 39.41,
+     "ms": 2930,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选顶部五条未读工单"
+     ]
+    },
+    {
+     "at_s": 46.27,
+     "ms": 2991,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向下滚动查看中部未读工单"
+     ]
+    },
+    {
+     "at_s": 50.33,
+     "ms": 3642,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向上小步滚动找到中部未读工单"
+     ]
+    },
+    {
+     "at_s": 55.03,
+     "ms": 3528,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选中部七条未读工单"
+     ]
+    },
+    {
+     "at_s": 63.84,
+     "ms": 3245,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "点击归档按钮"
+     ]
+    },
+    {
+     "at_s": 68.12,
+     "ms": 2675,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取列表确认归档结果"
+     ]
+    },
+    {
+     "at_s": 73.14,
+     "ms": 2670,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "等待后再次读取列表状态"
+     ]
+    },
+    {
+     "at_s": 81.18,
+     "ms": 3283,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取控件树确认归档提示状态"
+     ]
+    },
+    {
+     "at_s": 84.76,
+     "ms": 3897,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "496f6cd",
+   "item": "calc",
+   "wall_s": 21.97,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 1294,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Read the Calculator window"
+     ]
+    },
+    {
+     "at_s": 2.02,
+     "ms": 1688,
+     "tools": [
+      "run_plan",
+      "computer_use"
+     ],
+     "steps": [
+      "Press AC to clear"
+     ]
+    },
+    {
+     "at_s": 7.48,
+     "ms": 3086,
+     "tools": [
+      "run_plan"
+     ],
+     "steps": [
+      "Press 1",
+      "Press 2",
+      "Press multiply",
+      "Press 7",
+      "Press equals"
+     ]
+    },
+    {
+     "at_s": 13.22,
+     "ms": 4251,
+     "tools": [
+      "run_plan"
+     ],
+     "steps": [
+      "Press AC to clear",
+      "Press 1",
+      "Press 2",
+      "Press multiply",
+      "Press 7",
+      "Press equals"
+     ]
+    },
+    {
+     "at_s": 20.69,
+     "ms": 1250,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "496f6cd",
+   "item": "form",
+   "wall_s": 12.37,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 1341,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Read the Chrome form"
+     ]
+    },
+    {
+     "at_s": 2.01,
+     "ms": 1597,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Type Ada in Name and pick Banana"
+     ]
+    },
+    {
+     "at_s": 4.67,
+     "ms": 1966,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Click the star to light it"
+     ]
+    },
+    {
+     "at_s": 7.79,
+     "ms": 1584,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Submit the form"
+     ]
+    },
+    {
+     "at_s": 10.58,
+     "ms": 1704,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "496f6cd",
+   "item": "export",
+   "wall_s": 10.13,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 1639,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取 Chrome 数据中心窗口状态"
+     ]
+    },
+    {
+     "at_s": 2.28,
+     "ms": 1684,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取窗口截图确认导出状态"
+     ]
+    },
+    {
+     "at_s": 4.38,
+     "ms": 2746,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "点击下载按钮"
+     ]
+    },
+    {
+     "at_s": 8.23,
+     "ms": 1831,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "496f6cd",
+   "item": "whiteboard",
+   "wall_s": 23.08,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 1980,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取 Chrome 白板当前界面"
+     ]
+    },
+    {
+     "at_s": 2.93,
+     "ms": 3414,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Select the rectangle tool, pick red and draw a rectangle"
+     ]
+    },
+    {
+     "at_s": 9.71,
+     "ms": 3667,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Switch to select tool and drag the 预算 sticky into the frame"
+     ]
+    },
+    {
+     "at_s": 16.79,
+     "ms": 2199,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Click the save button on the whiteboard"
+     ]
+    },
+    {
+     "at_s": 20.05,
+     "ms": 2971,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "1f125cb",
+   "item": "inbox",
+   "wall_s": 52.95,
+   "ok": false,
+   "calls": [
+    {
+     "at_s": 4.59,
+     "ms": 1861,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取 Chrome 当前工单收件箱"
+     ]
+    },
+    {
+     "at_s": 7.41,
+     "ms": 1054,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "截图查看工单收件箱"
+     ]
+    },
+    {
+     "at_s": 9.0,
+     "ms": 2587,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "滚动工单列表查看剩余工单"
+     ]
+    },
+    {
+     "at_s": 12.64,
+     "ms": 3213,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向上滚动查看中间工单"
+     ]
+    },
+    {
+     "at_s": 16.87,
+     "ms": 6793,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选当前视图中的 7 个未读工单"
+     ]
+    },
+    {
+     "at_s": 28.98,
+     "ms": 4535,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向上滚动回到列表顶部"
+     ]
+    },
+    {
+     "at_s": 34.57,
+     "ms": 3878,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选顶部剩余的 5 个未读工单"
+     ]
+    },
+    {
+     "at_s": 42.38,
+     "ms": 5101,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "点击归档按钮归档已选工单"
+     ]
+    },
+    {
+     "at_s": 48.57,
+     "ms": 4261,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "1f125cb",
+   "item": "calc",
+   "wall_s": 13.06,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 1257,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Read the Calculator window"
+     ]
+    },
+    {
+     "at_s": 2.16,
+     "ms": 1583,
+     "tools": [
+      "run_plan"
+     ],
+     "steps": [
+      "Press AC to clear"
+     ]
+    },
+    {
+     "at_s": 7.41,
+     "ms": 2837,
+     "tools": [
+      "run_plan"
+     ],
+     "steps": [
+      "Press 1",
+      "Press 2",
+      "Press multiply",
+      "Press 7",
+      "Press equals"
+     ]
+    }
+   ]
+  },
+  {
+   "head": "1f125cb",
+   "item": "form",
+   "wall_s": 23.79,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 1512,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Read the Chrome form"
+     ]
+    },
+    {
+     "at_s": 2.38,
+     "ms": 1892,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Type Ada and pick Banana"
+     ]
+    },
+    {
+     "at_s": 5.06,
+     "ms": 1292,
+     "tools": [
+      "locate"
+     ],
+     "steps": []
+    },
+    {
+     "at_s": 8.3,
+     "ms": 1258,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Click the star toggle"
+     ]
+    },
+    {
+     "at_s": 10.67,
+     "ms": 2308,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Re-read the form to check the star state"
+     ]
+    },
+    {
+     "at_s": 13.39,
+     "ms": 4394,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Click the star shape once"
+     ]
+    },
+    {
+     "at_s": 18.95,
+     "ms": 1958,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Submit the form"
+     ]
+    },
+    {
+     "at_s": 21.93,
+     "ms": 1749,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "1f125cb",
+   "item": "export",
+   "wall_s": 10.6,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 1524,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取 Chrome 中“数据中心 · 报表”窗口的状态"
+     ]
+    },
+    {
+     "at_s": 2.32,
+     "ms": 1288,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "截图查看报表导出状态"
+     ]
+    },
+    {
+     "at_s": 4.0,
+     "ms": 2631,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "点击“下载”按钮并确认结果"
+     ]
+    },
+    {
+     "at_s": 7.76,
+     "ms": 2786,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "1f125cb",
+   "item": "whiteboard",
+   "wall_s": 24.63,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 1924,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取 Chrome 白板当前状态"
+     ]
+    },
+    {
+     "at_s": 2.85,
+     "ms": 3058,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "选择矩形工具和红色"
+     ]
+    },
+    {
+     "at_s": 7.65,
+     "ms": 2378,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "沿虚线框拖出红色矩形"
+     ]
+    },
+    {
+     "at_s": 12.08,
+     "ms": 2626,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "切换选择工具并把“预算”便签拖入框内"
+     ]
+    },
+    {
+     "at_s": 18.16,
+     "ms": 2794,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "点击保存按钮"
+     ]
+    },
+    {
+     "at_s": 22.03,
+     "ms": 2499,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "1f125cb",
+   "item": "inbox",
+   "wall_s": 78.03,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 3.51,
+     "ms": 2064,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取 Chrome 工单收件箱"
+     ]
+    },
+    {
+     "at_s": 6.27,
+     "ms": 1124,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "截图查看工单收件箱"
+     ]
+    },
+    {
+     "at_s": 7.74,
+     "ms": 2682,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "滚动工单列表查看剩余未读"
+     ]
+    },
+    {
+     "at_s": 11.43,
+     "ms": 2594,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向上滚动查看中间的工单"
+     ]
+    },
+    {
+     "at_s": 15.03,
+     "ms": 2832,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "小幅向下滚动查看工单"
+     ]
+    },
+    {
+     "at_s": 18.91,
+     "ms": 10107,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "继续向下滚动加载剩余工单"
+     ]
+    },
+    {
+     "at_s": 30.09,
+     "ms": 7617,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选苏沐晴和葛语嫣两张未读工单"
+     ]
+    },
+    {
+     "at_s": 39.53,
+     "ms": 2707,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向上滚动找其余未读工单"
+     ]
+    },
+    {
+     "at_s": 43.3,
+     "ms": 3110,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选当前可见的未读工单"
+     ]
+    },
+    {
+     "at_s": 53.32,
+     "ms": 3674,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向上滚动到列表顶部"
+     ]
+    },
+    {
+     "at_s": 58.09,
+     "ms": 2242,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选秦晓峰和韩立诚两张未读工单"
+     ]
+    },
+    {
+     "at_s": 62.15,
+     "ms": 3010,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向下滚动找到喻欣然工单"
+     ]
+    },
+    {
+     "at_s": 66.27,
+     "ms": 2226,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选喻欣然的未读工单"
+     ]
+    },
+    {
+     "at_s": 69.65,
+     "ms": 3772,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "点击归档按钮归档已选工单"
+     ]
+    },
+    {
+     "at_s": 74.59,
+     "ms": 3267,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "1709723",
+   "item": "inbox",
+   "wall_s": 104.27,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 4.17,
+     "ms": 2329,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取 Chrome 工单收件箱"
+     ]
+    },
+    {
+     "at_s": 7.64,
+     "ms": 1063,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "截图查看工单列表"
+     ]
+    },
+    {
+     "at_s": 9.04,
+     "ms": 3096,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向下滚动工单列表查看全部未读"
+     ]
+    },
+    {
+     "at_s": 13.13,
+     "ms": 2836,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向上滚动查看中间部分工单"
+     ]
+    },
+    {
+     "at_s": 16.93,
+     "ms": 5295,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向下半页查看中间遗漏的工单"
+     ]
+    },
+    {
+     "at_s": 23.24,
+     "ms": 5958,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选当前页的四个未读工单"
+     ]
+    },
+    {
+     "at_s": 32.44,
+     "ms": 7337,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向上滚动查找其余未读工单"
+     ]
+    },
+    {
+     "at_s": 40.91,
+     "ms": 5377,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选当前页的五个未读工单"
+     ]
+    },
+    {
+     "at_s": 50.19,
+     "ms": 5782,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向下滚动查看剩余未读工单"
+     ]
+    },
+    {
+     "at_s": 57.03,
+     "ms": 3833,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选柏晨阳、陶如松、施景行"
+     ]
+    },
+    {
+     "at_s": 63.38,
+     "ms": 5233,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "向下滚动到列表底部找苏沐晴和葛语嫣"
+     ]
+    },
+    {
+     "at_s": 69.68,
+     "ms": 3933,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "勾选苏沐晴和葛语嫣"
+     ]
+    },
+    {
+     "at_s": 75.44,
+     "ms": 7098,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "点击归档按钮"
+     ]
+    },
+    {
+     "at_s": 83.74,
+     "ms": 3250,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取列表确认归档结果"
+     ]
+    },
+    {
+     "at_s": 87.46,
+     "ms": 3725,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "等待后重新读取归档结果"
+     ]
+    },
+    {
+     "at_s": 93.66,
+     "ms": 4022,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "滚动到列表顶部检查归档状态"
+     ]
+    },
+    {
+     "at_s": 98.91,
+     "ms": 5175,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "1709723",
+   "item": "calc",
+   "wall_s": 13.77,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 983,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Read the Calculator window"
+     ]
+    },
+    {
+     "at_s": 1.81,
+     "ms": 1802,
+     "tools": [
+      "run_plan"
+     ],
+     "steps": [
+      "Press AC"
+     ]
+    },
+    {
+     "at_s": 7.01,
+     "ms": 2332,
+     "tools": [
+      "run_plan"
+     ],
+     "steps": [
+      "Press 1",
+      "Press 2",
+      "Press multiply",
+      "Press 7",
+      "Press equals"
+     ]
+    },
+    {
+     "at_s": 12.69,
+     "ms": 1033,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "1709723",
+   "item": "form",
+   "wall_s": 26.05,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 1169,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Read the Chrome form"
+     ]
+    },
+    {
+     "at_s": 2.0,
+     "ms": 1638,
+     "tools": [
+      "run_plan"
+     ],
+     "steps": [
+      "Click the Name field",
+      "Type the name Ada"
+     ]
+    },
+    {
+     "at_s": 7.86,
+     "ms": 2062,
+     "tools": [
+      "run_plan",
+      "computer_use"
+     ],
+     "steps": []
+    },
+    {
+     "at_s": 10.18,
+     "ms": 1426,
+     "tools": [
+      "run_plan"
+     ],
+     "steps": [
+      "Pick Banana"
+     ]
+    },
+    {
+     "at_s": 15.24,
+     "ms": 1383,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Read the page image to find the star"
+     ]
+    },
+    {
+     "at_s": 16.98,
+     "ms": 2573,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Click the star once and read the state"
+     ]
+    },
+    {
+     "at_s": 20.57,
+     "ms": 2305,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "Submit the form once"
+     ]
+    },
+    {
+     "at_s": 24.04,
+     "ms": 1927,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "1709723",
+   "item": "export",
+   "wall_s": 11.02,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 1720,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取 Chrome 中数据中心报表窗口"
+     ]
+    },
+    {
+     "at_s": 2.51,
+     "ms": 1748,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取窗口截图和文字"
+     ]
+    },
+    {
+     "at_s": 4.77,
+     "ms": 2706,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "点击右侧报表的下载按钮"
+     ]
+    },
+    {
+     "at_s": 8.56,
+     "ms": 2378,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "head": "1709723",
+   "item": "whiteboard",
+   "wall_s": 23.26,
+   "ok": true,
+   "calls": [
+    {
+     "at_s": 0.01,
+     "ms": 1758,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "读取 Chrome 白板界面"
+     ]
+    },
+    {
+     "at_s": 2.81,
+     "ms": 3350,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "选择矩形和红色并沿虚线框画矩形"
+     ]
+    },
+    {
+     "at_s": 9.82,
+     "ms": 3193,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "切回选择工具并把预算便签拖进框内"
+     ]
+    },
+    {
+     "at_s": 16.52,
+     "ms": 2983,
+     "tools": [
+      "computer_use"
+     ],
+     "steps": [
+      "点击保存按钮"
+     ]
+    },
+    {
+     "at_s": 20.62,
+     "ms": 2543,
+     "tools": [],
+     "steps": []
+    }
+   ]
+  }
+ ]
+}

@@ -30,7 +30,7 @@ from .model_config import from_env
 from . import driver_patches
 from .openjiuwen_shapes import AgentFailed
 from .plan_runner import HELD, Held, PlanState, Reply
-from .plan_steps import PROMPT_SECTION
+from .plan_steps import LOOKS_SECTION, PROMPT_SECTION
 from .real_agent import NOT_INSTALLED, RealAgent, _authorize_rail, send_openjiuwen_logs_to_root
 from .run_log import RunLog, folder
 from .steering import Steering
@@ -98,6 +98,18 @@ def area_possible(env, system: str | None = None) -> bool:
     if not readable or cpu_named(env):
         return False
     return not isinstance(choose(env), Unavailable)
+
+
+def local_eye(env):
+    """The local eye for run_plan's looks checks (eye_model), or None where it is off or cannot run here."""
+    from .eye_model import Unavailable, choose, preload
+
+    eye = choose(env)
+    if isinstance(eye, Unavailable):
+        _LOG.info("run_plan's looks check is not offered: %s", eye.reason)
+        return None
+    preload(env, eye)
+    return eye
 
 
 class JiuwenAgent(RealAgent):
@@ -238,12 +250,14 @@ class JiuwenAgent(RealAgent):
             look=self._looked, **self._agreement_hooks())
         self._offers_watch = any(getattr(getattr(tool, "card", None), "name", None) == "watch_and_click"
                                  for tool in local)
+        eye = local_eye(self._env)
         options = {
             "card": card,
             "tools": [*toolkit.tools,
-                      RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self, lambda: frames),
+                      RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self, lambda: frames,
+                                  eye=eye),
                       *local],
-            "system_prompt": toolkit.system_prompt + PROMPT_SECTION + local_prompt,
+            "system_prompt": toolkit.system_prompt + PROMPT_SECTION + (LOOKS_SECTION if eye else "") + local_prompt,
             "rails": self._rails(toolkit),
             "max_iterations": config.max_iterations,
             "context_engine_config": ContextEngineConfig(context_window_tokens=config.context_window),

@@ -12,17 +12,19 @@ from openjiuwen.core.foundation.tool.schema import ToolOutput
 from openjiuwen.core.single_agent.rail.base import AgentRail, ToolCallInputs
 
 from .plan_runner import Desktop, Outcome, PlanRun, PlanState, Unwatched, Watch
-from .plan_steps import TOOL, TOOL_DESCRIPTION, TOOL_SCHEMA
+from .plan_steps import TOOL, TOOL_DESCRIPTION, tool_schema
 from .window_frames import FrameSource
 
 
 class RunPlanTool(Tool):
     def __init__(self, desktop: Callable[[], Desktop], state: PlanState,
                  record: Callable[[Outcome], None] = lambda outcome: None,
-                 watch: Callable[[], Watch] = Unwatched, frames: Callable[[], FrameSource | None] = lambda: None):
+                 watch: Callable[[], Watch] = Unwatched, frames: Callable[[], FrameSource | None] = lambda: None,
+                 eye=None):
         super().__init__(
             ToolCard(id=f"openskydive.{TOOL}", name=TOOL, description=TOOL_DESCRIPTION, idempotent=False,
-                     input_params=TOOL_SCHEMA,
+                     # looks checks only where the local eye runs (eye_model): elsewhere the schema is as before.
+                     input_params=tool_schema(eye is not None),
                      # Out of the framework's 300 s tool timeout: a plan waits for the user's answers and
                      # pauses, which are not tool time. It keeps its own budget instead (PLAN_BUDGET).
                      properties={"resilience": {"timeout_s": None}})
@@ -31,11 +33,12 @@ class RunPlanTool(Tool):
         self._state = state
         self._record = record
         self._watch = watch
-        self._frames = frames  # pictures of the window, for region_change checks
+        self._frames = frames  # pictures of the window, for region_change and looks checks
+        self._eye = eye  # the local eye (eye_model.EyeOnDemand), or None
 
     async def invoke(self, inputs, **kwargs):
         try:
-            outcome = await PlanRun(self._desktop(), watch=self._watch(), frames=self._frames())(inputs)
+            outcome = await PlanRun(self._desktop(), watch=self._watch(), frames=self._frames(), eye=self._eye)(inputs)
         except BaseException:
             # Cut off from outside (a stop, the framework's hard limit): the reply's later calls were
             # written before it, so they do not run.

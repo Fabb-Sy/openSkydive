@@ -51,6 +51,19 @@ MANIFEST: Mapping[str, Pinned] = {
 }
 
 
+@dataclass(frozen=True)
+class Source:
+    """Which repository and revision a manifest pins, and where its download is explained: said in the errors."""
+
+    repo: str
+    revision: str
+    docs: str
+    size: str
+
+
+LOCATE = Source(REPO, REVISION, DOCS, "about 4.5 GB")
+
+
 class WeightsError(Exception):
     """The files are missing, not the pinned ones, or cannot be prepared for loading."""
 
@@ -75,15 +88,15 @@ def folder_of(env: Mapping[str, str]) -> Path:
     return hub_cache(env) / f"models--{REPO.replace('/', '--')}" / "snapshots" / REVISION
 
 
-def present(folder: Path, manifest: Mapping[str, Pinned] = MANIFEST) -> str | None:
+def present(folder: Path, manifest: Mapping[str, Pinned] = MANIFEST, source: Source = LOCATE) -> str | None:
     """Why the files are not all there with their pinned sizes, or None. Cheap: no hashing."""
     missing = [name for name in manifest if not (folder / name).is_file()]
     if missing:
         return (f"the model's files are not on this machine (missing {', '.join(missing)} in {folder}); "
-                f"download them (about 4.5 GB) as docs/local-model.md says: {DOCS}")
+                f"download them ({source.size}) as docs/local-model.md says: {source.docs}")
     wrong = [name for name, pinned in manifest.items() if (folder / name).stat().st_size != pinned.size]
     if wrong:
-        return f"{', '.join(wrong)} in {folder} are not the pinned revision {REVISION[:8]} of {REPO}"
+        return f"{', '.join(wrong)} in {folder} are not the pinned revision {source.revision[:8]} of {source.repo}"
     return None
 
 
@@ -95,9 +108,10 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def verify(folder: Path, record: Path, manifest: Mapping[str, Pinned] = MANIFEST) -> dict[str, Path]:
+def verify(folder: Path, record: Path, manifest: Mapping[str, Pinned] = MANIFEST,
+           source: Source = LOCATE) -> dict[str, Path]:
     """Each manifest file's resolved path, once its content is the pinned one; else ``WeightsError``."""
-    why = present(folder, manifest)
+    why = present(folder, manifest, source)
     if why is not None:
         raise WeightsError(why)
     try:
@@ -112,7 +126,7 @@ def verify(folder: Path, record: Path, manifest: Mapping[str, Pinned] = MANIFEST
         if not (isinstance(seen, dict) and seen.get("size") == facts.st_size
                 and seen.get("mtime_ns") == facts.st_mtime_ns and seen.get("sha256") == pinned.sha256):
             if facts.st_size != pinned.size or sha256(path) != pinned.sha256:
-                raise WeightsError(f"{name} in {folder} is not the pinned revision {REVISION[:8]} of {REPO}: "
+                raise WeightsError(f"{name} in {folder} is not the pinned revision {source.revision[:8]} of {source.repo}: "
                                    "its content differs")
             known[key] = {"size": facts.st_size, "mtime_ns": facts.st_mtime_ns, "sha256": pinned.sha256}
             changed = True

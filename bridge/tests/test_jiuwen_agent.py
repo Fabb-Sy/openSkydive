@@ -564,6 +564,22 @@ async def test_run_plan_is_not_cut_by_the_frameworks_tool_timeout(needs_computer
     assert card.properties["resilience"]["timeout_s"] is None
 
 
+async def test_run_plan_offers_looks_only_with_the_local_eye(needs_computer_use):
+    from openskydive_bridge.jiuwen_tools import RunPlanTool
+    from openskydive_bridge.plan_runner import PlanState
+
+    plain = RunPlanTool(lambda: None, PlanState()).card.input_params
+    with_eye = RunPlanTool(lambda: None, PlanState(), eye=object()).card.input_params
+    assert "looks" not in str(plain) and "looks" in str(with_eye)
+
+
+def test_the_local_eye_is_off_unless_turned_on(tmp_path):
+    from openskydive_bridge.jiuwen_agent import local_eye
+
+    assert local_eye({"HF_HUB_CACHE": str(tmp_path)}) is None
+    assert local_eye({"HF_HUB_CACHE": str(tmp_path), "OPENSKYDIVE_EYE": "on"}) is None  # no files here
+
+
 async def test_a_run_plan_that_breaks_skips_the_rest_of_the_reply(needs_computer_use):
     from openskydive_bridge.jiuwen_tools import RunPlanTool
     from openskydive_bridge.plan_runner import PlanState
