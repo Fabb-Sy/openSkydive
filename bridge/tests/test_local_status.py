@@ -394,7 +394,8 @@ def test_a_home_outside_the_usual_folders_counts_only_as_a_whole_path(home, said
 @pytest.mark.parametrize(("home", "said"), [
     ("D:/Profiles/ann", r"D:\Profiles\ann\x for ann"), (r"D:\Profiles\ann", "D:/Profiles/ann/x for ann"),
     ("/var/lib/Jos\u00e9", "/var/lib/Jose\u0301/x for Jose\u0301"), ("/var/lib/ann", "/var/lib/ann; ann"),
-    ("/var/lib/ann", "file:///var/lib/ann/x for ann"),
+    ("/var/lib/ann", "file:///var/lib/ann/x for ann"), ("/var/lib/ann", "/private/var/lib/ann/y ann"),
+    ("/var/lib/ann", "-L/var/lib/ann/lib ann"),
 ])
 def test_a_home_outside_the_usual_folders_is_found_with_either_slash_and_composed(home, said) -> None:
     import unicodedata

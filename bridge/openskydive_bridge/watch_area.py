@@ -1281,9 +1281,11 @@ def home_names(home: str, text: str) -> list[str]:
     parts = [part for part in re.split(r"[\\/]", home) if part]
     if not parts or re.fullmatch(r"[A-Za-z]:", parts[-1]):
         return []
-    # The whole home, either slash, not part of a longer path ("/data" is not in "/database" or "/srv/data").
+    # The whole home, either slash, not part of a longer path ("/data" is not in "/database" or "/srv/data"), but
+    # after macOS's "/private" or a flag ("-L/var/lib/ann/lib").
     whole = r"[\\/]".join(map(re.escape, re.split(r"[\\/]", home)))
-    found = re.search(rf"(?i)(?<![\w.-]){whole}(?![\w.-])", unicodedata.normalize("NFC", text))
+    found = re.search(rf"(?i)(?:(?<![\w.-])|(?<=/private)|(?<=-[a-z])){whole}(?![\w.-])",
+                      unicodedata.normalize("NFC", text))
     return [parts[-1]] if found else []
 
 
