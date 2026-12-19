@@ -332,7 +332,12 @@ class SeenParts {
     private readonly checked: () => void,
   ) {
     scroller.addEventListener("scroll", () => this.check(), { passive: true });
-    if (typeof ResizeObserver === "function") new ResizeObserver(() => this.check()).observe(scroller);
+    if (typeof ResizeObserver === "function") {
+      // The area, what it holds (steps unfolding, a turn added) and the pinned footer: content can move with no scroll
+      // and no change to the area's own size.
+      const sizes = new ResizeObserver(() => this.check());
+      for (const node of [scroller, cover, ...scroller.children]) sizes.observe(node);
+    }
     seeing.onShown?.(() => this.check());
     seeing.onHidden?.(() => this.since.clear());
   }
@@ -352,6 +357,11 @@ class SeenParts {
       this.waiting = false;
       this.check();
     });
+  }
+
+  /** Looks now: the view moved content (steps folded or unfolded) and a part may have left the area or come in. */
+  relook(): void {
+    this.check();
   }
 
   /** The question left the panel: whatever was seen of it counts for nothing. */
@@ -748,6 +758,7 @@ class Panel {
       const id = this.last?.phase === "confirm" ? (this.last.confirm?.id ?? "") : "";
       this.stepsUnfoldedFor = this.stepsUnfoldedFor === id ? "" : id;
       if (this.last !== null) this.updateSteps(this.last, isRunning(this.last.phase));
+      this.seenParts.relook();
     });
     this.question = el("p", { class: "question", "data-part": "question" });
     this.questionBlock = new AskBlock("question-block", BRIDGE_LABEL, this.question);

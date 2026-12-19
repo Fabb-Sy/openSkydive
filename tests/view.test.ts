@@ -1388,6 +1388,22 @@ describe("a question's picture", () => {
       expect(seen(view)).not.toContain("question");
     });
 
+    it("starts again when Show all steps pushes a part out, with no scroll or resize of the area", () => {
+      // From a review: the steps unfolded above the question moved it out of view, nothing looked, and the look due
+      // at the end of its wait found it gone and counted it, the wait never broken.
+      const steps = [2, 3, 4].map((n): OverlayInput => ({ type: "step", task: "t1", n, title: `Step ${n}`, dry: false }));
+      const view = live([...working, ...steps, takeOver()]);
+      load(images()[0], 480, 600);
+      const lay = area(560);
+      lay(PARTS);
+      sight.look();
+      sight.wait(150);
+      sight.place({ body: [0, 300], actions: [240, 300], question: [310, 420], picture: [430, 730], screenText: [740, 800] });
+      root.querySelector<HTMLButtonElement>("[data-part=steps-more]")?.click();
+      sight.wait(2000);
+      expect(seen(view)).not.toContain("question");
+    });
+
     it("starts again when the page is hidden while it waits", () => {
       const view = live([...working, takeOver()]);
       load(images()[0], 480, 600);
