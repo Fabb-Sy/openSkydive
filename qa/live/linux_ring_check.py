@@ -19,6 +19,11 @@ question is open). It prints one line per check and exits 0 when all pass, 1 whe
 
 libXext gives a count of 0 for an input shape it could not allocate as well as for an empty one; this check runs
 on a desktop with memory to spare, and the pointer check covers the same ground.
+
+Windows come and go while it reads them. An X error does not end the check (Xlib's default handler would exit the
+process): each one is recorded. BadWindow, BadDrawable or BadMatch on the very window being read means that window
+closed after XQueryTree listed it: it reads as gone (no name, unmapped, no shape) and drops out of the list, so it can
+only make a check fail (one strip fewer), never pass. Any other X error fails the run, with its codes.
 """
 import argparse
 import ctypes
@@ -32,6 +37,18 @@ THIN_MOST = 32  # px, as THIN_MOST in bridge/native/screen-stream-linux/screen_s
 SHAPE_INPUT = 2  # ShapeInput
 BAR = "openSkydive"
 BAR_BELOW = 150  # px: under GTK's 200 px floor for a window that is not resizable, over the pill at a scale of 2
+VANISHED = {3: "BadWindow", 8: "BadMatch", 9: "BadDrawable"}  # X error codes when a window closed while being read
+REQUESTS = {3: "GetWindowAttributes", 14: "GetGeometry", 15: "QueryTree", 20: "GetProperty", 38: "QueryPointer",
+            40: "TranslateCoords"}
+
+
+class XErrorEvent(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("display", ctypes.c_void_p), ("resourceid", ctypes.c_ulong),
+                ("serial", ctypes.c_ulong), ("error_code", ctypes.c_ubyte), ("request_code", ctypes.c_ubyte),
+                ("minor_code", ctypes.c_ubyte)]
+
+
+ERROR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(XErrorEvent))
 
 
 def verdict(windows: list[dict]) -> list[tuple[bool, str]]:
@@ -81,15 +98,50 @@ class X:
         self.ext.XShapeGetRectangles.argtypes = [vp, ul, ctypes.c_int, ctypes.POINTER(ctypes.c_int),
                                                  ctypes.POINTER(ctypes.c_int)]
         self.tst.XTestFakeMotionEvent.argtypes = [vp, ctypes.c_int, ctypes.c_int, ctypes.c_int, ul]
+        self.errors: list[tuple[int, int, int]] = []  # (resource, error code, request code), not yet explained
+        self.gone: set[int] = set()  # windows that closed while being read
+        self._handler = ERROR_HANDLER(self._on_x_error)  # kept: Xlib calls it for as long as the display is open
+        x.XSetErrorHandler.argtypes, x.XSetErrorHandler.restype = [ERROR_HANDLER], ctypes.c_void_p
+        x.XSetErrorHandler(self._handler)
         self.d = x.XOpenDisplay(None)
         if not self.d:
             raise OSError("no X display (DISPLAY)")
         self.root = x.XDefaultRootWindow(self.d)
 
+    def _on_x_error(self, display, event):
+        e = event.contents
+        self.on_error(e.resourceid, e.error_code, e.request_code)
+        return 0
+
+    def on_error(self, resource: int, code: int, request: int) -> None:
+        self.errors.append((resource, code, request))
+
+    def _vanished(self, w, before: int) -> bool:
+        """Whether the errors since `before` (len(self.errors) before a read of w) say w closed. Those are taken off
+        the list and w is marked gone; any other error stays on it."""
+        new = self.errors[before:]
+        hit = [e for e in new if e[0] == w and e[1] in VANISHED]
+        if not hit:
+            return w in self.gone
+        self.errors[before:] = [e for e in new if e not in hit]
+        self.gone.add(w)
+        return True
+
+    def error_check(self) -> tuple[bool, str]:
+        """A check that fails on any X error that is not a window closing while it was read."""
+        if not self.errors:
+            return True, "no unexpected X errors" + (f" ({len(self.gone)} window(s) closed while being read, "
+                                                     "left out)" if self.gone else "")
+        named = [f"{VANISHED.get(code, f'error {code}')} on {REQUESTS.get(request, f'request {request}')} "
+                 f"for {resource:#x}" for resource, code, request in self.errors]
+        return False, f"{len(self.errors)} unexpected X error(s): {'; '.join(named)}"
+
     def tree(self, w):
         """(parent, children bottom to top)"""
         r, p, ch, n = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.POINTER(ctypes.c_ulong)(), ctypes.c_uint()
-        if not self.x.XQueryTree(self.d, w, ctypes.byref(r), ctypes.byref(p), ctypes.byref(ch), ctypes.byref(n)):
+        before = len(self.errors)
+        ok = self.x.XQueryTree(self.d, w, ctypes.byref(r), ctypes.byref(p), ctypes.byref(ch), ctypes.byref(n))
+        if self._vanished(w, before) or not ok:
             return None, []
         kids = [ch[i] for i in range(n.value)]
         if ch:
@@ -98,7 +150,11 @@ class X:
 
     def name(self, w):
         out = ctypes.c_char_p()
-        if self.x.XFetchName(self.d, w, ctypes.byref(out)) and out.value is not None:
+        before = len(self.errors)
+        got = self.x.XFetchName(self.d, w, ctypes.byref(out))
+        if self._vanished(w, before):
+            return None
+        if got and out.value is not None:
             return out.value.decode("utf-8", "replace")
         return None
 
@@ -117,16 +173,22 @@ class X:
                         ("screen", ctypes.c_void_p)]
         a = Attrs()
         self.x.XGetWindowAttributes.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(Attrs)]
+        before = len(self.errors)
         self.x.XGetWindowAttributes(self.d, w, ctypes.byref(a))
         rx, ry, child = ctypes.c_int(), ctypes.c_int(), ctypes.c_ulong()
         self.x.XTranslateCoordinates(self.d, w, self.root, 0, 0, ctypes.byref(rx), ctypes.byref(ry), ctypes.byref(child))
+        if self._vanished(w, before):
+            return False, 0, 0, 0, 0  # gone: unmapped, no size
         return a.map_state == 2, a.width, a.height, rx.value, ry.value  # IsViewable
 
     def input_rects(self, w):
         count, order = ctypes.c_int(-1), ctypes.c_int()
+        before = len(self.errors)
         rects = self.ext.XShapeGetRectangles(self.d, w, SHAPE_INPUT, ctypes.byref(count), ctypes.byref(order))
         if rects:
             self.x.XFree(rects)
+        if self._vanished(w, before):
+            return None
         return count.value if count.value >= 0 else None
 
     def top_level(self, w):
@@ -167,6 +229,8 @@ def read(x: X, pointer: bool) -> list[dict]:
         if title in TITLES or title == BAR:
             viewable, width, height, rx, ry = x.attrs(w)
             shapes = (x.input_rects(w), x.input_rects(x.top_level(w))) if title in TITLES else (None, None)
+            if w in x.gone:
+                continue  # it closed while being read: left out, so it can only make the strip count fail
             found.append(dict(id=w, title=title, viewable=viewable, width=width, height=height, rx=rx, ry=ry,
                               rects=shapes[0], top_rects=shapes[1], pointer_in=None))
     if pointer:
@@ -196,7 +260,7 @@ def main():
     if not any(w["title"] == TITLES[0] for w in windows):
         print("FAIL  no window titled 'openSkydive ring': show the ring first (a running task, or OPENSKYDIVE_FAKE=1)")
         return 2
-    results = verdict(windows)
+    results = verdict(windows) + [x.error_check()]
     for ok, line in results:
         print(("PASS  " if ok else "FAIL  ") + line)
     return 0 if all(ok for ok, _ in results) else 1

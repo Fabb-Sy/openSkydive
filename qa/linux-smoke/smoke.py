@@ -15,7 +15,8 @@ begun again, to tell an idle-only failure from an app that takes no task at all.
   xterm the CI job starts), not in the strip; no window at all there fails, it does not count as going through, and
   so does a pointer that is not where it was sent, before or after the ring showed;
 - the ring goes away once the task is finished;
-- the app wrote no Rust panic to its output.
+- the app wrote no Rust panic to its output;
+- no X error other than a window closing while it was read (linux_ring_check.X records them instead of exiting).
 The bar's height is printed but not judged: the bar is known to be cut off on Linux, which is being fixed apart.
 
 Exits 0 when every check passes, 1 when one fails. The app's output is left in --out for the CI artifact.
@@ -233,6 +234,7 @@ def main() -> int:
                 app.wait()
     text = log.read_text(errors="replace")
     results.append(("panicked" not in text, "no Rust panic in the app's output"))
+    results.append(x.error_check())
     for ok, line in results:
         print(("PASS  " if ok else "FAIL  ") + line)
     print(f"app output: {log}")
