@@ -572,6 +572,19 @@ def test_a_lit_cell_at_the_areas_edge_is_clicked_and_a_point_in_the_band_is_not(
     assert not clicked(desk) and done.ended == "absent" and "the model pointed outside the area" in done.text
 
 
+def test_a_model_that_cannot_run_ends_it_with_no_local_folder_in_what_the_model_is_told():
+    from openskydive_bridge.locate_model import BackendError
+
+    class Broken(Model):
+        def locate(self, image, description):
+            raise BackendError("model.safetensors in /Users/someone/.cache/openskydive is not the pinned revision")
+
+    desk = Desk([{"lit": (2, 3)}])
+    done = go(loop(desk, model=Broken))
+    assert not clicked(desk) and "cannot run here" in done.text, done.text
+    assert "/Users" not in done.text and "/Users" not in str(done.record)
+
+
 def test_a_first_candidate_that_is_not_a_block_asks_nothing():
     for scene, why in (({"lit": (2, 3), "side": 4}, "too small to be told"),
                        ({"lit": (2, 3), "striped": True}, "not of one even colour")):

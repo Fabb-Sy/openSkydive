@@ -277,7 +277,7 @@ async def locate_with(backend: Backend, image, target: str, run: Run, record: di
         if isinstance(error, NotNow):
             return ("Not available: the local model cannot load now (too little free memory); try again in a while, "
                     "or go on without it.")
-        return "Not available: the local model cannot run here."
+        return "Not available: the local model cannot run here; go on without it."
     except ModelTimeout as error:
         log.warning("locate: %s", error)
         record.update(result="model timed out", error="timeout")

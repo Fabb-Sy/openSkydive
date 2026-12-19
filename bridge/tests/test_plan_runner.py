@@ -719,6 +719,37 @@ async def test_a_read_that_raises_ends_the_plan_as_a_failed_read():
             "ConnectionError: the driver went away") in outcome.text
 
 
+async def test_a_step_or_read_that_raises_with_a_local_path_does_not_give_the_path_to_the_model():
+    """An error's words can name this computer's folders; the model, which may be a remote one, gets them without."""
+    missing = FileNotFoundError(2, "No such file", "/Users/alice/.openskydive/computer-use/x")
+    desktop = Calculator()
+    act = desktop.act
+
+    async def broken_act(title, code, *, risky=False):
+        if title == "Press 8":
+            raise missing
+        return await act(title, code, risky=risky)
+
+    desktop.act = broken_act
+    outcome = await runner(desktop)(plan(press(9, "7"), press(10, "8")))
+    assert "2. Press 8 -> failed: FileNotFoundError: " in outcome.text and "No such file" in outcome.text
+    assert "/Users" not in outcome.text and "alice" not in outcome.text, outcome.text
+    assert "/Users" not in str(outcome.records)
+
+    desktop = Calculator()
+    read = desktop.read
+
+    async def broken_read(code):
+        if sum(1 for kind, _ in desktop.log if kind == "act") == 1:
+            raise missing
+        return await read(code)
+
+    desktop.read = broken_read
+    outcome = await runner(desktop)(plan(press(9, "7", "7"), press(10, "8")))
+    assert "could not read Calculator: FileNotFoundError: " in outcome.text
+    assert "/Users" not in outcome.text and "alice" not in outcome.text, outcome.text
+
+
 async def test_a_plan_that_waits_past_its_budget_stops_and_says_how_far_it_got():
     """The user never answers the question about step 2: the plan ends inside its own time, with its result."""
     desktop = Calculator()

@@ -449,7 +449,7 @@ class PlanRun:
                         "the driver; this step may or may not have run") from None
         except Exception as error:  # noqa: BLE001 - whatever broke, the model must learn how far the plan got
             record["result"] = "error"
-            raise _Stop(f"failed: {type(error).__name__}: {_short(str(error))}; it may or may not have run") from None
+            raise _Stop(f"failed: {_said(error)}; it may or may not have run") from None
 
     async def _look_before(self, app: Selector, record: dict) -> None:
         """The tree a screen_change is seen against: read just before its step, not left from earlier steps."""
@@ -598,7 +598,7 @@ class PlanRun:
         except TimeoutError:
             raise _Stop(f"could not read {app}: the plan ran out of its time ({self._budget:g} s)") from None
         except Exception as error:  # noqa: BLE001 - as a failed read
-            raise _Stop(f"could not read {app}: {type(error).__name__}: {_short(str(error))}") from None
+            raise _Stop(f"could not read {app}: {_said(error)}") from None
 
     async def _read(self, app: Selector) -> str:
         reply = await self._read_once(app)
@@ -677,6 +677,14 @@ def _changed(before: str, after: str) -> bool:
 def _body(tree: str) -> str:
     """A tree without the lines that say how it was read, which change on every read."""
     return "\n".join(line for line in tree.splitlines() if not line.startswith(("Tree:", "AX:")))
+
+
+def _said(error: BaseException) -> str:
+    """An error as the model is told it: its type and words, with no folder of this computer in them (an
+    ``OSError`` names its file, and the model may be a remote one)."""
+    from .local_status import without_paths  # not at the top: it imports the watch modules
+
+    return f"{type(error).__name__}: {_short(without_paths(str(error)))}"
 
 
 def _short(text: str, limit: int = 600) -> str:

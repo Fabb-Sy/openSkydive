@@ -147,7 +147,7 @@ async def test_a_failed_content_check_leaves_the_weights_folder_to_the_log_and_o
     with caplog.at_level("WARNING", logger="openskydive_bridge.locate"):
         found = await Locate(Frames(Frame(png(), 300, 200, time.time(), on_screen=True)), backend)(
             {"app": "A", "target": "x"})
-    assert found.point is None and found.text == "Not available: the local model cannot run here."
+    assert found.point is None and found.text == "Not available: the local model cannot run here; go on without it."
     assert str(tmp_path) not in found.text and str(tmp_path) not in str(found.record)
     assert "pinned revision" in caplog.text and str(tmp_path) in caplog.text
 

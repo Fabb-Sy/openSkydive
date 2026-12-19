@@ -279,6 +279,19 @@ async def test_a_point_outside_the_window_or_a_guess_is_never_asked_about():
         assert done.ended in ("outside", "not_found") and "ask" not in desk.log and clicks(desk) == []
 
 
+async def test_a_model_that_cannot_run_ends_it_with_no_local_folder_in_what_the_model_is_told():
+    from openskydive_bridge.locate_model import BackendError
+
+    class Broken(Model):
+        def locate(self, image, description):
+            raise BackendError("model.safetensors in /Users/someone/.cache/openskydive is not the pinned revision")
+
+    desk = Desk()
+    done = await loop(desk, Broken(desk))({"app": "Wizard", "target": "Next"})
+    assert done.ended == "model" and clicks(desk) == [] and "cannot run here" in done.text, done.text
+    assert "/Users" not in done.text and "/Users" not in str(done.record)
+
+
 async def test_a_picture_older_than_a_second_is_read_again_not_clicked():
     now = [0.0]
 
