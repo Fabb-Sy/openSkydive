@@ -645,7 +645,7 @@ index 0000000..a7d6fdc
 +    finally:
 +        lines.close()
 diff --git a/computer_use_engine/native/macos_app.py b/computer_use_engine/native/macos_app.py
-index 948f488..1548db2 100644
+index 948f488..03499d1 100644
 --- a/computer_use_engine/native/macos_app.py
 +++ b/computer_use_engine/native/macos_app.py
 @@ -114,6 +114,26 @@ class MacAppProcess:
@@ -686,13 +686,26 @@ index 948f488..1548db2 100644
          arguments = ["--connect-stdio", endpoint]
          if picker_windows is not None:
              arguments.append("--capture-picker-only")
-@@ -176,8 +192,7 @@ async def start_app(bundle, *, lifetime_fd, picker_windows=None):
+@@ -163,6 +179,12 @@ async def start_app(bundle, *, lifetime_fd, picker_windows=None):
+             if lifetime_fd >= 0:
+                 files.append(lifetime_fd)
+             socket.send_fds(peer, [b"J"], files)
++            with ExitStack() as copies:
++                descriptors = []
++                for file in (input_write, output_read, error_read):
++                    descriptors.append(os.dup(file.fileno()))
++                    copies.callback(os.close, descriptors[-1])
++                copies.pop_all()  # Each copy is the caller's now; a failed copy closes the earlier ones.
+         except BaseException:
+             # Closing the broker and the pipes also lets a late app exit.
+             if launcher.returncode is None:
+@@ -176,8 +198,7 @@ async def start_app(bundle, *, lifetime_fd, picker_windows=None):
              connection, _ = await asyncio.gather(accepted, exited, return_exceptions=True)
              if isinstance(connection, tuple):
                  connection[0].close()
 -        host.pop_all()  # The asyncio transports now own their end of each pipe.
 -        return MacAppProcess(launcher, pid, stdin, stdout, stderr)
-+        return launcher, pid, tuple(os.dup(file.fileno()) for file in (input_write, output_read, error_read))
++        return launcher, pid, tuple(descriptors)
  
  
  def _own_child(pid):
@@ -745,10 +758,10 @@ index 8f02b6e..36f28f3 100644
          self._worker_pid = None
 diff --git a/tests/unit_tests/test_helper_broker.py b/tests/unit_tests/test_helper_broker.py
 new file mode 100644
-index 0000000..d544811
+index 0000000..34f292c
 --- /dev/null
 +++ b/tests/unit_tests/test_helper_broker.py
-@@ -0,0 +1,449 @@
+@@ -0,0 +1,492 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""The MCP session starts the native helper for its worker (computer_use_engine/native/helper_broker.py)."""
@@ -1049,6 +1062,49 @@ index 0000000..d544811
 +            worker_end.close()
 +            await broker.close()
 +        assert os.read(life_read, 1) == b""
++        os.close(life_read)
++
++    asyncio.run(run())
++
++
++@pytest.mark.skipif(sys.platform != "darwin", reason="the app bundle is started through Launch Services")
++@POSIX
++def test_an_app_start_that_runs_out_of_descriptors_leaves_no_pipe_open(monkeypatch, tmp_path):
++    import errno
++
++    from computer_use.native import macos_app
++
++    # Review 12-19: the host's ends were copied one by one; when a later copy hit the descriptor limit, the earlier
++    # copies stayed open, so the app never saw EOF on its stdin. The app stands in for Launch Services and exits at
++    # EOF, which lets its copy of the lifetime pipe go.
++    monkeypatch.setattr(macos_app, "_launch", lambda bundle: [sys.executable, FIXTURE, "app"])
++    dup, copied = os.dup, []
++
++    def out_of_descriptors(fd):
++        if copied:
++            raise OSError(errno.EMFILE, "Too many open files")
++        copied.append(fd)
++        return dup(fd)
++
++    async def run():
++        life_read, life_write = os.pipe()
++        monkeypatch.setattr(macos_app.os, "dup", out_of_descriptors)
++        try:
++            with pytest.raises(OSError, match="Too many open files"):
++                await macos_app.launch_app(tmp_path / "Jiuwen CUA.app", lifetime_fd=life_write)
++        finally:
++            monkeypatch.setattr(macos_app.os, "dup", dup)
++        assert copied
++        os.close(life_write)
++        os.set_blocking(life_read, False)
++        for _ in range(100):
++            try:
++                assert os.read(life_read, 1) == b""
++                break
++            except BlockingIOError:
++                await asyncio.sleep(0.1)
++        else:
++            pytest.fail("the app still runs: a copy of its stdin was left open")
 +        os.close(life_read)
 +
 +    asyncio.run(run())
