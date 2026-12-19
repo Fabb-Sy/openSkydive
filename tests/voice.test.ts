@@ -47,6 +47,15 @@ describe("VoiceLink", () => {
     expect(source.listening).toBe(true);
   });
 
+  it("releases local dictation while cloud voice owns the microphone", () => {
+    const { source, voice } = link();
+    voice.update(prompt);
+    voice.update({ ...prompt, liveVoice: { ...prompt.liveVoice, on: true } });
+    expect(source.listening).toBe(false);
+    voice.update(prompt);
+    expect(source.listening).toBe(true);
+  });
+
   it("does not listen with the mic off", () => {
     const { source, voice } = link();
     voice.update(promptMicOff);

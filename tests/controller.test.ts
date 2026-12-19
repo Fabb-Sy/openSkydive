@@ -473,6 +473,27 @@ describe("cloud voice", () => {
     expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
   });
 
+  it("waits for the first native frame and forgets readiness on close and Private mode", () => {
+    controller.handle({ type: "open" });
+    on({ reason: "Loading local speech recognition…" });
+    expect(last().liveVoice.listening).toBe(false);
+    on();
+    expect(last().liveVoice.listening).toBe(false);
+    transport.deliver({ type: "voice_listening" });
+    expect(last().liveVoice.listening).toBe(true);
+    controller.handle({ type: "close" });
+    expect(last().liveVoice.listening).toBe(false);
+    transport.deliver({ type: "voice_request", text: "Late task", heard: "Late task", submit: true });
+    expect(last().phase).toBe("idle");
+    on({ on: false });
+    controller.handle({ type: "open" });
+    on();
+    expect(last().liveVoice.listening).toBe(false);
+    transport.deliver({ type: "voice_listening" });
+    toPrivate();
+    expect(last().liveVoice.listening).toBe(false);
+  });
+
   it("submits a spoken task exactly as a typed one", () => {
     on();
     transport.deliver({ type: "voice_request", text: "Open the calculator", heard: "open the calculator", submit: true });

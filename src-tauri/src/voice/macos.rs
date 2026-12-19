@@ -168,17 +168,25 @@ fn ask_permissions(microphone: bool) -> Result<(), &'static str> {
             return Err(DENIED_SPEECH);
         }
         if microphone {
-            if mic_permission() == AVAudioApplicationRecordPermission::Undetermined {
-                let (tx, rx) = mpsc::channel();
-                let block = RcBlock::new(move |granted: Bool| {
-                    let _ = tx.send(granted.as_bool());
-                });
-                AVAudioApplication::requestRecordPermissionWithCompletionHandler(&block);
-                let _ = rx.recv_timeout(ASK_TIMEOUT);
-            }
-            if mic_permission() != AVAudioApplicationRecordPermission::Granted {
-                return Err(DENIED_MIC);
-            }
+            ask_mic()?;
+        }
+    }
+    Ok(())
+}
+
+fn ask_mic() -> Result<(), &'static str> {
+    // SAFETY: the permission block only sends a boolean to the waiting worker.
+    unsafe {
+        if mic_permission() == AVAudioApplicationRecordPermission::Undetermined {
+            let (tx, rx) = mpsc::channel();
+            let block = RcBlock::new(move |granted: Bool| {
+                let _ = tx.send(granted.as_bool());
+            });
+            AVAudioApplication::requestRecordPermissionWithCompletionHandler(&block);
+            let _ = rx.recv_timeout(ASK_TIMEOUT);
+        }
+        if mic_permission() != AVAudioApplicationRecordPermission::Granted {
+            return Err(DENIED_MIC);
         }
     }
     Ok(())
@@ -242,6 +250,14 @@ fn open_microphone(sink: FrameSink) -> Result<Retained<AVAudioEngine>, String> {
     // SAFETY: a new engine; the tap block reads only the buffer it is given, for the frames it says it has.
     unsafe {
         let engine = AVAudioEngine::new();
+        install_input(&engine, sink)?;
+        Ok(engine)
+    }
+}
+
+fn install_input(engine: &AVAudioEngine, sink: FrameSink) -> Result<(), String> {
+    // SAFETY: the engine owns its tap and its buffers are read only inside the callback.
+    unsafe {
         let input = engine.inputNode();
         let format = input.outputFormatForBus(0);
         let rate = format.sampleRate();
@@ -267,9 +283,12 @@ fn open_microphone(sink: FrameSink) -> Result<Retained<AVAudioEngine>, String> {
         engine.prepare();
         if let Err(error) = engine.startAndReturnError() {
             input.removeTapOnBus(0);
-            return Err(format!("The microphone did not start: {}.", error.localizedDescription()));
+            return Err(format!(
+                "The microphone did not start: {}.",
+                error.localizedDescription()
+            ));
         }
-        Ok(engine)
+        Ok(())
     }
 }
 
@@ -446,5 +465,103 @@ impl Session {
                 current.task.cancel();
             }
         }
+    }
+}
+
+/// One engine runs both directions so system voice processing has the playback reference.
+#[cfg(not(test))]
+pub(super) fn duplex(
+    sink: FrameSink,
+    output: mpsc::Receiver<(u64, Vec<u8>)>,
+    generation: &AtomicU64,
+    stopped: &AtomicBool,
+    overflow: &AtomicBool,
+) -> Result<(), String> {
+    use objc2_avf_audio::AVAudioPlayerNode;
+    if stopped.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    ask_mic()?;
+    if stopped.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    // SAFETY: all engine and player operations stay on this worker. Only the installed tap uses its buffers.
+    unsafe {
+        let engine = AVAudioEngine::new();
+        let input = engine.inputNode();
+        input
+            .setVoiceProcessingEnabled_error(true)
+            .map_err(|_| "Echo cancellation unavailable")?;
+        let player = AVAudioPlayerNode::new();
+        let format = AVAudioFormat::initWithCommonFormat_sampleRate_channels_interleaved(
+            AVAudioFormat::alloc(),
+            AVAudioCommonFormat::PCMFormatFloat32,
+            24000.0,
+            1,
+            false,
+        )
+        .ok_or("No voice playback format")?;
+        engine.attachNode(&player);
+        engine.connect_to_format(&player, &engine.mainMixerNode(), Some(&format));
+        if stopped.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        install_input(&engine, sink)?;
+        let scheduled = Arc::new(AtomicU32::new(0));
+        let mut current = 0;
+        while !stopped.load(Ordering::Acquire) && !overflow.load(Ordering::Acquire) && engine.isRunning() {
+            let seq = generation.load(Ordering::Acquire);
+            if seq != current {
+                player.stop();
+                current = seq;
+            }
+            // Limit native scheduling too. A cut must still be observed while the player is full.
+            if scheduled.load(Ordering::Acquire) >= 4 {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+            let Ok((seq, bytes)) = output.recv_timeout(Duration::from_millis(5)) else {
+                continue;
+            };
+            if seq != generation.load(Ordering::Acquire) || stopped.load(Ordering::Acquire) {
+                continue;
+            }
+            if seq != current {
+                player.stop();
+                current = seq;
+            }
+            let count = bytes.len() / 2;
+            let Some(buffer) =
+                AVAudioPCMBuffer::initWithPCMFormat_frameCapacity(AVAudioPCMBuffer::alloc(), &format, count as u32)
+            else {
+                break;
+            };
+            let channels = buffer.floatChannelData();
+            if channels.is_null() {
+                break;
+            }
+            let samples = std::slice::from_raw_parts_mut((*channels).as_ptr(), count);
+            for (sample, pair) in samples.iter_mut().zip(bytes.as_chunks::<2>().0) {
+                *sample = i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32768.0;
+            }
+            buffer.setFrameLength(count as u32);
+            scheduled.fetch_add(1, Ordering::AcqRel);
+            let count = scheduled.clone();
+            let consumed = RcBlock::new(move || {
+                count.fetch_sub(1, Ordering::AcqRel);
+            });
+            player.scheduleBuffer_completionHandler(&buffer, RcBlock::as_ptr(&consumed));
+            if !player.isPlaying() {
+                player.play();
+            }
+        }
+        player.stop();
+        input.removeTapOnBus(0);
+        engine.stop();
+    }
+    if stopped.load(Ordering::Acquire) {
+        Ok(())
+    } else {
+        Err("Audio stream stopped".into())
     }
 }

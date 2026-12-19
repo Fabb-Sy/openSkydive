@@ -77,7 +77,7 @@ export class VoiceLink {
   }
 
   update(state: OverlayState): void {
-    const wanted = this.source.available && state.phase === "prompt" && state.micOn;
+    const wanted = !state.liveVoice.on && this.source.available && state.phase === "prompt" && state.micOn;
     if (wanted === this.listening) return;
     this.listening = wanted;
     this.heldText = null;
@@ -92,6 +92,7 @@ export class VoiceLink {
   }
 
   private onText(text: string, final: boolean): void {
+    if (!this.listening) return;
     this.heldText = null;
     if (!final) return this.sink.heard(text);
     const said = text.trim();

@@ -1142,3 +1142,101 @@ async def test_a_reply_that_never_comes_closes_the_connection_so_the_next_replie
     assert app.backend is not first  # a new connection, asked afresh
     assert len(agent.steered) == 2
     await app.session.close()
+
+
+async def test_playback_cut_and_stale_audio_never_follows_the_new_instruction():
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent)
+    await app.voice_on()
+    await app.start()
+    await app.speak("read the first row")
+    await app.backend.says(LiveEvent("audio", data=b"\x01\x00"))
+    assert app.of("voice_audio")[-1].fields == {"pcm": "AQA="}
+    await app.live.speech_start()
+    assert app.session._arbiter.paused
+    assert app.of("voice_cut")[-1] in app.events[app.events.index(app.of("voice_audio")[-1]) + 1:]
+    await app.backend.says(LiveEvent("audio", data=b"\x02\x00"), LiveEvent("turn_done"))
+    assert len(app.of("voice_audio")) == 1
+    await app.live.audio(bytes(640))
+    await app.backend.says(LiveEvent("heard", text="read the second row"))
+    await app.live.speech_end()
+    await app.backend.says(call("steer", text="read the second row"), LiveEvent("turn_done"))
+    assert len(agent.steered) == 1 and agent.steered[0].endswith("read the second row")
+    await app.session.close()
+
+
+async def test_native_frames_detect_local_pause_even_when_open_never_returns():
+    import base64
+    from .test_local_words import FakeSpotter
+
+    opening = asyncio.Event()
+
+    class Slow(FakeBackend):
+        async def open(self, *args):
+            opening.set()
+            await asyncio.Future()
+
+    app = App(detector=SpeechDetector(end_ms=100), backend=Slow, spotter=FakeSpotter("停一下"))
+    await app.voice_on()
+    await app.start()
+    for chunk in [tone(20)] * 5 + [silence(20)] * 8:
+        await app.send("voice_pcm", pcm=base64.b64encode(chunk).decode())
+        await asyncio.sleep(0)
+    await asyncio.wait_for(opening.wait(), .5)
+    assert app.session._arbiter.holder == "voice"
+    assert not app.backend.sent
+    await asyncio.wait_for(app.send("stop", task="t1"), .5)
+    await app.send("private_mode", on=True)
+    await asyncio.sleep(0)
+    assert not app.live.on and app.backend.closed and app.live._input is None
+    await app.send("voice_pcm", pcm=base64.b64encode(tone(20)).decode())
+    assert app.live._input is None
+    await app.session.close()
+
+
+async def test_native_bad_input_and_device_failure_never_start_a_task():
+    app = App()
+    await app.voice_on()
+    for pcm in ("", "!" * 856, "A" * 10000):
+        await app.send("voice_pcm", pcm=pcm)
+    assert app.live._input is None
+    await app.send("voice_device_failed")
+    assert not app.live.on and app.of("live_voice")[-1].fields["reason"]
+    assert not app.of("voice_request")
+    await app.voice_on()
+    assert app.live.on
+    await app.session.close()
+
+
+async def test_native_queue_overflow_fails_closed_and_drops_buffered_audio():
+    app = App()
+    await app.voice_on()
+    await app.start()
+    for _ in range(52):
+        app.live.feed(tone(20))
+    await asyncio.sleep(.01)
+    assert not app.live.on and app.live._frames.empty()
+    assert app.session._arbiter.paused and not app.backends
+    await app.session.close()
+
+
+async def test_device_waits_for_local_models_and_close_cancels_the_permission_request(monkeypatch):
+    import threading
+    from openskydive_bridge import local_words
+    from .test_local_words import FakeSpotter
+    monkeypatch.setattr(local_words, "available", lambda: True)
+    ready = threading.Event()
+    app = App(require_local=True, detector=_silero_stand_in(),
+              spotter_factory=lambda: FakeSpotter() if ready.wait(2) else None)
+    await app.send("set_live_voice", on=True)
+    assert app.live.on and not app.of("voice_ready")
+    loading = app.live._loading
+    await app.send("set_live_voice", on=False)
+    ready.set()
+    await loading
+    await asyncio.sleep(0)
+    assert not app.of("voice_ready")
+    await app.voice_on()
+    await asyncio.sleep(0)
+    assert len(app.of("voice_ready")) == 1
+    await app.session.close()

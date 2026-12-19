@@ -33,12 +33,14 @@ export class Controller {
   private state: OverlayState;
   /** The mode the agent was last given; a follow-up in another mode must say so first. */
   private agentMode: Mode | null = null;
+  private closingVoice = false;
   private readonly unsubscribe: () => void;
   private readonly ticker: ReturnType<typeof setInterval>;
 
   constructor(private readonly deps: ControllerDeps) {
     this.state = initialState(deps.preferences ?? {});
     this.unsubscribe = deps.transport.onEvent((event) => {
+      if (event.type === "live_voice" && !event.on) this.closingVoice = false;
       this.apply(event);
       if (event.type === "voice_request") this.spoken(event.text, event.submit);
       if (event.type === "voice_steer") this.spokenSteer(event.task, event.text);
@@ -127,7 +129,10 @@ export class Controller {
     this.state = next;
     this.deps.render(next);
     // A closed overlay shows nothing: cloud voice does not listen unseen. The bridge says when it is off.
-    if (closed && next.liveVoice.on) this.deps.transport.send({ type: "set_live_voice", on: false });
+    if (closed && next.liveVoice.on) {
+      this.closingVoice = true;
+      this.deps.transport.send({ type: "set_live_voice", on: false });
+    }
   }
 
   /**
@@ -180,12 +185,13 @@ export class Controller {
   private toggleLiveVoice(): void {
     const on = !this.state.liveVoice.on;
     if (on && (this.state.sharing.kind !== "all" || isRunning(this.state.phase))) return;
+    this.closingVoice = !on;
     this.deps.transport.send({ type: "set_live_voice", on });
   }
 
   /** A task asked for aloud: the same path as typed text, so the same mode, sharing and questions. */
   private spoken(text: string, submit: boolean): void {
-    if (!this.state.liveVoice.on || this.state.sharing.kind !== "all") return;
+    if (this.closingVoice || !this.state.liveVoice.on || this.state.sharing.kind !== "all") return;
     if (isRunning(this.state.phase) || text.trim() === "") return;
     this.apply({ type: "ui/open" });
     if (submit) this.submit(text.trim(), false);
@@ -194,7 +200,7 @@ export class Controller {
 
   /** A change said aloud while the task runs: the same path as typed words, so one at a time, kept with the task. */
   private spokenSteer(task: string, text: string): void {
-    if (!this.state.liveVoice.on || this.state.sharing.kind !== "all" || this.state.task !== task) return;
+    if (this.closingVoice || !this.state.liveVoice.on || this.state.sharing.kind !== "all" || this.state.task !== task) return;
     if (takesSteering(this.state) && text.trim() !== "") this.steer(text.trim());
   }
 

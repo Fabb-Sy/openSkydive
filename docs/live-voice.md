@@ -1,15 +1,16 @@
-# Cloud live voice (first version)
+# Cloud voice on macOS
 
-A live model hears you and sees the screen while a task runs, and turns what you say into the app's own
-stop, pause, resume and instructions. It is **off by default**. You turn it on with the **Cloud voice**
-switch in the panel; while it is on, the panel and the pill say so in orange, with what it has cost.
-Private mode turns it off and keeps it off.
-The screen goes to the model only while a task runs and every app is shared (`VoiceHands.may_show`): no
-picture before or after a task, and none in Private mode. What leaves your computer, and the cost cap, are in the
-README's "What leaves your computer".
+Open the panel before starting a task, click **Cloud voice**, allow microphone access and wait for the local
+models to load. Speak a task, then speak over a reply to change it. For example, say “Read the first row of
+the spreadsheet” and then “Change it to the second row.” Check the panel for whether the change was taken.
+Turn the switch off or close the overlay to stop listening. Private mode disables it.
 
-This first version has the port, the Gemini backend and the rules. It has **no microphone**: speech comes
-from recordings (`qa/replay/live_voice.py`). Microphone capture and echo cancellation come later.
+The same AVAudioEngine captures and plays speech with system echo cancellation enabled. Local dictation
+gives up the microphone while this switch is on. The native process sends 20 ms frames of 16 kHz mono PCM
+to the bridge. It plays 24 kHz mono replies and discards queued audio on interruption. Audio stays out of
+webviews, MCP and history. The live voice stream has no desktop capture source. The desktop agent still
+uses its own model and sharing settings. The screen input on the voice port is exercised with synthetic
+pictures in replay only.
 
 ## Setup
 
@@ -94,10 +95,9 @@ from recordings (`qa/replay/live_voice.py`). Microphone capture and echo cancell
 
 ## Cost
 
-Audio goes only while you speak; the screen goes on the low-resolution video channel only when it
-changed; the context is compressed past 8k tokens; the connection closes after 60 s without speech and
+Audio goes only during detected speech. The context is compressed past 8k tokens; the connection closes after 60 s without speech and
 the next one starts from a summary kept on this machine. Measured on 2026-12-18: about $1.4 an hour with
-`gemini-4-live`, one sentence every 30 s. A hard cap of **$5 in any rolling hour** turns it off.
+`gemini-4-live`, one sentence every 30 s. The bridge turns voice off at **$5 in any rolling hour**. Usage is reported after replies, so the last reply can overshoot.
 
 ## Known limits
 
@@ -119,3 +119,19 @@ GEMINI_API_KEY=... python qa/replay/live_voice.py --open a.wav --wait b.wav --go
 
 16 kHz mono 16-bit WAV, the whole file speech. It also shows a frame whose text tries to start a task,
 with no speech, and checks nothing happens.
+
+
+## Native synthetic replay on macOS
+
+The ignored test requires explicit permission to spend Gemini credit. With dependencies installed, prepare
+three mono PCM16 16 kHz WAV files locally. The test binary uses a virtual microphone and a silent sample
+clock. It uses the real Rust process transport, TypeScript controller and Python session. Only an authorized
+synthetic row reader runs. Software replay cannot measure acoustic echo on a particular device.
+
+```sh
+mkdir -p build
+say -v Tingting -o build/start.wav --data-format=LEI16@16000 '请读取电子表格的第一行。'
+say -v Tingting -o build/first.wav --data-format=LEI16@16000 '请用一句话告诉我，电子表格里的行和列分别是什么意思？'
+say -v Tingting -o build/change.wav --data-format=LEI16@16000 '请改成读取第二行。'
+(cd src-tauri && cargo test --lib duplex_native_replay -- --ignored --nocapture)
+```

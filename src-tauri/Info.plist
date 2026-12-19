@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>openSkydive listens while the bar is open so you can say what to do.</string>
+  <string>Use local dictation or turn on Cloud voice to speak to Gemini and interrupt replies while a task runs.</string>
   <key>NSSpeechRecognitionUsageDescription</key>
   <string>openSkydive turns what you say into a task.</string>
   <key>LSUIElement</key>

@@ -34,3 +34,9 @@
 {"dir":"event","type":"voice_intent","intent":"start_task","text":"Open the calculator","heard":"open the calculator","done":true,"note":""}
 {"dir":"event","type":"voice_request","text":"open the calculator","heard":"open the calculator","submit":true}
 {"dir":"event","type":"voice_steer","task":"t1","text":"use my work email"}
+{"dir":"command","type":"voice_pcm","pcm":"AAA="}
+{"dir":"command","type":"voice_device_failed"}
+{"dir":"event","type":"voice_audio","pcm":"AAA="}
+{"dir":"event","type":"voice_cut"}
+{"dir":"event","type":"voice_ready"}
+{"dir":"event","type":"voice_listening"}

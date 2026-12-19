@@ -2308,6 +2308,7 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13a380031deed8e99db00065c45937da434ca987c034e13b87e4441f9e4090be"
 dependencies = [
+ "bitflags",
  "block2",
  "objc2",
  "objc2-foundation",
@@ -2533,6 +2534,7 @@ name = "openskydive"
 version = "0.2.0"
 dependencies = [
  "auto-launch",
+ "base64 0.21.7",
  "block2",
  "dirs 7.0.0",
  "getrandom 0.4.4",

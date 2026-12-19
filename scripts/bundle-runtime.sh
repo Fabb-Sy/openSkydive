@@ -50,7 +50,7 @@ mlx=0
 extras=(--extra mcp)
 if [ "$(uname)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ]; then
   mlx=1
-  extras+=(--extra local-mlx)
+  extras+=(--extra local-mlx --extra live --extra local-words)
 fi
 uv pip install -q --python "$RUNTIME/bin/python3" --break-system-packages \
   -r "$ROOT/bridge/pyproject.toml" "${extras[@]}" "$wheel[agent]" opentelemetry-exporter-otlp-proto-common

@@ -28,6 +28,8 @@ _REQUIRED: Mapping[str, Mapping[str, tuple]] = {
     "finish": {"task": _STRING, "summary": _STRING},
     # Only the overlay sends it, on the user's click: no remote action and no tool makes this line.
     "set_live_voice": {"on": _BOOLEAN},
+    "voice_pcm": {"pcm": _STRING},
+    "voice_device_failed": {},
     "private_mode": {"on": _BOOLEAN},
 }
 # Fields the core may add to a request; a line that has one must have it in this shape.

@@ -183,6 +183,7 @@ export interface OverlayState {
 }
 
 export interface LiveVoice {
+  listening: boolean;
   on: boolean;
   connected: boolean;
   spentUsd: number;
@@ -190,7 +191,7 @@ export interface LiveVoice {
   note: string;
 }
 
-export const LIVE_VOICE_OFF: LiveVoice = { on: false, connected: false, spentUsd: 0, note: "" };
+export const LIVE_VOICE_OFF: LiveVoice = { listening: false, on: false, connected: false, spentUsd: 0, note: "" };
 
 export type UiAction =
   | { type: "ui/open" }
@@ -262,7 +263,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
 /** Keeps the settings a person chose; forgets everything about the task. */
 const toIdle = (state: OverlayState): OverlayState => ({
   ...initialState({ mode: state.mode, micOn: state.micOn, defaultView: state.defaultView, sharing: state.sharing }),
-  liveVoice: state.liveVoice, // the bridge's, not the task's
+  liveVoice: { ...state.liveVoice, listening: false },
 });
 
 /** Where a request can be typed: the prompt, or under the answer of a finished task. */
@@ -398,7 +399,8 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
     case "ui/setPreferences":
       // Cloud voice stays as the bridge says it is: the controller asks it off for Private mode, and the line and badge
       // go off when the bridge says it is off, never before.
-      return { ...state, ...action.chosen };
+      return { ...state, ...action.chosen, liveVoice: action.chosen.sharing.kind === "all" ? state.liveVoice :
+        { ...state.liveVoice, listening: false, note: "" } };
     case "ui/draft":
       // The prompt, or a finished task's box, where words run as its follow-up.
       return ["prompt", "done", "failed"].includes(state.phase) ? { ...state, draft: action.text } : state;
@@ -490,7 +492,7 @@ function reduceHeard(state: OverlayState, event: Extract<AgentEvent, { type: "he
 
 function reduceTaskEvent(
   state: OverlayState,
-  event: Exclude<AgentEvent, { type: "heard" | "live_voice" | "voice_intent" | "voice_request" | "voice_steer" }>,
+  event: Exclude<AgentEvent, { type: "heard" | "live_voice" | "voice_intent" | "voice_request" | "voice_steer" | "voice_cut" | "voice_ready" | "voice_listening" | "voice_audio" }>,
 ): OverlayState {
   if (event.task !== state.task || !isRunning(state.phase)) return state;
   switch (event.type) {
@@ -564,6 +566,11 @@ export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
   if (isUiAction(input)) return letGoOfPicture(reduceUi(state, input));
   if (input.type === "live_voice") return reduceLiveVoice(state, input);
   if (input.type === "voice_intent") return { ...state, liveVoice: { ...state.liveVoice, note: intentNote(input) } };
+  if (input.type === "voice_listening") {
+    if (!state.liveVoice.on || state.sharing.kind !== "all" || state.phase === "idle") return state;
+    return { ...state, liveVoice: { ...state.liveVoice, listening: true, note: "" } };
+  }
+  if (input.type === "voice_ready" || input.type === "voice_audio" || input.type === "voice_cut") return state; // consumed by native audio
   if (input.type === "voice_request" || input.type === "voice_steer") return state; // the controller sends them, as typed text
   if (input.type === "heard") return reduceHeard(state, input);
   if (input.type === "hands") return letGoOfPicture(reduceHands(state, input));
@@ -587,7 +594,7 @@ function closeStaleConfirm(before: ConfirmRequest | null, state: OverlayState): 
 function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type: "live_voice" }>): OverlayState {
   // What the bridge says, even in Private mode: a line that says on while Private is chosen must show it is on.
   const { on } = event;
-  return { ...state, liveVoice: { on, connected: on && event.connected, spentUsd: event.spent_usd, note: event.reason } };
+  return { ...state, micOn: on ? false : state.micOn, liveVoice: { on, listening: on && state.liveVoice.listening, connected: on && event.connected, spentUsd: event.spent_usd, note: event.reason } };
 }
 
 /** What was heard and done, as the bar shows it: the user's words, then what voice did with them. */

@@ -246,8 +246,8 @@ much the agent may do.
 | What the model gets | Your task, and the accessibility text and screenshots of the apps the agent works in, or of one app in [Private mode](#private-mode) | Live video of your screen and audio from your microphone in voice mode |
 | Before risky steps | Tries to ask before sending, deleting or paying. Dry run, Guide and *Ask before every click or keystroke* limit it further. | Asks before it sends a message or shares sensitive information |
 
-What openSkydive does not do yet: listen while it works. In Skydive's voice mode you can redirect a task by
-talking over it. That is in [Coming soon](#coming-soon).
+On macOS, the opt-in [Cloud voice](docs/live-voice.md) switch lets you interrupt a spoken reply and
+change a running task. It requires a Gemini key and two local speech models.
 
 Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgpt.com/docs/features/skydive),
 [Mac guide](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac) and
@@ -278,7 +278,6 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
 
 ## Coming soon
 
-- **Duplex voice.** The agent listens while it speaks and works. You can interrupt it mid-task by talking.
 - **vLLM-Omni support.** Serve omni-modal models (speech, images and text in one model) with
   [vLLM-Omni](https://github.com/vllm-project/vllm-omni) and point openSkydive at them.
 - **Local inference.** A model that runs inside openSkydive, with no key, no network and no separate server.
@@ -578,26 +577,27 @@ in Settings → Updates → *Check for updates*.
   told by loudness alone, and a short holding word (停, 等一下, wait, pause…) is acted on here and never sent, also on a
   slow connection or when the local recognizer fails. Other short commands (继续, 取消, continue, cancel) go to the
   model like any sentence, with the hands held. While it is on, the panel and the pill say so in orange with what it
-  has cost; closing the overlay turns it off. This version has no microphone capture and nothing calls the screen
-  path yet; what follows is what the bridge sends once speech reaches it.
+  has cost. Closing the overlay turns it off. On macOS this uses microphone permission. Local dictation stops
+  during Cloud voice. An AVAudioEngine with voice processing enabled records and plays replies together.
+  Speech detected locally cuts off playback and holds the task. This voice stream sends no desktop pictures.
+  A desktop task still uses its own configured model and sharing rules.
   - *Where:* Google's Gemini Live API, over one WebSocket to `generativelanguage.googleapis.com`, with your
     `GEMINI_API_KEY` in the request header only. It is billed to that key. Only `gemini-4-live`, whose prices the
     bridge knows, is used.
   - *What:* your voice as 16 kHz mono audio for each sentence that is not a holding word: from 300 ms before your
     Mac hears you start (so the first syllable is whole) to about 500 ms after you stop (the quiet that ends the
-    sentence), and nothing between sentences. Pictures of the screen at the API's low media resolution, only when
-    the screen changed. Short status lines (a task is running, paused) and the answers to the model's own calls.
+    sentence), and nothing between sentences. Short status lines (a task is running, paused) and the answers to the model's own calls.
     When a connection opens again, the task's state and the text of what you said earlier while it was on (made on
     your Mac; the server keeps no session; forgotten when the task ends or Cloud voice goes off). Holding words
     ("停一下", "暂停", "wait") are recognised on your Mac and are not sent; "继续" and "cancel" are sent. When you start
     speaking is told on your Mac by the Silero VAD model (`silero_vad.onnx`), and short commands by a local speech
     model, both read from `~/.cache/openskydive/voice/` (or `OPENSKYDIVE_VAD_MODEL`, `OPENSKYDIVE_VOICE_MODEL`); the
     bridge does not download them.
-  - *When:* screen pictures only while a task runs, is not paused and every app is shared; never before a task,
-    after it, while it is paused, or in Private mode. The picture's size, how often it goes and which display it
-    shows are set when the screen is wired to it, and will be written here then. Audio only while you speak. The
+  - *When:* the microphone stays on while Cloud voice is enabled, including during replies. Audio leaves
+    the computer only for detected speech after local command checks. The
     connection closes after 60 seconds with nothing said and opens again when you next speak.
-  - *Cost cap:* $5.00 in any rolling hour. At the cap cloud voice turns itself off and says so. A reply whose
+  - *Cost cap:* $5.00 in any rolling hour. The bridge checks before sending more and turns off at the limit.
+    Billing arrives after each reply, so the final reply can exceed the remaining budget. A reply whose
     cost the server does not report is counted as $0.05, several times what one costs. What it spent is kept on
     your computer, amounts and times only, in `live-voice-spend.jsonl` in openSkydive's application data
     (`~/Library/Application Support/dev.thinkflowlab.openskydive/` on macOS), so a restart does not reset it.

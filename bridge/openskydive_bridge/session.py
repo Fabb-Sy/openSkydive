@@ -1,6 +1,8 @@
 """Carries out the app's commands against one agent, one task at a time."""
 
 import asyncio
+import base64
+import binascii
 import inspect
 import logging
 from typing import Callable
@@ -125,6 +127,8 @@ class Session:
             "step": self._step,
             "finish": self._finish,
             "set_live_voice": self._set_live_voice,
+            "voice_pcm": self._voice_pcm,
+            "voice_device_failed": self._device_failed,
             "private_mode": self._private_mode,
         }
         self._private = False  # Private mode chosen since this bridge started (its scope is still the one it started with)
@@ -269,6 +273,22 @@ class Session:
         if self._hands_off is not None:
             self._hands_off.started()
         self._confirmations.answer(command.id, command.allow)
+
+    async def _voice_pcm(self, command: Command) -> None:
+        if self.live is None or not self.live.on or self._private or isinstance(self._scope, OneApp):
+            return
+        if len(command.pcm) != 856:  # exactly 320 mono PCM16 samples
+            return
+        try:
+            frame = base64.b64decode(command.pcm, validate=True)
+        except (ValueError, binascii.Error):
+            return
+        if len(frame) == 640:
+            self.live.feed(frame)
+
+    async def _device_failed(self, command: Command) -> None:
+        if self.live is not None and self.live.on:
+            await self.live.turn_off("Cloud voice stopped. Allow Microphone in System Settings → Privacy & Security, check audio devices, then turn Cloud voice on again.")
 
     async def _private_mode(self, command: Command) -> None:
         """The app's core says Private mode was chosen or left while this bridge runs: cloud voice goes off at once."""

@@ -6,6 +6,7 @@
 //! heard so far and, at the end of a sentence, the final text; `voice-ended` says why listening stopped.
 
 pub mod frames;
+pub(crate) mod duplex;
 #[cfg(target_os = "macos")]
 mod macos;
 

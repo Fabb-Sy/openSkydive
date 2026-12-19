@@ -77,6 +77,10 @@ export type AgentEvent =
    * A change to the running task said aloud, in the user's words: the app sends it on exactly as typed words, a
    * `follow_up` with `steer`, so it waits its turn, withdraws a question and is kept with the task's changes.
    */
+  | { type: "voice_audio"; pcm: string }
+  | { type: "voice_cut" }
+  | { type: "voice_ready" }
+  | { type: "voice_listening" }
   | { type: "voice_steer"; task: string; text: string };
 
 export type HandsState = "busy" | "free";
@@ -145,6 +149,10 @@ const EVENT_FIELDS: Record<EventType, Record<string, FieldKind>> = {
   live_voice: { on: "boolean", connected: "boolean", spent_usd: "number", reason: "string" },
   voice_intent: { intent: "string", text: "string", heard: "string", done: "boolean", note: "string" },
   voice_request: { text: "string", heard: "string", submit: "boolean" },
+  voice_audio: { pcm: "string" },
+  voice_cut: {},
+  voice_ready: {},
+  voice_listening: {},
   voice_steer: { task: "string", text: "string" },
 };
 

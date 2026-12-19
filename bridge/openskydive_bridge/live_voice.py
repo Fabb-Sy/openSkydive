@@ -43,6 +43,7 @@ Rules here, whatever the model:
 from __future__ import annotations
 
 import asyncio
+import base64
 import difflib
 import hashlib
 import json
@@ -312,6 +313,9 @@ class LiveVoice:
         self._clock = clock
         self.on = False
         self._backend: LiveBackend | None = None
+        self._input: asyncio.Task | None = None
+        self._connecting: asyncio.Task | None = None
+        self._frames: asyncio.Queue[bytes] = asyncio.Queue(maxsize=50)
         self._turns = 0
         self._task_epoch = 0  # counts the tasks that ended (``forget``)
         self._on_epoch = 0  # counts the times voice was turned on or off: a connection begun before is not kept
@@ -332,6 +336,7 @@ class LiveVoice:
         self._detector = detector or FloorDetector()
         # Built when voice is first wanted (the switch, or audio), not with the bridge: voice off loads no model.
         self._detector_factory = detector_factory
+        self._new_detector = detector_factory
         self._reply_timeout_s = reply_timeout_s
         self._waiting: asyncio.Task | None = None
         self._spotter_factory = spotter
@@ -368,7 +373,23 @@ class LiveVoice:
         self._on_epoch += 1
         if self._spotter_factory is not None and self._spotter is None and self._loading is None:
             self._loading = asyncio.get_running_loop().create_task(asyncio.to_thread(self._spotter_factory))
+        if self._require_local and self._loading is not None:
+            epoch = self._on_epoch
+            self._say_state("Loading local speech recognition…")
+            self._loading.add_done_callback(lambda _: self._loaded(epoch))
+        else:
+            self._say_state()
+            self._emit(Event("voice_ready"))
+
+    def _loaded(self, epoch: int) -> None:
+        if not self.on or epoch != self._on_epoch:
+            return
+        if self._ready_spotter() is None:
+            self.on = False
+            self._say_state(NO_COMMAND_MODEL)
+            return
         self._say_state()
+        self._emit(Event("voice_ready"))
 
     def _ready_spotter(self) -> Spotter | None:
         """The local spotter once it has loaded (off the event loop), else None: until then the model hears all."""
@@ -380,8 +401,40 @@ class LiveVoice:
             self._mark("live_spotter", ready=self._spotter is not None)
         return self._spotter
 
+    def feed(self, pcm: bytes) -> None:
+        """The native 20 ms stream. Never keep the command reader waiting for a model."""
+        if not self.on:
+            return
+        if self._input is None or self._input.done():
+            self._input = asyncio.create_task(self._pump())
+            self._emit(Event("voice_listening"))
+        if self._frames.full():
+            # Never splice a delayed fragment into a later instruction.
+            self._hands.pause()
+            self._input.cancel()
+            self._input = asyncio.create_task(self.turn_off("Voice input fell behind. Try again."))
+            return
+        self._frames.put_nowait(pcm)
+
+    async def _pump(self) -> None:
+        try:
+            while self.on:
+                await self.listen(await self._frames.get())
+        except Exception as error:
+            log.warning("Voice input stopped: %s", type(error).__name__)
+            self._hands.pause()
+            await self.turn_off("Voice input stopped. Try again.")
+
     async def turn_off(self, reason: str = "") -> None:
         self.on = False
+        for task in (self._input, self._connecting, self._waiting):
+            if task is not None and task is not asyncio.current_task():
+                task.cancel()
+        self._input = self._connecting = self._waiting = None
+        self._frames = asyncio.Queue(maxsize=50)
+        if self._new_detector is not None:
+            self._detector = FloorDetector()  # discard prior PCM and VAD state across privacy boundaries
+            self._detector_factory = self._new_detector
         self._on_epoch += 1
         self._turn = None
         self._lines.clear()  # what the user said goes with the switch: a later connection starts knowing nothing
@@ -392,6 +445,8 @@ class LiveVoice:
     def forget(self) -> None:
         """A task ended: the user's earlier words go, so a later connection is not told them, and a reply to anything
         said until now acts on no later task."""
+        if self.on:
+            self._emit(Event("voice_cut"))
         self._lines.clear()
         self._task_epoch += 1
 
@@ -444,6 +499,7 @@ class LiveVoice:
         self._last_speech = self._speech_started = self._checked = self._clock()
         self._turns += 1
         self._turn = turn = _Turn(self._turns, task_epoch=self._task_epoch)
+        self._emit(Event("voice_cut"))
         turn.held = self._hands.soft_hold()  # first, before anything is connected or sent
         turn.started = self._speech_started
         spotter = self._ready_spotter()
@@ -463,6 +519,11 @@ class LiveVoice:
                 self._spot_failed(turn, error)
         self._mark("live_speech_start", turn=turn.n, held=turn.held)
         if await self._would_pass_cap():
+            return
+        if self._input is not None and turn.local and self._backend is None:
+            # Opening the socket may take seconds. Keep detecting speech and handling local pauses.
+            if self._connecting is None or self._connecting.done():
+                self._connecting = asyncio.create_task(self._connect())
             return
         await self._connect()
         if self._turn is not turn:  # voice went off, or the sentence ended, while it connected
@@ -530,6 +591,8 @@ class LiveVoice:
             # Judged by the audio heard, not the clock: a slow connection does not make "停" a long sentence.
             if turn.audio_s < COMMAND_MAX_S and han <= COMMAND_MAX_HAN and words <= COMMAND_MAX_WORDS:
                 return
+            if self._connecting is not None and not self._connecting.done():
+                return  # held locally until connected, bounded by MAX_SPEECH_S
             await self._hand_over(turn)
             return
         if self._backend is None:
@@ -577,6 +640,18 @@ class LiveVoice:
             turn.spoken = True
             await self._turn_done()
             return
+        if turn.local and self._connecting is not None and not self._connecting.done():
+            turn.spoken = True
+            self._waiting = asyncio.create_task(self._finish_after_open(turn, self._connecting))
+            return
+        await self._finish_speech(turn)
+
+    async def _finish_after_open(self, turn: _Turn, opening: asyncio.Task) -> None:
+        await asyncio.shield(opening)
+        if self.on and self._turn is turn and turn.task_epoch == self._task_epoch:
+            await self._finish_speech(turn)
+
+    async def _finish_speech(self, turn: _Turn) -> None:
         if turn.local:
             await self._hand_over(turn)  # a failure here closes the connection: the turn ends below, with no reply
         turn.spoken = True
@@ -585,7 +660,7 @@ class LiveVoice:
             # connection, and with it the queue: the turn ends below, as one that got no reply.
             self._pending.append(turn)
             await self._send(self._backend.speech_end)
-        if self._waiting is not None:
+        if self._waiting is not None and self._waiting is not asyncio.current_task():
             self._waiting.cancel()
         self._waiting = asyncio.create_task(self._let_go_without_reply(turn))
 
@@ -644,6 +719,10 @@ class LiveVoice:
                 if self._on_epoch != epoch:  # turned off while it was told what came before
                     await self._quietly_close(backend)
                     return
+            except asyncio.CancelledError:
+                if backend is not None:
+                    await self._quietly_close(backend)
+                raise
             except Exception as error:  # noqa: BLE001 - a failed connection is said, never raised
                 log.warning("Cloud voice could not connect: %s", type(error).__name__)
                 self._mark("live_connect_failed", error=type(error).__name__)
@@ -670,6 +749,8 @@ class LiveVoice:
 
     async def _close(self) -> None:
         backend, self._backend = self._backend, None
+        if backend is not None:
+            self._emit(Event("voice_cut"))
         self._pending.clear()  # replies still owed by that connection never come
         if backend is not None:
             await self._quietly_close(backend)
@@ -706,6 +787,12 @@ class LiveVoice:
                            why="from a closed connection")
             return
         match event.kind:
+            case "audio":
+                turn = self._pending[0] if self._pending else None
+                if self.on and turn is not None and turn is self._turn and turn.task_epoch == self._task_epoch:
+                    for start in range(0, len(event.data) - 1, 9600):
+                        pcm = event.data[start:start + 9600]
+                        self._emit(Event("voice_audio", {"pcm": base64.b64encode(pcm).decode("ascii")}))
             case "heard":
                 # What the user says now is the sentence being spoken; once it ended, a transcript is the oldest
                 # unanswered sentence's: a late one never joins the next sentence.
