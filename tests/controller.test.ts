@@ -371,6 +371,33 @@ describe("Controller", () => {
     expect(transport.sent.at(-1)).toEqual({ type: "start", task: "t2", text: "Export this report", mode: "act", ui: ["confirm_picture"] });
   });
 
+  it("retries with the change the agent read, not the request it changed, and recalls it in a follow-up", () => {
+    start("Enter 30");
+    transport.deliver({ type: "step", task: "t1", n: 1, title: "Typing", dry: false });
+    controller.handle({ type: "submit", text: "Not 30, enter 20" });
+    transport.deliver({ type: "steer", task: "t1", state: "taken" });
+    transport.deliver({ type: "steer", task: "t1", state: "read" });
+    transport.deliver({ type: "failed", task: "t1", reason: "Timed out", detail: "" });
+    const asked = "Enter 30\n\nChanged while it ran: Not 30, enter 20";
+    controller.handle({ type: "submit", text: "Try once more" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", previous_request: asked });
+    transport.deliver({ type: "failed", task: "t1", reason: "Timed out", detail: "" });
+    controller.handle({ type: "retry" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Try once more" });
+
+    controller.handle({ type: "dismiss" });
+    start("Enter 30");
+    const { task } = last();
+    if (task === null) throw new Error("no task");
+    transport.deliver({ type: "step", task, n: 1, title: "Typing", dry: false });
+    controller.handle({ type: "submit", text: "Not 30, enter 20" });
+    transport.deliver({ type: "steer", task, state: "taken" });
+    transport.deliver({ type: "steer", task, state: "read" });
+    transport.deliver({ type: "failed", task, reason: "Timed out", detail: "" });
+    controller.handle({ type: "retry" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: asked, mode: "act" });
+  });
+
   it("counts elapsed time while a task runs", () => {
     start();
     now = 4_000;

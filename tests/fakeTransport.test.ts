@@ -23,6 +23,20 @@ describe("FakeTransport", () => {
     expect(types.at(-1)).toBe("done");
   });
 
+  it("does not take words typed while the task runs, as the demo agent: it says so and carries on", () => {
+    const transport = new FakeTransport();
+    const seen = listen(transport);
+    transport.send({ type: "start", task: "t1", text: "Export", mode: "act", ui: ["confirm_picture"] });
+    vi.advanceTimersByTime(1);
+    transport.send({ type: "follow_up", task: "t1", text: "Use PDF", steer: true, ui: ["confirm_picture"] });
+    expect(seen.at(-1)).toEqual({ type: "steer", task: "t1", state: "not_taken" });
+    vi.runAllTimers();
+    const types = seen.map((e) => e.type);
+    expect(types.filter((t) => t === "thinking")).toHaveLength(1);
+    expect(types.filter((t) => t === "step")).toHaveLength(4);
+    expect(types.at(-1)).toBe("done");
+  });
+
   it("stamps every event with the task it was started for", () => {
     const transport = new FakeTransport();
     const seen = listen(transport);

@@ -81,3 +81,12 @@ def test_a_run_that_ended_reports_nothing_read():
     steering.ended()
     steering.model_call()
     assert read == []
+
+
+def test_a_run_with_nothing_left_to_read_takes_no_more():
+    steering = Steering()
+    steering.started()
+    assert steering.push("Use 9") and steering.take() == ["Use 9"]
+    assert steering.push("And then 8")  # still the run's: the next turn reads it
+    assert steering.take() == ["And then 8"]
+    assert steering.take() == [] and not steering.push("Too late")

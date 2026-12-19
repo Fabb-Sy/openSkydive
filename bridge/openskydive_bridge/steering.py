@@ -77,7 +77,11 @@ class Steering:
         return bool(self._waiting) or (self._queue is not None and not self._queue.empty())
 
     def take(self) -> list[str]:
-        """The instructions left after an invoke, oldest first."""
+        """The instructions left after an invoke, oldest first. With none left, the run takes no more from here on
+        (``push`` answers False, so the app gives the words back): it has read its last one, and what follows
+        (clearing up, the answer) reads none."""
         self.unbind()
         waiting, self._waiting = self._waiting, []
+        if not waiting:
+            self._live = False
         return waiting

@@ -946,3 +946,26 @@ def test_the_agents_gate_takes_every_option_the_authorizer_takes():
                 if parameter.kind is inspect.Parameter.KEYWORD_ONLY}
 
     assert options(JiuwenAgent._gated) == options(Authorizer.__call__)  # noqa: SLF001
+
+
+async def test_once_the_run_has_read_its_last_instruction_it_takes_no_more(monkeypatch):
+    """After its last turn, the run clears the worker before it answers: words sent meanwhile are not taken (the
+    app gives them back) instead of being said to be taken and then lost."""
+    agent = JiuwenAgent({})
+    agent._agent = object()  # built
+    turns, late = [], []
+
+    async def turn(self, query, conversation_id, on_event, authorize):
+        turns.append(query)
+        if len(turns) == 1:
+            assert agent.steer("make it 20 instead")  # after the last model call: run as the next turn
+        return "old answer"
+
+    async def clears():
+        late.append(agent.steer("and save it"))
+
+    monkeypatch.setattr(RealAgent, "run", turn)
+    monkeypatch.setattr(agent._worker, "clear", clears)
+    await agent.run("make it 30", "c1", lambda kind, data: None, None)
+    assert turns == ["make it 30", "make it 20 instead"]
+    assert late == [False]

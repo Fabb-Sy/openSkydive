@@ -179,12 +179,12 @@ class JiuwenAgent(RealAgent):
         finally:
             self._runs -= 1
             self._task_going = False
+            self._steering.ended()  # before clearing up: words sent from here on are not taken, and given back
+            self._steering.on_read = lambda: None
             if result == "stopped":
                 self._worker.clear_soon()
             elif result != "answered":
                 await self._worker.clear()
-            self._steering.ended()
-            self._steering.on_read = lambda: None
             log.mark("run_ended", result=result)
             self._run_log = RunLog.off()
 

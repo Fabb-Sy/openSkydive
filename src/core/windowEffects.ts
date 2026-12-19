@@ -1,5 +1,5 @@
 import type { OverlayState, Phase } from "./overlayState";
-import { isRunning } from "./overlayState";
+import { adoptedRequest, isRunning } from "./overlayState";
 import type { Mode } from "./protocol";
 
 export interface HistoryRecord {
@@ -32,7 +32,7 @@ function record(prev: OverlayState, next: OverlayState): WindowEffect[] {
   if (outcome === null) return [];
   const summary = outcome === "stopped" ? "" : next.message;
   // The running state holds the elapsed time: stopping a task forgets it in the next state.
-  const entry = { request: prev.request, mode: prev.mode, outcome, summary, steps: prev.steps.length, durationMs: Math.max(0, Math.round(prev.elapsedMs)) };
+  const entry = { request: adoptedRequest(prev), mode: prev.mode, outcome, summary, steps: prev.steps.length, durationMs: Math.max(0, Math.round(prev.elapsedMs)) };
   return [{ type: "record", entry }];
 }
 

@@ -83,6 +83,8 @@ export class FakeTransport implements AgentTransport {
         this.begin(command.task, scriptFor(command.mode, command.text));
         return;
       case "follow_up":
+        // Words typed while the task runs: the demo agent takes none (as the classic agent), and says so.
+        if (command.steer === true) return this.emit({ type: "steer", task: command.task, state: "not_taken" });
         this.begin(command.task, scriptFor(this.mode, command.text));
         return;
       case "stop":

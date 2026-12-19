@@ -1,4 +1,5 @@
 import {
+  adoptedRequest,
   canAllow,
   initialState,
   isRunning,
@@ -135,7 +136,7 @@ export class Controller {
               type: "follow_up",
               task,
               text: request,
-              previous_request: before.request,
+              previous_request: adoptedRequest(before),
               previous_summary: before.message,
               ui: [...OVERLAY_UI],
             }
@@ -169,8 +170,9 @@ export class Controller {
     this.apply({ type: "ui/answer", allow });
   }
 
+  /** Runs the task again as it was last asked: with the changes the agent read while it ran. */
   private retry(): void {
-    const { request } = this.state;
+    const request = adoptedRequest(this.state);
     this.apply({ type: "ui/dismiss" });
     this.apply({ type: "ui/open" });
     this.submit(request, false);

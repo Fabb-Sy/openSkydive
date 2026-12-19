@@ -72,6 +72,22 @@ describe("windowEffects", () => {
     });
   });
 
+  it("records the request with the changes the agent read while it ran", () => {
+    const changed = after(working, [
+      { type: "ui/steer", text: "PDF, not Word" },
+      { type: "steer", task: "t1", state: "taken" },
+      { type: "steer", task: "t1", state: "read" },
+    ]);
+    const ended = after(changed, [{ type: "done", task: "t1", summary: "Saved it", steps: 3 }]);
+    expect(windowEffects(changed, ended)).toContainEqual({
+      type: "record",
+      entry: {
+        request: "Export this report\n\nChanged while it ran: PDF, not Word",
+        mode: "act", outcome: "done", summary: "Saved it", steps: 1, durationMs: 0,
+      },
+    });
+  });
+
   it("records a task that was stopped", () => {
     const stopped = after(working, [{ type: "ui/stop" }]);
     expect(windowEffects(working, stopped)).toContainEqual({

@@ -1678,6 +1678,51 @@ async def test_a_follow_up_while_paused_on_a_question_withdraws_it_and_stays_pau
     assert answers[1] is None
 
 
+async def test_a_follow_up_while_paused_before_a_question_is_asked_means_it_is_never_asked():
+    """Paused before the gate asked, then a new instruction: once resumed, the step planned for the old one is not
+    asked about (the old question never shows) and does not run; the agent plans again."""
+    answers = []
+
+    async def waits_then_asks(on_event, authorize):
+        await asyncio.sleep(0.05)
+        answers.append(await authorize(*SEND))
+        return "done"
+
+    overlay = Overlay(SteerableScript(waits_then_asks))
+    await overlay.start()
+    await overlay.send("pause", task="t1")
+    await asyncio.sleep(0.1)  # the step waits for the pause to end, before the gate asks
+    await overlay.send("follow_up", task="t1", text="Don't send it")
+    assert overlay.of("steer") == [event("steer", state="taken")]
+    await overlay.send("resume", task="t1")
+    await overlay.until("done")
+    assert overlay.of("confirm") == []
+    assert len(answers) == 1 and answers[0] is not None
+
+
+async def test_a_follow_up_while_paused_after_a_yes_means_the_step_does_not_run():
+    """Allowed, then paused before the step ran, then a new instruction: the step planned for the old one does not
+    run once resumed."""
+    answers = []
+
+    async def asks(on_event, authorize):
+        answers.append(await authorize(*SEND))
+        return "done"
+
+    overlay = Overlay(SteerableScript(asks))
+    await overlay.start()
+    await overlay.until("confirm")
+    question = overlay.of("confirm")[0].fields["id"]
+    await overlay.send("pause", task="t1")
+    await overlay.send("answer", task="t1", id=question, allow=True)
+    await asyncio.sleep(0.05)
+    await overlay.send("follow_up", task="t1", text="Don't send it")
+    assert overlay.of("steer") == [event("steer", state="taken")]
+    await overlay.send("resume", task="t1")
+    await overlay.until("done")
+    assert len(answers) == 1 and answers[0] is not None
+
+
 async def test_a_follow_up_while_the_run_is_being_stopped_starts_nothing():
     from openskydive_bridge.arbiter import stop
 

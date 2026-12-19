@@ -387,8 +387,11 @@ class Authorizer:
         bridge_only = bridge_only_note(code) if repeat is None else None
         if bridge_only is not None:
             return bridge_only  # only the repeated clicking's own clicks (``agreed_click``) may say observe=
+        withdrawn = self._confirmations.withdrawals  # a new instruction from here on: this call was planned before it
         await self._noted()  # where the last step left the front app is in before anything this call decides
         await self._arbiter.admit()
+        if self._confirmations.withdrawals != withdrawn:
+            return NOT_RUN[self._gate.mode]
         agreed = repeat is not None and not always_ask
         if repeat is not None and not repeat.covers(code):
             return REPEAT_ENDED
@@ -416,6 +419,8 @@ class Authorizer:
         if asked and not await self._ask(title, taking_over, keys and not aimed_here, shown):
             return NOT_RUN[self._gate.mode]
         await self._arbiter.admit()
+        if self._confirmations.withdrawals != withdrawn:
+            return NOT_RUN[self._gate.mode]  # a new instruction came while it waited (a pause): it never runs
         if is_input(code):
             await self._hands_off_first()
         if agreed and not (self._agreed(repeat) and repeat.covers(code)):
