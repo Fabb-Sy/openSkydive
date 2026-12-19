@@ -8,7 +8,7 @@
 and types through your apps to do it. Use any model, including one that runs on your own computer with Ollama
 or LM Studio. Claude Code, Codex, Cursor and other MCP clients can drive it too.
 
-UPLOAD-readme-hero.mp4-HERE
+https://github.com/user-attachments/assets/8d5c3cb5-38b2-4580-84e9-348bb5d7468a
 
 <p align="center"><sub>openSkydive in just over two minutes, recorded with the real agent on macOS, Windows and Linux. In the side-by-side shots the left side is a traditional computer-use agent, which calls the model once per action. Some parts are sped up.</sub></p>
 
