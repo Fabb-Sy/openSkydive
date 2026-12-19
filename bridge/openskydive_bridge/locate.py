@@ -23,7 +23,16 @@ the candidate: in a large window a small target was hit 17 times in 100 in the w
 99 in 100 with a region around it (``qa/local-model/locate_bench.py``).
 
 The model sees the picture with its longer side at most 448 px, so in a large window a small
-target is a few pixels. ``region`` narrows the picture to a part of the window first. The part is
+target is a few pixels. So when the picture (or the region) is larger than that, it takes two
+passes: the whole picture scaled down finds a candidate, then a 448 x 448 crop of the original
+pixels around it, seen unscaled, gives the point (``fine_box``; moved inside the window's part of
+the picture near an edge, never into the rulers). Offline on a GB10 GPU this hit 166 of 166 targets
+against 154 for one pass, the 21 px high Delete everything button 20 of 20 against 8, and did not
+swap the adjacent Approve and Reject buttons; a call took about 177 ms against 72, with the same
+memory. A larger single input side is not used: at 672 px every Approve went to the Reject beside
+it. The fine pass's score is the answer's; a coarse point below ``MIN_SCORE`` takes no second pass.
+``watch_and_click`` and the area mode call the model once (``locate_with``): their pictures are small
+regions, seen at their own pixels already. ``region`` narrows the picture to a part of the window first. The part is
 seen at its own pixels, scaled down only when its longer side is over 448 px (never up): a target
 keeps its size, and a region of up to about 448 x 320 px costs no more than the whole picture.
 A region must be at least 112 px (4 image tokens) each way: the score says "nothing" when the
@@ -83,6 +92,7 @@ TOOL_SCHEMA = {
 MIN_SCORE = 0.1  # a floor for "nothing stands out" (an even spread scores 0), not a test that the target is there
 LOW_SCORE = 0.5  # below it, without a region, the answer suggests a region around the candidate
 SCORE_SETTING = "OPENSKYDIVE_LOCATE_MIN_SCORE"
+FINE_SIDE = 448  # the model's input side (gui_actor.SIDE): a crop this size is seen at its own pixels
 MIN_REGION = 112  # px: 4 image tokens, so a target can be less than half of what the model sees
 # Limits, so that no call of locate waits for ever. A timed-out driver call answers as a failed one; the
 # model's thread cannot be stopped (by its limit or by a stop), so until it ends later calls answer "Not available:
@@ -185,6 +195,13 @@ class Locate:
             return Found("Not available: the local model is still working on an earlier picture that took too "
                          "long. Try again in a while, or go on without it.", frame=frame, record=record)
         point = await locate_with(self._backend, image, target, self._limited, record)
+        if not isinstance(point, str) and max(image.size) > FINE_SIDE and point.confidence >= self._min_score:
+            # The model saw the picture scaled down: look again at the original pixels around its point.
+            bounds = frame.content if region is None else image.size
+            crop = fine_box(point.x, point.y, *bounds)
+            record["passes"] = 2
+            fine = await locate_with(self._backend, image.crop(crop), target, self._limited, record)
+            point = fine if isinstance(fine, str) else Located(fine.x + crop[0], fine.y + crop[1], fine.confidence)
         record["model_ms"] = round((self._clock() - started) * 1000, 1)
         if isinstance(point, str):
             return Found(point, frame=frame, record=record)
@@ -320,6 +337,18 @@ def _box(region: list, frame: Frame) -> tuple[int, int, int, int] | str:
         return (f"`region` must be at least {MIN_REGION} px each way inside the picture "
                 f"({frame.width}x{frame.height} px)")
     return x0, y0, x1, y1
+
+
+def fine_box(x: float, y: float, width: int, height: int, side: int = FINE_SIDE) -> tuple[int, int, int, int]:
+    """The fine pass's crop: ``side`` x ``side`` px centred on (x, y), moved inside ``width`` x ``height``.
+
+    Shifted, never shrunk, near an edge, so the model always sees ``side`` px of picture (no padding); a picture
+    narrower than ``side`` one way is taken whole that way.
+    """
+    w, h = min(side, width), min(side, height)
+    x0 = min(max(0, round(x - w / 2)), width - w)
+    y0 = min(max(0, round(y - h / 2)), height - h)
+    return x0, y0, x0 + w, y0 + h
 
 
 def min_score(env) -> float:

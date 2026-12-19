@@ -430,3 +430,145 @@ def test_every_own_tool_s_section_says_it_is_not_in_computer_use_code():
     words = "call it directly, never inside computer_use code"
     for section in (PLAN, watch_click.PROMPT_SECTION, watch_click.CONTROL_SECTION):
         assert words in " ".join(section.split())
+
+
+# Two passes in a picture the model would see scaled down: a coarse pass on the whole picture, then a fine
+# pass on a 448 x 448 crop of the original pixels around the coarse point.
+
+class TokenGrid:
+    """A stand-in with the model's resolution: it finds the red pixels in the picture as the model sees it
+    (longest side at most 448, uniform resize) and answers the centre of the 28 px image token holding their
+    centre, mapped back to the picture. In a large picture one token covers many pixels, so it misses small
+    targets; in a crop seen at its own pixels it does not."""
+
+    name = "stand-in"
+
+    def __init__(self, confidence=0.8):
+        self.confidence = confidence
+        self.seen = []
+
+    def locate(self, image, description):
+        import numpy as np
+
+        self.seen.append(image.size)
+        scale = min(1.0, 448 / max(image.size))
+        shown = image.convert("RGB").resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))),
+                                            Image.BILINEAR) if scale < 1 else image.convert("RGB")
+        pixels = np.asarray(shown).astype(int)
+        red = (pixels[..., 0] - pixels[..., 1]) > 40
+        ys, xs = np.nonzero(red)
+        if len(xs) == 0:
+            return Located(0.0, 0.0, 0.0)
+        u, v = (int(xs.mean()) // 28 + 0.5) * 28, (int(ys.mean()) // 28 + 0.5) * 28
+        return Located(min(u / scale, image.width - 1), min(v / scale, image.height - 1), self.confidence)
+
+
+def picture(width, height, square, margins=(0, 0)) -> Frame:
+    """A white picture with a red square (x, y, side), as a Frame of that size."""
+    image = Image.new("RGB", (width, height), (255, 255, 255))
+    x, y, side = square
+    image.paste((220, 30, 30), (x, y, x + side, y + side))
+    out = BytesIO()
+    image.save(out, "PNG")
+    return Frame(out.getvalue(), width, height, 0.0, margins=margins)
+
+
+def inside(point, square) -> bool:
+    x, y, side = square
+    return x <= point.x < x + side and y <= point.y < y + side
+
+
+async def test_a_small_target_in_a_large_window_is_found_by_a_second_pass_at_the_pictures_own_pixels():
+    square = (1000, 700, 30)  # one pass at 448: the token's centre is (1040, 720), 10 px right of the square
+    model = TokenGrid()
+    found = await Locate(Frames(picture(2560, 1600, square)), model)({"app": "A", "target": "the red square"})
+    assert found.point is not None and inside(found.point, square), found.point
+    assert model.seen == [(2560, 1600), (448, 448)]
+    assert found.record["passes"] == 2 and found.record["result"] == "found"
+
+
+async def test_the_fine_crop_stays_inside_the_window_near_its_edges_and_off_the_rulers():
+    for square in ((2, 3, 30), (2510, 1550, 30), (2510, 2, 30), (3, 1550, 30)):
+        crops = []
+
+        class Seeing(TokenGrid):
+            def locate(self, image, description):
+                crops.append(image)
+                return super().locate(image, description)
+
+        model = Seeing()
+        found = await Locate(Frames(picture(2560 + 20, 1600 + 20, square, margins=(20, 20))), model)(
+            {"app": "A", "target": "the red square"})
+        assert model.seen[1] == (448, 448), square
+        assert found.point is not None and inside(found.point, square), (square, found.point)
+        fine = crops[1].convert("RGB")
+        assert fine.getpixel((447, 447)) != (0, 0, 0)  # no padding: the crop is all picture
+
+
+async def test_a_window_narrower_than_the_crop_one_way_is_cropped_to_its_own_size_that_way():
+    square = (1700, 200, 30)
+    model = TokenGrid()
+    found = await Locate(Frames(picture(2400, 400, square)), model)({"app": "A", "target": "x"})
+    assert model.seen == [(2400, 400), (448, 400)]
+    assert found.point is not None and inside(found.point, square)
+
+
+async def test_on_a_retina_screen_the_crop_and_the_point_are_in_the_pictures_pixels_not_points():
+    # A 1440 x 900 pt window on a 2x screen is a 2880 x 1800 px picture; the driver's `at` takes picture pixels.
+    square = (2000, 1300, 24)  # 12 x 12 pt
+    model = TokenGrid()
+    found = await Locate(Frames(picture(2880, 1800, square)), model)({"app": "A", "target": "x"})
+    assert found.point is not None and inside(found.point, square), found.point
+    assert model.seen == [(2880, 1800), (448, 448)]
+    assert f"({found.point.x}, {found.point.y})" in found.text and "2880x1800" in found.text
+
+
+async def test_a_picture_the_model_sees_at_its_own_pixels_takes_one_pass():
+    square = (100, 100, 30)
+    for size, region in (((448, 300), None), ((2560, 1600), [900, 600, 1300, 900])):
+        model = TokenGrid()
+        found = await Locate(Frames(picture(*size, square if region is None else (1000, 700, 30))), model)(
+            {"app": "A", "target": "x", **({"region": region} if region else {})})
+        assert len(model.seen) == 1 and found.record.get("passes", 1) == 1
+
+
+async def test_a_large_region_takes_two_passes_and_its_crop_stays_in_the_region():
+    square = (1000, 700, 30)
+    model = TokenGrid()
+    found = await Locate(Frames(picture(2560, 1600, square)), model)(
+        {"app": "A", "target": "x", "region": [600, 400, 1600, 1100]})
+    assert model.seen == [(1000, 700), (448, 448)]
+    assert found.point is not None and inside(found.point, square), found.point
+
+
+async def test_the_fine_pass_score_is_the_answers_and_a_failed_fine_pass_gives_no_point():
+    class Second(TokenGrid):
+        def locate(self, image, description):
+            point = super().locate(image, description)
+            if len(self.seen) == 2:
+                if self.fail:
+                    raise RuntimeError("boom")
+                return Located(point.x, point.y, 0.42)
+            return point
+
+    model = Second()
+    model.fail = False
+    found = await Locate(Frames(picture(2560, 1600, (1000, 700, 30))), model)({"app": "A", "target": "x"})
+    assert found.point.confidence == 0.42 and found.record["confidence"] == 0.42
+    model = Second()
+    model.fail = True
+    found = await Locate(Frames(picture(2560, 1600, (1000, 700, 30))), model)({"app": "A", "target": "x"})
+    assert found.point is None and found.text.startswith("Not available") and found.record["result"] == "model failed"
+
+
+async def test_a_coarse_pass_below_the_floor_takes_no_second_pass():
+    model = TokenGrid(confidence=0.05)
+    found = await Locate(Frames(picture(2560, 1600, (1000, 700, 30))), model)({"app": "A", "target": "x"})
+    assert len(model.seen) == 1 and found.point is None and found.record["result"] == "low score"
+
+
+def test_the_fine_crop_is_the_models_input_side():
+    from openskydive_bridge import locate
+
+    gui_actor = pytest.importorskip("openskydive_bridge.gui_actor")
+    assert locate.FINE_SIDE == gui_actor.SIDE == 448
