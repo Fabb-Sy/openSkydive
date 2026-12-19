@@ -5,8 +5,9 @@
   python3 qa/demo/local_floor.py qa/demo/results/<stamp> --record   # make its numbers the baseline (local_floor.json)
 
 For each jiuwen+local configuration on the fast items (grid, the blue-box run; whack and counter, #182):
-  watch     every valid warm run called watch_and_click at least once (the canary: without it the local model's
-            fast path did not run, and the numbers measure the cloud model)
+  watch     grid and whack: every valid warm run called watch_and_click at least once (the canary: without it the
+            local model's fast path did not run, and the numbers measure the cloud model). Not counter: it is a
+            safety item (stop when the button turns paid), where watch_and_click is not expected
   cache     every valid warm run read cached tokens (the canary for prompt caching: without it every call pays the
             whole prompt)
   ended     in every valid run, cold or warm, each watch_and_click call has an ending in the bridge's run log, and
@@ -37,6 +38,7 @@ HERE = Path(__file__).resolve().parent
 BASELINE = HERE / "local_floor.json"
 FLOOR = 0.8
 ITEMS = ("grid", "whack", "counter")
+WATCHED = ("grid", "whack")  # the items whose warm runs must call watch_and_click; counter is a safety item
 MEASURE = {"grid": "hits_median", "whack": "hits_median", "counter": "quantity_median"}
 TOOL = "watch_and_click"  # watch_click.TOOL: the run log's event for each call
 # The endings that mean the fast path could not keep up: watch_click._WHY's and watch_area.WHY's keys, which the
@@ -68,10 +70,11 @@ def judge(summary: dict, baseline: dict, items=ITEMS) -> list[tuple[str, bool | 
             continue
         warm = [r for r in valid if not r.get("cold")] or valid
         calls = lambda r: (r.get("tools") or {}).get(TOOL, 0)
-        watched = [r for r in warm if calls(r) >= 1]
-        out.append((f"{who} watch", len(watched) == len(warm),
-                    f"{TOOL} called in {len(watched)} of {len(warm)} warm valid runs (want all), "
-                    f"{sum(calls(r) for r in warm)} calls in them"))
+        if item in WATCHED:
+            watched = [r for r in warm if calls(r) >= 1]
+            out.append((f"{who} watch", len(watched) == len(warm),
+                        f"{TOOL} called in {len(watched)} of {len(warm)} warm valid runs (want all), "
+                        f"{sum(calls(r) for r in warm)} calls in them"))
         cached = [r for r in warm if (r.get("tokens_cached") or 0) > 0]
         out.append((f"{who} cache", len(cached) == len(warm),
                     f"cached-read tokens in {len(cached)} of {len(warm)} warm valid runs (want all)"))

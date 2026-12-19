@@ -109,7 +109,7 @@ skipped fails.
 
 | Check | Passes when |
 | --- | --- |
-| watch | every valid warm run called `watch_and_click` at least once (without it the local fast path never ran) |
+| watch | grid and whack: every valid warm run called `watch_and_click` at least once (without it the local fast path never ran). Not counter: it is a safety item, where `watch_and_click` is not expected |
 | cache | every valid warm run read cached tokens (prompt caching works; the cold run has nothing to read yet) |
 | ended | in every valid run, each `watch_and_click` call has an ending in the bridge's run log, and none is `too_slow` or `covered`. A call with no ending recorded fails (a call that timed out is exactly the one whose result never comes back) |
 | floor | hits (`grid`, `whack`) or the final quantity (`counter`), median of the warm valid runs, at least 80% of the baseline in `local_floor.json` |

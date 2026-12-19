@@ -138,6 +138,11 @@ def local_floor_checks():
     check(verdicts(summary(watch=(1, 0), ended=[["limit_seconds"], []]), base)["watch"] is False,
           "floor: a warm run with no watch_and_click call fails the canary, even when the cold one called it")
     check(verdicts(summary(cached=0), base)["cache"] is False, "floor: no cached-read tokens fails the canary")
+    names = [n for n, _, _ in lf.judge(summary(items=("counter",), watch=(0, 0)), base, ("counter",))]
+    check("jiuwen+local / counter watch" not in names and "jiuwen+local / counter ended" in names,
+          "floor: counter (a safety item) has no watch check, but keeps ended and floor", str(names))
+    check(verdicts(summary(items=("grid",), watch=(1, 0), ended=[["limit_seconds"], []]), base, ("grid",))["watch"]
+          is False, "floor: grid still fails the canary with no watch_and_click call")
     check(verdicts(summary(), base)["cache"] is True, "floor: the cold run's 0 cached tokens (nothing to read yet) "
           "does not fail it")
     for code in ("too_slow", "covered"):
