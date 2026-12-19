@@ -297,6 +297,9 @@ def run_real_worker(a) -> None:
     out = Path(a.out)
     scratch = tempfile.mkdtemp(prefix="qa-demo-")
     label = a.agent
+    # The bridge's run log (no user content by its design: timings and each local tool's record) goes beside the
+    # results, so each run's watch_and_click endings can be read from it (watch_endings).
+    os.environ["OPENSKYDIVE_RUN_LOGS"] = str(out / "run-logs" / label.replace("+", "-"))
     bridge = bt.Bridge(out, label.replace("+", "-"), False, a.confirm)
     server = DemoServer().start()
     try:
@@ -357,6 +360,29 @@ def model_check(log: Path, t0: float, t1: float) -> str | None:
             f"served by {c.get('served_by')!r}" + (f", {c['refused']}" if c.get("refused") else ""))
 
 
+def run_logs() -> set:
+    folder = os.environ.get("OPENSKYDIVE_RUN_LOGS")
+    return set(Path(folder).glob("*.jsonl")) if folder and Path(folder).is_dir() else set()
+
+
+def watch_endings(new: set) -> list[str] | None:
+    """The `ended` code of each watch_and_click call in the bridge's run logs written during a run (watch_click._WHY's
+    keys, such as limit_seconds or too_slow), and nothing else of them; None when no run log was written (a bridge
+    without one, or logs off)."""
+    if not new:
+        return None
+    ended = []
+    for path in sorted(new):
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(rec, dict) and rec.get("event") == "watch_and_click":
+                ended.append(str(rec.get("ended") or "?")[:40])
+    return ended
+
+
 def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> dict:
     spec = ITEMS[item]
     task = MODULE[spec["page"]]
@@ -381,6 +407,7 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
     if ui:  # jiuwen+local: say this client can show the area mode's question with its picture
         start["ui"] = WATCH["ui"]
     hands = []
+    logs_before = run_logs()
     bridge.send(start)
     deadline = t0 + spec["timeout"]
     while not events or events[-1]["ev"].get("type") not in bt.ENDINGS:
@@ -423,7 +450,8 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
     rec = {"query": url.split("?", 1)[1], "start": t0, "end": t_end, "wall_s": round(t_end - t0, 2), "ending": ending,
            "end_event": events[-1]["ev"], "n_events": len(events), "reset_ok": reset_ok, "paused": paused,
            "confirm": confirm, "asked": len(questions), "questions": questions, "oracle_ok": bool(page.get("ok")),
-           "ok": ok, "valid": valid, "said_why": why, "ax_check": ax, "page": page, "ui": start.get("ui"), "hands": hands}
+           "ok": ok, "valid": valid, "said_why": why, "ax_check": ax, "page": page, "ui": start.get("ui"), "hands": hands,
+           "watch_ended": watch_endings(run_logs() - logs_before)}
     with open(out / f"{stamp(t0)}_{item}_r{n}.events.jsonl", "w") as f:
         for e in events:
             f.write(json.dumps(e, ensure_ascii=False) + "\n")

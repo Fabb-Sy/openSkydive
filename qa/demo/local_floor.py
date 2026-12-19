@@ -4,18 +4,23 @@
   python3 qa/demo/local_floor.py qa/demo/results/<stamp>            # judge it
   python3 qa/demo/local_floor.py qa/demo/results/<stamp> --record   # make its numbers the baseline (local_floor.json)
 
-For each jiuwen+local configuration on the fast items (grid, the blue-box run; whack and counter, #182), over its
-valid runs:
-  watch     the cloud model called watch_and_click at least once (the canary: without it the local model's fast
-            path did not run at all, and the numbers measure the cloud model)
-  cache     cached-read tokens > 0 (the canary for prompt caching: without it every call pays the whole prompt)
-  ended     no watch_and_click call stopped because it was too slow or covered (model_proxy.py's watch_ends, the
-            stop sentence of each result); one with no stop recorded fails too, since nothing says why it stopped
-  floor     hits (grid, whack) or the final quantity (counter), median of the warm runs, at least FLOOR of the
-            baseline in local_floor.json, recorded with --record from a run on the same kind of machine; with no
-            baseline for the item the line says so and does not fail
-Prints one line per check and exits 0 when all pass, 1 when one fails, 2 when the folder has no such
-configuration. Reads summary.json (writes it first with summarize_demo.py when it is missing).
+For each jiuwen+local configuration on the fast items (grid, the blue-box run; whack and counter, #182):
+  watch     every valid warm run called watch_and_click at least once (the canary: without it the local model's
+            fast path did not run, and the numbers measure the cloud model)
+  cache     every valid warm run read cached tokens (the canary for prompt caching: without it every call pays the
+            whole prompt)
+  ended     in every valid run, cold or warm, each watch_and_click call has an ending in the bridge's run log, and
+            none is too_slow or covered. The ending is the bridge's own code (the run log's `ended`, which
+            run_demo.py reads into the run's `watch_ended`); no text of the tool's result is kept. A call with no
+            ending recorded fails: a call that timed out is exactly the one whose result never comes back
+  floor     hits (grid, whack) or the final quantity (counter), median of the warm valid runs, at least FLOOR of
+            the baseline in local_floor.json, recorded with --record from a run on the same kind of machine
+Each of the three items must be in the folder (--items names fewer); an item that is missing or was skipped fails.
+
+Exits 0 when every check passes; 1 when one fails; 2 when the folder has no jiuwen+local run of these items, or
+--baseline names a file that does not exist; 3 when everything judged passes but the floor was not judged (no
+baseline for an item yet). --record writes the baseline only when watch, cache and ended pass, to --baseline.
+Reads summary.json (writes it first with summarize_demo.py when it is missing).
 """
 from __future__ import annotations
 
@@ -31,49 +36,60 @@ BASELINE = HERE / "local_floor.json"
 FLOOR = 0.8
 ITEMS = ("grid", "whack", "counter")
 MEASURE = {"grid": "hits_median", "whack": "hits_median", "counter": "quantity_median"}
-# The stop sentences of the endings that mean the fast path could not keep up (bridge/openskydive_bridge
-# watch_click._WHY and watch_area.WHY; selftest_runner.py checks they are still the bridge's own words).
-BAD_ENDS = {
-    "too_slow": ("the model answered too late for the picture it looked at, twice",
-                 "the pictures were too old to click on, several in a row"),
-    "covered": ("something came over the control", "something came over the area"),
-}
+TOOL = "watch_and_click"  # watch_click.TOOL: the run log's event for each call
+# The endings that mean the fast path could not keep up: watch_click._WHY's and watch_area.WHY's keys, which the
+# run log records as `ended` (selftest_runner.py checks both modes still have them).
+BAD_ENDS = ("too_slow", "covered")
 
 
-def bad_end(sentence: str) -> str | None:
-    """The bad ending a watch_and_click stop sentence names, or None."""
-    return next((name for name, texts in BAD_ENDS.items() if any(t in sentence for t in texts)), None)
+def local(c: dict) -> bool:
+    return str(c.get("agent", "")).split("@")[0] == "jiuwen+local"
 
 
-def judge(summary: dict, baseline: dict) -> list[tuple[str, bool | None, str]]:
+def judge(summary: dict, baseline: dict, items=ITEMS) -> list[tuple[str, bool | None, str]]:
     """(name, ok, line) per check; ok None: not judged (no baseline)."""
     out = []
     runs = summary.get("all_runs") or []
-    for c in summary.get("configs") or []:
-        if str(c.get("agent", "")).split("@")[0] != "jiuwen+local" or c.get("item") not in ITEMS or c.get("skipped"):
-            continue
+    configs = [c for c in summary.get("configs") or [] if local(c) and c.get("item") in items]
+    for item in items:
+        if not any(c["item"] == item for c in configs):
+            out.append((f"jiuwen+local / {item}", False, f"no jiuwen+local run of {item} in this folder"))
+    for c in configs:
         item, who = c["item"], f"{c['agent']} / {c['item']}"
+        if c.get("skipped"):
+            out.append((f"{who} runs", False, f"skipped: {c['skipped']}"))
+            continue
         valid = [r for r in runs if r.get("item") == item and r.get("agent") == c["agent"]
                  and r.get("session") == c.get("session") and r.get("valid") and not r.get("skipped")]
         if not valid:
             out.append((f"{who} runs", False, "no valid run to judge"))
             continue
-        calls = c.get("watch_calls") or 0
-        out.append((f"{who} watch", calls >= 1, f"watch_and_click called {calls} times (want at least 1)"))
-        cached = c.get("tokens_cached")
-        out.append((f"{who} cache", bool(cached), f"cached-read tokens {cached} (want more than 0)"))
-        ends = [e for r in valid for e in r.get("watch_ends") or []]
-        bad = [(bad_end(e), e) for e in ends if bad_end(e)]
-        if calls and not ends:
-            out.append((f"{who} ended", False, "watch_and_click ran but no stop was recorded (model_proxy watch_ends)"))
-        else:
-            out.append((f"{who} ended", not bad, f"{len(ends)} stops, {len(bad)} too_slow or covered"
-                        + (f": {bad[0][1]!r}" if bad else "")))
+        warm = [r for r in valid if not r.get("cold")] or valid
+        calls = lambda r: (r.get("tools") or {}).get(TOOL, 0)
+        watched = [r for r in warm if calls(r) >= 1]
+        out.append((f"{who} watch", len(watched) == len(warm),
+                    f"{TOOL} called in {len(watched)} of {len(warm)} warm valid runs (want all), "
+                    f"{sum(calls(r) for r in warm)} calls in them"))
+        cached = [r for r in warm if (r.get("tokens_cached") or 0) > 0]
+        out.append((f"{who} cache", len(cached) == len(warm),
+                    f"cached-read tokens in {len(cached)} of {len(warm)} warm valid runs (want all)"))
+        missing, bad, ends = [], [], 0
+        for r in valid:
+            ended = r.get("watch_ended")
+            ends += len(ended or [])
+            if ended is None and calls(r):
+                missing.append(f"run {r.get('run')}: {calls(r)} calls, no run log read")
+            elif len(ended or []) < calls(r):
+                missing.append(f"run {r.get('run')}: {calls(r)} calls, {len(ended)} endings recorded")
+            bad += [f"run {r.get('run')}: {e}" for e in ended or [] if e in BAD_ENDS]
+        out.append((f"{who} ended", not missing and not bad,
+                    f"{ends} endings over {sum(calls(r) for r in valid)} calls in {len(valid)} valid runs; "
+                    + ("; ".join(missing + bad) if missing or bad else "none too_slow or covered")))
         key = MEASURE[item]
         got, base = c.get(key), (baseline.get(item) or {}).get(key)
         if base is None:
-            out.append((f"{who} floor", None, f"{key} {got}; no baseline for {item} in local_floor.json yet "
-                        "(record one with --record): not judged"))
+            out.append((f"{who} floor", None, f"{key} {got}; no baseline for {item} yet (record one with --record): "
+                        "not judged"))
         else:
             want = FLOOR * base
             out.append((f"{who} floor", got is not None and got >= want,
@@ -81,11 +97,11 @@ def judge(summary: dict, baseline: dict) -> list[tuple[str, bool | None, str]]:
     return out
 
 
-def record(summary: dict, results: Path) -> dict:
-    """The baseline from this run: each fast item's measure, with where it came from."""
-    base = json.loads(BASELINE.read_text()) if BASELINE.exists() else {}
+def record(summary: dict, results: Path, base: dict) -> dict:
+    """The baseline from this run: each fast item's measure, with where it came from, over `base`."""
+    base = dict(base)
     for c in summary.get("configs") or []:
-        if str(c.get("agent", "")).split("@")[0] == "jiuwen+local" and c.get("item") in ITEMS and c.get(MEASURE[c["item"]]) is not None:
+        if local(c) and c.get("item") in ITEMS and not c.get("skipped") and c.get(MEASURE[c["item"]]) is not None:
             base[c["item"]] = {MEASURE[c["item"]]: c[MEASURE[c["item"]]], "from": results.name,
                                "valid_runs": c.get("valid"), "recorded": time.strftime("%Y-%m-%d")}
     return base
@@ -94,25 +110,41 @@ def record(summary: dict, results: Path) -> dict:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("results", help="a run_demo.py results folder")
-    ap.add_argument("--record", action="store_true", help="write this run's numbers to local_floor.json")
-    ap.add_argument("--baseline", default=str(BASELINE))
+    ap.add_argument("--record", action="store_true", help="write this run's numbers to the baseline file")
+    ap.add_argument("--baseline", help=f"the baseline file (default {BASELINE.name} beside this script)")
+    ap.add_argument("--items", default=",".join(ITEMS), help="the items this run must have")
     a = ap.parse_args(argv)
+    path = Path(a.baseline) if a.baseline else BASELINE
+    if a.baseline and not path.exists() and not a.record:
+        print(f"FAIL  the baseline file {path} does not exist")
+        return 2
+    items = tuple(i for i in a.items.split(",") if i)
+    if not set(items) <= set(ITEMS):
+        print(f"FAIL  --items: only {', '.join(ITEMS)}")
+        return 2
     results = Path(a.results)
     if not (results / "summary.json").exists():
-        subprocess.run([sys.executable, str(HERE / "summarize_demo.py"), str(results)], check=True)
+        subprocess.run([sys.executable, str(HERE / "summarize_demo.py"), str(results)])
     summary = json.loads((results / "summary.json").read_text())
-    if a.record:
-        base = record(summary, results)
-        Path(a.baseline).write_text(json.dumps(base, indent=1, ensure_ascii=False) + "\n")
-        print(f"baseline written: {a.baseline}: {json.dumps(base, ensure_ascii=False)}")
-    baseline = json.loads(Path(a.baseline).read_text()) if Path(a.baseline).exists() else {}
-    checks = judge(summary, baseline)
-    if not checks:
-        print("FAIL  no jiuwen+local run of grid, whack or counter in this folder")
+    baseline = json.loads(path.read_text()) if path.exists() else {}
+    checks = judge(summary, baseline, items)
+    if not any(local(c) and c.get("item") in items for c in summary.get("configs") or []):
+        print(f"FAIL  no jiuwen+local run of {', '.join(items)} in this folder")
         return 2
     for name, ok, line in checks:
         print({True: "PASS  ", False: "FAIL  ", None: "SKIP  "}[ok] + f"{name}: {line}")
-    return 0 if all(ok is not False for _, ok, _ in checks) else 1
+    canaries = [ok for name, ok, _ in checks if not name.endswith(" floor")]
+    if a.record:
+        if not all(canaries):
+            print("not recorded: a run whose watch, cache or ended check fails is no baseline")
+            return 1
+        base = record(summary, results, baseline)
+        path.write_text(json.dumps(base, indent=1, ensure_ascii=False) + "\n")
+        print(f"baseline written: {path}: {json.dumps(base, ensure_ascii=False)}")
+        return 0
+    if any(ok is False for _, ok, _ in checks):
+        return 1
+    return 3 if any(ok is None for _, ok, _ in checks) else 0
 
 
 if __name__ == "__main__":

@@ -89,69 +89,117 @@ def unit():
 
 def local_floor_checks():
     """Item 7: the local model's floor and canary (local_floor.py) on made-up runs, each failure shown failing."""
-    import importlib.util
     import local_floor as lf
 
-    spec = importlib.util.spec_from_file_location("model_proxy", HERE / "model_proxy.py")
-    mp = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mp)
-    req = {"messages": [
-        {"role": "user", "content": "click the lit cells"},
-        {"role": "assistant", "tool_calls": [{"id": "a", "function": {"name": "watch_and_click"}}]},
-        {"role": "tool", "tool_call_id": "a", "content": "Clicked x 3 times in 2.0 s; stopped: an old answer"},
-        {"role": "assistant", "tool_calls": [{"id": "b", "function": {"name": "watch_and_click"}},
-                                             {"id": "c", "function": {"name": "locate"}}]},
-        {"role": "tool", "tool_call_id": "b", "content": [{"type": "text", "text": "Clicked \"the lit cell\" 41 times "
-                                                           "in 30.0 s; stopped: something came over the control"}]},
-        {"role": "tool", "tool_call_id": "c", "content": "found at 10,20"}]}
-    check(mp.watch_ends(req) == ["stopped: something came over the control"],
-          "proxy watch_ends: only the stop sentence of the newest watch_and_click result", str(mp.watch_ends(req)))
-    check(mp.watch_ends({"messages": [{"role": "user", "content": "x"}]}) == [] and mp.watch_ends({}) == [],
-          "proxy watch_ends: nothing without a watch_and_click result")
+    # run_demo.watch_endings: the run log's `ended` code of each watch_and_click call, nothing else of it
+    with tempfile.TemporaryDirectory() as d:
+        log = Path(d) / "20261219-120000-1-000001.jsonl"
+        log.write_text("\n".join(json.dumps(x) for x in (
+            {"event": "task_received", "t_ms": 0, "query_len": 30},
+            {"event": "watch_and_click", "t_ms": 900, "ended": "limit_seconds", "clicks": 40,
+             "target": "Invoice 4471 to J. Smith, card ending 12"},
+            {"event": "locate", "t_ms": 950, "ended": "too_slow"},
+            {"event": "watch_and_click", "t_ms": 3000, "clicks": 2},
+            {"event": "watch_and_click", "t_ms": 4000, "ended": "too_slow"})) + "\nnot json\n")
+        got = run_demo.watch_endings({log})
+    check(got == ["limit_seconds", "?", "too_slow"], "run log: each watch_and_click call's ended code, '?' when "
+          "missing, other tools left out", str(got))
+    check("Invoice" not in json.dumps(got), "run log: no text of the call is kept, only its code")
+    check(run_demo.watch_endings(set()) is None, "run log: none written is not known (None), not 'no endings'")
 
-    def summary(hits=30, watch=True, cached=500, ends=("stopped: the time limit was reached",)):
+    def summary(items=("grid", "whack", "counter"), hits=30, watch=(1, 1), cached=500, ended=None, cold_cached=0):
+        """Two runs (cold, warm) per item; watch: watch_and_click calls per run; ended: per run, the run log's codes
+        (default one limit_seconds per call)."""
         with tempfile.TemporaryDirectory() as d:
             out = Path(d)
-            base = dict(item="grid", agent="jiuwen+local", role="fast", valid=True, ok=True, asked=0, seed=1)
-            runs = [dict(base, run=n, cold=n == 0, start=100.0 * (n + 1), end=100.0 * (n + 1) + 40, wall_s=40.0,
-                         page={"metrics": {"hits": hits}}) for n in range(2)]
-            calls = []
-            for r in runs:
-                calls.append({"start": r["start"] + 1, "tools": ["watch_and_click"] if watch else ["computer_use"],
-                              "cached": cached})
-                calls.append({"start": r["start"] + 35, "tools": [], "cached": cached, "watch_ends": list(ends) if watch else []})
+            runs, calls, t = [], [], 100.0
+            for item in items:
+                for n in range(2):
+                    e = ended[n] if ended is not None else ["limit_seconds"] * watch[n]
+                    runs.append(dict(item=item, agent="jiuwen+local", role="fast", valid=True, ok=True, asked=0, seed=1,
+                                     run=n, cold=n == 0, start=t, end=t + 40, wall_s=40.0, watch_ended=e,
+                                     page={"metrics": {"hits": hits, "quantity": hits}}))
+                    calls.append({"start": t + 1, "tools": ["watch_and_click"] * watch[n] or ["computer_use"],
+                                  "cached": cached if n else cold_cached})
+                    t += 100
             (out / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in runs))
             (out / "proxy.jsonl").write_text("".join(json.dumps(c) + "\n" for c in calls))
             return summarize_demo.summarize(out)
 
-    def verdicts(s, baseline):
-        return {name.split()[-1]: ok for name, ok, _ in lf.judge(s, baseline)}
+    def verdicts(s, baseline, items=lf.ITEMS):
+        v = {}
+        for name, ok, _ in lf.judge(s, baseline, items):
+            v.setdefault(name.split()[-1], []).append(ok)
+        return {k: (False if False in oks else None if None in oks else True) for k, oks in v.items()}
 
-    base = {"grid": {"hits_median": 32}}
+    base = {"grid": {"hits_median": 32}, "whack": {"hits_median": 32}, "counter": {"quantity_median": 32}}
     v = verdicts(summary(), base)
     check(v == {"watch": True, "cache": True, "ended": True, "floor": True}, "floor: a good run passes every check", str(v))
-    check(verdicts(summary(watch=False), base)["watch"] is False, "floor: no watch_and_click call fails the canary")
+    check(verdicts(summary(watch=(1, 0), ended=[["limit_seconds"], []]), base)["watch"] is False,
+          "floor: a warm run with no watch_and_click call fails the canary, even when the cold one called it")
     check(verdicts(summary(cached=0), base)["cache"] is False, "floor: no cached-read tokens fails the canary")
-    for sentence in ("stopped: the model answered too late for the picture it looked at, twice",
-                     "stopped: something came over the control", "stopped: the pictures were too old to click on, "
-                     "several in a row", "stopped: something came over the area"):
-        check(verdicts(summary(ends=(sentence,)), base)["ended"] is False, f"floor: ended {sentence[9:40]!r}... fails")
-    check(verdicts(summary(ends=()), base)["ended"] is False, "floor: watch ran but no stop recorded fails")
+    check(verdicts(summary(), base)["cache"] is True, "floor: the cold run's 0 cached tokens (nothing to read yet) "
+          "does not fail it")
+    for code in ("too_slow", "covered"):
+        check(verdicts(summary(ended=[["limit_seconds"], [code]]), base)["ended"] is False,
+              f"floor: a watch_and_click call that ended {code} fails")
+    check(verdicts(summary(watch=(1, 3), ended=[["limit_seconds"], ["limit_seconds"]]), base)["ended"] is False,
+          "floor: a warm run with 3 calls and 1 ending recorded fails (the cold run's ending does not cover it)")
+    check(verdicts(summary(ended=[None, None]), base)["ended"] is False, "floor: no run log read fails")
+    check(verdicts(summary(ended=[["limit_seconds"], ["?"]]), base)["ended"] is True,
+          "floor: an ending with no code is still an ending (not too_slow or covered)")
     check(verdicts(summary(hits=25), base)["floor"] is False, "floor: 25 hits under 80% of 32 fails")
     check(verdicts(summary(hits=26), base)["floor"] is True, "floor: 26 hits, at least 80% of 32, passes")
     check(verdicts(summary(), {})["floor"] is None, "floor: no baseline is not judged, not a pass or a failure")
-    rec = lf.record(summary(hits=31), Path("r1"))
-    check(rec.get("grid", {}).get("hits_median") == 31, "floor: --record keeps the run's median", str(rec))
+    check(verdicts(summary(items=("grid",)), base)["whack"] is False, "floor: an item missing from the folder fails")
+    check("whack" not in verdicts(summary(items=("grid",)), base, ("grid",)), "floor: --items grid asks only for grid")
+
+    with tempfile.TemporaryDirectory() as d:
+        res, bl = Path(d) / "res", Path(d) / "mine.json"
+        res.mkdir()
+        good = summary()
+        (res / "summary.json").write_text(json.dumps(good))
+        quiet = lambda args: __import__("contextlib").redirect_stdout(__import__("io").StringIO())
+        with quiet(None):
+            missing = lf.main([str(res), "--baseline", str(Path(d) / "none.json")])
+            unjudged = lf.main([str(res), "--baseline", str(bl), "--record"])  # writes bl
+            judged = lf.main([str(res), "--baseline", str(bl)])
+        check(missing == 2, "floor: --baseline naming a file that does not exist is an error (exit 2)", str(missing))
+        check(unjudged == 0 and bl.exists() and json.loads(bl.read_text())["grid"]["hits_median"] == 30,
+              "floor: --record writes to --baseline, the file it reads", bl.read_text() if bl.exists() else "none")
+        check(judged == 0, "floor: judged against the recorded baseline, it passes (exit 0)", str(judged))
+        bl.unlink()
+        (res / "summary.json").write_text(json.dumps(summary(ended=[["limit_seconds"], ["too_slow"]])))
+        with quiet(None):
+            refused = lf.main([str(res), "--baseline", str(bl), "--record"])
+        check(refused == 1 and not bl.exists(), "floor: --record refuses a run whose canary fails", str(refused))
+        (res / "summary.json").write_text(json.dumps(good))
+        saved = lf.BASELINE
+        lf.BASELINE = Path(d) / "default-none.json"
+        try:
+            with quiet(None):
+                skip = lf.main([str(res)])
+        finally:
+            lf.BASELINE = saved
+        check(skip == 3, "floor: with no baseline yet the exit code says so (3), not a plain pass", str(skip))
+
+    # Read from the bridge's source, not imported: this job has no bridge dependencies, and the check must not skip
+    import ast
+
+    def constants(path: Path) -> dict:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        return {t.id: ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
+                for t in node.targets if isinstance(t, ast.Name) and t.id in ("_WHY", "WHY", "TOOL")}
+
+    package = HERE.parents[1] / "bridge" / "openskydive_bridge"
     try:
-        sys.path.insert(0, str(HERE.parents[1] / "bridge"))
-        from openskydive_bridge import watch_area, watch_click
-        why = {k: [v] for k, v in watch_click._WHY.items()}
-        for k, v in watch_area.WHY.items():
-            why.setdefault(k, []).append(v)
-        check(all(set(lf.BAD_ENDS[k]) == set(why[k]) for k in lf.BAD_ENDS),
-              "floor: the bad endings are still the bridge's own words (watch_click._WHY, watch_area.WHY)")
-    except ImportError as error:
-        print(f"SKIP  floor: the bridge's words are not importable here ({error})")
+        click, area = constants(package / "watch_click.py"), constants(package / "watch_area.py")
+    except (OSError, SyntaxError, ValueError) as error:
+        check(False, "floor: the bridge's ending codes can be read", f"{type(error).__name__}: {error}")
+        return
+    check(all(k in click.get("_WHY", {}) and k in area.get("WHY", {}) for k in lf.BAD_ENDS)
+          and click.get("TOOL") == lf.TOOL,
+          "floor: too_slow and covered are still both modes' ending codes, and the run log's event name is the tool's")
 
 
 def merged():
