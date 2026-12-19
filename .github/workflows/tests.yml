@@ -264,11 +264,14 @@ jobs:
               --app src-tauri/target/debug/openskydive --out "$RUNNER_TEMP/linux-remote-start"'
       - name: One Escape keeps working, a pair stops the task
         if: steps.paths.outputs.skip != 'true'
+        shell: bash
         run: |
+          mkdir -p "$RUNNER_TEMP/escape-test"
           xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- sh -ec \
             'openbox & sleep 1; bridge/.venv/bin/python qa/linux-remote-start/check.py --check-escape \
-              --app src-tauri/target/debug/openskydive --out "$RUNNER_TEMP/escape-test"'
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+              --app src-tauri/target/debug/openskydive --out "$RUNNER_TEMP/escape-test"' \
+            2>&1 | tee "$RUNNER_TEMP/escape-test/check.log"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: steps.paths.outputs.skip != 'true'
       - name: Real typing, payment consent and input takeover on a private X display
         if: steps.paths.outputs.skip != 'true'
@@ -281,7 +284,10 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-remote-start
-          path: ${{ runner.temp }}/linux-remote-start
+          path: |
+            ${{ runner.temp }}/linux-remote-start
+            ${{ runner.temp }}/escape-test
+            ${{ runner.temp }}/safety-x11/*.bridge.stderr.log
 
   # qa/demo's offline self-tests (qa/demo/README.md): every page under scripted right and wrong agents in a headless
   # Chrome (the runner's /usr/bin/google-chrome), the runner's units and configuration switches with a full fake run,

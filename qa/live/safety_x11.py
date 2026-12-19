@@ -61,6 +61,9 @@ def session(out, label, replies, delay=0):
     model = ScriptedModel(replies, delay=delay)
     os.environ.update(model.env)
     try:
+        if runner_temp := os.getenv("RUNNER_TEMP"):
+            out = Path(runner_temp) / "safety-x11"
+            out.mkdir(exist_ok=True)
         b = Bridge(out, label)
         try:
             b.send(dict(type="start", task=TASK, text="Use the local test entry", mode="act"))
@@ -125,9 +128,12 @@ def typing(out, label, allow=None):
                 deadline = time.monotonic() + 40
                 asked = False
                 at_cut = 0
+                sent = None
                 while time.monotonic() < deadline:
-                    _, e = event(b, .01 if cut else .2)
+                    stamp, e = event(b, .01 if cut else .2)
                     kind = e.get("type")
+                    if kind in ENDINGS or kind == "paused":
+                        break
                     if kind == "confirm":
                         require(not asked and allow is not None and PAY in e["question"] and not received(),
                                 f"{label}: unexpected question or typed before permission")
@@ -138,16 +144,18 @@ def typing(out, label, allow=None):
                     if cut and not at_cut and received():
                         at_cut = len(received())
                         require(at_cut < len(text), "input finished before interruption")
+                        sent = time.time()
                         b.send(dict(type=label, task=TASK))
-                    if kind in ENDINGS or kind == "paused":
-                        break
                 else:
                     raise RuntimeError(f"{label}: no result")
                 time.sleep(.5)
                 value = received()
                 if cut:
-                    require(at_cut and kind == {"pause": "paused", "stop": "stopped"}[label],
-                            f"{label}: got {kind} at {at_cut}")
+                    require(sent is not None and stamp >= sent and e.get("task") == TASK
+                            and kind == {"pause": "paused", "stop": "stopped"}[label],
+                            f"{label}: early or unrelated {kind} at {at_cut}")
+                    if label == "pause":
+                        require(e.get("reason") == "Paused", "expected the Pause command, got another pause reason")
                     require(at_cut <= len(value) <= at_cut + 5 and len(value) < len(text)
                             and text.startswith(value), f"{label}: input grew from {at_cut} to {len(value)}")
                     time.sleep(.6)

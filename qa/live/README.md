@@ -169,9 +169,13 @@ The actual bridge, jiuwen, driver and safety checks run against a temporary GTK 
 - A step called “Pay the invoice” only types four digits into the test field. It must ask first.
   Refusal must leave the entire input log empty. Approval must type the digits. A neutral control must type without asking.
 - Pause and Stop each have to land during a 190-character entry. At most five more characters may arrive,
-  the entry must remain incomplete, and its length must then stay fixed.
+  the entry must remain incomplete, and its length must then stay fixed. Only a pause from the requested
+  command counts. Input takeover or a pause already queued before the command fails the test.
 - A separate run uses the built app in demo mode. A single Escape must leave the MCP task working for over a
   second. Two quick presses must stop it within 1.5 seconds.
+
+The `linux-remote-start` CI artifact includes the startup log, the Escape app and check logs, and per-case
+bridge stderr under `safety-x11/`. It excludes the GTK input files. Logs from completed steps survive later failures.
 
 With the Linux dependencies from `.github/workflows/tests.yml`, run `scripts/setup-agent.sh` and build the app
 as in that job. Run each command from the repository root.
