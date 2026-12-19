@@ -1253,24 +1253,23 @@ _WINDOWS_PATH = r"(?:\b[A-Za-z]:[\\/]|\\\\)(?:[^\\/\n;,()'\"\[\]]+[\\/])*[^\\/\s
 def without_user_folders(text: str, names: Iterable[str] = ()) -> str:
     """``text`` with each user's folder made ``~``, and the user's name left out wherever else it shows in the text:
     a folder further along ("...\\Ann Smith\\OneDrive - Ann Smith\\..."), another path, a word of it on its own.
-    The name comes from ``names`` and from each user folder with a slash after it, but not from one in a URL or one
-    that ran on into the next path ("C:\\Users\\bob could not ... in C:\\temp"): those words are a sentence's."""
+    The name comes from ``names`` and from every user folder with a slash after it, in a URL or not: better a few
+    words of a sentence left out too than a name let through."""
     found = [name for name in names if name]
 
     def cut(match: re.Match[str]) -> str:
-        folder = match.group("folder")
-        in_url = re.search(r"[a-z][a-z0-9+.-]*://\S*$", text[: match.start()], re.IGNORECASE)
-        if folder and not in_url and not re.search(r"\b[a-z]:$", folder, re.IGNORECASE):
-            found.append(folder)
+        if match.group("folder"):
+            found.append(match.group("folder"))
         return "~"
 
     text = USER_FOLDER.sub(cut, text)
     words = {word for name in found for word in (name.strip(), *re.findall(r"[^\W\d_]{2,}", name))} - {""}
     if not words:
         return text
-    # Whole words only, and never a drive letter: a one-letter name "c" leaves "C:\..." to the path rules.
-    either = "|".join(re.escape(word) for word in sorted(words, key=len, reverse=True))
-    return re.sub(rf"(?i)(?<![^\W_])(?:{either})(?![^\W_])(?!:[\\/])", "~", text)
+    # Whole words only, and a one-letter name never as a drive letter: "c" leaves "C:\..." to the path rules.
+    either = "|".join(re.escape(word) + (r"(?!:[\\/])" if len(word) == 1 else "")
+                      for word in sorted(words, key=len, reverse=True))
+    return re.sub(rf"(?i)(?<![^\W_])(?:{either})(?![^\W_])", "~", text)
 
 
 def _no_paths(text: str) -> str:
