@@ -94,17 +94,20 @@ async def test_screenshots_the_history_no_longer_holds_are_forgotten_between_tur
     assert rail._hints._image_scopes == {}
 
 
-@pytest.mark.parametrize("tool, args, reply, hinted", [
-    ("computer_use", {"code": "app.click(element=1)\napp.click(element=2)"}, "ok", True),
-    ("computer_use", '{"code": "for p in ps:\\n    app.click(at=p)"}', "ok", True),  # arguments as JSON text
-    ("computer_use", {"code": "app.click(element=1)"}, "ok", False),
-    ("computer_use", {"code": "app.click(element=1)\napp.click(element=2)"}, "Not run: asked and refused", False),
-    ("run_plan", {"code": "app.click(element=1)\napp.click(element=2)"}, "ok", False),
+@pytest.mark.parametrize("tool, args, reply, hinted, skipped", [
+    ("computer_use", {"code": "app.click(element=1)\napp.click(element=2)"}, "ok", True, False),
+    ("computer_use", '{"code": "for p in ps:\\n    app.click(at=p)"}', "ok", True, False),  # arguments as JSON text
+    ("computer_use", {"code": "app.click(element=1)"}, "ok", False, False),
+    ("computer_use", {"code": "app.click(element=1)\napp.click(element=2)"}, "refused, in any words", False, True),
+    ("computer_use", {"code": "app.click(element=1)\napp.click(element=2)"}, "Stopped: you paused", False, False),
+    ("computer_use", {"code": "app.click(element=1)\napp.click(element=2)"}, "Stopped after 30 s: ...", False, False),
+    ("run_plan", {"code": "app.click(element=1)\napp.click(element=2)"}, "ok", False, False),
 ])
-def test_the_run_plan_hint_is_only_added_to_a_batch_that_ran(tool, args, reply, hinted):
+def test_the_run_plan_hint_is_only_added_to_a_batch_that_ran(tool, args, reply, hinted, skipped):
     from openskydive_bridge.code_loop import BATCH_HINT
     from openskydive_bridge.jiuwen_rails import _hint_run_plan
 
     message = ToolMessage(content=reply, tool_call_id="t")
-    _hint_run_plan(SimpleNamespace(tool_name=tool, tool_args=args, tool_msg=message))
+    _hint_run_plan(SimpleNamespace(inputs=SimpleNamespace(tool_name=tool, tool_args=args, tool_msg=message),
+                                   extra={"_skip_tool": True} if skipped else {}))
     assert message.content == (reply + "\n\n" + BATCH_HINT if hinted else reply)

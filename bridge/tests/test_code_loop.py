@@ -599,6 +599,11 @@ async def test_a_cut_run_plan_step_is_told_as_a_step_and_keeps_the_model_on_run_
     ("app.scroll(at=(10, 10), dy=-3)\napp.scroll(at=(10, 10), dy=-3)", False),  # reading a list, not a plan
     ("app.drag((1, 1), (5, 5))\napp.drag((5, 5), (9, 9))", False),  # run_plan has no drag
     ("app.click(element=3", False),  # unreadable: the driver answers it
+    ("app.right_click(element=3)\napp.click(element=9)", False),  # a right-click and a menu pick: a plan stops there
+    ("app.perform_action(element=3)\napp.invoke(element=4)", False),  # no run_plan step does these
+    ("computer.app('Chrome').click(element=1)\ncomputer.app('Chrome').click(element=2)", True),
+    ("row = app.element(3)\nrow.click()\nrow.click()", False),  # not an app handle
+    ("rows = [1, 2]\nfor r in rows:\n    r.click()", False),
     ("# app.click(element=1)\n# app.click(element=2)\nprint('app.click(element=3)')", False),
 ])
 def test_two_clicks_or_keys_in_one_app_are_a_batch_run_plan_would_check(code, batched):

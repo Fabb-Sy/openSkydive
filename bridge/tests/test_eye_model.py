@@ -161,6 +161,20 @@ def test_an_idle_eye_is_let_go_and_loaded_again_when_asked():
     assert eye.ready() and len(backends) == 2
 
 
+def test_a_task_that_starts_with_the_eye_loaded_keeps_it_from_being_let_go_at_once():
+    """Started at a task's start 599 s after its last answer, the eye must not go 1 s into the task."""
+    clock = Clock()
+    backends = []
+    eye = EyeOnDemand("eye", lambda: backends.append(Backend()) or backends[-1], spawn=inline, clock=clock,
+                      idle=600)
+    eye.start()
+    eye.answer(None, "q")
+    clock.now += 599
+    eye.start()  # the next task starts: nothing to load, but it is in use again
+    clock.now += 2
+    assert not eye.release_if_idle() and eye.ready() and len(backends) == 1
+
+
 def test_the_idle_time_has_a_default_and_can_be_set():
     assert IDLE == 600
     assert eye_model.idle_seconds({}) == 600 and eye_model.idle_seconds({eye_model.IDLE_SETTING: "30"}) == 30

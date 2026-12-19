@@ -172,7 +172,10 @@ class EyeOnDemand:
 
     def start(self) -> None:
         with self._lock:
-            if self._backend is not None or self._loading or self.failed is not None:
+            if self._backend is not None:
+                self._used = self._clock()  # a task starts with it loaded: in use again, not let go at once
+                return
+            if self._loading or self.failed is not None:
                 return
             self._loading = True
         self._spawn(self._load_now)
