@@ -34,6 +34,8 @@ jobs:
             rustup default 1.85.1
             scripts/setup-agent.sh /tmp/demo/cu
             scripts/build-screen-stream.sh
+            export DEMO_TRACE_HASHES=1
+            fc-match sans
             xvfb-run -a -s "-screen 0 1920x1080x24 +extension Composite" dbus-run-session -- bash -ec "
               openbox &
               sleep 1

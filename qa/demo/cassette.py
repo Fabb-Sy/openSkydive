@@ -43,6 +43,14 @@ def fingerprint(req):
         messages.append(normalize(entry))
     data = {k: req.get(k) for k in ("model", "system", "tools", "tool_choice", "stream")}
     data["messages"] = messages
+    if os.getenv("DEMO_TRACE_HASHES"):
+        for i, msg in enumerate(messages):
+            if msg["role"] != "tool":
+                continue
+            for part in msg["content"] if isinstance(msg["content"], list) else [msg["content"]]:
+                value = json.dumps(part, sort_keys=True)
+                print("tool part", i, len(value), hashlib.sha256(value.encode()).hexdigest()[:12],
+                      part.get("pixels") if isinstance(part, dict) else None, flush=True)
     return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
