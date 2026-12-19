@@ -14,6 +14,19 @@ A patch's edits are not the user's own: when the pinned commit changes, setup un
 patch added) before it moves the checkout, then applies the patches again. It knows them by the tree it recorded
 in the checkout (`refs/openskydive/patched`), so this holds after the patches here have changed too.
 
+## The patches
+
+Each patch's note says what it does in full. In short:
+
+- `0001-swift-6.3-memberwise-init.patch`: the macOS helper builds with Swift 6.3.
+- `0002-click-and-read-without-waits.patch`: a click or read can skip the driver's fixed waits.
+- `0003-end-what-a-call-leaves-running.patch`: what a `computer_use` call leaves running is ended when the call
+  ends.
+- `0004-start-the-helper-outside-the-worker.patch`: the MCP session starts the native helper, not the worker.
+- `0005-pass-the-desktops-application-directories.patch`: the MCP server gets the host's `XDG_DATA_HOME`,
+  `XDG_DATA_DIRS`, `XDG_CONFIG_HOME`, `XDG_CONFIG_DIRS` and `XDG_CURRENT_DESKTOP`. Without them, it could not
+  list or launch Linux apps found only through them, such as Ubuntu's snap Firefox and Flatpak apps.
+
 ## Adding a patch
 
 1. In a checkout of the pinned commit, make the change and test it on every system it touches.

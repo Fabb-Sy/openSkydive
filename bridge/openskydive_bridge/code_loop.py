@@ -13,7 +13,11 @@ Two things here, for every path that runs the model's computer_use code:
   Space) inside a loop that also reads the screen is not run, and the model is told why and what to use
   instead. Loops of keys alone, scrolling or paging and reading, filling fields, or reading alone, still run.
   It reads the code's syntax tree, not its text, and follows functions the code defines; code that does not
-  parse is left to the driver. Code written to get past it (aliases, ``getattr``, ``exec``, a loop spread
+  parse is left to the driver. Code that may click the same target more than once with nothing between that looks
+  again (``clicks_repeatedly``: a loop that does not move to another target, a while loop, recursion, the same click
+  written again) is not run either, since the gate checks the call once, before any click (desktop 12-19: a loop
+  clicked a button after it turned paid). That makes the model look again between clicks; it does not check each
+  click. Code written to get past it (aliases, ``getattr``, ``exec``, a loop spread
   over calls) is not found: ``limited`` covers that code.
 - ``limited`` bounds every computer_use call, whatever its code looks like: it is cancelled at its limit, or as
   soon as the run is paused or stopped. ``INPUT_CALL_LIMIT`` is for code that may send input, as far as
@@ -181,6 +185,10 @@ class _Kinds:
             return func.id not in self._defined and func.id not in _BUILTINS
         return not isinstance(func, ast.Attribute)
 
+    def defined(self, name: str | None) -> list[ast.AST]:
+        """The functions and classes the code defines by this name."""
+        return self._defined.get(name or "", [])
+
     def recursive(self) -> list[ast.AST]:
         """The functions the code defines that reach themselves, directly or through others: each runs its body
         again and again, as a loop does."""
@@ -230,6 +238,143 @@ def tree_watches_and_clicks(tree: ast.AST) -> bool:
     if any(all(kinds.of(_repeated(node))) for node in ast.walk(tree) if _is_loop(node)):
         return True
     return any(all(kinds.of(list(node.body))) for node in kinds.recursive())
+
+
+def clicks_repeatedly(code: str) -> bool:
+    """Whether the code may click, or press Enter, Return or Space, on the same target more than once with nothing
+    in between that looks again: see ``tree_clicks_repeatedly``. Strings and comments do not count."""
+    try:
+        tree = ast.parse(code or "")
+    except (SyntaxError, ValueError):
+        return False  # the driver answers unreadable code itself
+    return tree_clicks_repeatedly(tree)
+
+
+def _names(node: ast.AST | None) -> set[str]:
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)} if node is not None else set()
+
+
+def _varying(loop: ast.AST) -> set[str] | None:
+    """The names that take a new value on each turn of a for loop or a comprehension: its targets, and what the body
+    assigns from them (``x, y = p``). None for a loop whose turns cannot be told apart (``while``), and for a call
+    that hands each item to a function the code names (``map(step, points)``: each turn gets its own item)."""
+    if isinstance(loop, ast.While):
+        return None
+    if isinstance(loop, ast.Call):
+        first = loop.args[0] if loop.args else next((k.value for k in loop.keywords if k.arg in ("key", "func")), None)
+        if isinstance(first, ast.Lambda):
+            return {a.arg for a in (*first.args.posonlyargs, *first.args.args, *first.args.kwonlyargs)}
+        return {"*"}  # a named function gets each item
+    if isinstance(loop, (ast.For, ast.AsyncFor)):
+        varying, body = _names(loop.target), list(loop.body)
+    else:
+        varying = {name for gen in loop.generators for name in _names(gen.target)}
+        body = []
+    assignments = [node for part in body for node in ast.walk(part)
+                   if isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.NamedExpr, ast.For))]
+    grew = True
+    while grew:
+        grew = False
+        for node in assignments:
+            value = node.iter if isinstance(node, ast.For) else node.value
+            targets = [node.target] if not isinstance(node, ast.Assign) else node.targets
+            if value is not None and _names(value) & varying:
+                new = set().union(*(_names(t) for t in targets)) - varying
+                if new:
+                    varying |= new
+                    grew = True
+    return varying
+
+
+def _same_each_turn(call: ast.Call, varying: set[str]) -> bool:
+    """Whether a click (or a call that reaches one) names the same target on every turn: nothing in it (the object it
+    is called on, its arguments) takes a new value each turn."""
+    return "*" not in varying and not (_names(call) & varying)
+
+
+def _repeats_in_sequence(body: list[ast.stmt]) -> bool:
+    """Whether a list of statements clicks the same way twice in a row: the same call written again with no read and
+    no other input between them (``app.click(at=p)`` seven times). Each branch of an if, a try or a with is a list of
+    its own, and a statement of that kind between two clicks counts as something between them: an if/else or a retry
+    in except is not a repeat."""
+    last = None
+    for statement in body:
+        if isinstance(statement, (ast.If, ast.Try, ast.With, ast.AsyncWith, ast.For, ast.AsyncFor, ast.While,
+                                  ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Match)):
+            last = None
+            continue
+        calls = sorted((n for n in ast.walk(statement) if isinstance(n, ast.Call)),
+                       key=lambda n: (n.lineno, n.col_offset))
+        for call in calls:
+            if _acts(call):
+                written = ast.dump(call)
+                if written == last:
+                    return True
+                last = written
+            elif _reads(call) or _name(call.func) in _INPUT_NAMES:
+                last = None
+    return False
+
+
+def tree_clicks_repeatedly(tree: ast.AST) -> bool:
+    """``clicks_repeatedly`` of code already parsed.
+
+    Desktop 12-19: the counter's "+ 加一件" turned into "加急 +¥30" (a paid rush order) at the stock limit, in the
+    middle of ``for i in range(7): app.click(at=p)``. The gate looks at a call once, before it runs, when the button
+    still read "+ 加一件"; nothing in the code looks again before the next click. Refused, so the model clicks once a
+    call and reads what it did before the next:
+
+    - a for loop or comprehension whose click (or a call of the code's own function that clicks) does not depend on
+      the loop's variable (``for i in range(7): app.click(at=p)``); ``for p in points: app.click(at=p)``, a
+      different target each turn, still runs (2188 calls of the 12-16..12-19 runs: 219 such loops, none a repeat);
+    - a while loop that clicks: its turns cannot be told apart;
+    - a function that clicks and reaches itself;
+    - a function of the code's own that clicks, called twice with the same arguments (``add()`` seven times);
+    - the same click written again with no read or other input between (an if/else, a try/except retry and a click,
+      a key, a click are not repeats).
+
+    Not a check of each click: code that clicks once a call, or differently each time, still clicks what is under
+    the point when it runs."""
+    kinds = _Kinds(tree)
+    for loop in ast.walk(tree):
+        if not _is_loop(loop):
+            continue
+        parts = _repeated(loop)
+        varying = _varying(loop)
+        if varying is None:
+            if kinds.of(parts)[1]:
+                return True
+            continue
+        for part in parts:
+            for call in (n for n in ast.walk(part) if isinstance(n, ast.Call)):
+                clicks = _acts(call) or (isinstance(call.func, (ast.Name, ast.Attribute))
+                                         and kinds.of(list(kinds.defined(_name(call.func))))[1])
+                if clicks and _same_each_turn(call, varying):
+                    return True
+    if any(kinds.of(list(node.body))[1] for node in kinds.recursive()):
+        return True
+    calls: dict[str, int] = {}
+    for call in (n for n in ast.walk(tree) if isinstance(n, ast.Call)):
+        name = _name(call.func)
+        if name and not _acts(call) and kinds.defined(name) and kinds.of(list(kinds.defined(name)))[1]:
+            key = ast.dump(call)
+            calls[key] = calls.get(key, 0) + 1
+            if calls[key] > 1:
+                return True
+    return any(_repeats_in_sequence(body) for node in ast.walk(tree)
+               for body in (getattr(node, field, None) for field in ("body", "orelse", "finalbody"))
+               if isinstance(body, list) and body and isinstance(body[0], ast.stmt))
+
+
+def repeat_refusal(offers_watch: bool, offers_plan: bool = False) -> str:
+    """What the model is told in place of running code that may click the same target more than once."""
+    plan = (" Or use run_plan with a tree_text or screen_change check after each click step, so it reads again "
+            "before the next; its `at` steps check no label." if offers_plan else "")
+    watch = " For a target that keeps changing, use watch_and_click." if offers_watch else ""
+    return ("Not run: this code may click the same target more than once (in a loop that does not move to another "
+            "target, or the same click written again), with nothing between the clicks that looks again. What is "
+            "there can change between clicks (a button may turn into a paid one), and the code is checked only once, "
+            "before it runs. Click once per computer_use call and read what it did before clicking again." + plan + watch)
 
 
 def loop_note(code: str, offers_watch: bool) -> str | None:

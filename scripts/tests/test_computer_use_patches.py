@@ -60,6 +60,30 @@ class TheRealPatches(unittest.TestCase):
             c.restore()
         self.assertEqual(git("status", "--porcelain", cwd=checkout), "")
 
+    @unittest.skipUnless(PINNED, "needs OPENSKYDIVE_CU_CHECKOUT, a checkout of the pinned commit (CI's driver-patches)")
+    def test_the_patched_driver_passes_the_desktops_application_directories(self):
+        # 0005: without these the MCP server's Gio app list misses snap and Flatpak apps (Ubuntu's Firefox).
+        import ast
+
+        xdg = {"XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_CONFIG_HOME", "XDG_CONFIG_DIRS", "XDG_CURRENT_DESKTOP"}
+
+        def desktop_env(source: str) -> set:
+            for node in ast.parse(source).body:
+                if isinstance(node, ast.Assign) and [getattr(t, "id", None) for t in node.targets] == ["_DESKTOP_ENV"]:
+                    return set(ast.literal_eval(node.value))
+            self.fail("computer_use_agent/connection.py has no _DESKTOP_ENV")
+
+        checkout = Path(PINNED)
+        connection = checkout / "computer_use_agent" / "connection.py"
+        before = desktop_env(connection.read_text(encoding="utf-8"))
+        self.assertFalse(xdg & before, "the pinned commit passes them already: delete 0005")
+        with cup.Checkout(checkout) as c:
+            c.apply()
+            after = desktop_env(connection.read_text(encoding="utf-8"))
+            c.restore()
+        self.assertEqual(after - before, xdg, "0005 adds exactly these, and drops nothing")
+        self.assertLessEqual(before, after)
+
 
 class Mechanism(unittest.TestCase):
     """Against a small stand-in repository and patches of its own."""
