@@ -52,7 +52,9 @@ impl Agent {
 
     pub fn send(&self, line: &str) {
         if !self.is_busy() && self.stale.swap(false, Ordering::SeqCst) {
-            self.replace();
+            let opening = serde_json::from_str::<serde_json::Value>(line)
+                .is_ok_and(|v| v["type"] == "set_live_voice" && v["on"] == true);
+            self.replace(opening);
         }
         self.tracker.lock().unwrap().sent(line);
         let mut running = self.running.lock().unwrap();
@@ -91,16 +93,18 @@ impl Agent {
         if self.is_busy() {
             self.stale.store(true, Ordering::SeqCst);
         } else {
-            self.replace();
+            self.replace(false);
         }
     }
 
-    fn replace(&self) {
-        if self.duplex.stop() {
+    fn replace(&self, opening: bool) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        // Keep a pending click for the new process. Never re-arm a request revoked by close or Private.
+        let lost = if opening { self.duplex.stop_device() } else { self.duplex.stop() };
+        if lost {
             (self.sink)(VOICE_LOST.to_owned());
         }
         self.stale.store(false, Ordering::SeqCst);
-        self.generation.fetch_add(1, Ordering::SeqCst);
         *self.running.lock().unwrap() = None;
     }
 
@@ -294,6 +298,17 @@ mod tests {
         let (agent, rx) = agent("read line; echo \"$line\"; sleep 5");
         agent.send(START);
         assert_eq!(rx.recv_timeout(WAIT).unwrap(), START);
+    }
+
+    #[test]
+    fn replacing_a_stale_bridge_keeps_only_the_new_request_for_the_microphone() {
+        let (agent, rx) = agent(r#"read line; echo '{"dir":"event","type":"voice_ready"}'; read line; echo "$line"; sleep 1"#);
+        agent.stale.store(true, Ordering::SeqCst);
+        agent.duplex.request();
+        agent.send(r#"{"dir":"command","type":"set_live_voice","on":true}"#);
+        // No real device in tests: the new request got as far as the permission check.
+        let line = rx.recv_timeout(WAIT).unwrap();
+        assert!(line.contains("voice_device_failed"), "{line}");
     }
 
     #[test]

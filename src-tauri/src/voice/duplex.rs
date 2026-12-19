@@ -47,7 +47,11 @@ impl Duplex {
 
     pub fn stop(&self) -> bool {
         let pending = self.requested.swap(false, Ordering::AcqRel);
-        self.active.lock().unwrap().take().is_some() || pending
+        self.stop_device() || pending
+    }
+
+    pub fn stop_device(&self) -> bool {
+        self.active.lock().unwrap().take().is_some()
     }
 
     fn cut(&self) {
@@ -184,6 +188,15 @@ mod tests {
             assert!(device.receive(AUDIO, send.clone()));
             assert!(device.active.lock().unwrap().is_none());
         }
+    }
+
+    #[test]
+    fn closing_before_ready_revokes_even_a_late_permission_request() {
+        let device = Duplex::default();
+        device.request();
+        assert!(device.stop());
+        assert!(device.receive(ON, Arc::new(|_| panic!("revoked"))));
+        assert!(device.active.lock().unwrap().is_none());
     }
 
     #[test]

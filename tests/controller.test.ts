@@ -540,6 +540,23 @@ describe("cloud voice", () => {
     expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
   });
 
+  it.each(["close", "private"])("revokes a cold microphone request immediately on %s", (where) => {
+    controller.handle({ type: "open" });
+    controller.handle({ type: "toggleLiveVoice" });
+    // The bridge announces its initial off state before processing the queued switch.
+    on({ on: false });
+    if (where === "private") toPrivate();
+    else controller.handle({ type: "close" });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+    on({ on: false });
+    on();
+    transport.deliver({ type: "voice_listening" });
+    transport.deliver({ type: "voice_request", text: "Late task", heard: "Late task", submit: true });
+    expect(transport.sent.some((c) => c.type === "start")).toBe(false);
+    expect(last().liveVoice.listening).toBe(false);
+    expect(last().phase).toBe(where === "close" ? "idle" : "prompt");
+  });
+
   it("sends a spoken change the way typed words go: one at a time, kept in the task's changes", () => {
     controller.handle({ type: "open" }); // the switch is in the open panel
     on();
