@@ -25,13 +25,27 @@ FOLDER = Path(__file__).resolve().parent / "cassettes"
 def run(item, record):
     tape = Tape(FOLDER / f"{item}.jsonl", record=record)
     with tempfile.TemporaryDirectory() as out:
+        # Export runs on a real timer. The recorded seven calls took about 14 s longer
+        # than instant replies. Restore that cadence without touching the page clock.
         handler = (model_proxy.handler(DEFAULT_MODEL, "anthropic", Path(out) / "proxy.jsonl", tape=tape)
-                   if record else replay_handler(tape))
+                   if record else replay_handler(tape, delay=2 if item == "export" else 0))
         with model_proxy.S(("127.0.0.1", 0), handler) as proxy:
             worker = threading.Thread(target=proxy.serve_forever, daemon=True)
             worker.start()
             try:
                 env = run_demo.agent_env("jiuwen", DEFAULT_MODEL, proxy.server_port, run_demo.REPO)
+                # Give GIO a dedicated desktop menu on both machines. Running windows
+                # still come from AT-SPI and the driver reports its entire app list.
+                data = Path(out) / "share"
+                data.mkdir()
+                for entry in Path("/usr/share").iterdir():
+                    if entry.name != "applications":
+                        (data / entry.name).symlink_to(entry)
+                menu = data / "applications"
+                menu.mkdir()
+                calc = Path("/usr/share/applications/org.gnome.Calculator.desktop")
+                (menu / calc.name).symlink_to(calc)
+                env.update(XDG_DATA_DIRS=str(data), XDG_DATA_HOME=str(Path(out) / "user-data"))
                 env["DEMO_PRIVATE_XVFB"] = "1"
                 env["OPENSKYDIVE_RUN_LOGS"] = "off"
                 result = subprocess.run([

@@ -24,7 +24,7 @@ jobs:
       - run: |
           apt-get install -y -qq --no-install-recommends libx11-dev libxext-dev libxcomposite-dev libxdamage-dev \
             python3-gi gir1.2-atspi-2.0 at-spi2-core xvfb openbox dbus-x11 xauth xdotool libxtst6 libxss1 \
-            gnome-calculator x11-utils fonts-noto-cjk fonts-dejavu-core fonts-noto-core fonts-cantarell fonts-ubuntu fonts-liberation python3-venv python3-dev \
+            gnome-calculator xdg-desktop-portal-gtk x11-utils fonts-noto-cjk fonts-dejavu-core fonts-noto-core fonts-cantarell fonts-ubuntu fonts-liberation python3-venv python3-dev \
             unzip libnss3 libnspr4 libasound2t64 libgbm1 libxkbcommon0 libxrandr2 libatk-bridge2.0-0t64 libgtk-3-0t64
           curl -fsSL https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.19/linux64/chrome-linux64.zip -o /tmp/chrome.zip
           echo "ba295919382ff9695960754ef033405f1143183b7e2801aeafa73371850e7e88  /tmp/chrome.zip" | sha256sum -c -
@@ -44,4 +44,9 @@ jobs:
             xvfb-run -a -s "-screen 0 1920x1080x24 +extension Composite" dbus-run-session -- bash -ec "
               openbox &
               sleep 1
-              PYTHONPATH=bridge:qa/live bridge/.venv/bin/python qa/demo/run_cassettes.py --item form"'
+              failed=0
+              for item in form export whiteboard; do
+                echo \$item
+                PYTHONPATH=bridge:qa/live bridge/.venv/bin/python qa/demo/run_cassettes.py --item \$item || failed=1
+              done
+              exit \$failed"'

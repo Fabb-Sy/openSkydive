@@ -6,6 +6,7 @@ import json
 import os
 import re
 import threading
+import time
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
@@ -122,7 +123,7 @@ class Tape:
             self.error = f"{RERECORD} ({self.path.stem}, request {self.index + 1})"
 
 
-def replay_handler(tape):
+def replay_handler(tape, *, delay=0):
     class Replay(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -134,6 +135,8 @@ def replay_handler(tape):
                 req = {}
             row = tape.next(req)
             if row:
+                if delay:
+                    time.sleep(delay)
                 body = row["reply"].encode()
                 stream = row["sse"]
             else:
