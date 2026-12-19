@@ -66,6 +66,7 @@ import re
 import sys
 import time
 from io import BytesIO
+from pathlib import Path
 from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable, Iterable
 
@@ -1250,11 +1251,25 @@ USER_FOLDER = re.compile(r"(?i)(?:\\\\[^\\/\s]+(?:[\\/][^\\/\n;()\"]+)*?[\\/]Use
 _WINDOWS_PATH = r"(?:\b[A-Za-z]:[\\/]|\\\\)(?:[^\\/\n;,()'\"\[\]]+[\\/])*[^\\/\s;,()'\"\[\]]*"
 
 
+# A user's home written "~name/": the name goes as a user folder's does. Not "~/", "~2 GB" or "~200/s".
+_TILDE_HOME = re.compile(r"""(?<![\w~])~(?P<folder>[^\W\d_][^\\/\s;,()'"]*)(?=[\\/])""")
+# Scripts written with no spaces between words: there a name shows again inside a run of other characters.
+_NO_SPACES = re.compile("[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]")
+
+
+def home_name(home: str) -> str | None:
+    """The last folder of this machine's home, wherever it is ("/var/lib/ann", "D:\\Profiles\\ann"): the user's
+    name, or the closest thing to it. None for a root or a drive."""
+    parts = [part for part in re.split(r"[\\/]", home.strip()) if part]
+    return parts[-1] if parts and not re.fullmatch(r"[A-Za-z]:", parts[-1]) else None
+
+
 def without_user_folders(text: str, names: Iterable[str] = ()) -> str:
     """``text`` with each user's folder made ``~``, and the user's name left out wherever else it shows in the text:
-    a folder further along ("...\\Ann Smith\\OneDrive - Ann Smith\\..."), another path, a word of it on its own.
-    The name comes from ``names`` and from every user folder with a slash after it, in a URL or not: better a few
-    words of a sentence left out too than a name let through."""
+    a folder further along ("...\\Ann Smith\\OneDrive - Ann Smith\\..."), another path, a word of it on its own,
+    its words run together ("AnnSmith"). The name comes from ``names``, from every user folder with a slash after
+    it, in a URL or not, and from every "~name/": better a few words of a sentence left out too than a name let
+    through."""
     found = [name for name in names if name]
 
     def cut(match: re.Match[str]) -> str:
@@ -1262,20 +1277,33 @@ def without_user_folders(text: str, names: Iterable[str] = ()) -> str:
             found.append(match.group("folder"))
         return "~"
 
-    text = USER_FOLDER.sub(cut, text)
-    words = {word for name in found for word in (name.strip(), *re.findall(r"[^\W\d_]{2,}", name))} - {""}
+    text = _TILDE_HOME.sub(cut, USER_FOLDER.sub(cut, text))
+    words = set()
+    for name in found:
+        runs = re.findall(r"[^\W\d_]+", name)
+        words.update((name.strip(), *(run for run in runs if len(run) > 1), "".join(runs) if len(runs) > 1 else ""))
+    words.discard("")
     if not words:
         return text
-    # Whole words only, and a one-letter name never as a drive letter: "c" leaves "C:\..." to the path rules.
-    either = "|".join(re.escape(word) + (r"(?!:[\\/])" if len(word) == 1 else "")
-                      for word in sorted(words, key=len, reverse=True))
-    return re.sub(rf"(?i)(?<![^\W_])(?:{either})(?![^\W_])", "~", text)
+    # Whole words only, and a one-letter name never as a drive letter: "c" leaves "C:\..." to the path rules. One
+    # look before every word, not one per name, so a text with many names stays quick. In Chinese or Japanese a name
+    # goes anywhere: no spaces mark the words there.
+    spaced = sorted((word for word in words if not _NO_SPACES.search(word)), key=len, reverse=True)
+    unspaced = sorted((word for word in words if _NO_SPACES.search(word)), key=len, reverse=True)
+    if spaced:
+        either = "|".join(re.escape(word) + (r"(?!:[\\/])" if len(word) == 1 else "") for word in spaced)
+        text = re.sub(rf"(?i)(?<![^\W_])(?:{either})(?![^\W_])", "~", text)
+    if unspaced:
+        text = re.sub("|".join(map(re.escape, unspaced)), "~", text)
+    return text
 
 
-def _no_paths(text: str) -> str:
+def _no_paths(text: str, home: str | None = None) -> str:
     """``text`` with every absolute path left out (the helper's, from ``offered`` or an OSError's words), on any
-    system. A part of a URL that looks like a path goes too: a URL made harder to read, never a name let through."""
-    text = without_user_folders(text)  # first: a name is never cut in two by the rules below
+    system, and this machine's user name (``home``'s last folder) wherever it shows. A part of a URL that looks like
+    a path goes too: a URL made harder to read, never a name let through."""
+    mine = home_name(home if home is not None else str(Path.home()))
+    text = without_user_folders(text, [mine] if mine else [])  # first: a name is never cut in two by the rules below
     # "(/usr/lib/...)", "[helper /x, exit 1]", "(C:\\...)", "(~/...)"
     text = re.sub(r"\s*[\(\[]\s*'?(?:/|~[\\/]|[A-Za-z]:[\\/]|\\\\)[^)\]]*[\)\]]", "", text)
     text = re.sub(rf"'?{_WINDOWS_PATH}'?", "a file", text)

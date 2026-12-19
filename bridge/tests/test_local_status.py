@@ -222,3 +222,82 @@ def test_other_folders_keep_their_last_part_and_urls_stay() -> None:
     assert without_paths(f"see {GUIDE}", nowhere) == f"see {GUIDE}"
     assert without_paths("on darwin/arm64", nowhere) == "on darwin/arm64"
     assert without_paths("in ~/.cache/openskydive/locate", nowhere) == "in ~/.cache/openskydive/locate"
+
+
+@pytest.mark.parametrize("said", [
+    "/Users/张三/x.txt 是张三的文件", "张三的文档在 /home/张三/文档/a.txt", r"C:\Users\王小明\桌面\a.txt（王小明）",
+    r"C:\Users\王小明\a.txt 和 D:\备份\王小明的照片\b.jpg", "/Users/张三/x 请发给张三丰",
+])
+def test_a_chinese_name_is_left_out_again_with_no_space_around_it(said) -> None:
+    # Chinese is written without spaces between words: the name shows again inside a run of other characters.
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, "/nobody"), _no_paths(said, "/nobody")):
+        assert "张三" not in left and "王小明" not in left, (said, left)
+
+
+@pytest.mark.parametrize(("said", "gone"), [
+    ("/home/Ann Smith/x.txt, sent by AnnSmith", "annsmith"), (r"C:\Users\zhang.san\x and zhangsan@mail", "zhangsan"),
+    (r"C:\Users\ann_smith\x; annsmith", "annsmith"), ("/Users/ann-marie/x then annmarie", "annmarie"),
+])
+def test_a_names_words_written_run_together_are_left_out_too(said, gone) -> None:
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, "/nobody"), _no_paths(said, "/nobody")):
+        assert gone not in left.lower(), (said, left)
+
+
+@pytest.mark.parametrize(("home", "said"), [
+    ("/var/lib/ann", "/var/lib/ann/x; the owner is ann"), ("/data/staff/ann/", "see /data/staff/ann/x and ann again"),
+    (r"D:\Profiles\ann", r"D:\Profiles\ann\x and ann"), (r"\\srv\profiles$\ann", r"\\srv\profiles$\ann\x for ann"),
+    ("/var/lib/张三", "/var/lib/张三/x 张三的"),
+])
+def test_this_machines_home_outside_the_usual_folders_leaves_its_name_out_too(home, said) -> None:
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, home), _no_paths(said, home)):
+        assert "ann" not in left.lower() and "张三" not in left, (home, said, left)
+
+
+@pytest.mark.parametrize("home", ["/", "C:\\", "", "/home/c"])
+def test_a_home_with_no_name_or_a_drive_letter_for_one_leaves_drive_paths_to_their_rule(home) -> None:
+    from openskydive_bridge.watch_area import _no_paths
+
+    said = r"/srv/x and C:\Windows\System32\drivers\etc\hosts"
+    for left in (without_paths(said, home), _no_paths(said, home)):
+        assert "Windows" not in left and "~:" not in left and "srv" not in left, (home, left)
+
+
+@pytest.mark.parametrize("said", ["cd ~ann/projects; ann was here", "'~ann/x'", r"~ann\x and ann", "~张三/文档 张三的"])
+def test_a_users_home_written_with_a_tilde_and_their_name_leaves_the_name_out(said) -> None:
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, "/nobody"), _no_paths(said, "/nobody")):
+        assert "ann" not in left.lower() and "张三" not in left, (said, left)
+
+
+@pytest.mark.parametrize("said", ["about ~2 GB at ~/x", "~/.cache/x is ~5 MB", "use ~ for home, ~200/s"])
+def test_a_tilde_before_a_number_or_alone_takes_no_name(said) -> None:
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, "/nobody"), _no_paths(said, "/nobody")):
+        for word in ("GB", "MB", "home", "about", "use"):
+            assert (word in left) == (word in said), (said, left)
+
+
+@pytest.mark.parametrize(("said", "gone"), [
+    (" ".join(f"/home/u{n:04d}x{chr(97 + n % 26)}/f 张{n % 50}三" for n in range(3000)), "u0042x"),
+    (" ".join(f"/home/{chr(0x4E00 + n)}{chr(0x5000 + n)}/f 是{chr(0x4E00 + n)}{chr(0x5000 + n)}的" for n in range(4000)),
+     chr(0x4E00 + 42) + chr(0x5000 + 42)),
+])
+def test_many_different_user_names_in_a_long_text_are_scrubbed_in_well_under_a_second(said, gone) -> None:
+    import time
+
+    from openskydive_bridge.watch_area import _no_paths
+
+    said = said[:100_000]
+    for scrub in (lambda text: without_paths(text, "/nobody"), lambda text: _no_paths(text, "/nobody")):
+        began = time.monotonic()
+        left = scrub(said)
+        assert time.monotonic() - began < 1.0
+        assert gone not in left
