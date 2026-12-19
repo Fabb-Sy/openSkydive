@@ -1238,9 +1238,10 @@ def _tries(record: dict) -> str:
 # and spaces too); with no slash after it, up to a bracket, a semicolon, a double quote or the line's end (spaces,
 # commas and apostrophes too: "Ann Smith", "smith, john", "o'brien"), less closing punctuation and spaces. The rest
 # of the sentence may go with it, never a part of the name. Wherever it starts: after a flag ("-L/home/x"), a colon
-# or a URL's "//" too. "\Users\" counts without its drive: a name that runs on into a second "C:\Users\..." on
-# the line leaves that one's "\Users\<name>", which is then left out as well.
-USER_FOLDER = re.compile(r"(?i)(?:\b[a-z]:[\\/]Users|\\Users|/Users|/home)[\\/]"
+# or a URL's "//" too. A UNC share's "\\host\Users\<name>" goes whole, the host with it. "\Users\" counts after a
+# drive letter the match before took: a name that runs on into a second "C:\Users\..." on the line leaves that
+# one's "\Users\<name>", which is then left out as well.
+USER_FOLDER = re.compile(r"(?i)(?:\\\\[^\\/\s]+[\\/]Users|\b[a-z]:[\\/]Users|(?<=[a-z]:)\\Users|/Users|/home)[\\/]"
                          r"""(?:[^\\/\n]+(?=[\\/])|[^\\/\n;()"]*[^\\/\s;()"\]',.:!?])""")
 # A Windows path (a drive or a UNC share): its folders may hold spaces, its last part ends at a space.
 _WINDOWS_PATH = r"(?:\b[A-Za-z]:[\\/]|\\\\)(?:[^\\/\n;,()'\"\[\]]+[\\/])*[^\\/\s;,()'\"\[\]]*"

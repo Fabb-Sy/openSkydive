@@ -113,6 +113,18 @@ def test_a_second_users_folder_on_the_line_is_left_out_too(said) -> None:
 
 
 @pytest.mark.parametrize("said", [
+    r"\\Alice-PC\Users\Bob Lee", r"cannot open \\Alice-PC\Users\Bob Lee now", r"\\Alice-PC\Users\Bob",
+    r"\\Alice-PC\Users\Bob Lee\notes.txt", r"\\Alice-PC/Users/Bob Lee", r"\\Alice-PC\Users\Bob Lee and \\Carol-PC\Users\Dan",
+])
+def test_a_users_folder_on_a_unc_share_leaves_out_the_host_and_the_name(said) -> None:
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, "/nobody"), _no_paths(said)):
+        for word in ("Alice", "Bob", "Lee", "Carol", "Dan"):
+            assert word not in left, (said, left)
+
+
+@pytest.mark.parametrize("said", [
     "see https://h/x,/home/alice/secret now", r"see https://h/x;C:\Users\alice\secret now",
     "see https://h/x(/home/alice/secret) now", "see https://h/x|/home/alice/s now",
     "open file://localhost/Users/alice/secret.txt", "open file://host/home/alice/secret.txt", "C://Users/alice/x",
