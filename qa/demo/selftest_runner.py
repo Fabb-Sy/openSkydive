@@ -128,6 +128,10 @@ def switches():
             (Path(old) / "bridge" / "openskydive_bridge").mkdir(parents=True)
             (Path(old) / "bridge" / "openskydive_bridge" / "jiuwen_agent.py").write_text('CHOICE = "jiuwen"\n')
             before = run_demo.agent_env("default@old", "m", 4000, Path(old))
+        with tempfile.TemporaryDirectory() as mid:  # v2 the default, CLASSIC still in jiuwen_agent.py (before #175)
+            (Path(mid) / "bridge" / "openskydive_bridge").mkdir(parents=True)
+            (Path(mid) / "bridge" / "openskydive_bridge" / "jiuwen_agent.py").write_text('CLASSIC = "classic"\n')
+            mid_env = run_demo.agent_env("default@mid", "m", 4000, Path(mid))
     finally:
         if saved is None:
             del os.environ[run_demo.KEY_VARIABLE]
@@ -136,6 +140,7 @@ def switches():
     check(envs["default"].get("OPENSKYDIVE_AGENT") == "classic", "env: default is the classic agent")
     check(pre18.get("OPENSKYDIVE_AGENT") == "classic" and pre18.get("OPENSKYDIVE_MODEL") == "m",
           "env: default@pre18 is the classic agent too")
+    check(mid_env.get("OPENSKYDIVE_AGENT") == "classic", "env: a bridge from before #175 (CLASSIC in jiuwen_agent.py) too")
     check("OPENSKYDIVE_AGENT" not in before, "env: a bridge that has no classic agent runs its default with it unset")
     check(all(e.get("OPENSKYDIVE_PROVIDER") == "openrouter" and e.get("QA_OPENROUTER_BASE") == "http://127.0.0.1:4000/api/v1"
               and e.get(run_demo.KEY_VARIABLE) == "placeholder-not-a-key" and "OPENSKYDIVE_API_BASE" not in e

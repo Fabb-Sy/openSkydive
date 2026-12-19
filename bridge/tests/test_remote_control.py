@@ -3,7 +3,8 @@ import asyncio
 import pytest
 
 from openskydive_bridge.app_link import AppLink, AppRefused, AppUnavailable, Endpoint
-from openskydive_bridge.remote_control import NO_STEP_ANSWER, BadRequest, Busy, NoAnswer, Rejected, RemoteControl
+from openskydive_bridge.redact import Redactor
+from openskydive_bridge.remote_control import NO_STEP_ANSWER, BadRequest, Busy, NoAnswer, Rejected, RemoteControl, for_caller
 
 from .fake_app import TOKEN, FakeApp, until
 
@@ -495,3 +496,89 @@ async def test_a_step_after_the_user_stopped_reports_only_where_the_task_is():
             "task": "app-1", "outcome": "stopped_by_user", "phase": "stopped",
         }
         await remote.close()
+
+
+async def test_a_task_the_person_started_shows_where_it_stands_and_nothing_the_app_left_out():
+    # Of a task the person started in the overlay, the app sends remote clients only its phase.
+    async with FakeApp() as app:
+        remote = control(app)
+        assert await remote.task_status() == {"phase": "idle"}
+        await app.emit("thinking", task="local-1")
+        await app.emit("confirm", task="local-1")
+        await until(lambda: remote.state.current and remote.state.current.phase == "waiting_for_user")
+        assert await remote.task_status() == {"task": "local-1", "phase": "waiting_for_user", "steps": []}
+        await app.emit("paused", task="local-1", resumable=True)
+        await until(lambda: remote.state.current.phase == "paused")
+        assert await remote.task_status() == {"task": "local-1", "phase": "paused", "steps": []}
+        await app.emit("failed", task="local-1")
+        await until(lambda: remote.state.current.phase == "failed")
+        assert await remote.task_status() == {"task": "local-1", "phase": "failed", "steps": []}
+        await app.emit("thinking", task="local-2")
+        await app.emit("done", task="local-2")
+        await until(lambda: remote.state.current.id == "local-2" and remote.state.current.phase == "done")
+        assert await remote.task_status() == {"task": "local-2", "phase": "done", "steps": []}
+        await remote.close()
+
+
+SPACED_HOME = "/Users/Mara Lee/Documents/Q3 report.pdf"
+KEY_SHAPED = "sk-ant-api03-abcdefghijklmnop1234567890"
+KNOWN_KEY = "exampleKeyValue-7f3a9c"
+
+
+def scrubbing(app):
+    return control(app, scrub=for_caller(Redactor((KNOWN_KEY,))))
+
+
+async def test_a_task_reaches_the_caller_with_no_key_and_no_users_folder_in_its_texts():
+    async with FakeApp() as app:
+        remote = scrubbing(app)
+        running = asyncio.create_task(remote.run_task("Export this report"))
+        await until(lambda: app.busy)
+        await app.step(1, f"Opening {SPACED_HOME}")
+        await app.emit("confirm", id="c1", question=f"Upload {SPACED_HOME} with {KEY_SHAPED}?")
+        await until(lambda: remote.state.current.phase == "waiting_for_user")
+        status = await remote.task_status()
+        assert status["waiting_for"] == "Upload ~/Documents/Q3 report.pdf with [redacted]?"
+        await app.emit("paused", reason=f"You are using {KNOWN_KEY}", resumable=True)
+        await until(lambda: remote.state.current.phase == "paused")
+        assert (await remote.task_status())["waiting_for"] == "You are using [redacted]"
+        await app.emit("failed", reason="Couldn't upload", detail=f"C:\\Users\\Mara Lee\\key.txt held {KEY_SHAPED}")
+        result = await asyncio.wait_for(running, 2)
+        assert result == {
+            "task": "app-1", "outcome": "failed", "steps": ["Opening ~/Documents/Q3 report.pdf"],
+            "failure": "Couldn't upload (~\\key.txt held [redacted])",
+        }
+        text = str(result) + str(status)
+        assert "Mara" not in text and KEY_SHAPED not in text and KNOWN_KEY not in text
+        await remote.close()
+
+
+async def test_a_done_summary_reaches_the_caller_without_a_users_folder():
+    async with FakeApp() as app:
+        remote = scrubbing(app)
+        running = asyncio.create_task(remote.run_task("Export this report"))
+        await until(lambda: app.busy)
+        await app.done(f"Saved to {SPACED_HOME} and /home/mara lee/out.csv; key {KNOWN_KEY}", steps=1)
+        result = await asyncio.wait_for(running, 2)
+        assert result["summary"] == "Saved to ~/Documents/Q3 report.pdf and ~/out.csv; key [redacted]"
+        await remote.close()
+
+
+async def test_a_steps_note_is_scrubbed_and_what_the_step_returned_is_not():
+    async with FakeApp() as app:
+        remote = control(app, scrub=for_caller(Redactor((KNOWN_KEY,))))
+        await remote.begin("Mail the report to Dana", "act")
+        acting = asyncio.create_task(remote.act("Read it", "computer.app('Finder').read()"))
+        await until(lambda: app.steps())
+        shown = {"type": "text", "text": f"Path bar: {SPACED_HOME}"}
+        await app.answer_step(app.steps()[0][0], content=[shown], is_error=True,
+                              note=f"FileNotFoundError: {SPACED_HOME} ({KEY_SHAPED})")
+        result = await asyncio.wait_for(acting, 2)
+        assert result.status["note"] == "FileNotFoundError: ~/Documents/Q3 report.pdf ([redacted])"
+        assert result.content == (shown,)
+        await remote.close()
+
+
+def test_the_caller_scrub_reads_known_keys_from_the_environment():
+    scrub = for_caller(Redactor.from_env({"ANTHROPIC_API_KEY": KNOWN_KEY}))
+    assert scrub(f"key {KNOWN_KEY} at /Users/Mara Lee/x") == "key [redacted] at ~/x"

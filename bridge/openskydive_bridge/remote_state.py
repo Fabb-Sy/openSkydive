@@ -112,20 +112,27 @@ class RemoteState:
     def _working(self, view: TaskView, event: Mapping[str, Any]) -> None:
         view._move(WORKING)
 
+    # Of a task the person started, the app sends only where it stands: no question, reason, summary or failure.
+
     def _confirm(self, view: TaskView, event: Mapping[str, Any]) -> None:
-        view._move(WAITING, waiting_for=str(event.get("question") or ""))
+        view._move(WAITING, waiting_for=_text(event, "question"))
 
     def _paused(self, view: TaskView, event: Mapping[str, Any]) -> None:
-        view._move(PAUSED, waiting_for=str(event.get("reason") or ""))
+        view._move(PAUSED, waiting_for=_text(event, "reason"))
 
     def _done(self, view: TaskView, event: Mapping[str, Any]) -> None:
         view._move(DONE)
-        view.summary = str(event.get("summary") or "")
+        view.summary = _text(event, "summary")
 
     def _failed(self, view: TaskView, event: Mapping[str, Any]) -> None:
-        reason, detail = str(event.get("reason") or ""), str(event.get("detail") or "")
+        reason, detail = _text(event, "reason"), _text(event, "detail")
         view._move(FAILED)
-        view.failure = f"{reason} ({detail})" if detail else reason
+        view.failure = f"{reason or ''} ({detail})" if detail else reason
 
     def _stopped(self, view: TaskView, event: Mapping[str, Any]) -> None:
         view._move(STOPPED)
+
+
+def _text(event: Mapping[str, Any], name: str) -> str | None:
+    """The event's text under this name; None when the app did not send it."""
+    return str(event[name]) if event.get(name) is not None else None

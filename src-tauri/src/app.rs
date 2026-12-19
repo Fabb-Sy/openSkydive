@@ -33,7 +33,7 @@ use crate::login_env;
 use crate::login_item;
 use crate::notes::{self, AppNotes, NotesFile};
 use crate::permissions::{self, Permissions};
-use crate::remote::{self, RemoteAction, RemoteHub, Reply};
+use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
 use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
 use crate::settings::{Appearance, FileStore, Settings, SettingsStore};
@@ -69,7 +69,10 @@ struct Core {
     /// Present while other agents may connect (Settings → Privacy and safety).
     remote: Mutex<Option<RemoteHub>>,
     /// The client whose run_task or begin is waiting for the overlay to start it.
-    pending_remote: Mutex<Option<Reply>>,
+    /// Another agent's request to start a task, while the overlay has yet to take it up.
+    pending_remote: remote::Waiting<Reply>,
+    /// Other agents' requests for the bar's page, held until the page listens for them.
+    bar_inbox: Mutex<BarInbox>,
     /// Step id to the client that sent the step, until the bridge answers it.
     pending_steps: Mutex<HashMap<String, Reply>>,
     mcp_file: PathBuf,
@@ -193,16 +196,42 @@ fn cover_screen(win: &Window) {
 #[tauri::command]
 fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
     // Only the core answers an area agreement, and a new instruction ends one. A task another agent asked for is
-    // started by the overlay while that agent's request waits, and gets no agreement.
-    let take_remote = || core.pending_remote.lock().unwrap().take();
-    let Some(command) = hands::from_webview(line, take_remote, &hands_on_main(&app)) else {
+    // started by the overlay while that agent's request waits, and gets no agreement. It is that agent's task only
+    // when the overlay's start names the waiting request's id, and the person's when it names none. A start that
+    // names a request no longer waited for is neither: it is not made, and the overlay hears so.
+    let (line, asked) = remote::without_request(line);
+    let reply = match remote::asker(&line, asked.as_deref(), &core.pending_remote, Instant::now()) {
+        remote::Asker::Person => None,
+        remote::Asker::Agent(reply) => Some(reply),
+        remote::Asker::Lapsed(to_overlay) => {
+            eprintln!("openSkydive: did not start another agent's task: its request was no longer waited for");
+            let _ = app.emit_to(BAR, "agent-event", to_overlay);
+            return;
+        }
+    };
+    let Some(command) = hands::from_webview(line, move || reply, &hands_on_main(&app)) else {
         eprintln!("openSkydive: dropped a hands_ready from the overlay's page");
         return;
     };
+    // A task another agent started is followed in full by remote clients; one the person started or continued
+    // here is theirs, and remote clients learn only where it stands.
+    if let Some(task) = remote::task_taken_up(&command.line) {
+        if let Some(hub) = core.remote.lock().unwrap().as_ref() {
+            hub.started(&task, command.remote.is_some());
+        }
+    }
     let line = with_app_notes(&core, command.line);
     let _ = core.commands.lock().unwrap().send(line);
     if let Some((task, reply)) = command.remote {
         reply.send(&serde_json::json!({ "type": "accepted", "task": task }).to_string());
+    }
+}
+
+/// The overlay did not take up another agent's task (it was still showing one): that agent hears so now.
+#[tauri::command]
+fn remote_declined(core: tauri::State<'_, Core>, request: String) {
+    if let Some(reply) = core.pending_remote.take(&request, Instant::now()) {
+        reply.send(&remote::rejected(remote::NOT_TAKEN));
     }
 }
 
@@ -313,6 +342,55 @@ fn save_spot(core: &Core) {
 fn show_bar(app: AppHandle) {
     if let Some(bar) = window(&app, BAR) {
         let _ = bar.show();
+    }
+}
+
+/// The bar's page listens for other agents' requests: those held for it go now, and the rest as they come. A start
+/// held too long is turned down, not sent: its client stopped waiting. One still waited for is checked again, as on
+/// its arrival: the app may have become busy, or Private mode been turned on, while it was held.
+#[tauri::command]
+fn bar_listening(app: AppHandle, core: tauri::State<'_, Core>) {
+    let now = Instant::now();
+    let mut inbox = core.bar_inbox.lock().unwrap();
+    let (fresh, old) = inbox.listening(now);
+    turn_down(&core, old);
+    for held in fresh {
+        if let Some(id) = &held.start {
+            let settings = core.store.load();
+            if let Some(line) = remote::rejection(core.agent.is_busy(), settings.shared_app()) {
+                if let Some(reply) = core.pending_remote.take(id, now) {
+                    reply.send(&line);
+                }
+                continue;
+            }
+        }
+        let _ = app.emit_to(BAR, "remote", held.request);
+    }
+}
+
+/// Turns down the starts with these ids that still wait: the overlay will not see them.
+fn turn_down(core: &Core, starts: Vec<String>) {
+    for id in starts {
+        if let Some(reply) = core.pending_remote.take(&id, Instant::now()) {
+            reply.send(&remote::rejected(remote::NOT_TAKEN));
+        }
+    }
+}
+
+/// A task request is held because the bar's page has not run yet. On Linux it runs only once the window is first
+/// shown: show it now, as the page itself would for the task (`show_bar`, no focus), so the page runs and takes the
+/// request. Elsewhere a hidden window's page runs anyway and shows the bar when it starts the task.
+fn show_bar_for_held_task(app: &AppHandle) {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    match window(app, BAR) {
+        Some(bar) => {
+            if let Err(error) = bar.show() {
+                eprintln!("openSkydive: could not show the bar for another agent's task: {error}");
+            }
+        }
+        None => eprintln!("openSkydive: no bar window for another agent's task"),
     }
 }
 
@@ -1246,6 +1324,9 @@ fn set_remote(app: &AppHandle, on: bool) {
     let core = app.state::<Core>();
     let mut remote = core.remote.lock().unwrap();
     *remote = None;
+    // A request from before belongs to a door that is closed now; its client is gone with it.
+    core.pending_remote.clear();
+    core.bar_inbox.lock().unwrap().clear();
     let _ = std::fs::remove_file(&core.mcp_file);
     if !on {
         return;
@@ -1264,19 +1345,37 @@ fn set_remote(app: &AppHandle, on: bool) {
             let _ = core.commands.lock().unwrap().send(line);
             return;
         }
+        let mut request_id = None;
         if action.starts_task() {
             let settings = core.store.load();
             if let Some(line) = remote::rejection(core.agent.is_busy(), settings.shared_app()) {
                 return reply.send(&line);
             }
-            *core.pending_remote.lock().unwrap() = Some(reply);
+            match core.pending_remote.hold(reply, Instant::now()) {
+                Ok(id) => request_id = Some(id),
+                Err(reply) => return reply.send(&remote::rejected("busy")),
+            }
         }
         // New work taken from another agent, or a stop, ends any area agreement; a task turned down leaves it.
         if action.starts_task() || action == RemoteAction::Stop {
             on_main_with_hands(&handle, |hands, host| hands.remote_instruction(host));
         }
-        if let Some(request) = action.overlay_request() {
-            let _ = handle.emit_to(BAR, "remote", request);
+        if let Some(mut request) = action.overlay_request() {
+            // The overlay names this id when it starts the task, or tells the core it could not.
+            if let Some(id) = &request_id {
+                request["request"] = id.clone().into();
+            }
+            // Sent while the lock is held, so a request never overtakes the ones handed over when the page listens.
+            let mut inbox = core.bar_inbox.lock().unwrap();
+            let (now_sent, dropped) = inbox.take(request, request_id, Instant::now());
+            turn_down(&core, dropped);
+            match now_sent {
+                Some(request) => {
+                    let _ = handle.emit_to(BAR, "remote", request);
+                }
+                None if action.starts_task() => show_bar_for_held_task(&handle),
+                None => {}
+            }
         }
     });
     match hub {
@@ -1413,7 +1512,7 @@ pub fn run() {
                     return;
                 }
                 if let Some(hub) = sink_handle.state::<Core>().remote.lock().unwrap().as_ref() {
-                    // The overlay alone may show a confirm's picture of the person's window.
+                    // Cut down to what remote clients may learn; see remote::for_remote.
                     hub.relay(&line);
                 }
                 if hands::concerns(&line) {
@@ -1452,7 +1551,8 @@ pub fn run() {
                 esc: Mutex::new(EscEsc::new()),
                 bound: Mutex::new(HashMap::new()),
                 remote: Mutex::new(None),
-                pending_remote: Mutex::new(None),
+                pending_remote: remote::Waiting::default(),
+                bar_inbox: Mutex::new(BarInbox::default()),
                 pending_steps: Mutex::new(HashMap::new()),
                 tray_icon: Mutex::new(None),
                 placed: Mutex::new(None),
@@ -1491,12 +1591,14 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             send_command,
+            remote_declined,
             place_bar,
             begin_bar_drag,
             drag_bar,
             end_bar_drag,
             reset_bar_spot,
             show_bar,
+            bar_listening,
             hide_bar,
             take_focus,
             return_focus,

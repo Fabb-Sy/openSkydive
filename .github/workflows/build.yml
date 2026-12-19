@@ -1,6 +1,6 @@
 # Builds the installers: a DMG on macOS, a setup .exe on Windows, and a .deb on Linux.
-# Download them from the run's artifacts. A v* tag also publishes all three, with a SHA256SUMS file, as a
-# GitHub Release, under the names the README's download buttons use.
+# Download them from the run's artifacts. A v* tag also attaches all three, with a SHA256SUMS file, to a draft
+# GitHub Release, under the names the README's download buttons use. A maintainer publishes it from the Releases page.
 name: Build installers
 
 # Runs nightly on main, on v* tags, and by hand. To build a PR branch: gh workflow run build.yml --ref <branch>
@@ -138,14 +138,23 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
-      - name: Publish the release
+      - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # gh release create --draft neither refuses a tag that has a release nor deletes a draft after a failed
+          # upload, so a second run for the same tag would add a second draft.
+          if err=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft 2>&1 >/dev/null); then
+            echo "A release for $GITHUB_REF_NAME already exists. If it is a draft that an earlier run left, delete it on the Releases page and run this job again." >&2
+            exit 1
+          elif [ "$err" != "release not found" ]; then
+            echo "Could not check for a release for $GITHUB_REF_NAME. gh said: $err" >&2
+            exit 1
+          fi
           cp artifacts/macos-dmg/*.dmg openSkydive-macOS.dmg
           cp artifacts/windows-exe/*-setup.exe openSkydive-Windows-setup.exe
           cp artifacts/linux-deb/*.deb openSkydive-Linux.deb
           sha256sum openSkydive-macOS.dmg openSkydive-Windows-setup.exe openSkydive-Linux.deb > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" openSkydive-macOS.dmg openSkydive-Windows-setup.exe \
             openSkydive-Linux.deb SHA256SUMS \
-            --repo "$GITHUB_REPOSITORY" --title "openSkydive $GITHUB_REF_NAME" --generate-notes
+            --repo "$GITHUB_REPOSITORY" --title "openSkydive $GITHUB_REF_NAME" --generate-notes --draft

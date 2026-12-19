@@ -138,6 +138,12 @@ class TheSections(Checked):
         body = filled().replace(f"## {last}\n\n{ANSWER}", f"## {last}").replace(TESTS_LINE, "- [ ] `scripts/test.sh` passes")
         self.one_problem(TITLE, body, f'"{last}" is not filled in')
 
+    def test_the_live_demos_box_ticked_is_not_the_last_heading_s_answer(self):
+        last = HEADINGS[-1]
+        live = next(line for line in filled().splitlines() if "The five live demos pass" in line)
+        body = filled().replace(f"## {last}\n\n{ANSWER}", f"## {last}").replace(live, live.replace("- [ ]", "- [x]") + " me, macOS, abc123")
+        self.one_problem(TITLE, body, f'"{last}" is not filled in')
+
     def test_the_checklist_moved_under_another_heading_is_not_its_answer(self):
         body = with_how("").replace(TESTS_LINE, "").replace(READ_LINE, "") + f"\n{HOW}\n\n{TESTS_LINE}\n{READ_LINE}\n"
         self.one_problem(TITLE, body, '"How I checked it" is not filled in')

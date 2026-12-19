@@ -483,6 +483,19 @@ in Settings → Updates → *Check for updates*.
   screen at that window's place with Windows.Graphics.Capture, into a named mapping of your login session that
   other users cannot open, and needs no permission; Windows draws a yellow border around the captured screen
   while it runs.
+- **Other agents through MCP** (off until you turn on *Let other agents use openSkydive (MCP)*) talk to the app
+  through a socket on 127.0.0.1. Whatever they get also goes to their own model provider. Of a task any agent
+  started, every connected agent gets the step titles, the question a step waits on, why the task paused, and the
+  summary or failure. Step titles and reasons are written from what is on your screen, so they can name what is
+  there. An agent that drives also gets the screenshots and text its own steps return. openSkydive's MCP server
+  takes keys and paths out of those titles, questions, reasons, summaries and failures, but only the paths: a
+  path in your user folder becomes `~` plus the rest (`~/Documents/Q3 report.pdf` still names the folder and
+  file), and any other path keeps its last part (`…/plan.txt`). Your name anywhere else, such as in a window
+  title or an email address on screen, goes out as it is. A program that reads the app's token and talks to the
+  socket itself gets the full paths. Of a task you
+  started yourself, an agent learns only that the task is working, waiting for you, paused or over. No agent gets
+  the picture or window text shown with a question, where a guide mark sits on your screen, what voice heard, or
+  the keys you use.
 - **The update check** is one GET request to `api.github.com` for the latest release, at launch and once a
   day, with a generic user agent and nothing else about you. Turn it off in Settings → Updates.
 - **Start at login** is in Settings → Appearance and is off by default. Turning it on adds a login item for your
@@ -569,7 +582,8 @@ scripts/build-linux.sh      # Linux: a .deb package
 ```
 
 On Windows, in PowerShell: `scripts\build-exe.ps1`. Each build includes the agent. GitHub builds all three
-every night from `main`, and a `v*` tag publishes them as a release.
+every night from `main`. A `v*` tag creates a draft release with the installers and `SHA256SUMS`, and a
+maintainer publishes it from the Releases page.
 [Options, signing and what each package needs](docs/building.md)
 
 ## How it is built
@@ -623,7 +637,7 @@ from [CITATION.cff](CITATION.cff).
   author  = {Yuan, Kai and Wang, Hongxing},
   title   = {{openSkydive}: An Open-Source Desktop Overlay for Computer-Use Agents},
   year    = {2026},
-  version = {0.1.0},
+  version = {0.2.0},
   url     = {https://github.com/ThinkFlowLab/openSkydive}
 }
 ```

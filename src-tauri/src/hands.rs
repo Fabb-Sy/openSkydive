@@ -807,10 +807,16 @@ mod tests {
             on_main(act);
             tx.lock().unwrap().send(()).unwrap();
         });
-        let invocation = || Invocation {
-            program: "/bin/sh".into(),
-            args: vec!["-c".into(), "read line; exit 0".into()],
-            cwd: "/".into(),
+        // A bridge that reads one command and exits. It was /bin/sh alone, which Windows does not have: there the
+        // spawn failed, the bridge never ran, and the test waited for an exit that could not come.
+        #[cfg(unix)]
+        let (program, args): (&str, Vec<String>) = ("/bin/sh", vec!["-c".into(), "read line; exit 0".into()]);
+        #[cfg(windows)]
+        let (program, args): (&str, Vec<String>) = ("cmd", vec!["/C".into(), "set /p line= & exit 0".into()]);
+        let invocation = move || Invocation {
+            program: program.into(),
+            args: args.clone(),
+            cwd: std::env::temp_dir(),
             env: vec![],
         };
         let agent = new_agent(invocation, Arc::new(|_| {}), counting);

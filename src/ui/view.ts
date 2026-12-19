@@ -34,6 +34,12 @@ export interface Seeing {
   later(run: () => void): void;
   hidden?(): boolean;
   onShown?(run: () => void): void;
+  /** Says when the page stops being visible. */
+  onHidden?(run: () => void): void;
+  /** Milliseconds on a clock that only goes forward. */
+  now(): number;
+  /** Runs `run` once, `ms` from now. */
+  after(ms: number, run: () => void): void;
 }
 
 const pageHidden = (): boolean => typeof document !== "undefined" && document.hidden;
@@ -80,7 +86,18 @@ export const PAGE_SEEING: Seeing = {
       if (!pageHidden()) run();
     });
   },
+  onHidden: (run) => {
+    if (typeof document === "undefined") return;
+    document.addEventListener("visibilitychange", () => {
+      if (pageHidden()) run();
+    });
+  },
+  now: () => (typeof performance !== "undefined" ? performance.now() : Date.now()),
+  after: (ms, run) => void setTimeout(run, ms),
 };
+
+/** How long an edge of a question's part must stay in view, without a break, before it counts as seen. */
+export const SEEN_AFTER_MS = 500;
 
 /** How long the panel waits for a frame before looking again without one. */
 export const LOOK_AGAIN_MS = 100;
@@ -289,14 +306,20 @@ class Preview {
 
 /**
  * Which parts of a picture question have been within the panel's visible scroll area: a part counts once its top
- * edge and its bottom edge have each been inside it, at the same time or as the person scrolled, so a part taller
- * than the area counts once it was scrolled through. The question's buttons, which stay at the bottom of the area,
- * cover what is under them. A part, or an area, with no height is not seen.
+ * edge and its bottom edge have each stayed inside it for `SEEN_AFTER_MS` without a break, at the same time or as the
+ * person scrolled, so a part taller than the area counts once it was scrolled through. An edge that leaves the area,
+ * or a page that stops being visible, starts the edge's wait again; scrolling that keeps it inside does not. Parts in
+ * view together wait together. The question's buttons, which stay at the bottom of the area, cover what is under
+ * them. A part, or an area, with no height is not seen.
  */
 class SeenParts {
   private id = "";
   private wanted: [AskPart, HTMLElement][] = [];
   private readonly edges = new Map<AskPart, { top: boolean; bottom: boolean }>();
+  /** Since when each edge not yet seen has been inside the area without a break. */
+  private readonly since = new Map<AskPart, { top: number | null; bottom: number | null }>();
+  /** When the next look for an edge's wait to end is due, if one is. */
+  private dueAt: number | null = null;
   private waiting = false;
   /** The question whose parts were last looked for on a page that could be seen and was laid out. */
   private looked = "";
@@ -309,14 +332,21 @@ class SeenParts {
     private readonly checked: () => void,
   ) {
     scroller.addEventListener("scroll", () => this.check(), { passive: true });
-    if (typeof ResizeObserver === "function") new ResizeObserver(() => this.check()).observe(scroller);
+    if (typeof ResizeObserver === "function") {
+      // The area, what it holds (steps unfolding, a turn added) and the pinned footer: content can move with no scroll
+      // and no change to the area's own size.
+      const sizes = new ResizeObserver(() => this.check());
+      for (const node of [scroller, cover, ...scroller.children]) sizes.observe(node);
+    }
     seeing.onShown?.(() => this.check());
+    seeing.onHidden?.(() => this.since.clear());
   }
 
   /** Watches these parts of the question `id`, those not seen yet; for another question, from the start. */
   watch(id: string, parts: [AskPart, HTMLElement][]): void {
     if (id !== this.id) {
       this.edges.clear();
+      this.since.clear();
       this.looked = "";
     }
     this.id = id;
@@ -327,6 +357,11 @@ class SeenParts {
       this.waiting = false;
       this.check();
     });
+  }
+
+  /** Looks now: the view moved content (steps folded or unfolded) and a part may have left the area or come in. */
+  relook(): void {
+    this.check();
   }
 
   /** The question left the panel: whatever was seen of it counts for nothing. */
@@ -383,24 +418,81 @@ class SeenParts {
     return 0;
   }
 
+  /**
+   * True while every part not yet seen has each of its unseen edges inside the area, only waiting for its time: there
+   * is nothing to scroll to.
+   */
+  onlyWaiting(): boolean {
+    const parts = this.wanted.filter(([part]) => {
+      const seen = this.edges.get(part);
+      return !(seen?.top === true && seen.bottom === true);
+    });
+    return (
+      parts.length > 0 &&
+      parts.every(([part]) => {
+        const seen = this.edges.get(part) ?? { top: false, bottom: false };
+        const since = this.since.get(part) ?? { top: null, bottom: null };
+        return (seen.top || since.top !== null) && (seen.bottom || since.bottom !== null);
+      })
+    );
+  }
+
   private check(): void {
     if (this.id === "" || this.wanted.length === 0) return;
-    // Nothing on a page that cannot be seen has been looked at, however it is laid out.
-    if (this.seeing.hidden?.() === true) return;
+    // Nothing on a page that cannot be seen has been looked at, however it is laid out, and no wait goes on.
+    if (this.seeing.hidden?.() === true) {
+      this.since.clear();
+      return;
+    }
     const band = this.band();
-    if (band === null) return;
+    if (band === null) {
+      this.since.clear();
+      return;
+    }
     this.looked = this.id;
+    const now = this.seeing.now();
     const inside = (y: number): boolean => y >= band.top - 1 && y <= band.bottom + 1;
+    let due: number | null = null;
+    /** Whether an edge not yet seen has now stayed inside long enough; starts or ends its wait. */
+    const stayed = (edge: number, from: number | null, set: (at: number | null) => void): boolean => {
+      if (!inside(edge)) {
+        // Gone, at some moment since the last look: when is not known (a scroll event or a timer can come late), so
+        // however long ago its wait began, it does not count, and its wait starts again.
+        set(null);
+        return false;
+      }
+      const start = from ?? now;
+      set(start);
+      if (now - start >= SEEN_AFTER_MS) return true;
+      due = Math.min(due ?? Infinity, start + SEEN_AFTER_MS);
+      return false;
+    };
     for (const [part, node] of this.wanted) {
       const { top, bottom: end } = this.seeing.edges(node);
-      if (end - top <= 0) continue;
       const seen = this.edges.get(part) ?? { top: false, bottom: false };
-      seen.top ||= inside(top);
-      seen.bottom ||= inside(end);
+      const since = this.since.get(part) ?? { top: null, bottom: null };
+      if (end - top <= 0) {
+        this.since.delete(part);
+        continue;
+      }
+      if (!seen.top) seen.top = stayed(top, since.top, (at) => (since.top = at));
+      if (!seen.bottom) seen.bottom = stayed(end, since.bottom, (at) => (since.bottom = at));
       this.edges.set(part, seen);
+      this.since.set(part, since);
       if (seen.top && seen.bottom) this.report(this.id, part);
     }
+    this.lookAgainAt(due);
     this.checked();
+  }
+
+  /** Looks again when the earliest wait in progress ends, unless a look is already due by then. */
+  private lookAgainAt(due: number | null): void {
+    if (due === null || (this.dueAt !== null && this.dueAt <= due)) return;
+    this.dueAt = due;
+    this.seeing.after(Math.max(0, due - this.seeing.now()), () => {
+      if (this.dueAt === due) this.dueAt = null;
+      this.check();
+    });
   }
 }
 
@@ -664,6 +756,7 @@ class Panel {
       const id = this.last?.phase === "confirm" ? (this.last.confirm?.id ?? "") : "";
       this.stepsUnfoldedFor = this.stepsUnfoldedFor === id ? "" : id;
       if (this.last !== null) this.updateSteps(this.last, isRunning(this.last.phase));
+      this.seenParts.relook();
     });
     this.question = el("p", { class: "question", "data-part": "question" });
     this.questionBlock = new AskBlock("question-block", BRIDGE_LABEL, this.question);
@@ -780,6 +873,7 @@ class Panel {
             if (this.unfolded.has(i)) this.unfolded.delete(i);
             else this.unfolded.add(i);
             if (this.last !== null) this.foldTurns(this.last);
+            this.seenParts.relook();
           });
           this.more[i] = more;
           return el("li", {}, [
@@ -917,7 +1011,9 @@ class Panel {
       this.askPreview.image !== null &&
       !canAllow(state) &&
       partsToSee(confirm).some((part) => !confirm.seen.includes(part));
-    const shown = withheld && this.seenParts.hasLooked(confirm.id) && this.seeing.hidden?.() !== true;
+    // Not while every part not yet seen is in view and only waiting out SEEN_AFTER_MS: there is nothing to scroll to.
+    const shown =
+      withheld && this.seenParts.hasLooked(confirm.id) && this.seeing.hidden?.() !== true && !this.seenParts.onlyWaiting();
     if (!shown) {
       if (this.scrollHint.parentNode !== null) this.scrollHint.remove();
       return;

@@ -1,12 +1,15 @@
 """Runs and follows tasks in the openSkydive app on behalf of another agent."""
 
 import asyncio
+import os
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Mapping
 from uuid import uuid4
 
 from .app_link import AppLink, AppUnavailable, is_event, is_reply, is_step_answer
+from .local_status import without_paths
 from .protocol import MODES
+from .redact import Redactor, scrub_tree
 from .remote_state import DONE, FAILED, STOPPED, RemoteState, TaskView
 
 ACCEPT_TIMEOUT = 5.0
@@ -67,6 +70,12 @@ def _checked_mode(mode: str) -> str:
     return mode
 
 
+def for_caller(redactor: Redactor) -> Callable[[str], str]:
+    """Text as the calling agent, and so its model provider, may get it: no key (the bridge already took out the
+    ones it knows) and no user's folder or other local path."""
+    return lambda text: without_paths(redactor.scrub(text))
+
+
 class RemoteControl:
     """Keeps one link to the app, follows its events, and sends it requests.
 
@@ -79,8 +88,10 @@ class RemoteControl:
         *,
         accept_timeout: float = ACCEPT_TIMEOUT,
         wait_timeout: float = WAIT_TIMEOUT,
+        scrub: Callable[[str], str] | None = None,
     ):
         self.state = RemoteState()
+        self._scrub = scrub or for_caller(Redactor.from_env(os.environ))
         self._connect = connect
         self._accept_timeout = accept_timeout
         self._wait_timeout = wait_timeout
@@ -145,7 +156,8 @@ class RemoteControl:
         outcome = STEP_OUTCOMES.get(str(answer.get("outcome")), "failed")
         blocks = answer.get("content")
         content = tuple(b for b in blocks if isinstance(b, dict)) if isinstance(blocks, list) else ()
-        note = answer.get("note") if isinstance(answer.get("note"), str) else ""
+        # The note is the bridge's word on the step; what the step returned is what the caller asked to see.
+        note = self._scrub(answer["note"]) if isinstance(answer.get("note"), str) else ""
         return StepResult(self._step_status(view, outcome, note, is_error=answer.get("is_error") is True), content)
 
     async def finish(self, summary: str) -> dict[str, Any]:
@@ -243,7 +255,8 @@ class RemoteControl:
 
     def _take(self, message: dict[str, Any]) -> None:
         if is_event(message):
-            self.state.apply(message)
+            # Every text of a task (titles, question, reason, summary, failure) as the caller may get it.
+            self.state.apply(scrub_tree(message, self._scrub))
         elif is_step_answer(message):
             if message["id"] in self._awaited:
                 self._awaited[message["id"]] = message

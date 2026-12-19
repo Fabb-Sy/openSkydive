@@ -62,7 +62,7 @@ screen stream helper, the runtime, a first frame from the stream, `openskydive -
 removes it again. It asks for your password twice. It passes when it ends with "Installed, checked and removed".
 
 ```bash
-DISPLAY=:0 scripts/check-linux-install.sh src-tauri/target/release/bundle/deb/openSkydive_0.1.0_arm64.deb
+DISPLAY=:0 scripts/check-linux-install.sh src-tauri/target/release/bundle/deb/openSkydive_0.2.0_arm64.deb
 ```
 
 The nightly build runs it on x86_64, on ubuntu-24.04 (the `linux-deb-install` job). No arm64 machine runs it in
@@ -74,7 +74,10 @@ driver on their python3 (`scripts/linux_driver_pythons.py check`), and checks th
 
 `.github/workflows/build.yml` builds the installers for all three systems on GitHub
 every night from `main`, and on demand with `gh workflow run build.yml --ref <branch>`. It attaches them to the
-run as artifacts. Pushing a `v*` tag also publishes them as a GitHub Release, named
-`openSkydive-macOS.dmg`, `openSkydive-Windows-setup.exe` and `openSkydive-Linux.deb`. The download buttons
-in the [README](../README.md#download) link to these names. The released Linux package needs
+run as artifacts. Pushing a `v*` tag also creates a draft GitHub Release with them, named
+`openSkydive-macOS.dmg`, `openSkydive-Windows-setup.exe` and `openSkydive-Linux.deb`, and a `SHA256SUMS`
+file. The download buttons in the [README](../README.md#download) link to these names. A maintainer
+publishes the draft from the Releases page after checking it. Until then the download buttons and the app's
+update check still get the previous release, because both read the latest published release. A second run
+of the release job for the same tag stops until the earlier draft is deleted. The released Linux package needs
 a system python3 3.11 to 3.14; the build machine, Ubuntu 22.04, has python3 3.10, which it does not need.

@@ -215,7 +215,12 @@ def bridge_only_note(code: str) -> str | None:
     checks are: code built and run as a string (exec, eval) or methods reached through modules imported for it are
     #148's import and name rules'. What gets past both leaves out the read after the model's own click, or the
     wait before its own picture, in that call only (the driver's runtime runs each call in a copy of its
-    context); every check before a click stays."""
+    context); every check before a click stays: this is about the read after a click, not about asking first.
+
+    It reads this code only. The worker keeps names between calls, so a click an earlier call kept in a variable
+    (``c = computer.click``) and called here with keys built at run time (``c(**{"obs" + "erve": "none"})``) gets
+    past this check and #148's: this code names neither ``click`` nor ``read``. A known gap, open before the
+    review of #165 too."""
     try:
         tree = ast.parse(code)
     except (SyntaxError, ValueError):
@@ -231,7 +236,11 @@ def bridge_only_note(code: str) -> str | None:
     if any(_word(node.func) is None for node in unread):
         return SPELL_OUT_NOTE
     words = {_word(node) for node in nodes}
-    if words & _TAKES_BRIDGE_ONLY and (unread or words & _INDIRECT):
+    # A partial's options are reached as ``.keywords`` or by that name as a string (``getattr``); a variable of the
+    # code's own called ``keywords`` (a list of words to look for) does not reach them (review of #165).
+    indirect = {_word(node) for node in nodes
+                if not (isinstance(node, ast.Name) and node.id == "keywords")} & _INDIRECT
+    if words & _TAKES_BRIDGE_ONLY and (unread or indirect):
         return SPELL_OUT_NOTE
     return None
 

@@ -34,6 +34,21 @@ describe("routeRemote", () => {
     expect(routeRemote({ type: "run_task", text: "x", mode: "act" }, running)).toEqual([]);
   });
 
+  it("carries a waiting request's id to the start, and turns it down while a task runs", () => {
+    expect(routeRemote({ type: "run_task", text: "Export it", mode: "act", request: "q1" }, done).at(-1)).toEqual({
+      type: "submit", text: "Export it", remote: "q1",
+    });
+    expect(routeRemote({ type: "drive", text: "Mail it", mode: "act", request: "q2" }, initialState()).at(-1)).toEqual({
+      type: "drive", text: "Mail it", remote: "q2",
+    });
+    expect(routeRemote({ type: "run_task", text: "x", mode: "act", request: "q3" }, running)).toEqual([
+      { type: "declineRemote", request: "q3" },
+    ]);
+    expect(routeRemote({ type: "drive", text: "x", mode: "act", request: "q4" }, running)).toEqual([
+      { type: "declineRemote", request: "q4" },
+    ]);
+  });
+
   it("stops", () => {
     expect(routeRemote({ type: "stop" }, running)).toEqual([{ type: "stop" }]);
   });

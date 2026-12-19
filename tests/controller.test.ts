@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentCommand, AgentEvent } from "../src/core/protocol";
+import { parseEvent, type AgentCommand, type AgentEvent } from "../src/core/protocol";
 import type { OverlayState, Sharing } from "../src/core/overlayState";
 import type { AgentTransport, EventListener } from "../src/transport/transport";
 import { Controller } from "../src/ui/controller";
@@ -48,6 +48,10 @@ const start = (text = "Export this report"): void => {
   controller.handle({ type: "submit", text });
 };
 
+/** What the core sends the overlay for a start it refused (src-tauri/src/remote.rs pins the same line). */
+const REFUSED_LINE =
+  '{"dir":"event","task":"r1","type":"stopped"}';
+
 describe("Controller", () => {
   it("opens a Settings pane without changing the overlay", () => {
     const before = shown.length;
@@ -80,6 +84,83 @@ describe("Controller", () => {
     start();
     controller.handle({ type: "drive", text: "Something else" });
     expect(transport.sent.map((c) => c.type)).toEqual(["start"]);
+  });
+
+  describe("another agent's waiting request", () => {
+    let declined: string[];
+    let remote: Controller;
+    beforeEach(() => {
+      declined = [];
+      let id = 0;
+      remote = new Controller({
+        transport,
+        render: (state) => shown.push(state),
+        clock: () => now,
+        newTaskId: () => `r${++id}`,
+        openPane: (pane) => opened.push(pane),
+        declineRemote: (request) => declined.push(request),
+      });
+    });
+    afterEach(() => remote.dispose());
+
+    it("is named by the start or drive that takes it up", () => {
+      remote.handle({ type: "open" });
+      remote.handle({ type: "submit", text: "Export it", remote: "q1" });
+      expect(transport.sent).toEqual([
+        { type: "start", task: "r1", text: "Export it", mode: "act", ui: ["confirm_picture"], remote: "q1" },
+      ]);
+      remote.handle({ type: "stop" });
+      remote.handle({ type: "dismiss" });
+      remote.handle({ type: "open" });
+      remote.handle({ type: "drive", text: "Mail it", remote: "q2" });
+      expect(transport.sent.at(-1)).toEqual({ type: "drive", task: "r2", text: "Mail it", mode: "act", remote: "q2" });
+      expect(declined).toEqual([]);
+    });
+
+    it("is turned down when the overlay cannot start it, and no command names it", () => {
+      remote.handle({ type: "open" });
+      remote.handle({ type: "submit", text: "Mine" });
+      remote.handle({ type: "drive", text: "Theirs", remote: "q1" });
+      remote.handle({ type: "submit", text: "   ", remote: "q2" });
+      remote.handle({ type: "declineRemote", request: "q3" });
+      expect(declined).toEqual(["q1", "q2", "q3"]);
+      expect(transport.sent.some((command) => "remote" in command)).toBe(false);
+    });
+
+    /** The other agent's request, refused by the core because it ran out (remote.rs, `asker`), as the overlay gets it. */
+    const refusedByCore = (): void => {
+      remote.handle({ type: "open" });
+      remote.handle({ type: "submit", text: "Export the ledger and mail it", remote: "q1" });
+      const refused = parseEvent(REFUSED_LINE);
+      expect(refused).not.toBeNull();
+      transport.deliver(refused as AgentEvent);
+    };
+
+    it("leaves no task on screen when the core did not make a start whose request ran out", () => {
+      refusedByCore();
+      expect(last()).toMatchObject({ task: null, request: "" });
+    });
+
+    it("cannot rerun a refused request as the person's own task", () => {
+      refusedByCore();
+      remote.handle({ type: "retry" });
+      expect(transport.sent.filter((command) => command.type === "start")).toHaveLength(1);
+    });
+
+    it("does not carry a refused request into the person's next task", () => {
+      refusedByCore();
+      remote.handle({ type: "open" });
+      remote.handle({ type: "submit", text: "Open my calendar" });
+      const next = transport.sent.at(-1);
+      expect(next).toMatchObject({ type: "start", text: "Open my calendar" });
+      expect(JSON.stringify(next)).not.toContain("ledger");
+    });
+
+    it("is never named by the person's own start", () => {
+      remote.handle({ type: "open" });
+      remote.handle({ type: "submit", text: "Reply to Mara" });
+      expect(transport.sent).toEqual([{ type: "start", task: "r1", text: "Reply to Mara", mode: "act", ui: ["confirm_picture"] }]);
+    });
   });
 
   it("sends nothing for an empty request", () => {
