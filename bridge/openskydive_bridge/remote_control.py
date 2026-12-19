@@ -70,6 +70,15 @@ def _checked_mode(mode: str) -> str:
     return mode
 
 
+# What an event is and what it belongs to: matched by the bridge, never text. A scrub that takes the user's name
+# out wherever it shows would turn {"type": "done"} into {"type": "~"} on a machine whose user is "done".
+PROTOCOL_FIELDS = frozenset({"dir", "type", "task", "id"})
+
+
+def _texts_scrubbed(event: dict[str, Any], scrub: Callable[[str], str]) -> dict[str, Any]:
+    return {name: value if name in PROTOCOL_FIELDS else scrub_tree(value, scrub) for name, value in event.items()}
+
+
 def for_caller(redactor: Redactor) -> Callable[[str], str]:
     """Text as the calling agent, and so its model provider, may get it: no key (the bridge already took out the
     ones it knows) and no user's folder or other local path."""
@@ -256,7 +265,7 @@ class RemoteControl:
     def _take(self, message: dict[str, Any]) -> None:
         if is_event(message):
             # Every text of a task (titles, question, reason, summary, failure) as the caller may get it.
-            self.state.apply(scrub_tree(message, self._scrub))
+            self.state.apply(_texts_scrubbed(message, self._scrub))
         elif is_step_answer(message):
             if message["id"] in self._awaited:
                 self._awaited[message["id"]] = message

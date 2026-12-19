@@ -2,6 +2,7 @@ import asyncio
 
 import pytest
 
+from openskydive_bridge.local_status import without_paths
 from openskydive_bridge.app_link import AppLink, AppRefused, AppUnavailable, Endpoint
 from openskydive_bridge.redact import Redactor
 from openskydive_bridge.remote_control import NO_STEP_ANSWER, BadRequest, Busy, NoAnswer, Rejected, RemoteControl, for_caller
@@ -576,6 +577,22 @@ async def test_a_steps_note_is_scrubbed_and_what_the_step_returned_is_not():
         result = await asyncio.wait_for(acting, 2)
         assert result.status["note"] == "FileNotFoundError: ~/Documents/Q3 report.pdf ([redacted])"
         assert result.content == (shown,)
+        await remote.close()
+
+
+@pytest.mark.parametrize("home", ["/home/done", "/home/app", "/home/saved", "C:\\Users\\Thinking"])
+async def test_a_users_name_that_is_also_a_protocol_word_leaves_the_events_protocol_fields_alone(home):
+    # The scrub takes this machine's user name out wherever it shows; an event's type and task id are not text.
+    async with FakeApp() as app:
+        remote = control(app, scrub=lambda text: without_paths(text, home))
+        running = asyncio.create_task(remote.run_task("Export this report"))
+        await until(lambda: app.busy)
+        await app.step(1, "Thinking about done")
+        await app.done("Saved it; done", steps=1)
+        result = await asyncio.wait_for(running, 2)
+        assert result["task"] == "app-1" and result["outcome"] == "done"
+        name = home.replace("\\", "/").rsplit("/", 1)[1].lower()
+        assert name not in (" ".join(result["steps"]) + result["summary"]).lower()
         await remote.close()
 
 
