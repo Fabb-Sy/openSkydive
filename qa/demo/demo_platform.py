@@ -340,7 +340,11 @@ def open_calc() -> None:
         subprocess.Popen(["calc.exe"])
         time.sleep(3.0)
     else:
-        subprocess.Popen([LINUX_CALC], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        proc = subprocess.Popen([LINUX_CALC], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        if os.getenv("DEMO_PRIVATE_XVFB"):
+            import atexit
+            atexit.register(proc.wait, timeout=5)
+            atexit.register(proc.terminate)
         time.sleep(3.0)
         _move_calc_to_origin()
 
@@ -353,7 +357,8 @@ def install_calc(bt) -> None:
     def prepare(task, scratch):
         if task != "calc":
             return original_prepare(task, scratch)
-        quit_calc()
+        if not os.getenv("DEMO_PRIVATE_XVFB"):
+            quit_calc()
         open_calc()
         before = calc_tree(clear=True)
         return {"before_tree": before, "reset_ok": calc_cleared(calc_display(before))}, None, None

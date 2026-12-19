@@ -1,0 +1,25 @@
+name: Offline calculator probe
+on:
+  push:
+    branches: [codex/demo-replay-c]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - run: |
+          sudo apt-get update -qq
+          xargs -a scripts/linux-packages.txt sudo apt-get install -y -qq xvfb openbox dbus-x11 xdotool libxtst6 gnome-calculator x11-utils
+          scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
+          scripts/build-screen-stream.sh
+      - run: |
+          xvfb-run -a -s "-screen 0 1920x1080x24 +extension Composite" dbus-run-session -- sh -ec '
+            openbox &
+            sleep 1
+            PYTHONPATH=bridge:qa/live bridge/.venv/bin/python qa/demo/probe_calc.py'

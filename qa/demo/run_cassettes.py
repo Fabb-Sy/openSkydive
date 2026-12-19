@@ -1,0 +1,82 @@
+"""One cold run per item, in the current checkout, on a dedicated Linux Xvfb."""
+import argparse
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+from openskydive_bridge.model_config import DEFAULT_MODEL, KEY_VARIABLES
+
+import model_proxy
+import run_demo
+from cassette import Tape, replay_handler
+
+ITEMS = ("calc", "form", "inbox", "export", "whiteboard")
+FOLDER = Path(__file__).resolve().parent / "cassettes"
+
+
+def run(item, record):
+    tape = Tape(FOLDER / f"{item}.jsonl", record=record)
+    with tempfile.TemporaryDirectory() as out:
+        handler = (model_proxy.handler(DEFAULT_MODEL, "anthropic", Path(out) / "proxy.jsonl", tape=tape)
+                   if record else replay_handler(tape))
+        with model_proxy.S(("127.0.0.1", 0), handler) as proxy:
+            worker = threading.Thread(target=proxy.serve_forever, daemon=True)
+            worker.start()
+            try:
+                env = run_demo.agent_env("jiuwen", DEFAULT_MODEL, proxy.server_port, run_demo.REPO)
+                env["DEMO_PRIVATE_XVFB"] = "1"
+                env["OPENSKYDIVE_RUN_LOGS"] = "off"
+                result = subprocess.run([
+                    sys.executable, str(run_demo.HERE / "run_demo.py"), "--worker", "--agent", "jiuwen",
+                    "--items", item, "--runs", "0", "--seeds", "12", "--out", out,
+                ], cwd=run_demo.REPO / "bridge", env=env)
+            finally:
+                proxy.shutdown()
+                worker.join()
+        if not record:
+            tape.finish()
+        result.check_returncode()
+        rec, = [json.loads(s) for s in (Path(out) / "runs.jsonl").read_text().splitlines()]
+        if rec["item"] != item or not all(rec[k] for k in ("ok", "valid", "oracle_ok")):
+            raise SystemExit(f"{item}: failed demo or invalid run")
+        if record:
+            tape.finish()
+        print(f"{item}: PASS ({len(tape.rows)} calls)", flush=True)
+
+
+def main(*, bootstrap=False):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--record-cassettes", action="store_true")
+    parser.add_argument("--item", choices=ITEMS)
+    args = parser.parse_args()
+    display = os.getenv("DISPLAY", "")
+    if (sys.platform != "linux" or not re.fullmatch(r":\d+", display)
+            or subprocess.run(["pgrep", "-f", f"^(/usr/bin/)?Xvfb {display} "],
+                              stdout=subprocess.DEVNULL).returncode):
+        parser.error("requires a private local Xvfb")
+    if args.item in (None, "calc") and subprocess.run(
+            ["pgrep", "-u", str(os.getuid()), "-x", "gnome-calculato"], stdout=subprocess.DEVNULL).returncode != 1:
+        parser.error("use an isolated account with no running Calculator")
+    if args.record_cassettes:
+        if (os.getenv("CI") and not (bootstrap and model_proxy.TEST_UPSTREAM)) or not os.getenv(run_demo.KEY_VARIABLE):
+            parser.error("recording needs a local credential outside CI")
+        if model_proxy.TEST_UPSTREAM and not re.fullmatch(r"127\.0\.0\.1:\d+", model_proxy.TEST_UPSTREAM):
+            parser.error("only a loopback relay is permitted")
+        FOLDER.mkdir(exist_ok=True)
+    else:
+        for name in KEY_VARIABLES:
+            os.environ.pop(name, None)
+        # OpenRouter profile validation requires a nonempty value even for loopback.
+        os.environ[run_demo.KEY_VARIABLE] = secrets.token_hex(16)
+    for item in [args.item] if args.item else ITEMS:
+        run(item, args.record_cassettes)
+
+
+if __name__ == "__main__":
+    main()
