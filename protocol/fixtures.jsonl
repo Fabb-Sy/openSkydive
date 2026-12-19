@@ -28,3 +28,7 @@
 {"dir":"command","type":"set_mode","mode":"guide"}
 {"dir":"command","type":"keys_ready","task":"t1"}
 {"dir":"command","type":"hands_ready","task":"t1","agreement":"a1","ok":true}
+{"dir":"command","type":"set_live_voice","on":true}
+{"dir":"event","type":"live_voice","on":true,"connected":false,"spent_usd":0.0,"reason":""}
+{"dir":"event","type":"voice_intent","intent":"start_task","text":"Open the calculator","heard":"open the calculator","done":true,"note":""}
+{"dir":"event","type":"voice_request","text":"open the calculator","heard":"open the calculator","submit":true}

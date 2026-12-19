@@ -42,7 +42,7 @@ describe("FakeTransport", () => {
     const seen = listen(transport);
     transport.send({ type: "start", task: "t9", text: "Export", mode: "act", ui: ["confirm_picture"] });
     vi.runAllTimers();
-    expect(new Set(seen.map((e) => e.task))).toEqual(new Set(["t9"]));
+    expect(new Set(seen.map((e) => ("task" in e ? e.task : "")))).toEqual(new Set(["t9"]));
   });
 
   it("marks every step as dry in Dry run mode", () => {

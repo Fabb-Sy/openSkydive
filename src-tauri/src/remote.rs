@@ -691,6 +691,31 @@ mod tests {
     }
 
     #[test]
+    fn cloud_voices_lines_never_reach_remote_clients() {
+        for own in [true, false] {
+            for line in [
+                r#"{"dir":"event","type":"voice_intent","task":"t1","intent":"steer","text":"use my work email","heard":"use my work email","done":true,"note":""}"#,
+                r#"{"dir":"event","type":"voice_request","text":"open the calculator","heard":"open the calculator","submit":true}"#,
+                r#"{"dir":"event","type":"live_voice","on":true,"connected":true,"spent_usd":0.1,"reason":""}"#,
+                r#"{"dir":"event","type":"voice_intent","text":"broken"#,
+            ] {
+                assert!(for_remote(line, |_| own).is_none(), "{line}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_remote_client_cannot_turn_cloud_voice_on() {
+        // Only the overlay's switch sends set_live_voice; no remote action becomes it, in any shape.
+        for line in [
+            r#"{"type":"set_live_voice","on":true}"#,
+            r#"{"dir":"command","type":"set_live_voice","on":true}"#,
+        ] {
+            assert!(parse_action(line).is_none());
+        }
+    }
+
+    #[test]
     fn no_fixture_event_reaches_a_remote_client_with_a_picture_a_place_or_what_was_heard() {
         const FIXTURES: &str = include_str!("../../protocol/fixtures.jsonl");
         const NEVER: [&str; 11] =

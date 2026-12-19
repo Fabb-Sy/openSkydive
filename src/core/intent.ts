@@ -18,6 +18,8 @@ export type Intent =
   | { type: "pause" }
   | { type: "resume" }
   | { type: "toggleMic" }
+  /** The panel's cloud voice switch. No remote request or shortcut makes this intent. */
+  | { type: "toggleLiveVoice" }
   | { type: "setMode"; mode: Mode }
   | { type: "answer"; allow: boolean }
   /** The panel drew the open question's picture (`shown`), or could not. */

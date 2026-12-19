@@ -178,7 +178,19 @@ export interface OverlayState {
   hands: string | null;
   /** Shown on the pill when the core could not make the bar clickable again after an agreement. */
   handsNotice: string;
+  /** Cloud voice as the bridge last said it is; off until the bridge says on. */
+  liveVoice: LiveVoice;
 }
+
+export interface LiveVoice {
+  on: boolean;
+  connected: boolean;
+  spentUsd: number;
+  /** Why it is off when it was not turned off, or the last thing it heard and did. */
+  note: string;
+}
+
+export const LIVE_VOICE_OFF: LiveVoice = { on: false, connected: false, spentUsd: 0, note: "" };
 
 export type UiAction =
   | { type: "ui/open" }
@@ -189,6 +201,8 @@ export type UiAction =
   | { type: "ui/stop" }
   | { type: "ui/dismiss" }
   | { type: "ui/toggleMic" }
+  /** Text put in the input box for the person to run: a spoken task that cloud voice did not run by itself. */
+  | { type: "ui/draft"; text: string }
   | { type: "ui/setMode"; mode: Mode }
   | { type: "ui/answer"; allow: boolean }
   /** The panel drew the question's picture, or could not. */
@@ -236,6 +250,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     shared: null,
     hands: null,
     handsNotice: "",
+    liveVoice: LIVE_VOICE_OFF,
     ...preferences,
     view: defaultView,
     defaultView,
@@ -245,8 +260,10 @@ export function initialState(preferences: Preferences = {}): OverlayState {
 }
 
 /** Keeps the settings a person chose; forgets everything about the task. */
-const toIdle = (state: OverlayState): OverlayState =>
-  initialState({ mode: state.mode, micOn: state.micOn, defaultView: state.defaultView, sharing: state.sharing });
+const toIdle = (state: OverlayState): OverlayState => ({
+  ...initialState({ mode: state.mode, micOn: state.micOn, defaultView: state.defaultView, sharing: state.sharing }),
+  liveVoice: state.liveVoice, // the bridge's, not the task's
+});
 
 /** Where a request can be typed: the prompt, or under the answer of a finished task. */
 const TAKES_REQUEST: readonly Phase[] = ["prompt", "done", "failed"];
@@ -379,7 +396,11 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
       if (state.phase === "idle" || (state.view === "pill" && !state.focused)) return state;
       return { ...keepChosenView(state), view: "pill", focused: false };
     case "ui/setPreferences":
+      // Cloud voice stays as the bridge says it is: the controller asks it off for Private mode, and the line and badge
+      // go off when the bridge says it is off, never before.
       return { ...state, ...action.chosen };
+    case "ui/draft":
+      return state.phase === "prompt" ? { ...state, draft: action.text } : state;
     case "ui/submit":
       return submit(state, action);
     case "ui/steer":
@@ -466,7 +487,10 @@ function reduceHeard(state: OverlayState, event: Extract<AgentEvent, { type: "he
   return state.phase === "prompt" && state.micOn ? { ...state, draft: event.text } : state;
 }
 
-function reduceTaskEvent(state: OverlayState, event: Exclude<AgentEvent, { type: "heard" }>): OverlayState {
+function reduceTaskEvent(
+  state: OverlayState,
+  event: Exclude<AgentEvent, { type: "heard" | "live_voice" | "voice_intent" | "voice_request" }>,
+): OverlayState {
   if (event.task !== state.task || !isRunning(state.phase)) return state;
   switch (event.type) {
     // Once a guide is on screen it stays there while the agent goes on looking and thinking.
@@ -537,6 +561,9 @@ function reduceHands(state: OverlayState, event: Extract<AgentEvent, { type: "ha
 /** The whole behaviour of the overlay: what it shows after each thing that happens. */
 export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
   if (isUiAction(input)) return letGoOfPicture(reduceUi(state, input));
+  if (input.type === "live_voice") return reduceLiveVoice(state, input);
+  if (input.type === "voice_intent") return { ...state, liveVoice: { ...state.liveVoice, note: intentNote(input) } };
+  if (input.type === "voice_request") return state; // the controller submits it, as typed text
   if (input.type === "heard") return reduceHeard(state, input);
   if (input.type === "hands") return letGoOfPicture(reduceHands(state, input));
   // The bar takes clicks again before a question or an ending is shown.
@@ -554,4 +581,17 @@ function closeStaleConfirm(before: ConfirmRequest | null, state: OverlayState): 
   const view = returnTo !== null && state.phase !== "idle" ? returnTo : state.view;
   if (state.confirm === null && view === state.view) return state;
   return { ...state, confirm: null, view };
+}
+
+function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type: "live_voice" }>): OverlayState {
+  // What the bridge says, even in Private mode: a line that says on while Private is chosen must show it is on.
+  const { on } = event;
+  return { ...state, liveVoice: { on, connected: on && event.connected, spentUsd: event.spent_usd, note: event.reason } };
+}
+
+/** What was heard and done, as the bar shows it: the user's words, then what voice did with them. */
+function intentNote(event: Extract<AgentEvent, { type: "voice_intent" }>): string {
+  const heard = event.heard === "" ? "" : `Heard "${event.heard}": `;
+  const what = event.text === "" ? event.intent : `${event.intent} "${event.text}"`;
+  return `${heard}${what}${event.done ? "" : ` (not done: ${event.note})`}`;
 }

@@ -458,3 +458,87 @@ describe("private mode with no app picked", () => {
     expect(transport.sent).toEqual([{ type: "start", task: "t1", text: "Export this report", mode: "act", ui: ["confirm_picture"] }]);
   });
 });
+
+describe("cloud voice", () => {
+  const on = (fields: Partial<{ on: boolean; connected: boolean; spent_usd: number; reason: string }> = {}): void =>
+    transport.deliver({ type: "live_voice", on: true, connected: false, spent_usd: 0, reason: "", ...fields });
+
+  it("is off until the bridge says it is on, and the switch asks for the opposite of what is shown", () => {
+    expect(last().liveVoice.on).toBe(false);
+    controller.handle({ type: "toggleLiveVoice" });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true });
+    expect(last().liveVoice.on).toBe(false);
+    on();
+    controller.handle({ type: "toggleLiveVoice" });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+  });
+
+  it("submits a spoken task exactly as a typed one", () => {
+    on();
+    transport.deliver({ type: "voice_request", text: "Open the calculator", heard: "open the calculator", submit: true });
+    expect(transport.sent.at(-1)).toEqual({ type: "start", task: "t1", text: "Open the calculator", mode: "act", ui: ["confirm_picture"] });
+  });
+
+  it("starts no spoken task while one runs", () => {
+    start();
+    const sent = transport.sent.length;
+    transport.deliver({ type: "voice_request", text: "Delete everything", heard: "delete everything", submit: true });
+    expect(transport.sent.length).toBe(sent);
+  });
+
+  it("shows what was heard and what voice did with it", () => {
+    on();
+    transport.deliver({ type: "voice_intent", intent: "resume", text: "", heard: "go on", done: false, note: "only a spoken pause" });
+    expect(last().liveVoice.note).toBe('Heard "go on": resume (not done: only a spoken pause)');
+  });
+
+  it("stays on when a task ends", () => {
+    on();
+    start();
+    controller.handle({ type: "stop" });
+    expect(last().liveVoice.on).toBe(true);
+  });
+
+  const toPrivate = (): void =>
+    controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "app", app: "Notes" } } });
+
+  it("Private mode asks the bridge to turn it off, and shows it on until the bridge says it is off", () => {
+    on();
+    toPrivate();
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+    expect(last().liveVoice.on).toBe(true);
+    transport.deliver({ type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "" });
+    expect(last().liveVoice.on).toBe(false);
+  });
+
+  it("cannot be turned on in Private mode or while a task runs, and can always be turned off", () => {
+    toPrivate();
+    controller.handle({ type: "toggleLiveVoice" });
+    expect(transport.sent.some((c) => c.type === "set_live_voice")).toBe(false);
+    controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" } } });
+    start();
+    controller.handle({ type: "toggleLiveVoice" });
+    expect(transport.sent.some((c) => c.type === "set_live_voice")).toBe(false);
+    on();
+    controller.handle({ type: "toggleLiveVoice" });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+  });
+
+  it("takes no spoken task while it is off or in Private mode", () => {
+    transport.deliver({ type: "voice_request", text: "open the calculator", heard: "open the calculator", submit: true });
+    expect(transport.sent).toEqual([]);
+    on();
+    toPrivate();
+    const sent = transport.sent.length;
+    transport.deliver({ type: "voice_request", text: "open the calculator", heard: "open the calculator", submit: true });
+    expect(transport.sent.length).toBe(sent);
+  });
+
+  it("puts a spoken task it may not run by itself in the box for Run", () => {
+    on();
+    transport.deliver({ type: "voice_request", text: "open the calculator for me", heard: "open the calculator for me", submit: false });
+    expect(transport.sent.some((c) => c.type === "start")).toBe(false);
+    expect(last().phase).toBe("prompt");
+    expect(last().draft).toBe("open the calculator for me");
+  });
+});

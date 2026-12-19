@@ -7,6 +7,10 @@ dependencies = []
 
 [project.optional-dependencies]
 mcp = ["mcp>=1.2,<2"]  # mcp 2 renames FastMCP, which mcp_server.py imports.
+# Cloud live voice (live_gemini.py); off unless the user turns it on.
+live = ["websockets>=13,<17"]
+# Short spoken commands told on this machine (local_words.py); the model files are not fetched by the bridge.
+local-words = ["sherpa-onnx>=1.12", "numpy"]
 # Pillow reads the window pictures for local checks; the bundled runtime has it through computer-use.
 dev = ["pytest>=8", "pytest-asyncio>=0.24", "pillow>=12.3,<13"]
 # The local model's backends (docs/local-model.md); none is installed by default.

@@ -61,3 +61,10 @@ describe("routeRemote", () => {
     expect(routeRemote({ type: "teleport" } as never, initialState())).toEqual([]);
   });
 });
+
+describe("cloud voice and remote requests", () => {
+  it("no remote request turns cloud voice on", () => {
+    const request = { type: "set_live_voice", on: true } as unknown as Parameters<typeof routeRemote>[0];
+    expect(routeRemote(request, initialState())).toEqual([]);
+  });
+});

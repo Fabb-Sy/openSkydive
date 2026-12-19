@@ -66,6 +66,24 @@ def user_input(reason: str) -> Signal:
     return Signal("user_input", Action.PAUSE, USER_INPUT_PRIORITY, reason)
 
 
+VOICE_SOFT = "voice_soft"  # held while the user speaks, let go when the reply asks for no pause
+VOICE = "voice"  # a pause the user asked for aloud
+VOICE_HOLDS = (VOICE_SOFT, VOICE)  # the only holds voice may clear
+
+
+def voice_soft_hold() -> Signal:
+    return Signal(VOICE_SOFT, Action.PAUSE, BUTTON_PRIORITY, "Listening")
+
+
+def voice_pause() -> Signal:
+    return Signal(VOICE, Action.PAUSE, BUTTON_PRIORITY, "Paused by voice")
+
+
+def voice_resume() -> Signal:
+    # Clears only a hold voice made: never one from the pause button, your hands, a stop or a question.
+    return Signal(VOICE, Action.RESUME, BUTTON_PRIORITY)
+
+
 def stop() -> Signal:
     return Signal("stop", Action.STOP, STOP_PRIORITY)
 
@@ -104,6 +122,11 @@ class Arbiter:
         return self._hold is not None
 
     @property
+    def holder(self) -> str | None:
+        """The source of the hold in force, or None."""
+        return None if self._hold is None else self._hold.source
+
+    @property
     def free(self) -> bool:
         """Whether a step would be let through now."""
         return self._hold is None and not self._stopped
@@ -118,10 +141,24 @@ class Arbiter:
                 self.epoch += 1
                 return True
             case Action.PAUSE:
-                if not running or self._stopped or self._hold is not None:
+                if not running or self._stopped:
                     return False
                 if signal.source == "user_input" and self._confirming():
                     return False
+                if self._hold is not None:
+                    # Only voice's holds give way. The hold kept while the user speaks yields to any other pause (your
+                    # hands, the button, a spoken pause); a spoken pause yields to your hands and the button. That one
+                    # then holds, and nothing voice does lets it go.
+                    if self._hold.source == VOICE_SOFT:
+                        gives_way = signal.source != VOICE_SOFT
+                    else:
+                        gives_way = self._hold.source == VOICE and signal.source not in VOICE_HOLDS
+                    if not gives_way:
+                        return False
+                    self._hold = signal
+                    self.epoch += 1
+                    self._say("paused", reason=signal.reason, resumable=True)
+                    return True
                 self._hold = signal
                 self._free.clear()
                 self._held.set()
@@ -135,13 +172,27 @@ class Arbiter:
             case Action.RESUME:
                 if not running or self._stopped or self._hold is None or signal.priority < self._hold.priority:
                     return False
+                if signal.source == VOICE and self._hold.source not in VOICE_HOLDS:
+                    return False
                 self._say("resumed")
-                self._on_resume()
+                if signal.source != VOICE:  # a spoken resume gives no grace: input around it is still yours
+                    self._on_resume()
                 self._hold = None
                 self._free.set()
                 self._held.clear()
                 return True
         return False
+
+    def let_go_of_speaking(self) -> bool:
+        """End the hold kept while the user spoke, and only that one. Not a resume: nothing hands the desk back as
+        if Resume had been pressed (no grace for input around it)."""
+        if self._stopped or self._hold is None or self._hold.source != VOICE_SOFT:
+            return False
+        self._say("resumed")
+        self._hold = None
+        self._free.set()
+        self._held.clear()
+        return True
 
     async def admit(self) -> None:
         """Wait until nothing holds the run, also if it was held again before this waiter woke."""

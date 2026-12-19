@@ -479,3 +479,9 @@ body {
 .welcome .key-row input { flex: 1; font: inherit; font-size: 13px; padding: 7px 10px; border: 1px solid #cfd3da; border-radius: 7px; background: #fff; }
 .welcome kbd { font: inherit; font-weight: 600; padding: 1px 6px; border: 1px solid #cfd3da; border-bottom-width: 2px; border-radius: 5px; background: #fff; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* Cloud voice: loud on purpose while speech and the screen leave the machine. */
+.cloud-switch[aria-pressed="true"] { color: #fff; background: #c2410c; border-color: #fb923c; }
+.cloud-note { margin: 0; font-size: 13px; color: var(--meta); }
+.cloud-note[data-on="true"] { color: #fff; background: #c2410c; border-radius: 6px; padding: 4px 8px; font-weight: 600; }
+.cloud-badge { flex: none; font-size: 12px; font-weight: 700; color: #fff; background: #c2410c; border-radius: 999px; padding: 2px 8px; }

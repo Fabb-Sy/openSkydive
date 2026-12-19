@@ -68,6 +68,15 @@ impl Agent {
         }
     }
 
+    /// Gives a line to the bridge that runs now, if one does; starts none. For news the core alone has, such as
+    /// Private mode being chosen while a task keeps the old bridge.
+    pub fn tell_if_running(&self, line: &str) {
+        let mut running = self.running.lock().unwrap();
+        if let Some(started) = running.as_mut().filter(|r| r.alive.load(Ordering::SeqCst)) {
+            let _ = started.backend.send(line);
+        }
+    }
+
     /// True while a task the bridge was given has not ended.
     pub fn is_busy(&self) -> bool {
         self.tracker.lock().unwrap().is_busy()

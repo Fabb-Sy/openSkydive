@@ -77,6 +77,36 @@ def _desktop(args) -> Desktop:
     return ComputerUseDesktop()
 
 
+def _live_voice(args):
+    """Cloud voice, built when the user turns it on: None without a Gemini key (the switch then says so), and the
+    demo never has it. The key stays in the environment; only the backend reads it, per connection."""
+    from . import live_gemini
+
+    if args.fake or not live_gemini.available(os.environ):
+        return None
+    from pathlib import Path
+
+    from .app_link import mcp_file
+    from .live_voice import Ledger, LiveVoice
+    from .local_words import default_spotter
+    from .speech_detect import default_detector
+    from .run_log import RunLog, folder
+
+    def build(hands, emit):
+        log: list[RunLog] = []
+
+        def mark(event, **fields):  # no run log file until cloud voice does something: off is inert
+            if not log:
+                log.append(RunLog.start(folder(os.environ)))
+            log[0].mark(event, **fields)
+
+        ledger = Ledger(mcp_file(os.environ, sys.platform, Path.home()).parent / "live-voice-spend.jsonl")
+        return LiveVoice(lambda: live_gemini.GeminiLive(os.environ), hands, emit, mark, ledger=ledger,
+                         spotter=default_spotter, detector=default_detector())
+
+    return build
+
+
 def _hands_off(args) -> HandsOff | None:
     """Pause when you use the mouse or keyboard; on unless the app says otherwise, off for the demo."""
     if args.fake or os.environ.get(PAUSE_VARIABLE, "1").strip() == "0":
@@ -95,6 +125,7 @@ async def _run(args, redactor: Redactor) -> None:
 
     agent = _agent(args)
     desktop = _desktop(args)
+    live_voice = _live_voice(args)
     session = Session(
         agent,
         write,
@@ -106,7 +137,11 @@ async def _run(args, redactor: Redactor) -> None:
         scope=_scope(args),
         foreground=None if args.fake else desktop_foreground(),
         on_app_gone=lambda: end_within(CLOSE_SECONDS),
+        live_voice=live_voice,
     )
+    if live_voice is not None:
+        # A new bridge starts with cloud voice off: the overlay's switch shows what this one says, not the last one.
+        write(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": ""}))
     try:
         await serve(stdin_reader(), session, on_input_end=lambda: end_within(CLOSE_SECONDS))
     finally:

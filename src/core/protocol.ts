@@ -60,7 +60,19 @@ export type AgentEvent =
    * before its next step, and any question then open was withdrawn, answered no; `read` once the agent has it;
    * `not_taken` when this agent cannot change course mid-task, and the task goes on as it was.
    */
-  | { type: "steer"; task: string; state: SteerState };
+  | { type: "steer"; task: string; state: SteerState }
+  /**
+   * Cloud voice: whether it is on, connected, what it has cost so far, and why it changed when it was not asked to
+   * (Private mode, no key, the cost cap). Not tied to a task.
+   */
+  | { type: "live_voice"; on: boolean; connected: boolean; spent_usd: number; reason: string }
+  /** What cloud voice heard and did: the intent, the model's words for it and the transcript of the user. */
+  | { type: "voice_intent"; intent: string; text: string; heard: string; done: boolean; note: string }
+  /**
+   * A task the user asked for aloud, in their words: `submit` runs it exactly as if typed; otherwise it waits in the
+   * input box for the person to press Run.
+   */
+  | { type: "voice_request"; text: string; heard: string; submit: boolean };
 
 export type HandsState = "busy" | "free";
 export type SteerState = "taken" | "read" | "not_taken";
@@ -92,7 +104,9 @@ export type AgentCommand =
   | { type: "set_mode"; mode: Mode }
   | { type: "keys_ready"; task: string }
   /** The core's answer to a `hands` busy: ok once the bar lets clicks through and Esc stops the task. */
-  | { type: "hands_ready"; task: string; agreement: string; ok: boolean };
+  | { type: "hands_ready"; task: string; agreement: string; ok: boolean }
+  /** Cloud voice on or off: only the panel's switch sends it. */
+  | { type: "set_live_voice"; on: boolean };
 
 type FieldKind = "string" | "number" | "boolean";
 type EventType = AgentEvent["type"];
@@ -123,6 +137,9 @@ const EVENT_FIELDS: Record<EventType, Record<string, FieldKind>> = {
   failed: { task: "string", reason: "string", detail: "string" },
   stopped: { task: "string" },
   steer: { task: "string", state: "string" },
+  live_voice: { on: "boolean", connected: "boolean", spent_usd: "number", reason: "string" },
+  voice_intent: { intent: "string", text: "string", heard: "string", done: "boolean", note: "string" },
+  voice_request: { text: "string", heard: "string", submit: "boolean" },
 };
 
 export const EVENT_TYPES = Object.keys(EVENT_FIELDS) as EventType[];

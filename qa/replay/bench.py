@@ -42,7 +42,9 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "bridge"))
 sys.path.insert(0, str(HERE))
 
-from openskydive_bridge.arbiter import BUTTON_PRIORITY, Action, Signal  # noqa: E402
+from openskydive_bridge.arbiter import BUTTON_PRIORITY, VOICE_SOFT, Action, Signal, voice_soft_hold  # noqa: E402
+from openskydive_bridge.live_port import LiveEvent  # noqa: E402
+from openskydive_bridge.live_voice import LiveVoice, VoiceHands  # noqa: E402
 from openskydive_bridge.authorizer import agreed_click  # noqa: E402
 from openskydive_bridge.locate_model import Located  # noqa: E402
 from openskydive_bridge.run_log import RunLog  # noqa: E402
@@ -96,6 +98,52 @@ def onset(path: Path, threshold_db: float = -35.0) -> list[tuple[float, float]]:
     if begun is not None:
         spans.append((float(begun), float(len(loud) * BLOCK_MS)))
     return spans
+
+
+def first_sound_ms(path: Path, level: int = 300) -> float:
+    """Where the voice really starts in a WAV file: the first sample above ``level`` (about -40 dBFS). The truth the
+    live detector is measured against, so the recording needs quiet before the speech."""
+    with wave.open(str(path), "rb") as audio:
+        rate, channels = audio.getframerate(), audio.getnchannels()
+        samples = memoryview(audio.readframes(audio.getnframes())).cast("h")
+    for i, value in enumerate(samples):
+        if abs(value) > level:
+            return (i // channels) / rate * 1000
+    raise ValueError(f"{path}: no sound above {level}")
+
+
+class SilentModel:
+    """The live model, as far as the hands care: it hears the turn and answers after ``reply_ms`` with no intent, so
+    the hands go on again. Free and offline: what is measured is the local detector and the hold."""
+
+    name = "silent"
+
+    def __init__(self, reply_ms: float):
+        self._reply_ms = reply_ms
+        self._on = None
+
+    async def open(self, instructions, tools, on_event):
+        self._on = on_event
+
+    async def context(self, summary): pass
+
+    async def speech_start(self): pass
+
+    async def audio(self, pcm): pass
+
+    async def speech_end(self):
+        async def reply():
+            await asyncio.sleep(self._reply_ms / 1000)
+            await self._on(LiveEvent("turn_done"))
+        asyncio.ensure_future(reply())
+
+    async def frame(self, jpeg): pass
+
+    async def note(self, text): pass
+
+    async def tool_result(self, call_id, name, result): pass
+
+    async def close(self): pass
 
 
 # --- the screen: a board that answers clicks ---------------------------------------------------------------------
@@ -205,6 +253,11 @@ async def run(args, out: Path) -> dict:
         clicked = agreed_click(arguments["code"])
         assert clicked is not None and clicked[0] == APP
         sent.append(time.monotonic())
+        if getattr(args, "deliver", None) is not None:  # voice_click_real.py: the click also goes to a real driver
+            cut = await args.deliver(clicked[1], clicked[2], held=authorizer.held)
+            if cut is not None:  # the product's path cut it (code_loop.limited): as the toolkit reports a Cut
+                authorizer.step_ended("tool_result", GLOBAL)
+                return SimpleNamespace(isError=True, content=[{"type": "text", "text": cut}])
         game.click(clicked[1], clicked[2])
         authorizer.step_ended("tool_result", GLOBAL)
         return SimpleNamespace(isError=False, content=[])
@@ -224,6 +277,37 @@ async def run(args, out: Path) -> dict:
     started = log.now()
     signal_at: list[float] = []
 
+    async def live():
+        """--detector live: the WAV goes to LiveVoice 20 ms at a time, in real time, as a microphone would give it;
+        its own detector holds the hands."""
+        def soft_hold():
+            held = arbiter.signal(voice_soft_hold())
+            if held:
+                signal_at.append(time.monotonic())
+                log.mark("signal", action="pause", source=VOICE_SOFT)
+            return held
+
+        hands = VoiceHands(running=lambda: True, status=lambda: "a task is running", pause=lambda: False,
+                           resume=lambda: False, stop=asyncio.sleep, steer=lambda text: False, soft_hold=soft_hold,
+                           release_soft_hold=arbiter.let_go_of_speaking)
+        make = getattr(args, "make_detector", None)  # voice_click_real.py: the bridge's own default_detector()
+        voice = LiveVoice(lambda: SilentModel(args.reply_ms), hands, lambda event: None, log.mark,
+                          detector=make() if make is not None else None)
+        voice.turn_on()
+        truth = args.audio_at * 1000 + first_sound_ms(args.audio)
+        truth_at.append(started + truth / 1000)  # on time.monotonic, as the clicks
+        log.mark("speech", start_ms=round(truth, 1), end_ms=round(truth + 300, 1), source="audio")
+        with wave.open(str(args.audio), "rb") as audio:
+            if (audio.getframerate(), audio.getsampwidth(), audio.getnchannels()) != (16000, 2, 1):
+                raise SystemExit("--detector live reads 16 kHz mono 16-bit WAV files")
+            pcm = audio.readframes(audio.getnframes())
+        step = 640  # 20 ms
+        await asyncio.sleep(max(0.0, args.audio_at - (log.now() - started)))
+        t0 = log.now()
+        for n, i in enumerate(range(0, len(pcm), step)):
+            await voice.listen(pcm[i:i + step])
+            await asyncio.sleep(max(0.0, t0 + (n + 1) * 0.02 - log.now()))
+
     async def voice():
         for start_ms, end_ms in speech:
             log.mark("speech", start_ms=round(start_ms, 1), end_ms=round(end_ms, 1),
@@ -236,7 +320,8 @@ async def run(args, out: Path) -> dict:
         arbiter.signal(Signal(VOICE_SOURCE, Action.PAUSE, BUTTON_PRIORITY, "You started speaking"))
         log.mark("signal", action="pause", source=VOICE_SOURCE)
 
-    talking = asyncio.ensure_future(voice())
+    truth_at: list[float] = []
+    talking = asyncio.ensure_future(live() if args.detector == "live" else voice())
     began = time.monotonic()
     done = await tool({"app": APP, "target": "the lit cell", "region": list(AREA), "max_clicks": args.max_clicks,
                        "max_seconds": args.seconds})
@@ -244,7 +329,7 @@ async def run(args, out: Path) -> dict:
     talking.cancel()
     log.mark("watch_and_click", clicks=done.clicks, ended=done.ended)
     log.mark("run_ended", result=done.ended)
-    return summarize(args, game, done, sent, signal_at, began, ended, path, out)
+    return summarize(args, game, done, sent, signal_at, began, ended, path, out, truth_at)
 
 
 def _pct(values: list[float], q: float) -> float | None:
@@ -254,7 +339,7 @@ def _pct(values: list[float], q: float) -> float | None:
     return round(ordered[min(len(ordered) - 1, int(q * len(ordered)))], 1)
 
 
-def summarize(args, game, done, sent, signal_at, began, ended, path: Path, out: Path) -> dict:
+def summarize(args, game, done, sent, signal_at, began, ended, path: Path, out: Path, truth_at=()) -> dict:
     cycles = done.record.get("cycles", [])
     first = sent[0] if sent else began
     last = sent[-1] if sent else began
@@ -286,8 +371,18 @@ def summarize(args, game, done, sent, signal_at, began, ended, path: Path, out: 
             "clicks_sent_after_pause": len(after),
             "last_click_after_pause_ms": round((after[-1] - at) * 1000, 1) if after else 0.0,
             "loop_ended_after_pause_ms": round((ended - at) * 1000, 1),
-            "detector": "loudness stand-in, 3 x 20 ms blocks" if args.audio else "none (--speech-at: the moment given)",
+            "detector": ("live: LiveVoice's speech_detect, 20 ms blocks fed in real time" if args.detector == "live"
+                         else "loudness stand-in, 3 x 20 ms blocks" if args.audio else "none (--speech-at: the moment given)"),
         }
+        if truth_at:  # the true first sound, on the same clock as the clicks
+            onset = truth_at[0]
+            late = [t for t in sent if t > onset]
+            result["voice"].update({
+                "onset_to_hold_ms": round((at - onset) * 1000, 1),
+                "onset_to_last_click_ms": round((late[-1] - onset) * 1000, 1) if late else 0.0,
+                "onset_to_loop_end_ms": round((ended - onset) * 1000, 1),
+                "clicks_after_onset": len(late),
+            })
     (out / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     row = clock_rows.row(clock_rows.load(path))
     (out / "clock.svg").write_text(clock_rows.svg(row, f"replay bench, seed {args.seed}"), encoding="utf-8")
@@ -320,6 +415,9 @@ def main(argv=None) -> dict:
     parser.add_argument("--threshold-db", type=float, default=-35.0, help="loudness stand-in's threshold, dBFS")
     parser.add_argument("--speech-at", type=float, help="instead of --audio: speech starts this many seconds in")
     parser.add_argument("--speech-ms", type=float, default=800.0, help="with --speech-at: how long it lasts")
+    parser.add_argument("--detector", choices=("stand-in", "live"), default="stand-in",
+                        help="live: the WAV goes through LiveVoice's own detector in real time (needs --audio)")
+    parser.add_argument("--reply-ms", type=float, default=800.0, help="--detector live: when the silent model answers")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
     out = args.out or HERE / "results" / time.strftime("%Y%m%d-%H%M%S")
