@@ -312,10 +312,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      # The app starts the bridge from bridge/.venv; the scripted agent needs nothing more than the bridge itself.
+      # The app starts the bridge from bridge/.venv. The smoke script imports the bridge's remote control, which
+      # imports Pillow (local_status -> watch_area): dev brings it.
       - run: |
           python -m venv bridge/.venv
-          bridge/.venv/bin/python -m pip install --quiet -e bridge
+          bridge/.venv/bin/python -m pip install --quiet -e "bridge[dev]"
       - name: Smoke test's own checks, offline
         run: bridge/.venv/bin/python qa/linux-smoke/selftest_smoke.py
       - name: Smoke test
