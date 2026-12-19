@@ -24,7 +24,7 @@ jobs:
       - run: |
           apt-get install -y -qq --no-install-recommends libx11-dev libxext-dev libxcomposite-dev libxdamage-dev \
             python3-gi gir1.2-atspi-2.0 at-spi2-core xvfb openbox dbus-x11 xauth xdotool libxtst6 libxss1 \
-            gnome-calculator x11-utils fonts-noto-cjk fonts-dejavu-core python3-venv python3-dev
+            gnome-calculator x11-utils fonts-noto-cjk fonts-dejavu-core fonts-noto-core fonts-cantarell fonts-ubuntu fonts-liberation python3-venv python3-dev
           cp "$(command -v uv)" /usr/local/bin/uv
           mkdir /tmp/demo
           cp -r bridge scripts qa /tmp/demo/

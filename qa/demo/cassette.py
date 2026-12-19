@@ -50,7 +50,7 @@ def fingerprint(req):
             for part in msg["content"] if isinstance(msg["content"], list) else [msg["content"]]:
                 value = json.dumps(part, sort_keys=True)
                 print("tool part", i, len(value), hashlib.sha256(value.encode()).hexdigest()[:12],
-                      part.get("pixels") if isinstance(part, dict) else None, flush=True)
+                      part.get("pixels") if isinstance(part, dict) else re.findall(r"Image: window (\d+x\d+) px", value), flush=True)
     return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
