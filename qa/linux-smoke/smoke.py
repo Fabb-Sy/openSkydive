@@ -12,7 +12,8 @@ not judged, and the bar is called up with its shortcut and the task begun again.
   each where ring.rs puts it on the screen: top and bottom the full width, the sides the height between them, all
   RING_PX (6) px thin at a scale of 1;
 - the pointer at the middle of each strip lands in the window that was there before the ring showed (the maximized
-  xterm the CI job starts), not in the strip; no window at all there fails, it does not count as going through;
+  xterm the CI job starts), not in the strip; no window at all there fails, it does not count as going through, and
+  so does a pointer that is not where it was sent, before or after the ring showed;
 - the ring goes away once the task is finished;
 - the app wrote no Rust panic to its output.
 The bar's height is printed but not judged: the bar is known to be cut off on Linux, which is being fixed apart.
@@ -77,15 +78,17 @@ def middles(width: int, height: int) -> list[tuple[int, int]]:
     return [(x + w // 2, y + h // 2) for x, y, w, h in edges(width, height)]
 
 
-def under_points(x: "ring.X", points: list[tuple[int, int]]) -> list[int]:
-    """The child of the root under the pointer at each point (0: none), the pointer put back after."""
+def under_points(x: "ring.X", points: list[tuple[int, int]]) -> list[int | None]:
+    """The child of the root under the pointer at each point (0: none; None: the pointer did not get there, so what
+    is under it says nothing about that point), the pointer put back after."""
     _, back_x, back_y = x.pointer()
     found = []
     try:
         for px, py in points:
             x.move(px, py)
             time.sleep(0.2)
-            found.append(x.pointer()[0])
+            child, at_x, at_y = x.pointer()
+            found.append(child if (at_x, at_y) == (px, py) else None)
     finally:
         x.move(back_x, back_y)
     return found
@@ -101,14 +104,20 @@ def placed(windows: list[dict], width: int, height: int) -> list[tuple[bool, str
 
 def through(x: "ring.X", before: list[int], width: int, height: int) -> list[tuple[bool, str]]:
     """The pointer at the middle of each strip lands in the window that was there before the ring showed."""
+    points = middles(width, height)
+    if None in before:
+        return [(False, f"the pointer did not reach the strips' places {points} before the ring showed ({before}): "
+                        "what was under them is not known")]
     if not all(before):
         return [(False, f"no window under the strips' places before the ring showed ({before}): nothing to land in, "
                         "so going through cannot be told apart from landing nowhere")]
-    now = under_points(x, middles(width, height))
+    now = under_points(x, points)
     names = ("top", "bottom", "left", "right")
-    return [(was == got, f"{name} strip: the pointer at its middle lands in window {got:#x} "
+    return [(False, f"{name} strip: the pointer did not reach its middle {point}, so where it lands is not known")
+            if got is None else
+            (was == got, f"{name} strip: the pointer at its middle lands in window {got:#x} "
                          f"(want {was:#x}, the window there before the ring)")
-            for name, was, got in zip(names, before, now)]
+            for name, point, was, got in zip(names, points, before, now)]
 
 
 def checks(windows: list[dict]) -> list[tuple[bool, str]]:

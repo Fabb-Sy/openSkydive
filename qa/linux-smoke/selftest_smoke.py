@@ -18,17 +18,19 @@ def check(name, cond, detail=""):
 
 
 class FakeX:
-    """The pointer lands in whatever `under(x, y)` says: a window id, or 0 for none."""
+    """The pointer lands in whatever `under(x, y)` says: a window id, or 0 for none. With stuck=True a move does
+    nothing, as when the fake motion is lost."""
 
-    def __init__(self, under):
-        self.under, self.at = under, (0, 0)
+    def __init__(self, under, stuck=False):
+        self.under, self.at, self.stuck = under, (0, 0), stuck
         self.root = 1
 
     def pointer(self):
         return self.under(*self.at), *self.at
 
     def move(self, px, py):
-        self.at = (px, py)
+        if not self.stuck:
+            self.at = (px, py)
 
 
 def strip(x, y, w, h):
@@ -55,6 +57,16 @@ def main():
           not any(ok for ok, _ in smoke.through(FakeX(lambda x, y: 0), [0] * 4, W, H)))
     check("no window under the pointer with the ring up fails",
           not all(ok for ok, _ in smoke.through(FakeX(lambda x, y: 0), [xterm] * 4, W, H)))
+    stuck = FakeX(lambda x, y: xterm, stuck=True)
+    stuck.at = (960, 540)
+    before = smoke.under_points(stuck, smoke.middles(W, H))
+    check("a pointer that never reaches the strips fails, though the same window is under it before and after",
+          not any(ok for ok, _ in smoke.through(stuck, before, W, H)))
+    late = FakeX(lambda x, y: xterm)
+    before = smoke.under_points(late, smoke.middles(W, H))
+    late.stuck = True
+    check("a pointer that stops moving once the ring shows fails",
+          not any(ok for ok, _ in smoke.through(late, before, W, H)))
     fake = FakeX(lambda x, y: xterm)
     fake.at = (5, 5)
     smoke.under_points(fake, smoke.middles(W, H))
