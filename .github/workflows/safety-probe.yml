@@ -23,3 +23,38 @@ jobs:
             openbox &
             sleep 1
             bridge/.venv/bin/python -u qa/live/safety_x11.py'
+  esc-esc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Linux build packages, Xvfb, openbox
+        run: |
+          sudo apt-get update -qq
+          xargs -a scripts/linux-packages.txt sudo apt-get install -y -qq
+          sudo apt-get install -y -qq xvfb openbox dbus-x11 xdotool
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+      # As `tauri build` does: the overlay comes from dist, not from a dev server.
+      - run: cargo build --features tauri/custom-protocol
+        working-directory: src-tauri
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: |
+          python -m venv bridge/.venv
+          bridge/.venv/bin/python -m pip install --quiet -e "bridge[dev]" numpy
+      - run: |
+          xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- sh -c \
+            'openbox & sleep 1; bridge/.venv/bin/python qa/linux-remote-start/check.py \
+              --check-escape --app src-tauri/target/debug/openskydive --out "$RUNNER_TEMP/linux-remote-start"'

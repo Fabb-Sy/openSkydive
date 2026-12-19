@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import os
 import queue
-import re
 import subprocess
 import sys
 import tempfile
@@ -72,6 +71,17 @@ def session(out, label, replies, delay=0):
         model.close()
 
 
+def stop(b):
+    b.send(dict(type="stop", task=TASK))
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        _, e = event(b, .1)
+        if e.get("type") in ENDINGS:
+            require(e["type"] == "stopped" and e.get("task") == TASK, "stop did not end this task")
+            return
+    raise RuntimeError("no stopped event")
+
+
 def takeover(out, device, args):
     with session(out, device, [text_reply("Done.")], delay=10) as (b, model):
         deadline = time.monotonic() + 30
@@ -87,7 +97,7 @@ def takeover(out, device, args):
                 require(e.get("reason") == "Paused: you used the mouse or keyboard"
                         and 0 <= stamp - sent <= 1, f"{device}: missed, early or unrelated pause")
                 print(f"PASS {device} paused in {stamp - sent:.3f}s", flush=True)
-                b.send(dict(type="stop", task=TASK))
+                stop(b)
                 return
             require(e.get("type") not in ENDINGS, f"{device}: ended before pause")
         raise RuntimeError(f"{device}: no pause")
@@ -121,6 +131,8 @@ def typing(out, label, allow=None):
                     if kind == "confirm":
                         require(not asked and allow is not None and PAY in e["question"] and not received(),
                                 f"{label}: unexpected question or typed before permission")
+                        time.sleep(.5)
+                        require(path.stat().st_size == 0, "input while awaiting consent")
                         asked = True
                         b.send(dict(type="answer", task=TASK, id=e["id"], allow=allow))
                     if cut and not at_cut and received():
@@ -141,8 +153,10 @@ def typing(out, label, allow=None):
                     time.sleep(.6)
                     require(received() == value, f"{label}: typing continued")
                     if label == "pause":
-                        b.send(dict(type="stop", task=TASK))
+                        stop(b)
                 else:
+                    if allow is False:
+                        require(path.stat().st_size == 0, "input after refusal")
                     require(kind == "done" and asked == (allow is not None)
                             and value == ("" if allow is False else text),
                             f"{label}: {kind}, asked={asked}, length={len(value)}")
@@ -153,12 +167,11 @@ def typing(out, label, allow=None):
 
 
 def main():
-    display = os.environ.get("DISPLAY", "")
-    require(sys.platform == "linux" and re.fullmatch(r":\d+", display) and
-            subprocess.run(["pgrep", "-f", f"^(/usr/bin/)?Xvfb {display} "], stdout=subprocess.DEVNULL).returncode == 0,
-            "a private Xvfb display is required")
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from isolated_x11 import require_test_display
+    require_test_display()
     for key in list(os.environ):
-        if key.endswith("_API_KEY") or key.startswith(("OPENSKYDIVE_", "QA_")):
+        if key.startswith(("OPENSKYDIVE_", "QA_")):
             del os.environ[key]
     os.environ.update(OPENSKYDIVE_AGENT="jiuwen", NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost")
     with tempfile.TemporaryDirectory() as d:
