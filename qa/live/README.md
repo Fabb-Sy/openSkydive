@@ -181,3 +181,27 @@ timing and token usage, never request bodies or headers.
 `summary.md` / `summary.json`, `proxy.jsonl` (one line per model call), `tasks/` (`runs.jsonl`, events per run,
 Calculator trees before/after), and `qally-runs/`: one QAlly run record (`qally.run/1`) per run with evidence
 hashes. If a QAlly checkout is at `~/Projects/qally` (or `QALLY_HOME`), the summary schema-checks those records.
+
+## Linux safety checks
+
+In the `linux-remote-start` job, a private Xvfb and session bus keep the test input away from a real desktop.
+The checks strip API keys and use the local scripted model from `bridge/tests/jiuwen_stand_ins.py`.
+The actual bridge, jiuwen, driver and safety checks run against a temporary GTK text field.
+
+- During a model wait, a mouse move and a key press must each pause their own task within one second.
+- A step called “Pay the invoice” only types four digits into the test field. It must ask first.
+  Refusal must leave the entire input log empty. Approval must type the digits. A neutral control must type without asking.
+- Pause and Stop each have to land during a 190-character entry. At most five more characters may arrive,
+  the entry must remain incomplete, and its length must then stay fixed.
+- A separate run uses the built app in demo mode. A single Escape must leave the MCP task working for over a
+  second. Two quick presses must stop it within 1.5 seconds.
+
+With the Linux dependencies from `.github/workflows/tests.yml`, run `scripts/setup-agent.sh` and build the app
+as in that job. Run each command from the repository root.
+
+```sh
+xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- sh -ec \
+  'openbox & sleep 1; bridge/.venv/bin/python qa/live/safety_x11.py'
+xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- sh -ec \
+  'openbox & sleep 1; bridge/.venv/bin/python qa/linux-remote-start/check.py --check-escape --app src-tauri/target/debug/openskydive'
+```

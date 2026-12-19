@@ -57,6 +57,9 @@ request can merge:
 | `bridge` | `pytest` in `bridge` | `bridge/.venv/bin/python -m pytest bridge/tests/test_gate.py -q` |
 | `actionlint` | the workflow files in `.github/workflows` | CI only |
 
+`linux-remote-start` also exercises [takeover, typing interruption, payment consent and Esc Esc](qa/live/README.md#linux-safety-checks)
+in isolated Xvfb sessions. These checks use scripted replies and skip documentation-only pull requests.
+
 `overlay-macos` also runs `qa/overlay-webkit/run.sh`: the bar's picture questions in Apple's WebKit, in a page
 that is never on screen (no model, no input). Run it yourself on a Mac when you change `src/ui/view.ts`.
 

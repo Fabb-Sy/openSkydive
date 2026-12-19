@@ -5,7 +5,8 @@
 
 WebKitGTK runs the bar's page only once its window is first shown, so a request the core sent the page before then
 was lost and the client waited in vain (NoAnswer). The app starts in demo mode (OPENSKYDIVE_FAKE=1) with its settings
-and data in a temporary folder and the MCP link on; no model or key. Only --check-escape sends input, two Escape presses on Xvfb. Exits 0 when the task begins
+and data in a temporary folder and the MCP link on; no model or key. With --check-escape the test sends a single Escape and then a pair on Xvfb.
+The default invocation exits 0 when the task begins
 within 5 s, as long as the MCP server's client waits (remote_control.ACCEPT_TIMEOUT), and the app is still running,
 1 otherwise; it prints how long the answer took. The app's output is left in --out.
 """
@@ -77,7 +78,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--app", required=True, help="the built app binary")
     ap.add_argument("--out", default=tempfile.mkdtemp(prefix="linux-remote-start-"), help="where the app's output goes")
-    ap.add_argument("--check-escape", action="store_true", help="send two Escape presses inside a private Xvfb")
+    ap.add_argument("--check-escape", action="store_true", help="test a single Escape followed by a pair inside a private Xvfb")
     a = ap.parse_args()
     if a.check_escape:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))

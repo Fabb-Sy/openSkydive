@@ -227,11 +227,18 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: paths
+        run: |
+          python3 qa/demo/selftest_replay_paths.py
+          python3 qa/demo/replay_paths.py >> "$GITHUB_OUTPUT"
       - name: Linux build packages, Xvfb, openbox
         run: |
           sudo apt-get update -qq
           xargs -a scripts/linux-packages.txt sudo apt-get install -y -qq
-          sudo apt-get install -y -qq xvfb openbox dbus-x11
+          sudo apt-get install -y -qq xvfb openbox dbus-x11 xdotool
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -257,6 +264,21 @@ jobs:
           xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- sh -c \
             'openbox & sleep 1; bridge/.venv/bin/python qa/linux-remote-start/check.py \
               --app src-tauri/target/debug/openskydive --out "$RUNNER_TEMP/linux-remote-start"'
+      - name: One Escape keeps working, a pair stops the task
+        if: steps.paths.outputs.skip != 'true'
+        run: |
+          xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- sh -ec \
+            'openbox & sleep 1; bridge/.venv/bin/python qa/linux-remote-start/check.py --check-escape \
+              --app src-tauri/target/debug/openskydive --out "$RUNNER_TEMP/escape-test"'
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        if: steps.paths.outputs.skip != 'true'
+      - name: Real typing, payment consent and input takeover on a private X display
+        if: steps.paths.outputs.skip != 'true'
+        run: |
+          sudo apt-get install -y -qq xauth libxtst6 gir1.2-gtk-3.0
+          scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
+          xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- sh -ec \
+            'openbox & sleep 1; bridge/.venv/bin/python -u qa/live/safety_x11.py'
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
