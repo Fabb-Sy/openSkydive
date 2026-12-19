@@ -48,6 +48,10 @@ const start = (text = "Export this report"): void => {
   controller.handle({ type: "submit", text });
 };
 
+/** What the core sends the overlay for a start it refused (src-tauri/src/remote.rs pins the same line). */
+const REFUSED_LINE =
+  '{"dir":"event","task":"r1","type":"stopped"}';
+
 describe("Controller", () => {
   it("opens a Settings pane without changing the overlay", () => {
     const before = shown.length;
@@ -123,16 +127,33 @@ describe("Controller", () => {
       expect(transport.sent.some((command) => "remote" in command)).toBe(false);
     });
 
-    it("leaves no task on screen when the core did not make a start whose request ran out", () => {
+    /** The other agent's request, refused by the core because it ran out (remote.rs, `asker`), as the overlay gets it. */
+    const refusedByCore = (): void => {
       remote.handle({ type: "open" });
-      remote.handle({ type: "submit", text: "Export it", remote: "q1" });
-      // The line the core sends the overlay instead of starting the task (remote.rs, LAPSED).
-      const refused = parseEvent(
-        '{"detail":"nothing was started","dir":"event","reason":"Another agent\'s request ran out before it could start","task":"r1","type":"failed"}',
-      );
+      remote.handle({ type: "submit", text: "Export the ledger and mail it", remote: "q1" });
+      const refused = parseEvent(REFUSED_LINE);
       expect(refused).not.toBeNull();
       transport.deliver(refused as AgentEvent);
-      expect(last()).toMatchObject({ phase: "failed", detail: "nothing was started" });
+    };
+
+    it("leaves no task on screen when the core did not make a start whose request ran out", () => {
+      refusedByCore();
+      expect(last()).toMatchObject({ task: null, request: "" });
+    });
+
+    it("cannot rerun a refused request as the person's own task", () => {
+      refusedByCore();
+      remote.handle({ type: "retry" });
+      expect(transport.sent.filter((command) => command.type === "start")).toHaveLength(1);
+    });
+
+    it("does not carry a refused request into the person's next task", () => {
+      refusedByCore();
+      remote.handle({ type: "open" });
+      remote.handle({ type: "submit", text: "Open my calendar" });
+      const next = transport.sent.at(-1);
+      expect(next).toMatchObject({ type: "start", text: "Open my calendar" });
+      expect(JSON.stringify(next)).not.toContain("ledger");
     });
 
     it("is never named by the person's own start", () => {

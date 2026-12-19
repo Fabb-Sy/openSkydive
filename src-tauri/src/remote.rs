@@ -185,12 +185,6 @@ const NO_SHARED_APP: &str = "Private mode is on and no app is picked. Pick one i
 /// What a remote client hears when the overlay did not take its task up (it was still showing another one).
 pub const NOT_TAKEN: &str = "The overlay could not start it now. Check the app, then try again.";
 
-/// What a refused start changed: the overlay shows it as the failure's detail.
-pub const NOT_STARTED: &str = "nothing was started";
-
-/// Why the overlay's start of another agent's task was not made: the agent had stopped waiting for it, or other
-/// agents were turned off meanwhile.
-pub const LAPSED: &str = "Another agent's request ran out before it could start";
 
 /// A reply that turns a task from another agent down for this reason.
 pub fn rejected(reason: &str) -> String {
@@ -253,7 +247,8 @@ pub enum Asker<R> {
     /// It names the waiting request, in time: the task of the agent whose reply this is.
     Agent(R),
     /// It names a request no longer waited for (too late, a wrong id, or other agents turned off meanwhile). It is
-    /// not made, neither as the agent's nor as the person's; the overlay gets this line, so it shows no task.
+    /// not made, neither as the agent's nor as the person's. The overlay gets this line, `stopped`, which clears the
+    /// task and its text there: nothing is left to rerun or to follow up as the person's own.
     Lapsed(String),
 }
 
@@ -269,20 +264,20 @@ pub fn asker<R>(line: &str, asked: Option<&str>, waiting: &Waiting<R>, now: Inst
         Some(reply) => Asker::Agent(reply),
         None => {
             let task = command.get("task").cloned().unwrap_or(Value::Null);
-            Asker::Lapsed(serde_json::json!({ "dir": "event", "type": "failed", "task": task, "reason": LAPSED, "detail": NOT_STARTED }).to_string())
+            Asker::Lapsed(serde_json::json!({ "dir": "event", "type": "stopped", "task": task }).to_string())
         }
     }
 }
 
 /// A command line from the overlay without the id of the request it answers (`remote`), and that id. The id
-/// is the core's alone: it never reaches the bridge.
+/// is the core's alone: it never reaches the bridge. A `remote` that is not text is an id no request has.
 pub fn without_request(line: String) -> (String, Option<String>) {
     let Ok(Value::Object(mut command)) = serde_json::from_str::<Value>(&line) else {
         return (line, None);
     };
     match command.remove("remote") {
         None => (line, None),
-        Some(id) => (Value::Object(command).to_string(), id.as_str().map(str::to_string)),
+        Some(id) => (Value::Object(command).to_string(), Some(id.as_str().unwrap_or_default().to_string())),
     }
 }
 
@@ -787,7 +782,7 @@ mod tests {
 
     /// The overlay is told the start was not made, so it does not show a task the bridge never got.
     fn refused_start() -> Sent {
-        Sent::Refused(serde_json::json!({"dir":"event","type":"failed","task":"user-1","reason":LAPSED,"detail":NOT_STARTED}).to_string())
+        Sent::Refused(serde_json::json!({"dir":"event","type":"stopped","task":"user-1"}).to_string())
     }
 
     #[test]
@@ -808,10 +803,18 @@ mod tests {
         let drive = r#"{"dir":"command","type":"drive","task":"r1","text":"x","mode":"act"}"#;
         let Asker::Lapsed(line) = asker(drive, Some("gone"), &waiting, Instant::now()) else { panic!("not refused") };
         // tests/controller.test.ts feeds the overlay this same line.
-        let overlay_test = r#"{"detail":"nothing was started","dir":"event","reason":"Another agent's request ran out before it could start","task":"r1","type":"failed"}"#;
+        let overlay_test = r#"{"dir":"event","task":"r1","type":"stopped"}"#;
         assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), serde_json::from_str::<Value>(overlay_test).unwrap());
         let stop = r#"{"dir":"command","type":"stop","task":"r1"}"#;
         assert!(matches!(asker(stop, Some("gone"), &waiting, Instant::now()), Asker::Person));
+        // A request id that is not text names no request, even while one waits.
+        let held = Waiting::default();
+        held.hold((), Instant::now()).unwrap();
+        for id in ["7", "null", "{}"] {
+            let (line, asked) = without_request(format!(r#"{{"dir":"command","type":"drive","task":"r1","text":"x","mode":"act","remote":{id}}}"#));
+            assert_eq!(asked.as_deref(), Some(""));
+            assert!(matches!(asker(&line, asked.as_deref(), &held, Instant::now()), Asker::Lapsed(_)));
+        }
     }
 
     #[test]
