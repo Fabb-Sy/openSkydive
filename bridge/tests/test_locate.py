@@ -133,7 +133,7 @@ async def test_a_model_that_cannot_run_is_told_as_not_available_and_its_reason_s
                                  "differs"))
     with caplog.at_level("WARNING", logger="openskydive_bridge.locate"):
         found = await Locate(Frames(frame(on_screen=True)), model)({"app": "A", "target": "x"})
-    assert found.point is None and found.text.startswith("Not available: the local model cannot run")
+    assert found.point is None and found.text == "Not available: the local model cannot run here."
     assert folder not in found.text and "someone" not in found.text and "safetensors" not in found.text
     assert folder not in str(found.record) and found.record["result"] == "model unavailable"
     assert folder in caplog.text
@@ -181,7 +181,7 @@ async def test_a_failed_load_is_said_at_once_on_later_calls_and_the_load_time_is
     locate = Locate(Frames(frame(on_screen=True)), OnFirstUse("stand-in", broken))
     first = await locate({"app": "A", "target": "x"})
     second = await locate({"app": "A", "target": "x"})
-    assert loads == [1] and first.text.startswith("Not available: the local model cannot run")
+    assert loads == [1] and first.text == "Not available: the local model cannot run here."
     assert "/Users" not in first.text and second.text == first.text
 
     loaded = await Locate(Frames(frame(on_screen=True)), OnFirstUse("stand-in", Model))({"app": "A", "target": "x"})

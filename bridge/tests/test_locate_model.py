@@ -131,6 +131,27 @@ def test_files_whose_content_is_not_the_pinned_one_do_not_load(tmp_path, monkeyp
     assert loads == []
 
 
+async def test_a_failed_content_check_leaves_the_weights_folder_to_the_log_and_out_of_what_locate_says(
+        tmp_path, monkeypatch, caplog):
+    """The pinned size with another hash is offered (choosing reads no content) and fails at the first call; the
+    reason names the weights folder, and the model may be a remote one: only the bridge's log may hold it."""
+    from openskydive_bridge.locate import Locate
+    from openskydive_bridge.window_frames import Frame
+
+    from .test_locate import Frames, png
+
+    fake_backends(monkeypatch)
+    env = snapshot(tmp_path, {WEIGHTS_FILE: b"WEIGHTS"})
+    backend = pick(env)
+    assert not isinstance(backend, Unavailable)
+    with caplog.at_level("WARNING", logger="openskydive_bridge.locate"):
+        found = await Locate(Frames(Frame(png(), 300, 200, time.time(), on_screen=True)), backend)(
+            {"app": "A", "target": "x"})
+    assert found.point is None and found.text == "Not available: the local model cannot run here."
+    assert str(tmp_path) not in found.text and str(tmp_path) not in str(found.record)
+    assert "pinned revision" in caplog.text and str(tmp_path) in caplog.text
+
+
 def test_the_tokenizer_and_config_are_checked_too(tmp_path, monkeypatch):
     loads = fake_backends(monkeypatch)
     backend = pick(snapshot(tmp_path, {"tokenizer.json": b'{"t": 3}'}, linked=False))
