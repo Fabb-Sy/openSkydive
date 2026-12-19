@@ -16,7 +16,7 @@ if not os.getenv("DISPLAY") or subprocess.run(
 import bridge_task as bt
 import demo_platform
 from computer_use import Computer
-from openskydive_bridge.screen_stream import ScreenStream, list_windows
+from openskydive_bridge.screen_stream import ScreenStream
 from tests.jiuwen_stand_ins import ScriptedModel, text_reply, tool_reply
 
 
@@ -34,11 +34,14 @@ with ExitStack() as stack:
     stream = stack.enter_context(ScreenStream(window_id=wid))
     frame = stream.wait_newer(0, timeout=3)
     assert frame and frame.age_ms() < 600, "no fresh Chrome frame"
-    app = next(w["app"] for w in list_windows() if w["id"] == wid)
-    print("Active browser:", app, flush=True)
     with Computer() as computer:
+        apps = computer.list_apps()
+        running = [(i, repr(a)) for i, a in enumerate(apps) if "(running)" in repr(a)]
+        print("Running apps:", running, flush=True)
+        app, = [i for i, name in running if "chrom" in name.lower()]
         tree = computer.app(app).read(view="tree").text
     match = re.search(r"(?:^|\|)\s*(\d+)\s+[^|\n]*?\bBanana\b", tree, re.M)
+    print("Banana entries:", [line for line in tree.splitlines() if "Banana" in line])
     assert match, "Banana missing from AT-SPI tree"
     model = ScriptedModel([
         action("Read the form", f'app = computer.app({app!r}); app.read(view="tree")'),
