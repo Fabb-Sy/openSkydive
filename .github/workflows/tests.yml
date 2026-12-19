@@ -402,20 +402,27 @@ jobs:
       (github.event_name != 'pull_request' ||
        (!github.event.pull_request.draft && needs.demo-paths.outputs.skip != 'true'))
     runs-on: ubuntu-latest
-    container: ubuntu:24.04
+    container: ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
     timeout-minutes: 15
     env:
       DEBIAN_FRONTEND: noninteractive
     steps:
       - run: |
           apt-get update -qq
-          apt-get install -y -qq --no-install-recommends git ca-certificates curl python3 rustup build-essential pkg-config
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+          apt-get install -y -qq --no-install-recommends git ca-certificates curl python3 rustup build-essential pkg-config zstd
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          enable-cache: false
+          enable-cache: false # Cache the installing user's files in the next step.
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          key: demo-ubuntu24-${{ runner.arch }}-rust1.85.1-${{ hashFiles('scripts/computer-use.ref', 'scripts/computer-use-patches/**', 'scripts/setup-agent.sh', 'bridge/pyproject.toml', '.github/workflows/tests.yml') }}
+          path: |
+            /home/ubuntu/.cache/uv
+            /home/ubuntu/.cargo/registry
+            /tmp/demo/cu/computer_use_engine/interaction/read/accessibility/target
       - run: |
           apt-get install -y -qq --no-install-recommends libx11-dev libxext-dev libxcomposite-dev libxdamage-dev \
             python3-gi gir1.2-atspi-2.0 at-spi2-core xvfb openbox dbus-x11 xauth xdotool libxtst6 libxss1 \
@@ -425,12 +432,18 @@ jobs:
           echo "ba295919382ff9695960754ef033405f1143183b7e2801aeafa73371850e7e88  /tmp/chrome.zip" | sha256sum -c -
           unzip -q /tmp/chrome.zip -d /tmp
           cp "$(command -v uv)" /usr/local/bin/uv
-          mkdir /tmp/demo
+          mkdir -p /tmp/demo /home/ubuntu/.cache /home/ubuntu/.cargo
           cp -r bridge scripts qa /tmp/demo/
-          chown -R ubuntu:ubuntu /tmp/demo
+          chown -R ubuntu:ubuntu /tmp/demo /home/ubuntu/.cache /home/ubuntu/.cargo
           cd /tmp/demo
           runuser -u ubuntu -- bash -ec '
+            export UV_CACHE_DIR="$HOME/.cache/uv"
             rustup default 1.85.1
+            # A restored Cargo target makes cu nonempty. Check out the pin before setup-agent.
+            . ./scripts/computer-use.ref
+            git init -q cu
+            git -C cu fetch -q --depth=1 "$repo" "$ref"
+            git -C cu checkout -q "$ref"
             scripts/setup-agent.sh /tmp/demo/cu
             scripts/build-screen-stream.sh
             bridge/.venv/bin/python qa/demo/selftest_cassette.py

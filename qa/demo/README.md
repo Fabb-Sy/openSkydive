@@ -92,6 +92,15 @@ that binary. Only where the Chrome sandbox is unavailable, use `DEMO_BROWSER_NO_
 inside a disposable container. Run `scripts/setup-agent.sh` and `scripts/build-screen-stream.sh`
 in the checkout to test. No key is required for replay.
 
+The checked-in recordings were made on Ubuntu 24.04 ARM64 and verified on GitHub Actions
+Linux x64. Use the same Chrome build for your architecture. Match the fonts, window sizes,
+desktop menu and application order across hosts. A matching browser version alone was
+insufficient. Compare the first differing request before deciding to record again.
+
+CI pins the Ubuntu image by digest and caches uv packages, Cargo registry files and the
+driver's Rust build directory. A cache miss rebuilds these from the pinned driver checkout.
+Each run reapplies the driver patches and checks every recorded request and confirmation count.
+
 ```sh
 bridge/.venv/bin/python qa/demo/selftest_cassette.py
 for item in calc form whiteboard export inbox; do
