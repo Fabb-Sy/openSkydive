@@ -121,7 +121,10 @@ run log holds no user content by its design; no text of a tool's result is read 
 Exit codes: 0 every check passes; 1 one fails; 2 no `jiuwen+local` run of these items, or `--baseline` names a file
 that does not exist; 3 everything judged passes but the floor was not judged (no baseline for an item yet).
 `--record` writes the run's numbers to `--baseline` (default `local_floor.json`), only when watch, cache and ended
-pass. Record one per kind of machine from a run you trust.
+pass, and only for the items judged (`--items`). Record one per kind of machine from a run you trust. A cold-only
+run (`run_demo.py --runs 0`) always fails cache: its one run has nothing cached to read yet. The run logs pile up
+under each results folder's `run-logs/` (the bridge keeps the newest 20 per configuration folder); they go with the
+results folder.
 
 ## Offline checks (no desktop, no model, no key)
 

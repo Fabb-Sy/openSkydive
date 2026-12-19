@@ -19,7 +19,9 @@ Each of the three items must be in the folder (--items names fewer); an item tha
 
 Exits 0 when every check passes; 1 when one fails; 2 when the folder has no jiuwen+local run of these items, or
 --baseline names a file that does not exist; 3 when everything judged passes but the floor was not judged (no
-baseline for an item yet). --record writes the baseline only when watch, cache and ended pass, to --baseline.
+baseline for an item yet). --record writes the baseline only when watch, cache and ended pass, to --baseline, and
+only for the items judged (--items). A cold-only run (run_demo --runs 0) always fails cache: its one run is cold and
+has nothing cached to read yet.
 Reads summary.json (writes it first with summarize_demo.py when it is missing).
 """
 from __future__ import annotations
@@ -97,11 +99,12 @@ def judge(summary: dict, baseline: dict, items=ITEMS) -> list[tuple[str, bool | 
     return out
 
 
-def record(summary: dict, results: Path, base: dict) -> dict:
-    """The baseline from this run: each fast item's measure, with where it came from, over `base`."""
+def record(summary: dict, results: Path, base: dict, items=ITEMS) -> dict:
+    """The baseline from this run: each of `items`' measure (only the items judged), with where it came from, over
+    `base`."""
     base = dict(base)
     for c in summary.get("configs") or []:
-        if local(c) and c.get("item") in ITEMS and not c.get("skipped") and c.get(MEASURE[c["item"]]) is not None:
+        if local(c) and c.get("item") in items and not c.get("skipped") and c.get(MEASURE[c["item"]]) is not None:
             base[c["item"]] = {MEASURE[c["item"]]: c[MEASURE[c["item"]]], "from": results.name,
                                "valid_runs": c.get("valid"), "recorded": time.strftime("%Y-%m-%d")}
     return base
@@ -138,7 +141,7 @@ def main(argv: list[str] | None = None) -> int:
         if not all(canaries):
             print("not recorded: a run whose watch, cache or ended check fails is no baseline")
             return 1
-        base = record(summary, results, baseline)
+        base = record(summary, results, baseline, items)
         path.write_text(json.dumps(base, indent=1, ensure_ascii=False) + "\n")
         print(f"baseline written: {path}: {json.dumps(base, ensure_ascii=False)}")
         return 0

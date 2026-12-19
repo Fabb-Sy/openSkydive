@@ -173,6 +173,21 @@ def local_floor_checks():
         with quiet(None):
             refused = lf.main([str(res), "--baseline", str(bl), "--record"])
         check(refused == 1 and not bl.exists(), "floor: --record refuses a run whose canary fails", str(refused))
+        # --items grid --record: a whack whose warm run never called watch_and_click is not judged, so not recorded
+        bad_whack = summary()
+        for r in bad_whack["all_runs"]:
+            if r["item"] == "whack" and not r["cold"]:
+                r["tools"], r["watch_ended"] = {}, []
+        for c in bad_whack["configs"]:
+            if c["item"] == "whack":
+                c["hits_median"] = 99
+        (res / "summary.json").write_text(json.dumps(bad_whack))
+        with quiet(None):
+            only = lf.main([str(res), "--baseline", str(bl), "--record", "--items", "grid"])
+        written = json.loads(bl.read_text()) if bl.exists() else {}
+        check(only == 0 and "grid" in written and "whack" not in written,
+              "floor: --record --items grid writes grid only, not an unjudged whack", str(written))
+        bl.unlink(missing_ok=True)
         (res / "summary.json").write_text(json.dumps(good))
         saved = lf.BASELINE
         lf.BASELINE = Path(d) / "default-none.json"
