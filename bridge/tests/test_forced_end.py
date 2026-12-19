@@ -34,14 +34,19 @@ def _events_until_confirm(bridge, log: Path) -> list[dict]:
     """The bridge's events, read by a thread, up to its question. Fails when it closes its output first or when
     ASKS_WITHIN seconds pass; the caller kills the bridge. The thread reads nothing after the question: the test
     then closes the pipe itself."""
-    lines: queue.Queue[bytes] = queue.Queue()
+    lines: queue.Queue[dict | Exception | None] = queue.Queue()
 
     def read():
         for line in iter(bridge.stdout.readline, b""):
-            lines.put(line)
-            if b'"confirm"' in line:
+            try:
+                event = json.loads(line)
+            except ValueError as error:
+                lines.put(error)
                 return
-        lines.put(b"")
+            lines.put(event)
+            if event.get("type") == "confirm":
+                return
+        lines.put(None)
 
     threading.Thread(target=read, daemon=True).start()
     deadline = time.monotonic() + ASKS_WITHIN
@@ -52,8 +57,9 @@ def _events_until_confirm(bridge, log: Path) -> list[dict]:
         except queue.Empty:
             raise AssertionError(f"no question from the bridge within {ASKS_WITHIN} s: "
                                  f"{log.read_text(errors='replace')[-2000:]}") from None
-        assert line, f"the bridge closed its output before asking: {log.read_text(errors='replace')[-2000:]}"
-        events.append(json.loads(line))
+        assert line is not None, f"the bridge closed its output before asking: {log.read_text(errors='replace')[-2000:]}"
+        assert not isinstance(line, Exception), f"the bridge wrote a line that is not JSON: {line}"
+        events.append(line)
     return events
 
 
