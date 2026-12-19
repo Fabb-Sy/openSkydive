@@ -143,8 +143,24 @@ def belongs(ev: dict, tag: str) -> bool:
     return ev.get("task") in (None, tag)
 
 
-def run_once(bridge, task, n, out, label, scratch, timeout, confirm="allow"):
+FORM_TITLE = "Planner test page"  # form_page.html's <title>: the window the environment check looks for
+
+
+def run_once(bridge, task, n, out, label, scratch, timeout, confirm="allow", check_env=None):
+    """One run. Just before the task is sent, env_preflight checks the desktop; when it is not fit, the task is not
+    sent and the run is recorded as environment invalid (void_record), not as a failure. `check_env` (default
+    env_preflight.before_run) is replaced by the offline tests."""
     pre, page, chrome = prepare(task, scratch)
+    if check_env is None:
+        from env_preflight import before_run as check_env
+    env = check_env(None if task == "calc" else FORM_TITLE)
+    if not env["valid"]:
+        from env_preflight import void_record
+        if page is not None:
+            page.close()
+        if chrome is not None:
+            chrome.terminate()
+        return void_record(env, task=task, run=n, cold=n == 0, reset_ok=pre["reset_ok"], confirm=confirm)
     while not bridge.q.empty():
         bridge.q.get_nowait()
     tag = f"qa{n}"
@@ -202,6 +218,7 @@ def run_once(bridge, task, n, out, label, scratch, timeout, confirm="allow"):
         page.close()
         chrome.terminate()
     rec["oracle_ok"] = ok
+    rec["env"] = env["checks"]
     rec["ok"], rec["valid"] = outcome(rec["ending"], ok, pre["reset_ok"], paused)
     rec["agent_claimed_done"] = rec["ending"] == "done"
     with open(f"{base}.events.jsonl", "w") as f:

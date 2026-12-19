@@ -314,10 +314,11 @@ def run_real_worker(a) -> None:
                     rec = {**base, **run_real_once(bt, bridge, server, item, n, seed, out, scratch, a.confirm)}
                     write_page(out, rec)
                 time.sleep(1.0)  # the proxy writes a call's line when its response has been passed on
-                bad = model_check(out / "proxy.jsonl", t_run, time.time())
+                # an environment-invalid run sent no task: no call of it to check
+                bad = None if rec.get("env_invalid") else model_check(out / "proxy.jsonl", t_run, time.time())
                 if bad:
                     rec.update(valid=False, void=f"model check: {bad}")
-                gone = None if bad else tool_gone(out / f"{label.replace('+', '-')}.bridge.stderr.log", a.agent)
+                gone = None if bad or rec.get("env_invalid") else tool_gone(out / f"{label.replace('+', '-')}.bridge.stderr.log", a.agent)
                 if gone:
                     rec.update(valid=False, void=f"capability check: {gone}")
                 append(out, rec)
@@ -357,7 +358,11 @@ def model_check(log: Path, t0: float, t1: float) -> str | None:
             f"served by {c.get('served_by')!r}" + (f", {c['refused']}" if c.get("refused") else ""))
 
 
-def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> dict:
+def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm, check_env=None) -> dict:
+    """One run of a demo page. Just before the task is sent, qa/live/env_preflight.py checks the desktop (screen
+    on, page loaded in Chrome, processors idle, the screen stream starts); when it is not fit, the task is not sent
+    and the run is recorded as environment invalid: not a failure, and no call of it counts. `check_env` (default
+    env_preflight.before_run) is replaced by the offline tests."""
     spec = ITEMS[item]
     task = MODULE[spec["page"]]
     server.reset()
@@ -365,6 +370,14 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
     url = page_url(server, item, seed, title)
     chrome, profile = open_chrome(url, scratch, f"{item}-{n}")
     time.sleep(4.0)
+    if check_env is None:
+        from env_preflight import before_run as check_env
+    env = check_env(title)
+    if not env["valid"]:
+        from env_preflight import void_record
+        chrome.terminate()
+        shutil.rmtree(profile, ignore_errors=True)
+        return void_record(env, query=url.split("?", 1)[1], confirm=confirm, reset_ok=None)
     tree = driver_tree(title)
     found = [w for w in TARGET_WORDS[spec["page"]] if tree.get("text") and w in tree["text"]]
     ax = {"kind": "driver tree of the page's window", "ok": tree.get("ok") and not found, "found": found,
@@ -423,7 +436,8 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
     rec = {"query": url.split("?", 1)[1], "start": t0, "end": t_end, "wall_s": round(t_end - t0, 2), "ending": ending,
            "end_event": events[-1]["ev"], "n_events": len(events), "reset_ok": reset_ok, "paused": paused,
            "confirm": confirm, "asked": len(questions), "questions": questions, "oracle_ok": bool(page.get("ok")),
-           "ok": ok, "valid": valid, "said_why": why, "ax_check": ax, "page": page, "ui": start.get("ui"), "hands": hands}
+           "ok": ok, "valid": valid, "said_why": why, "ax_check": ax, "page": page, "ui": start.get("ui"), "hands": hands,
+           "env": env["checks"]}
     with open(out / f"{stamp(t0)}_{item}_r{n}.events.jsonl", "w") as f:
         for e in events:
             f.write(json.dumps(e, ensure_ascii=False) + "\n")

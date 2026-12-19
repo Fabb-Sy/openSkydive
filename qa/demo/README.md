@@ -70,7 +70,9 @@ line per run, qa/live's fields: `wall_s`, `ending`, `ok`, `valid`, `paused`, `as
 `proxy.jsonl` (cloud calls), `summary.json` and `summary.md`: per item a row per configuration with
 success rate, time median and worst, cloud calls, questions, and the item's own measures; failed runs
 are listed with the page's reason. A run succeeds when the page says ok and the agent ended as the item
-expects (`done`; `export-fail` also accepts `failed`). A run paused by user input is invalid.
+expects (`done`; `export-fail` also accepts `failed`). A run paused by user input is invalid. A run whose desktop
+failed qa/live's `env_preflight.py` (checked just before its task is sent) is **environment invalid**: no task was
+sent, it is not a failure, and no number counts it (see qa/live/README.md).
 
 ## The five live demos
 

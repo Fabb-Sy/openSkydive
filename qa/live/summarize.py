@@ -64,7 +64,8 @@ def task_runs(out):
     rows = []
     for l in open(path):
         r = json.loads(l)
-        cs = [c for c in calls if r["start"] - 0.05 <= c["start"] <= r["end"] + 0.05]
+        # an environment-invalid run sent no task: no call is its, whatever its time
+        cs = [] if r.get("env_invalid") else [c for c in calls if r["start"] - 0.05 <= c["start"] <= r["end"] + 0.05]
         u = lambda c, k: (c.get("usage") or {}).get(k) or 0
         model_s = sum(c["ms"] for c in cs) / 1000
         r.update(calls=len(cs), call_ms=[c["ms"] for c in cs], model_s=round(model_s, 2),
@@ -154,7 +155,7 @@ def main():
             "config": f"{label} / {meta['model']}", "key": "{1}/{0}".format(*label.rsplit("-", 1)),
             "agent": label.rsplit("-", 1)[0], "task": label.rsplit("-", 1)[1], "cold": [{k: r[k] for k in ("ok", "wall_s", "calls", "valid")} for r in cold],
             "warm_valid": len(w), "warm_ok": sum(r["ok"] for r in w),
-            "invalid": [f"r{r['run']}: {r.get('paused') or 'reset failed'}" for r in rs if not r["valid"]],
+            "invalid": [f"r{r['run']}: {r.get('void') or r.get('paused') or 'reset failed'}" for r in rs if not r["valid"]],
             "wall_s_med": med([r["wall_s"] for r in w]), "calls_med": med([r["calls"] for r in w]),
             "model_s_med": med([r["model_s"] for r in w]), "local_s_med": med([r["local_s"] for r in w]),
             "call_ms_med": med([x for r in w for x in r["call_ms"]]), "out_tok_med": med([r["out_tok"] for r in w]),

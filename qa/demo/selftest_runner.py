@@ -87,6 +87,67 @@ def unit():
         check("| default | 3/3 | 67% |" in md and "失败的轮" in md, "summary.md: row and failures listed")
 
 
+def env_gate():
+    """Item 6: env_preflight just before a run's task. An unfit desktop: no task sent (so no model or input call),
+    the run recorded as environment invalid, left out of every number, and named in the report as not a failure."""
+    import env_preflight as ep
+
+    sent, closed, asked = [], [], []
+
+    class Bridge:
+        def send(self, msg):
+            sent.append(msg)
+
+    class Server:
+        url = "http://127.0.0.1:1/"
+
+        def reset(self):
+            pass
+
+    class Chrome:
+        def terminate(self):
+            closed.append(True)
+
+    def unfit(title):
+        asked.append(title)
+        checks = [ep.Check("screen", False, "the display is off"), ep.Check("cpu", True, "5% busy")]
+        return {"valid": False, "checks": [vars(c) for c in checks],
+                "failed": "; ".join(f"{c.name}: {c.detail}" for c in checks if c.ok is False)}
+
+    saved = run_demo.open_chrome, run_demo.time.sleep
+    with tempfile.TemporaryDirectory() as d:
+        out = Path(d)
+        run_demo.open_chrome = lambda url, scratch, tag: (Chrome(), out / "profile")
+        run_demo.time.sleep = lambda s: None
+        try:
+            rec = run_demo.run_real_once(None, Bridge(), Server(), "export", 0, 1, out, d, "allow", check_env=unfit)
+        finally:
+            run_demo.open_chrome, run_demo.time.sleep = saved
+        check(asked == ["osd-demo export r0 s1"], "env gate: checks the run's own page window, by its title", str(asked))
+        check(not sent, "env gate: an unfit desktop sends no task (no model or input call)", str(sent))
+        check(closed == [True], "env gate: the run's Chrome window is closed")
+        check(rec["valid"] is False and rec["ok"] is False and rec["ending"] == "not_run" and rec.get("env_invalid")
+              and rec["void"] == "environment invalid: screen: the display is off", "env gate: recorded as environment "
+              "invalid, with the failing check", rec.get("void", ""))
+
+        base = dict(item="export", agent="default", role="demo", asked=0, seed=1, page={})
+        good = dict(base, run=1, cold=False, start=200.0, end=220.0, wall_s=20.0, ok=True, valid=True)
+        void = dict(base, run=0, cold=True, **{k: v for k, v in rec.items() if k not in ("query", "confirm")})
+        void.update(start=150.0, end=150.0)
+        (out / "runs.jsonl").write_text(json.dumps(void) + "\n" + json.dumps(good) + "\n")
+        (out / "proxy.jsonl").write_text("".join(json.dumps({"start": t}) + "\n" for t in (150.0, 150.01, 205.0)))
+        s = summarize_demo.summarize(out)
+        c = s["configs"][0]
+        check(c["valid"] == 1 and c["planned"] == 2 and c["success_rate"] == 1.0 and not c["failures"],
+              "env gate: the invalid run is not a failure and not in the success rate", f"{c['valid']}/{c['planned']}")
+        runs = {r["run"]: r for r in s["all_runs"]} if s.get("all_runs") else {}
+        check(not runs or runs[0].get("calls") == 0, "env gate: no model call counts for the invalid run, even one at "
+              "its time", str(runs.get(0, {}).get("calls")))
+        md = (out / "summary.md").read_text()
+        check("环境无效" in md and "不算失败" in md and "套件在这一轮后停下" not in md,
+              "env gate: the report names it environment invalid, not a failure, and does not say the suite stopped")
+
+
 def merged():
     """Two sessions merged into one table; the calc control run in both is the calibration anchor."""
     with tempfile.TemporaryDirectory() as d:
@@ -368,6 +429,7 @@ def end_to_end():
 
 if __name__ == "__main__":
     unit()
+    env_gate()
     merged()
     switches()
     desk_rule()

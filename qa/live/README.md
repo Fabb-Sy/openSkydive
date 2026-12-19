@@ -87,7 +87,14 @@ bridge/.venv/bin/python qa/live/env_preflight.py --title "<the page's window tit
 | cpu | the processors are more than 50% busy over 2 s | local text recognition had held every core |
 
 A check this platform cannot read (the lock state on Windows, say) is printed as SKIP and does not make the run
-invalid. `run.py` and `run_demo.py` do not call it yet: that needs a check on a real desktop of each.
+invalid.
+
+`run.py` (through `bridge_task.run_once`) and `qa/demo/run_demo.py` run it before every run, once the run's window
+is open: the form page (title `Planner test page`), the demo page (its own title), or Calculator (no page: page and
+browser are not judged). When it fails, the task is not sent, so the run makes no model or input call. The run is
+recorded with `valid: false`, `ending: "not_run"`, `env_invalid: true`, `void: "environment invalid: <each failing
+check>"` and the checks under `env`. Reports leave it out of every number, and name it as not a failure. The suite
+goes on with the next run.
 
 ## Smoke check
 

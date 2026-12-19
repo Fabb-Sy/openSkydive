@@ -228,6 +228,71 @@ def windows_cpu_reads():
         check(f"Windows: a failed GetSystemTimes ({name} sample) reads as unknown, not as busy", got is None, str(got))
 
 
+def before_run_and_void():
+    fit_read = lambda title: fit()
+    env = ep.before_run(TITLE, read=fit_read)
+    check("before_run: a fit desktop is valid, nothing failed", env["valid"] and env["failed"] == "", str(env))
+    off = ep.before_run(TITLE, read=lambda title: fit(display_off=True, cpu_busy=90.0))
+    check("before_run: an unfit desktop is invalid and names each failing check",
+          not off["valid"] and off["failed"].startswith("screen: the display is off") and "cpu: 90%" in off["failed"],
+          off["failed"])
+
+    def broken(title):
+        raise RuntimeError("no display")
+    err = ep.before_run(TITLE, read=broken)
+    check("before_run: a desktop that cannot be read is invalid, not a crash", not err["valid"]
+          and err["failed"].startswith("read: the desktop could not be read: RuntimeError: no display"), err["failed"])
+    calc = ep.before_run(None, read=lambda title: fit(windows=[]))
+    check("before_run: a run with no page (Calculator) does not judge page or browser",
+          calc["valid"] and {c["name"]: c["ok"] for c in calc["checks"]}["page"] is None, str(calc["checks"]))
+    rec = ep.void_record(off, task="form", run=0)
+    check("void_record: not ok, not valid, not run, with why", rec["ok"] is False and rec["valid"] is False
+          and rec["ending"] == "not_run" and rec["env_invalid"] and rec["void"].startswith("environment invalid: screen"))
+
+
+def bridge_task_gate():
+    """qa/live's runner (bridge_task.run_once, also used by run_demo for calc and form): an unfit desktop sends no
+    task, closes what it opened and records the run as environment invalid."""
+    import bridge_task as bt
+
+    sent, closed = [], []
+
+    class Bridge:
+        q = __import__("queue").Queue()
+
+        def send(self, msg):
+            sent.append(msg)
+
+    class Page:
+        def close(self):
+            closed.append("page")
+
+    class Chrome:
+        def terminate(self):
+            closed.append("chrome")
+
+    asked = []
+
+    def unfit(title):
+        asked.append(title)
+        return ep.before_run(title, read=lambda t: fit(cpu_busy=95.0))
+
+    saved = bt.prepare
+    try:
+        for task, opened, want_title in (("form", (Page(), Chrome()), bt.FORM_TITLE), ("calc", (None, None), None)):
+            sent.clear(), closed.clear(), asked.clear()
+            bt.prepare = lambda task, scratch, opened=opened: ({"reset_ok": True}, *opened)
+            rec = bt.run_once(Bridge(), task, 0, Path("."), "x", ".", 5, check_env=unfit)
+            check(f"bridge_task {task}: an unfit desktop sends no task", not sent, str(sent))
+            check(f"bridge_task {task}: checks the right window ({want_title!r})", asked == [want_title], str(asked))
+            check(f"bridge_task {task}: recorded as environment invalid", rec["valid"] is False and rec["ok"] is False
+                  and rec["void"].startswith("environment invalid: ") and "cpu: 95%" in rec["void"], rec.get("void", ""))
+            check(f"bridge_task {task}: what it opened is closed", closed == (["page", "chrome"] if opened[0] else []),
+                  str(closed))
+    finally:
+        bt.prepare = saved
+
+
 def cli_exit_codes():
     orig = ep.gather
     try:
@@ -245,6 +310,8 @@ if __name__ == "__main__":
     stream_requests()
     private_titles()
     windows_cpu_reads()
+    before_run_and_void()
+    bridge_task_gate()
     cli_exit_codes()
     print(("FAIL  " if failures else "PASS  ") + f"{len(failures)} failed")
     sys.exit(1 if failures else 0)

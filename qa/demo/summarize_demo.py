@@ -47,7 +47,8 @@ def with_calls(runs, calls):
         if r.get("start") is None:
             r["calls"] = None
             continue
-        inside = [c for c in calls if r["start"] - 0.05 <= c["start"] <= r["end"] + 0.05]
+        # an environment-invalid run sent no task: no call is its, whatever its time
+        inside = [] if r.get("env_invalid") else [c for c in calls if r["start"] - 0.05 <= c["start"] <= r["end"] + 0.05]
         r["calls"] = len(inside)
         r["call_ms"] = [c["ms"] for c in inside if c.get("ms") is not None]
         # the model that answered (model_proxy.py's resp_model); qa/live's proxy logs only the one asked for
@@ -334,7 +335,10 @@ def config_lines(s) -> list[str]:
                      f"{cache} | {c.get('bridge_default_model') or '–'} |")
     voids = [(c["agent"], c["item"], v) for c in s["configs"] for v in c.get("void") or []]
     for agent, item, v in voids:
-        lines.append(f"\n**作废：{agent} / {item}**：{v}。套件在这一轮后停下。")
+        if v.startswith("environment invalid"):  # env_preflight: the task was not sent; the suite goes on
+            lines.append(f"\n**环境无效：{agent} / {item}**：{v}。这一轮没有发出任务，不算失败，也不计入结果。")
+        else:
+            lines.append(f"\n**作废：{agent} / {item}**：{v}。套件在这一轮后停下。")
     return lines + [""]
 
 

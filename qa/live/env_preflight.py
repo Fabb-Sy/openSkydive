@@ -55,7 +55,7 @@ class Check:
     detail: str
 
 
-def judge(facts: Facts, title: str, browser: str) -> list[Check]:
+def judge(facts: Facts, title: str | None, browser: str) -> list[Check]:
     """The checks, from what was read. Pure: the offline tests call it with made-up facts."""
     out = []
     out.append(Check("lock", None if facts.locked is None else not facts.locked,
@@ -75,7 +75,9 @@ def judge(facts: Facts, title: str, browser: str) -> list[Check]:
     out.append(Check("stream", facts.stream_error is None,
                      "gave a frame" if facts.stream_error is None else f"no frame: {facts.stream_error}"))
 
-    if facts.windows is None:
+    if title is None:  # a run with no page, such as the Calculator task
+        out += [Check("page", None, "this run has no page"), Check("browser", None, "this run has no page")]
+    elif facts.windows is None:
         out += [Check("page", None, "the window list could not be read"), Check("browser", None, "see page")]
     else:
         pages = [w for w in facts.windows if is_page(w, title)]
@@ -246,12 +248,33 @@ def read_screen(facts: Facts, title: str) -> None:
         facts.stream_error = reason(error)
 
 
-def gather(title: str) -> Facts:
+def gather(title: str | None) -> Facts:
     facts = Facts()
     facts.locked, facts.display_off = read_locked()
     read_screen(facts, title)
     facts.cpu_busy = read_cpu()
     return facts
+
+
+def before_run(title: str | None, browser: str = "Google Chrome", read=None) -> dict:
+    """For a live runner, just before it sends a run's task: {"valid", "checks", "failed"}. "failed" says which
+    checks failed and why, for the run's record ("" when valid). Any error while reading the desktop is a failed
+    check, not a crash of the suite. `read` (default gather) is replaced by the offline tests."""
+    try:
+        checks = judge((read or gather)(title), title, browser)
+    except Exception as error:  # noqa: BLE001 - a desktop that cannot be read is not fit for a run
+        checks = [Check("read", False, f"the desktop could not be read: {reason(error)}")]
+    return {"valid": valid(checks), "checks": [asdict(c) for c in checks],
+            "failed": "; ".join(f"{c.name}: {c.detail}" for c in checks if c.ok is False)}
+
+
+def void_record(env: dict, **fields) -> dict:
+    """The record of a run that was not sent because the environment was invalid: not ok, not valid, so no report
+    counts it as a failure or a result, and no model or input call was made for it."""
+    t = time.time()
+    return {**fields, "start": t, "end": t, "wall_s": 0.0, "ending": "not_run", "n_events": 0, "ok": False,
+            "valid": False, "env_invalid": True, "void": f"environment invalid: {env['failed']}", "env": env["checks"],
+            "asked": 0, "questions": [], "paused": None, "agent_claimed_done": False}
 
 
 def main(argv: list[str] | None = None) -> int:
