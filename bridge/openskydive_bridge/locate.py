@@ -200,9 +200,10 @@ class Locate:
                          "long. Try again in a while, or go on without it.", frame=frame, record=record)
         point = await locate_with(self._backend, image, target, self._limited, record)
         record["model_ms"] = round((self._clock() - started) * 1000, 1)
-        bounds = frame.content if region is None else image.size  # the window's part: not the rulers
-        if not isinstance(point, str) and max(bounds) > FINE_SIDE and point.confidence >= self._min_score:
-            # The model saw the picture scaled down: look again at the original pixels around its point.
+        # The model saw the picture (rulers included) scaled down: look again at the original pixels around its
+        # point, inside the window's part only, never on the rulers.
+        bounds = frame.content if region is None else image.size
+        if not isinstance(point, str) and max(image.size) > FINE_SIDE and point.confidence >= self._min_score:
             crop = fine_box(point.x, point.y, *bounds)
             record["passes"] = 2
             started = self._clock()

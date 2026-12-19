@@ -541,7 +541,6 @@ async def test_on_a_retina_screen_the_crop_and_the_point_are_in_the_delivered_pi
 
 async def test_a_picture_the_model_sees_at_its_own_pixels_takes_one_pass():
     cases = (((448, 300), (0, 0), None),
-             ((448 + 64, 300 + 38), (64, 38), None),  # larger than 448 only with the rulers
              ((2048, 1280), (0, 0), [900, 600, 1300, 900]))
     for size, margins, region in cases:
         model = TokenGrid()
@@ -550,6 +549,19 @@ async def test_a_picture_the_model_sees_at_its_own_pixels_takes_one_pass():
             {"app": "A", "target": "x", **({"region": region} if region else {})})
         assert len(model.seen) == 1 and "passes" not in found.record, size
         assert "fine_shift" not in found.record and "fine_ms" not in found.record
+
+
+async def test_a_window_the_model_saw_scaled_only_because_of_its_rulers_is_looked_at_again_without_them():
+    # 448 x 300 px of window plus the rulers is 512 x 338: the first pass sees it scaled by 448/512, and its
+    # token's centre (112, 112) misses the square. The second pass sees the window's part at its own pixels.
+    square = (93, 93, 10)
+    model = TokenGrid()
+    found = await Locate(Frames(picture(448 + 64, 300 + 38, square, margins=(64, 38))), model)(
+        {"app": "A", "target": "red"})
+    assert model.seen == [(512, 338), (448, 300)]
+    assert RULER not in {color for _, color in model.crops[1].convert("RGB").getcolors(1 << 20)}
+    assert found.point is not None and inside(found.point, square), found.point
+    assert found.record["passes"] == 2
 
 
 async def test_a_large_region_takes_two_passes_and_its_crop_stays_in_the_region():
