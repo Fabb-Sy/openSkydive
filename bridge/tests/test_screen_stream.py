@@ -15,6 +15,7 @@ from openskydive_bridge import screen_stream as ss
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX shared memory")
 STAND_IN = Path(__file__).with_name("screen_stream_stand_in.py")
+IDLE_WITHIN = 2.0  # s: how long a test waits for the stand-in's first idle callback
 
 
 @pytest.fixture
@@ -487,8 +488,13 @@ def test_after_a_callback_whose_frame_was_not_published_idle_callbacks_vouch_for
         source = WindowStream(s, (8, 4))
         shot = source.next(1, 5)
         assert last.seq == shot.seq == 2
-        time.sleep(0.1)
+        # Wait for the idle callbacks rather than a fixed 0.1 s: a slow runner may not have sent one yet (CI run
+        # 50501552732). The verdict on the sample is unchanged.
+        deadline = time.monotonic() + IDLE_WITHIN
         latest = s.confirmed()
+        while latest.idle_count == 0 and time.monotonic() < deadline:
+            time.sleep(0.01)
+            latest = s.confirmed()
         assert latest.seq == 0 and latest.idle_count > 0  # idle callbacks came, vouching for nothing
         assert source.again(2) is None
 
