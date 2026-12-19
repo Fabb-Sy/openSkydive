@@ -28,6 +28,7 @@ def normalize(value):
                 return {"pixels": im.size}
         return {k: normalize(v) for k, v in value.items()}
     if isinstance(value, str):
+        value = re.sub(r"(?<=computer\.app\('application:)[0-9a-f]{32}(?='\)\.read\()", "<id>", value)
         value = re.sub(r"/tmp/qa-demo-[\w-]+/", "/tmp/qa-demo-*/", value)
         return re.sub(r"\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z\b", "<utc>", value)
     return value

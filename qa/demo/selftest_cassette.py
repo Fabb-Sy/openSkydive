@@ -94,6 +94,14 @@ class Tests(unittest.TestCase):
             self.assertEqual(post(proxy, REQ)[0], 400)
         self.assertNotEqual(fingerprint(REQ), fingerprint(dict(REQ, messages=[])))
 
+    def test_linux_instance_selector(self):
+        def read(instance, label):
+            text = f"computer.app('application:{instance}').read(window=0).\n1 button {label}"
+            return fingerprint(dict(REQ, messages=[dict(role="tool", content=text)]))
+        self.assertEqual(read("a" * 32, "AC"), read("b" * 32, "AC"))
+        self.assertNotEqual(read("a" * 32, "AC"), read("a" * 32, "Delete"))
+        self.assertNotEqual(read("a" * 32, "AC"), read("not-an-id", "AC"))
+
     def test_images(self):
         def digest(color, size, count=1):
             buf = io.BytesIO()
