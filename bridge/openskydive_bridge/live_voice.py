@@ -492,8 +492,9 @@ class LiveVoice:
                 return
 
     async def _send(self, call: Callable[..., Awaitable[None]], *args) -> bool:
-        """One send to the model; False when the connection failed. Then it is closed, and a sentence still being
-        said ends here, as one that got no reply: its hold goes (or stays, if it may have been "停"). Never raises."""
+        """One send to the model; False when the connection failed. Then it is closed, and only that: a sentence
+        still being said goes on here, unsent, and ends when the person stops, as one that got no reply. The local
+        recognizer finishes it, so a holding word in it keeps the task paused. Never raises."""
         try:
             await call(*args)
             return True
@@ -502,10 +503,6 @@ class LiveVoice:
             self._mark("live_send_failed", error=type(error).__name__)
             await self._close()
             self._say_state()
-            turn = self._turn
-            if turn is not None and not turn.spoken:
-                turn.spoken = True
-                await self._turn_done()
             return False
 
     async def audio(self, pcm16_16k: bytes) -> None:
@@ -572,9 +569,7 @@ class LiveVoice:
             await self._turn_done()
             return
         if turn.local:
-            await self._hand_over(turn)
-            if self._turn is not turn:  # the connection failed while it was handed over: it ended there
-                return
+            await self._hand_over(turn)  # a failure here closes the connection: the turn ends below, with no reply
         turn.spoken = True
         if self._backend is not None:
             # Owed a reply before it is asked for: a reply may come before speech_end returns. A failure closes the

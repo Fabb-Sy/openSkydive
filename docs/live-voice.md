@@ -47,7 +47,8 @@ from recordings (`qa/replay/live_voice.py`). Microphone capture and echo cancell
   sentence you have since spoken over may still stop or pause, never steer, resume or start, and its late end or
   transcript never closes or joins the next sentence. A reply that has not come 8 s after a sentence ends closes the
   connection, so the order cannot slip; the next sentence opens a new one. A connection that fails while a sentence
-  is sent (its start, its audio or its end) is closed and the sentence ends there, as one with no reply. A reply to anything said before a task began never acts on it.
+  is sent (its start, its audio or its end) is closed; the sentence goes on here, unsent, and ends when you stop,
+  as one with no reply, so a holding word in it still keeps the task paused. A reply to anything said before a task began never acts on it.
 - **"Go on" means go on.** A spoken resume needs a word for it (继续, continue, go on…), English ones as whole words
   ("go online", "discontinue" are not), and no word that says no (不, 别, don't, not, stop, wait…): "不要继续" keeps the
   task paused.

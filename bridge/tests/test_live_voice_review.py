@@ -270,10 +270,28 @@ async def test_a_dead_socket_while_a_short_phrase_is_handed_over_raises_nothing_
     await app.voice_on()
     await app.start()
     await spoken(app)
-    assert app.backend.closed and app.live._backend is None and app.live._turn is None
-    # "继续" may have been "停一下" misheard as well: a sentence nothing came of keeps the task paused, never goes on
+    assert app.backend.closed and app.live._backend is None
+    # It ends as one that got no reply. "继续" may have been "停一下" misheard as well: a sentence nothing came of keeps
+    # the task paused, never goes on.
     await asyncio.sleep(0.02)
-    assert app.session._arbiter.holder != VOICE_SOFT
+    assert app.live._turn is None
+    assert app.session._arbiter.holder == "voice"
+    await app.session.close()
+
+
+async def test_a_dead_socket_in_a_long_sentence_with_a_holding_word_keeps_the_task_paused():
+    said = "等一下不要发这封邮件先别动"
+    app = App(spotter=FakeSpotter(said), backend=Dies)  # long: handed over as it is said, then the socket dies
+    await app.voice_on()
+    await app.start()
+    await app.live.speech_start()
+    for _ in range(4):  # the person is still talking after the connection died
+        await app.live.audio(b"\1" * 640)
+        assert app.session._arbiter.paused
+    await app.live.speech_end()
+    await asyncio.sleep(0.02)
+    assert app.backends[0].closed
+    assert app.session._arbiter.holder == "voice"  # the recognizer heard a holding word: kept paused
     await app.session.close()
 
 
