@@ -293,6 +293,12 @@ def test_a_looks_box_holds_its_click_point_as_its_picture_crop_does():
                 "expect": {"kind": LOOKS, "state": "ticked", "box": [0, 0, 16, 16]}}
         with pytest.raises(InvalidStep, match="hold the step's `at`"):
             read_step(step, None, eye=True)
-    inside = {"kind": "click", "title": "Tick", "at": [0, 15.5],
+    # The crop rounds the box (16.4 -> 16, so columns 0 to 15) and the click lands on the rounded point (16.2 ->
+    # column 16): the check rounds both the same way.
+    for at, box in (([16.2, 8], [0, 0, 16.4, 16]), ([15.6, 8], [0, 0, 16.4, 16]), ([0.2, 8], [0.6, 0, 20, 16])):
+        step = {"kind": "click", "title": "Tick", "at": at, "expect": {"kind": LOOKS, "state": "ticked", "box": box}}
+        with pytest.raises(InvalidStep, match="hold the step's `at`"):
+            read_step(step, None, eye=True)
+    inside = {"kind": "click", "title": "Tick", "at": [0, 15.4],
               "expect": {"kind": LOOKS, "state": "ticked", "box": [0, 0, 16, 16]}}
     assert read_step(inside, None, eye=True).expect.box == (0, 0, 16, 16)

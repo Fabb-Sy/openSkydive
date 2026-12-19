@@ -619,7 +619,7 @@ state before the click and the wanted one after it: when it could not tell befor
 picture), the click still runs, as region_change's step does not, but its check after cannot pass and the
 model looks. A window whose picture changed size between the two looks cannot pass either: the same box may
 now hold another row. `looks` goes only with a click placed by `at`, and the box must hold that point (`x0 <= x
-< x1`, `y0 <= y < y1`, as the box is cut out): the driver's tree gives no element's place, so a box could not
+< x1`, `y0 <= y < y1`, all rounded to whole pixels, as the box is cut out and the click lands): the driver's tree gives no element's place, so a box could not
 be held to an element.
 
 When the eye sees the wanted state after the click the plan goes on to the next step, which is asked about like any step (the

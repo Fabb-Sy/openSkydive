@@ -766,8 +766,11 @@ def read_step(data: object, tree: str | None, *, eye: bool = False) -> Step:
         raise InvalidStep("looks needs the click placed with `at`: the tree gives no element's place, so the box "
                           "could not be held to it")
     if expect.kind == LOOKS and at is not None and expect.box is not None:
-        x0, y0, x1, y1 = expect.box
-        if not (x0 <= at[0] < x1 and y0 <= at[1] < y1):  # as the picture's crop: [x0, x1) by [y0, y1)
+        # As the picture's crop is cut, rounded and half-open, [x0, x1) by [y0, y1), and as the click lands: on
+        # the rounded point.
+        x0, y0, x1, y1 = (round(v) for v in expect.box)
+        x, y = round(at[0]), round(at[1])
+        if not (x0 <= x < x1 and y0 <= y < y1):
             raise InvalidStep("looks: the box must hold the step's `at` point: the row, card or button it clicks")
     if kind in ("click", "double_click") and (element is None) == (at is None):
         raise InvalidStep(f"{kind} needs exactly one of element or at")
