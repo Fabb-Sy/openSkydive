@@ -30,7 +30,9 @@ with ExitStack() as stack:
     _, page, chrome = bt.prepare("form", scratch)
     stack.callback(page.close)
     stack.callback(chrome.terminate)
-    wid = int(subprocess.check_output(["xdotool", "getactivewindow"]))
+    ids = subprocess.check_output(["xdotool", "search", "--sync", "--onlyvisible", "--name",
+                                    "Planner test page"], timeout=25).split()
+    wid = int(ids[0])
     stream = stack.enter_context(ScreenStream(window_id=wid))
     frame = stream.wait_newer(0, timeout=3)
     assert frame and frame.age_ms() < 600, "no fresh Chrome frame"
@@ -44,6 +46,7 @@ with ExitStack() as stack:
     print("Banana entries:", [line for line in tree.splitlines() if "Banana" in line])
     assert match, "Banana missing from AT-SPI tree"
     model = ScriptedModel([
+        action("List apps", "computer.list_apps()"),
         action("Read the form", f'app = computer.app({app!r}); app.read(view="tree")'),
         action("Choose Banana", f"app.element({match[1]}).click()"),
         text_reply("Done."),
