@@ -1,6 +1,7 @@
 """Offline self-test of smoke.py's placement and click-through checks, on a made-up X server. No display needed:
   bridge/.venv/bin/python qa/linux-smoke/selftest_smoke.py
 """
+import asyncio
 import sys
 from pathlib import Path
 
@@ -37,6 +38,37 @@ def strip(x, y, w, h):
     return {"title": smoke.ring.TITLES[0], "viewable": True, "rx": x, "ry": y, "width": w, "height": h}
 
 
+class FakeRemote:
+    """RemoteControl with no app behind it: begin() gives no answer for the first `silent` starts."""
+    started = 0
+
+    def __init__(self, open_link, accept_timeout):
+        pass
+
+    async def begin(self, goal, mode):
+        from openskydive_bridge.remote_control import NoAnswer
+        FakeRemote.started += 1
+        if FakeRemote.started <= FakeRemote.silent:
+            raise NoAnswer()
+        return {"task": "t", "mode": mode, "phase": "working"}
+
+    async def close(self):
+        pass
+
+
+def begin_results(silent):
+    FakeRemote.started, FakeRemote.silent = 0, silent
+    saved = smoke.RemoteControl, smoke.wait_for, smoke.subprocess.run
+    smoke.RemoteControl, smoke.wait_for = FakeRemote, lambda what, seconds, every=0.25: [{"title": "bar"}]
+    smoke.subprocess.run = lambda *a, **k: None
+    try:
+        results = []
+        asyncio.run(smoke.begin(Path("mcp.json"), None, results))
+        return results
+    finally:
+        smoke.RemoteControl, smoke.wait_for, smoke.subprocess.run = saved
+
+
 def main():
     right = [strip(*r) for r in smoke.edges(W, H)]
     check("the strips where ring.rs puts them pass", all(ok for ok, _ in smoke.placed(right, W, H)))
@@ -71,6 +103,9 @@ def main():
     fake.at = (5, 5)
     smoke.under_points(fake, smoke.middles(W, H))
     check("the pointer is put back", fake.at == (5, 5))
+    check("a task begun on the idle app that is answered passes", all(ok for ok, _ in begin_results(0)))
+    check("a task begun on the idle app with no answer fails, even when it begins once the bar is called up",
+          not all(ok for ok, _ in begin_results(1)))
     print(("FAIL  " if failures else "PASS  ") + f"{len(failures)} failed")
     return 1 if failures else 0
 

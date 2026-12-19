@@ -4,9 +4,9 @@
       --app src-tauri/target/debug/openskydive'
 
 It starts the app in demo mode (OPENSKYDIVE_FAKE=1) with its settings and data in a temporary folder, turns on the
-MCP link there, and begins a task through it as another agent would, so the edge ring shows. A start on the freshly
-started app gets no answer on Linux today (the bar's page has not run before the bar is first shown): that is printed,
-not judged, and the bar is called up with its shortcut and the task begun again. Then, on the X server:
+MCP link there, and begins a task through it as another agent would, so the edge ring shows. The freshly started,
+idle app must answer that start; if it does not, that fails, and the bar is called up with its shortcut and the task
+begun again, to tell an idle-only failure from an app that takes no task at all. Then, on the X server:
 - the bar's window shows once the task begins (it has no X window while the app is idle);
 - four ring strips are mapped with an empty input shape (qa/live/linux_ring_check.py's checks, which this imports),
   each where ring.rs puts it on the screen: top and bottom the full width, the sides the height between them, all
@@ -134,8 +134,8 @@ def checks(windows: list[dict]) -> list[tuple[bool, str]]:
 
 
 async def begin(mcp_file: Path, x: "ring.X", results: list) -> RemoteControl | None:
-    """Begin a task through the MCP link. On an idle app first; with no answer, once more after calling the bar up
-    with its shortcut (Ctrl+Shift+Space), to tell whether the idle bar could not take a task at all."""
+    """Begin a task through the MCP link on the idle app; no answer fails. Then, to diagnose, once more after calling
+    the bar up with its shortcut (Ctrl+Shift+Space), to tell whether the app could not take a task at all."""
     from openskydive_bridge.remote_control import Busy, NoAnswer
 
     remote = RemoteControl(lambda: AppLink.open(read_endpoint(mcp_file)), accept_timeout=20)
@@ -144,10 +144,9 @@ async def begin(mcp_file: Path, x: "ring.X", results: list) -> RemoteControl | N
         results.append((True, f"a task began through the MCP link on the idle app: {started}"))
         return remote
     except NoAnswer:
-        # Known (PR #201, run 5): on Linux the bar's page does not run until the bar has been shown once, so a task
-        # sent to a freshly started app gets no answer. Recorded, not judged, until that is fixed; then make it fail.
-        results.append((True, "a task begun through the MCP link on the idle app got no answer within 20 s "
-                              "[known, recorded, not judged: the idle bar's page has not run yet]"))
+        # Fixed in #209 (the idle bar's page now runs before the bar is first shown), so this fails again. The retry
+        # below still runs, to tell an idle-only failure from an app that takes no task at all.
+        results.append((False, "a task begun through the MCP link on the idle app got no answer within 20 s"))
     await remote.close()
     subprocess.run(["xdotool", "key", "ctrl+shift+space"], check=False)
     bar = await asyncio.to_thread(
