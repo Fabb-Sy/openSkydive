@@ -37,4 +37,4 @@ jobs:
             xvfb-run -a -s "-screen 0 1920x1080x24 +extension Composite" dbus-run-session -- bash -ec "
               openbox &
               sleep 1
-              PYTHONPATH=bridge:qa/live bridge/.venv/bin/python qa/demo/probe_calc.py"'
+              PYTHONPATH=bridge:qa/live bridge/.venv/bin/python qa/demo/run_cassettes.py --item calc"'

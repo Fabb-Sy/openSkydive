@@ -28,7 +28,7 @@ def normalize(value):
                 return {"pixels": im.size}
         return {k: normalize(v) for k, v in value.items()}
     if isinstance(value, str):
-        value = re.sub(r"(?<=computer\.app\('application:)[0-9a-f]{32}(?='\)\.read\()", "<id>", value)
+        value = re.sub(r"(?<=computer\.app\('application:)[0-9a-f]{32}(?='\))", "<id>", value)
         value = re.sub(r"/tmp/qa-demo-[\w-]+/", "/tmp/qa-demo-*/", value)
         return re.sub(r"\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z\b", "<utc>", value)
     return value
@@ -44,6 +44,32 @@ def fingerprint(req):
     data = {k: req.get(k) for k in ("model", "system", "tools", "tool_choice", "stream")}
     data["messages"] = messages
     return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def clean_reply(reply, sse, turn=0):
+    """Retain model output, remove service identifiers and opaque signatures."""
+    def clean(data):
+        obj = json.loads(data)
+        obj["id"] = "demo"
+        obj["created"] = 0
+        for key in ("system_fingerprint", "service_tier", "usage"):
+            obj.pop(key, None)
+        for choice in obj.get("choices", []):
+            message = choice.get("message") or choice.get("delta") or {}
+            if "reasoning_details" in message:
+                details = [{k: v for k, v in d.items() if k != "signature"}
+                           for d in message.pop("reasoning_details") or [] if "text" in d]
+                if details:
+                    message["reasoning_details"] = details
+            for i, call in enumerate(message.get("tool_calls") or []):
+                if call.get("id"):
+                    call["id"] = f"call_{turn}_{call.get('index', i)}"
+        return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+
+    if not sse:
+        return clean(reply)
+    return "".join("data: " + (data if data == "[DONE]" else clean(data)) + "\n\n"
+                   for line in reply.splitlines() if line.startswith("data:") and (data := line[5:].strip()))
 
 
 class Tape:
@@ -64,7 +90,8 @@ class Tape:
                     or re.search(r"data:image/|/(?:Users|home)/|Bearer ", reply, re.I)):
                 self.error = "unsafe response, cassette discarded"
                 return
-            self.rows.append(dict(fingerprint=fingerprint(req), sse="event-stream" in ctype, reply=reply))
+            sse = "event-stream" in ctype
+            self.rows.append(dict(fingerprint=fingerprint(req), sse=sse, reply=clean_reply(reply, sse, len(self.rows))))
 
     def finish(self):
         with self.lock:

@@ -15,7 +15,7 @@ from unittest.mock import patch
 from PIL import Image
 
 import model_proxy
-from cassette import Tape, fingerprint, replay_handler, RERECORD
+from cassette import clean_reply, Tape, fingerprint, replay_handler, RERECORD
 
 REQ = dict(model="fixture", messages=[dict(role="system", content="synthetic prompt")],
            tools=[dict(function=dict(description="choose a fruit", parameters={"type": "object"}))])
@@ -74,7 +74,9 @@ class Tests(unittest.TestCase):
         self.assertIn(b"data: [DONE]", expected[1][2])
         tape = Tape(self.path)
         with serve(replay_handler(tape)) as proxy:
-            self.assertEqual([post(proxy, req) for req in requests], expected)
+            cleaned = [(code, ct, clean_reply(body.decode(), "event-stream" in ct).encode())
+                       for code, ct, body in expected]
+            self.assertEqual([post(proxy, req) for req in requests], cleaned)
             tape.finish()
             self.assertEqual(post(proxy, REQ)[0], 400)
             with self.assertRaisesRegex(ValueError, RERECORD):
@@ -101,6 +103,17 @@ class Tests(unittest.TestCase):
         self.assertEqual(read("a" * 32, "AC"), read("b" * 32, "AC"))
         self.assertNotEqual(read("a" * 32, "AC"), read("a" * 32, "Delete"))
         self.assertNotEqual(read("a" * 32, "AC"), read("not-an-id", "AC"))
+
+    def test_remove_service_metadata(self):
+        message = dict(content="visible", reasoning_details=[dict(signature="opaque")],
+                       tool_calls=[dict(id="external", function=dict(name="read", arguments="{}"))])
+        raw = json.dumps(dict(id="external", choices=[dict(message=message)]))
+        result = clean_reply(raw, False)
+        self.assertNotIn("opaque", result)
+        self.assertNotIn("external", result)
+        kept = json.loads(result)["choices"][0]["message"]
+        self.assertEqual(kept["content"], "visible")
+        self.assertEqual(kept["tool_calls"][0]["function"], message["tool_calls"][0]["function"])
 
     def test_images(self):
         def digest(color, size, count=1):
