@@ -80,7 +80,9 @@ from recordings (`qa/replay/live_voice.py`). Microphone capture and echo cancell
   choosing Private mode turns it off: the app's core tells a bridge that runs a task (`private_mode`), which turns
   voice off at once and refuses it until Private mode is left. The overlay's page can neither send `private_mode` nor turn
   voice on in Private mode. Its events never reach remote (MCP) clients. When the overlay closes (nothing of it on
-  screen), it asks voice off: voice never listens unseen.
+  screen), it asks voice off: voice never listens unseen. This is decided (2026-12-19), not a stopgap: while the
+  overlay is closed there is no microphone and no cloud connection to see or forget about, and nothing is billed.
+  To speak to a task again, open the panel and turn the switch on.
 - **Cost.** The cap is checked before each sentence and each second of it, against this hour's spend and twice the
   last reply's cost; a sentence ends after 30 s. Spend is kept in `live-voice-spend.jsonl` next to the app's MCP
   file, appended under a lock (shared by every bridge), timed by the monotonic clock within a boot; old lines are
