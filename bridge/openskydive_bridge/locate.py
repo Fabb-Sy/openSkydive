@@ -49,7 +49,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
-from .locate_model import Backend, BackendError, Located
+from .locate_model import Backend, BackendError, Located, ModelError, NotNow
 from .pixels import Unreadable, decode
 from .app_selector import DESCRIPTION as APP_DESCRIPTION
 from .app_selector import selector
@@ -268,8 +268,16 @@ async def locate_with(backend: Backend, image, target: str, run: Run, record: di
     try:
         point = await run(backend.locate, image, target)
     except BackendError as error:
+        # Its words can name this computer's folders (the weights', the cache's), and the model may be a remote
+        # one: the reason goes to the bridge's own log, the model gets a plain sentence.
+        log.warning("locate: the local model cannot run: %s", error)
         record.update(result="model unavailable", error=type(error).__name__)
-        return f"Not available: the local model cannot run now: {error}."
+        if isinstance(error, ModelError):
+            return "Not available: the local model gave no usable answer for this picture."
+        if isinstance(error, NotNow):
+            return ("Not available: the local model cannot load now (too little free memory); try again in a while, "
+                    "or go on without it.")
+        return "Not available: the local model cannot run on this computer now (the reason is in the bridge's log)."
     except ModelTimeout as error:
         log.warning("locate: %s", error)
         record.update(result="model timed out", error="timeout")

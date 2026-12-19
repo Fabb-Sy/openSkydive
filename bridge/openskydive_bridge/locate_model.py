@@ -17,7 +17,7 @@ model loads, which takes seconds and holds it in memory. By default that happens
 built (off by default until the two are measured against each other).
 
 A load that fails is remembered and not tried again in this process (each try costs seconds);
-the reason is given to every later call. Only "not now" (``NotNow``: too little free memory on
+every later call is told so at once (the reason goes to the bridge's log). Only "not now" (``NotNow``: too little free memory on
 a shared card) is checked again at the next call.
 """
 
@@ -110,7 +110,8 @@ class Unavailable:
 
 
 class BackendError(Exception):
-    """The model cannot run, and why: said to the model as it is."""
+    """The model cannot run, and why: the why goes to the bridge's log only (it can name this computer's folders);
+    the model is told that it cannot run."""
 
 
 class NotNow(BackendError):

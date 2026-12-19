@@ -143,7 +143,8 @@ them; nothing else changes.
 - Then it links exactly those files into `~/.cache/openskydive/locate/staged/<revision>/` and
   loads from there, so no other file next to them is read.
 
-Files that fail the check are not loaded; `locate` answers "not available" with the reason.
+Files that fail the check are not loaded, and `locate` answers "not available". The reason goes only to the bridge's log,
+because it can name this computer's folders.
 
 The check is against the wrong files: another revision, a partial download, a file put in the
 wrong place. It is not protection against someone who can write to your files: they can also
@@ -173,7 +174,7 @@ cd bridge && .venv/bin/python -c "import os; from openskydive_bridge.locate_mode
 It checks what the agent checks when it starts (a backend, the 11 files with their sizes, the settings below)
 and loads nothing. "locate is offered" means the agent (v2, the default; v1 has no local model, see [the classic agent](jiuwen-agent.md#the-classic-agent-v1)) offers the tool;
 otherwise the line gives the reason, the same line the bridge's log has when the agent starts. A file that
-fails its SHA-256 check is only found at the first call, which then answers "not available" with the reason.
+fails its SHA-256 check is only found at the first call, which then answers "not available" (the reason is in the bridge's log).
 It does not say whether `watch_and_click` is offered: that needs more (see "Turning it on" below), and the
 bridge's log says it when the agent starts.
 

@@ -123,13 +123,37 @@ class Failing:
         raise self.error
 
 
-async def test_a_model_that_cannot_run_is_told_as_not_available_with_its_reason():
+async def test_a_model_that_cannot_run_is_told_as_not_available_and_its_reason_stays_in_the_local_log(caplog):
+    # The reason can name this computer's folders (the weights', the cache's): the model may be a remote one, so
+    # it gets a plain sentence and the bridge's own log gets the reason.
     from openskydive_bridge.locate_model import BackendError
 
-    model = Failing(BackendError("model.safetensors is not the pinned revision 8f87b366: its content differs"))
+    folder = "/Users/someone/.cache/openskydive/gui-actor"
+    model = Failing(BackendError(f"model.safetensors in {folder} is not the pinned revision 8f87b366: its content "
+                                 "differs"))
+    with caplog.at_level("WARNING", logger="openskydive_bridge.locate"):
+        found = await Locate(Frames(frame(on_screen=True)), model)({"app": "A", "target": "x"})
+    assert found.point is None and found.text.startswith("Not available: the local model cannot run")
+    assert folder not in found.text and "someone" not in found.text and "safetensors" not in found.text
+    assert folder not in str(found.record) and found.record["result"] == "model unavailable"
+    assert folder in caplog.text
+
+
+async def test_a_model_short_of_memory_now_is_told_to_try_later_without_its_reason():
+    from openskydive_bridge.locate_model import NotNow
+
+    model = Failing(NotNow("out of memory while loading the model (/Users/someone/w/model.safetensors)"))
     found = await Locate(Frames(frame(on_screen=True)), model)({"app": "A", "target": "x"})
-    assert found.point is None and found.text.startswith("Not available: the local model cannot run now: ")
-    assert "content differs" in found.text and found.record["result"] == "model unavailable"
+    assert found.point is None and "try again" in found.text and "/Users" not in found.text
+    assert found.record["result"] == "model unavailable"
+
+
+async def test_a_model_that_gave_nothing_usable_is_told_so_without_its_reason():
+    from openskydive_bridge.locate_model import ModelError
+
+    found = await Locate(Frames(frame(on_screen=True)), Failing(ModelError("the model's scores were not finite")))(
+        {"app": "A", "target": "x"})
+    assert found.text == "Not available: the local model gave no usable answer for this picture."
 
 
 async def test_any_other_model_failure_is_told_too_and_never_raised_into_the_agent():
@@ -152,12 +176,13 @@ async def test_a_failed_load_is_said_at_once_on_later_calls_and_the_load_time_is
 
     def broken():
         loads.append(1)
-        raise ImportError("numpy")
+        raise FileNotFoundError(2, "No such file", "/Users/someone/.cache/openskydive/staged/model.safetensors")
 
     locate = Locate(Frames(frame(on_screen=True)), OnFirstUse("stand-in", broken))
     first = await locate({"app": "A", "target": "x"})
     second = await locate({"app": "A", "target": "x"})
-    assert loads == [1] and "loading the model failed: ImportError" in first.text and second.text == first.text
+    assert loads == [1] and first.text.startswith("Not available: the local model cannot run")
+    assert "/Users" not in first.text and second.text == first.text
 
     loaded = await Locate(Frames(frame(on_screen=True)), OnFirstUse("stand-in", Model))({"app": "A", "target": "x"})
     assert loaded.point is not None and isinstance(loaded.record["load_ms"], float)
