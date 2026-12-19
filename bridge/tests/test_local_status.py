@@ -143,6 +143,30 @@ def test_a_users_name_again_further_along_the_path_or_line_is_left_out_too(said)
         assert "ann" not in left.lower() and "smith" not in left.lower(), (said, left)
 
 
+@pytest.mark.parametrize(("said", "kept"), [
+    (r"/home/c/x; C:\Windows\System32\drivers\etc\hosts", "Windows"),
+    (r"/home/d/x failed; also D:\ProgramData\secret dir\y.log", "ProgramData"),
+])
+def test_a_one_letter_user_name_leaves_a_drive_path_to_its_own_rule(said, kept) -> None:
+    # The name "c" is not a drive letter: "C:\..." further on is still a path, and its folders go.
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, "/nobody"), _no_paths(said)):
+        assert kept not in left and "~:" not in left, (said, left)
+
+
+@pytest.mark.parametrize(("said", "words"), [
+    (r"C:\Users\bob could not be read by the helper; see the log in C:\temp\log.txt and fix it",
+     ("temp", "log", "and fix it")),  # the words up to "C:" go with the name, as on main; none after it
+    ("see https://h/Users/guide/x for the guide", ("guide",)),
+])
+def test_words_after_a_name_with_no_slash_or_in_a_url_are_not_taken_for_the_name(said, words) -> None:
+    left = without_paths(said, "/nobody")
+    assert "bob" not in left, left
+    for word in words:
+        assert word in left.replace("…/x", ""), (said, left)
+
+
 def test_this_machines_home_name_again_further_along_is_left_out_too() -> None:
     left = without_paths(r"C:\Users\Ann Smith\OneDrive - Ann Smith\x.txt", r"C:\Users\Ann Smith")
     assert "Ann" not in left and "Smith" not in left, left
