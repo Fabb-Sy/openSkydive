@@ -67,7 +67,7 @@ import sys
 import time
 from io import BytesIO
 from dataclasses import dataclass, field, replace
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Iterable
 
 from PIL import Image, ImageDraw
 
@@ -1245,15 +1245,33 @@ def _tries(record: dict) -> str:
 # "\Users\<name>", which is then left out as well.
 USER_FOLDER = re.compile(r"(?i)(?:\\\\[^\\/\s]+(?:[\\/][^\\/\n;()\"]+)*?[\\/]Users|\b[a-z]:[\\/]Users"
                          r"""|(?:(?<=[a-z]:)|(?<![^\s"'(\[=]))\\Users|/Users|/home)[\\/]"""
-                         r"""(?:[^\\/\n]+(?=[\\/])|[^\\/\n;()"]*[^\\/\s;()"\]',.:!?])""")
+                         r"""(?:(?P<folder>[^\\/\n]+)(?=[\\/])|[^\\/\n;()"]*[^\\/\s;()"\]',.:!?])""")
 # A Windows path (a drive or a UNC share): its folders may hold spaces, its last part ends at a space.
 _WINDOWS_PATH = r"(?:\b[A-Za-z]:[\\/]|\\\\)(?:[^\\/\n;,()'\"\[\]]+[\\/])*[^\\/\s;,()'\"\[\]]*"
+
+
+def without_user_folders(text: str, names: Iterable[str] = ()) -> str:
+    """``text`` with each user's folder made ``~``, and the user's name (from ``names`` and from each folder with a
+    slash after it, so a name alone, not the sentence after it) left out wherever else it shows on the line: a folder
+    further along ("...\\Ann Smith\\OneDrive - Ann Smith\\..."), another path, a word of it on its own."""
+    found = [name for name in names if name]
+
+    def cut(match: re.Match[str]) -> str:
+        if match.group("folder"):
+            found.append(match.group("folder"))
+        return "~"
+
+    text = USER_FOLDER.sub(cut, text)
+    words = {word for name in found for word in (name.strip(), *re.findall(r"[^\W\d_]{2,}", name))}
+    for word in sorted(words - {""}, key=len, reverse=True):
+        text = re.sub(rf"(?i)(?<![^\W_]){re.escape(word)}(?![^\W_])", "~", text)
+    return text
 
 
 def _no_paths(text: str) -> str:
     """``text`` with every absolute path left out (the helper's, from ``offered`` or an OSError's words), on any
     system. A part of a URL that looks like a path goes too: a URL made harder to read, never a name let through."""
-    text = USER_FOLDER.sub("~", text)  # first: a name is never cut in two by the rules below
+    text = without_user_folders(text)  # first: a name is never cut in two by the rules below
     # "(/usr/lib/...)", "[helper /x, exit 1]", "(C:\\...)", "(~/...)"
     text = re.sub(r"\s*[\(\[]\s*'?(?:/|~[\\/]|[A-Za-z]:[\\/]|\\\\)[^)\]]*[\)\]]", "", text)
     text = re.sub(rf"'?{_WINDOWS_PATH}'?", "a file", text)

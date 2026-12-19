@@ -131,6 +131,25 @@ def test_a_users_folder_on_a_unc_share_leaves_out_the_host_and_the_name(said) ->
 
 
 @pytest.mark.parametrize("said", [
+    r"\\srv\Users\Ann Smith\OneDrive - Ann Smith\private.txt", r"\\srv\c$\Users\Ann Smith\Projects\ann smith\x.txt",
+    r"\\srv\Users\Ann Smith\My Files\Ann Smith 2024\x.txt", r"C:\Users\Ann Smith\OneDrive - Ann Smith\x",
+    r"open C:\Users\Ann Smith\OneDrive - Ann Smith\x.txt now", "/home/ann/ann-notes/x.txt",
+    "/Users/Ann Smith/Ann Smith Docs/x.pdf", r"C:\Users\Ann Smith\x.txt and D:\Backup\Ann Smith\y.txt",
+])
+def test_a_users_name_again_further_along_the_path_or_line_is_left_out_too(said) -> None:
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, "/nobody"), without_paths(said, r"C:\Users\Ann Smith"), _no_paths(said)):
+        assert "ann" not in left.lower() and "smith" not in left.lower(), (said, left)
+
+
+def test_this_machines_home_name_again_further_along_is_left_out_too() -> None:
+    left = without_paths(r"C:\Users\Ann Smith\OneDrive - Ann Smith\x.txt", r"C:\Users\Ann Smith")
+    assert "Ann" not in left and "Smith" not in left, left
+    assert "ann" not in without_paths("see /srv/ann-data/x, then /home/ann/y", "/home/ann")
+
+
+@pytest.mark.parametrize("said", [
     r"cannot open \Users\Bob Lee\notes.txt", r"\Users\Bob Lee", r'open "\Users\Bob Lee" now', r"(\Users\Bob Lee)",
 ])
 def test_a_users_folder_with_no_drive_leaves_out_the_name(said) -> None:
