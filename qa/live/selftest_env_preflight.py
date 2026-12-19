@@ -141,6 +141,8 @@ def stream_requests():
     check("linux: the stream is the page's window", ep.stream_request("linux", DISPLAYS, WINDOWS, TITLE)["window_id"] == 4194307)
     check("linux: no page window, no stream to ask for (said, not guessed)",
           isinstance(ep.stream_request("linux", DISPLAYS, WINDOWS[1:], TITLE), str))
+    said = ep.reason(OSError(r"no screen stream helper at /Users/zhangwei/.openskydive/screen-stream or C:\Users\张伟\x.exe"))
+    check("a reason the stream did not start names no user's folder", "zhangwei" not in said and "张伟" not in said, said)
     check("macOS: a quarter of the main display", ep.stream_request("darwin", DISPLAYS, [], TITLE)["scale"] == 0.25)
 
 

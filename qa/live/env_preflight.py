@@ -204,6 +204,13 @@ def stream_request(platform: str, displays: list[dict], windows: list[dict], tit
     return {"region": region, "fps": 5, "scale": 1.0 if platform == "win32" else 0.25}
 
 
+def reason(error: Exception) -> str:
+    """Why the stream did not start, with no user's folder in it (the helper's path carries the user name)."""
+    from openskydive_bridge.local_status import without_paths
+
+    return f"{type(error).__name__}: {without_paths(str(error))[:200]}"
+
+
 def read_screen(facts: Facts, title: str) -> None:
     """The window list and one frame, through the bridge's screen stream helper."""
     from openskydive_bridge import screen_stream as ss
@@ -222,7 +229,7 @@ def read_screen(facts: Facts, title: str) -> None:
         gray = frame.image().convert("L").resize((64, 40)).tobytes()
         facts.frame_spread, facts.frame_mean = spread_and_mean(gray)
     except Exception as error:  # noqa: BLE001 - any reason the stream did not start is the finding
-        facts.stream_error = f"{type(error).__name__}: {str(error)[:200]}"
+        facts.stream_error = reason(error)
 
 
 def gather(title: str) -> Facts:
