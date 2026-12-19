@@ -268,12 +268,77 @@ def test_a_home_with_no_name_or_a_drive_letter_for_one_leaves_drive_paths_to_the
         assert "Windows" not in left and "~:" not in left and "srv" not in left, (home, left)
 
 
-@pytest.mark.parametrize("said", ["cd ~ann/projects; ann was here", "'~ann/x'", r"~ann\x and ann", "~张三/文档 张三的"])
-def test_a_users_home_written_with_a_tilde_and_their_name_leaves_the_name_out(said) -> None:
+@pytest.mark.parametrize("said", ["cd ~ann/projects now", "'~ann/x'", r"~ann\x here", "~张三/文档", "(~ann/x)"])
+def test_a_users_home_written_with_a_tilde_and_their_name_leaves_the_name_out_of_the_path(said) -> None:
+    # The name is left out of the path only: "~half/full" and "~ms/frame" are written the same way, so a word
+    # after "~" is never taken out all over the text.
     from openskydive_bridge.watch_area import _no_paths
 
     for left in (without_paths(said, "/nobody"), _no_paths(said, "/nobody")):
         assert "ann" not in left.lower() and "张三" not in left, (said, left)
+
+
+@pytest.mark.parametrize(("said", "kept"), [
+    ("took ~half/full time; half done", "half done"), ("rate ~ms/frame, 12 ms", "12 ms"),
+    (r"C:\Temp\~tmp\a.bin failed; tmp is full", "tmp is full"), ("/x/~cache/y; the cache is cold", "the cache is cold"),
+])
+def test_a_word_after_a_tilde_is_not_taken_out_elsewhere(said, kept) -> None:
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, "/nobody"), _no_paths(said, "/nobody")):
+        assert kept in left, (said, left)
+
+
+@pytest.mark.parametrize("said", [".~a" * 20000, "=~ab" * 20000, "~" + "a" * 60000, " ~a.b" * 12000])
+def test_a_long_run_of_tildes_is_scrubbed_in_well_under_a_second(said) -> None:
+    import time
+
+    from openskydive_bridge.watch_area import _no_paths
+
+    for scrub in (lambda text: without_paths(text, "/nobody"), lambda text: _no_paths(text, "/nobody")):
+        began = time.monotonic()
+        scrub(said)
+        assert time.monotonic() - began < 1.0, said[:20]
+
+
+@pytest.mark.parametrize(("home", "said"), [
+    ("/var/lib/openskydive", f"see {GUIDE}; set OPENSKYDIVE_AGENT=classic"), ("/srv/agent", "the agent and the model"),
+    ("/root", "the root cause"), ("/data", "the app data"), (r"D:\agent", "the agent and the model"),
+])
+def test_a_home_outside_the_usual_folders_takes_no_word_unless_the_home_itself_is_in_the_text(home, said) -> None:
+    from openskydive_bridge.watch_area import _no_paths
+
+    assert _no_paths(said, home) == _no_paths(said, "/nobody") and without_paths(said, home) == without_paths(said, "/nobody")
+
+
+@pytest.mark.parametrize("home", ["/var/lib/openskydive", "/srv/agent", "/root", "/data"])
+def test_this_files_cases_hold_whatever_this_machines_home_is(home, monkeypatch) -> None:
+    # _no_paths and status take this machine's home when given none: the cases above must not depend on it.
+    monkeypatch.setenv("HOME", home)
+    monkeypatch.setenv("USERPROFILE", home)
+    test_the_classic_agent_comes_first_even_when_both_tools_could_be_offered()
+    test_a_misspelt_agent_is_named_as_the_bridge_names_it()
+    from openskydive_bridge.watch_area import _no_paths
+
+    for said in (f"see {GUIDE}", "OPENSKYDIVE_AGENT=classic", "the agent and the model", "root cause", "app data"):
+        assert _no_paths(said) == _no_paths(said, "/nobody") and without_paths(said) == without_paths(said, "/nobody"), (home, said)
+
+
+@pytest.mark.parametrize(("said", "names"), [
+    ("/Users/ann/x 是ann的文件", ["ann"]), ("/home/zhangsan/x zhangsan的文件", ["zhangsan"]),
+    (r"C:\Users\Ann Smith\x 请发给AnnSmith谢谢", ["ann", "smith"]), ("/Users/张San/x and 张san", ["张san"]),
+    ("/Users/ann/x and ＡＮＮ", ["ann", "ａｎｎ"]), ("/Users/Ａｎｎ/x and Ann", ["ann", "ａｎｎ"]), ("/Users/Jose\u0301/x and Jose\u0301", ["josé", "jose\u0301"]),
+    ("/Users/김철수/x 김철수의 파일", ["김철수"]), ("/home/สมชาย/x ของสมชายครับ", ["สมชาย"]),
+    ("/Users/ﾔﾏﾀﾞ/x ﾔﾏﾀﾞさん", ["ﾔﾏﾀﾞ"]),
+])
+def test_a_name_glued_to_other_scripts_or_written_another_way_is_left_out(said, names) -> None:
+    import unicodedata
+
+    from openskydive_bridge.watch_area import _no_paths
+
+    for left in (without_paths(said, "/nobody"), _no_paths(said, "/nobody")):
+        folded = unicodedata.normalize("NFC", left).lower()
+        assert not any(unicodedata.normalize("NFC", name) in folded for name in names), (said, left)
 
 
 @pytest.mark.parametrize("said", ["about ~2 GB at ~/x", "~/.cache/x is ~5 MB", "use ~ for home, ~200/s"])

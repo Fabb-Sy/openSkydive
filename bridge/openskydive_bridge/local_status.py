@@ -14,7 +14,7 @@ from typing import Mapping
 from . import screen_text
 from .agent_choice import AGENT_VARIABLE, CHOICE, CLASSIC, chosen
 from .locate_model import Unavailable, choose, cpu_named
-from .watch_area import USER_FOLDER, home_name, without_user_folders
+from .watch_area import USER_FOLDER, home_names, without_user_folders
 from .watch_click import input_watch
 
 NO_TEXT = "the driver has no text recognition here"
@@ -39,12 +39,12 @@ def without_paths(text: str, home: str | None = None) -> str:
     ``/home/…``, ``C:\\Users\\…``) becomes ``~``, and any other absolute path its last part after ``…/``. A part
     of a URL that looks like one is changed too: a URL made harder to read, never a name let through."""
     home = home if home is not None else str(Path.home())
-    # This machine's user name, wherever its home is: left out wherever else it shows too.
-    mine = home_name(home)
+    # This machine's user name (``home_names``): left out wherever else it shows too.
+    mine = home_names(home, text)
     if len(home) > 1:
         for form in {home, home.replace("\\", "/")}:
             text = re.sub(re.escape(form) + r"(?=[\\/]|\b|$)", "~", text, flags=re.IGNORECASE)
-    text = without_user_folders(text, [mine] if mine else [])
+    text = without_user_folders(text, mine)
     text = _UNC.sub(lambda found: "…\\" + found.group(1), text)
     text = _WINDOWS.sub(lambda found: "…\\" + found.group(1), text)
     return _POSIX.sub(lambda found: "…/" + found.group(1), text)
