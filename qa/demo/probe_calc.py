@@ -61,4 +61,15 @@ with model_proxy.S(("127.0.0.1", 0), Script) as server:
         server.shutdown()
     sys.argv = [__file__, "--item", "calc"]
     runner.main()
+    expected = [
+        "4af33f6ad04c4c0b2e73000c07feb442ed3b7845258f8536f0f174dead9d21cd",
+        "dd0f010b13761b5ba8d99e8d8279819980f371afcf3a97783edbf9105f2d7e8e",
+        "85d4228fc06ab14d89e681f426541d172dc018e1e47b23304f5089ad01b98005",
+        "20bc82392fd87792175cf7590943be5487c71934bb899d8f506831a961cfd843",
+        "34c87ed6639a1ef9c3c5ff999f255900be556f3915f5f7e45aa4b2f8467083a2",
+        "f18956c7be97e1c11d91f83bb42b285954339a2dd9a7ea44c1f8a8ea22998308",
+    ]
+    got = [json.loads(row)["fingerprint"] for row in (runner.FOLDER/"calc.jsonl").read_text().splitlines()]
+    print("Matching ARM64 requests", [x == y for x, y in zip(expected, got, strict=True)])
+    assert got == expected
     temporary.cleanup()

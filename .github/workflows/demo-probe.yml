@@ -7,19 +7,33 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
+    container: ubuntu:24.04
     timeout-minutes: 15
+    env:
+      DEBIAN_FRONTEND: noninteractive
     steps:
+      - run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends git ca-certificates curl python3 cargo build-essential pkg-config
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          enable-cache: false
       - run: |
-          sudo apt-get update -qq
-          xargs -a scripts/linux-packages.txt sudo apt-get install -y -qq xvfb openbox dbus-x11 xdotool libxtst6 gnome-calculator x11-utils
-          scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
-          scripts/build-screen-stream.sh
-      - run: |
-          xvfb-run -a -s "-screen 0 1920x1080x24 +extension Composite" dbus-run-session -- sh -ec '
-            openbox &
-            sleep 1
-            PYTHONPATH=bridge:qa/live bridge/.venv/bin/python qa/demo/probe_calc.py'
+          apt-get install -y -qq --no-install-recommends libx11-dev libxext-dev libxcomposite-dev libxdamage-dev \
+            python3-gi gir1.2-atspi-2.0 at-spi2-core xvfb openbox dbus-x11 xauth xdotool libxtst6 libxss1 \
+            gnome-calculator x11-utils fonts-noto-cjk fonts-dejavu-core python3-venv python3-dev
+          cp "$(command -v uv)" /usr/local/bin/uv
+          mkdir /tmp/demo
+          cp -r bridge scripts qa /tmp/demo/
+          chown -R ubuntu:ubuntu /tmp/demo
+          cd /tmp/demo
+          runuser -u ubuntu -- bash -ec '
+            scripts/setup-agent.sh /tmp/demo/cu
+            scripts/build-screen-stream.sh
+            xvfb-run -a -s "-screen 0 1920x1080x24 +extension Composite" dbus-run-session -- bash -ec "
+              openbox &
+              sleep 1
+              PYTHONPATH=bridge:qa/live bridge/.venv/bin/python qa/demo/probe_calc.py"'
