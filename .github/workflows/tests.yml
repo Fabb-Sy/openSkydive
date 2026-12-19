@@ -138,6 +138,8 @@ jobs:
       - run: xvfb-run -a python -m pytest -q
       # qa/live's environment check, offline: its verdicts, and its stream requests against the helpers' own rules.
       - run: python ../qa/live/selftest_env_preflight.py
+      # qa/live's safety checks, offline: each verdict passes a good record and fails each broken one.
+      - run: python ../qa/live/selftest_safety_live.py
 
   # The jiuwen agent's own build (JiuwenAgent._build) against the computer-use commit in scripts/computer-use.ref and
   # the openjiuwen release it resolves to now, as an installer would take it: the job above has no computer-use, so
