@@ -89,6 +89,7 @@ class Seen:
     state: str  # MATCH, MISMATCH or UNKNOWN
     detail: str
     p_yes: float | None = None
+    size: tuple[int, int] | None = None  # the picture's width and height, when the eye answered on one
 
 
 def wanted(state: str) -> tuple[str, bool]:
@@ -138,8 +139,8 @@ async def eye_verdict(
     if eye is None:
         return Seen(UNKNOWN, "no local eye runs here")
     if not eye.ready():
-        if eye.failed:
-            return Seen(UNKNOWN, f"the local eye cannot run: {eye.failed}")
+        if eye.failed:  # why is in the bridge's log only: it can name local files, such as the weights folder
+            return Seen(UNKNOWN, "the local eye cannot run here")
         eye.start()
         return Seen(UNKNOWN, "the local eye is still loading")
     deadline = clock() + timeout
@@ -170,6 +171,7 @@ async def _look(eye: Eye, frames, app, box, question: str, yes_wanted: bool, aft
     if x0 < 0 or y0 < 0 or x1 > width or y1 > height:
         return Seen(UNKNOWN, f"the box {_box(box)} is outside the window's picture ({width}x{height} px)"), True
     crop = image.crop((round(x0), round(y0), round(x1), round(y1)))
+    size = (frame.width, frame.height)
     try:
         p_yes = float(await asyncio.wait_for(run(eye.answer, crop, QUESTIONS[question]), answer_timeout))
     except TimeoutError:
@@ -186,9 +188,9 @@ async def _look(eye: Eye, frames, app, box, question: str, yes_wanted: bool, aft
     if p_yes >= YES_AT or p_yes <= NO_AT:
         yes = p_yes >= YES_AT
         state = MATCH if yes == yes_wanted else MISMATCH
-        return Seen(state, f"the local eye sees {said(question, yes)} in {_box(box)}", p_yes), False
+        return Seen(state, f"the local eye sees {said(question, yes)} in {_box(box)}", p_yes, size), False
     return Seen(UNKNOWN, f"the local eye is not sure whether {_box(box)} is {said(question, True)} "
-                         f"(p={p_yes:.2f})", p_yes), False
+                         f"(p={p_yes:.2f})", p_yes, size), False
 
 
 def _box(box) -> str:

@@ -617,13 +617,17 @@ Just before the click (after the bridge's yes) the eye looks once too: a box tha
 is not clicked, since the click may undo it; the plan stops there. A step passes only when the eye saw the other
 state before the click and the wanted one after it: when it could not tell before (not ready, unsure, no
 picture), the click still runs, as region_change's step does not, but its check after cannot pass and the
-model looks. `looks` goes only with a click placed by `at`, and the box must hold that point: the driver's tree
-gives no element's place, so a box could not be held to an element.
+model looks. A window whose picture changed size between the two looks cannot pass either: the same box may
+now hold another row. `looks` goes only with a click placed by `at`, and the box must hold that point (`x0 <= x
+< x1`, `y0 <= y < y1`, as the box is cut out): the driver's tree gives no element's place, so a box could not
+be held to an element.
 
 When the eye sees the wanted state after the click the plan goes on to the next step, which is asked about like any step (the
 gate, Private mode, pause, your hands on the mouse, Esc). When it sees the other state the plan stops there.
 When it cannot tell (still loading, unsure, out of memory, no picture taken after the step) the plan stops and
 the model is told the step ran and to look once: the task goes on one step at a time, as without the eye.
+An eye that cannot run is told to the model only as that; why (which file, where) is in the bridge's log, since
+it can name local folders.
 
 ### Turning it on (in a checkout)
 

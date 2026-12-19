@@ -144,10 +144,13 @@ async def test_an_eye_still_loading_cannot_tell_and_starts_loading_without_waiti
     assert eye.started == 1 and eye.asked == []
 
 
-async def test_an_eye_that_failed_to_load_cannot_tell_and_says_why():
+async def test_an_eye_that_failed_to_load_cannot_tell_and_leaves_why_to_the_log():
+    """Why it failed can name local files (the weights folder): the model hears only that it cannot run."""
     clock = Clock()
-    found = await verdict(Eye(ready=False, failed="out of memory while loading"), Frames(clock), clock)
-    assert found.state == UNKNOWN and "out of memory" in found.detail
+    failed = "model.safetensors in /Users/someone/.cache/huggingface/hub is not the pinned revision"
+    found = await verdict(Eye(ready=False, failed=failed), Frames(clock), clock)
+    assert found.state == UNKNOWN and "cannot run" in found.detail
+    assert "/Users/someone" not in found.detail and "safetensors" not in found.detail
 
 
 @pytest.mark.parametrize("error", [EyeError("scores were not finite"), EyeNotReady("unloaded"), RuntimeError("x")])

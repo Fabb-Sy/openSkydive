@@ -262,3 +262,37 @@ def test_a_looks_check_goes_only_with_a_click():
             "expect": {"kind": LOOKS, "state": "pressed", "box": [0, 0, 100, 30]}}
     parsed = read_step(step, None, eye=True)
     assert parsed.expect.state == "pressed" and parsed.expect.box == (0.0, 0.0, 100.0, 30.0)
+
+
+async def test_a_window_that_changed_size_between_the_looks_cannot_pass_the_step():
+    """The same box in a picture of another size may hold another row: a match there proves nothing."""
+    canvas = Canvas()
+
+    class Resized(Pictures):
+        async def latest(self, app):
+            frame = await super().latest(app)
+            if sum(1 for kind, _ in self.canvas.log if kind == "picture") == 1:
+                return frame  # the look before the click: 200x120
+            image = Image.new("RGB", (260, 160), (255, 255, 255))
+            x, y = ROWS[1]
+            image.paste((0, 0, 0), (x - 6, y - 6, x + 6, y + 6))  # a tick under row 2's box, in a reflowed window
+            out = BytesIO()
+            image.save(out, "PNG")
+            return Frame(out.getvalue(), 260, 160, time.monotonic(), on_screen=True)
+
+    run = PlanRun(canvas, sleep=instant, timeouts=FAST, frames=Resized(canvas), eye=Eye(), run=run_in_thread)
+    outcome = await run(plan(tick(1), tick(2)))
+    assert not outcome.complete and acts(canvas) == 1
+    assert outcome.records[0]["result"] == "cannot tell" and "size" in outcome.text
+
+
+def test_a_looks_box_holds_its_click_point_as_its_picture_crop_does():
+    """The crop is half-open, [x0, x1) by [y0, y1): a point on the right or bottom edge is outside it."""
+    for at in ([16, 8], [8, 16]):
+        step = {"kind": "click", "title": "Tick", "at": at,
+                "expect": {"kind": LOOKS, "state": "ticked", "box": [0, 0, 16, 16]}}
+        with pytest.raises(InvalidStep, match="hold the step's `at`"):
+            read_step(step, None, eye=True)
+    inside = {"kind": "click", "title": "Tick", "at": [0, 15.5],
+              "expect": {"kind": LOOKS, "state": "ticked", "box": [0, 0, 16, 16]}}
+    assert read_step(inside, None, eye=True).expect.box == (0, 0, 16, 16)

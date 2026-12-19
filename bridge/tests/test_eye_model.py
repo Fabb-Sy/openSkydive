@@ -220,3 +220,22 @@ def test_an_eye_that_stops_answering_is_marked_failed_so_stuck_threads_do_not_pi
     eye.timed_out()
     eye.timed_out()
     assert not eye.ready() and eye.failed and "stopped answering" in eye.failed
+
+
+async def test_a_load_that_fails_on_a_hash_never_tells_the_model_where_the_weights_are(tmp_path):
+    """The reason a load failed names the local weights folder; only the bridge's log may hold it."""
+    import time
+
+    from openskydive_bridge.eye_check import UNKNOWN, eye_verdict
+
+    env = snapshot(tmp_path, {"model.safetensors": b"eye weightX"})  # the pinned size, another hash
+    eye = pick(env)
+    eye.start()
+    deadline = time.monotonic() + 5
+    while eye.failed is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert eye.failed and "pinned" in eye.failed  # the bridge's log says why, folder and all
+
+    seen = await eye_verdict(eye, None, "Chrome", (0, 0, 100, 40), "ticked", after=0.0)
+    assert seen.state == UNKNOWN and "cannot run" in seen.detail
+    assert str(tmp_path) not in seen.detail and "/" not in seen.detail

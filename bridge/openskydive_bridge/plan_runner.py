@@ -603,6 +603,12 @@ class PlanRun:
         if seen.state == eye_check.UNKNOWN:
             record["result"] = "cannot tell"
             raise _Told(told(Verdict(UNKNOWN, seen.detail)))
+        if before.size is not None and seen.size != before.size:
+            # The window changed size between the looks: the same box may now hold another row or button.
+            record["result"] = "cannot tell"
+            raise _Told(told(Verdict(UNKNOWN, f"the window's picture changed size between the looks before and "
+                                              f"after the click ({_size(before.size)} to {_size(seen.size)} px), "
+                                              "so its box may hold something else now")))
         if seen.state == eye_check.MISMATCH:
             return False, seen.detail
         if before.state != eye_check.MISMATCH:
@@ -782,3 +788,7 @@ class PlanState:
             self.finished = outcome.summary or "Done"
         elif not outcome.complete:
             self.halted = "an earlier run_plan in this reply stopped before its end"
+
+
+def _size(size: tuple[int, int] | None) -> str:
+    return "unknown" if size is None else f"{size[0]}x{size[1]}"
