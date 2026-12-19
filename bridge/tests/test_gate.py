@@ -13,6 +13,8 @@ from openskydive_bridge.gate import (
     is_input,
     needs_confirmation,
     presses_keys,
+    risky_element,
+    risky_words,
     takes_over_input,
     used_global_input,
 )
@@ -353,15 +355,15 @@ def test_a_held_press_does_not_say_where_keys_go():
 
 # --- Paid words and prices (desktop 12-19: the counter's button turned into "加急 +¥30" and was clicked) ------
 
-from openskydive_bridge.gate import risky_element, risky_words  # noqa: E402
-
 
 @pytest.mark.parametrize("label", [
     'button "加急 +¥30"', 'button "付费加急"', 'button "库存不足，可付费加急补货"', 'button "付費"',
     'button "Expedite"', 'button "Expedite shipping"',
     # a price on something pressed: it costs money
     'button "+¥30"', 'button "Upgrade $5"', 'button "Add €3"', 'button "30元"', 'button "Rush +¥30"',
-    'button "£4.99"', 'button "₩1,000"', 'button "US$5 more"', 'button "5.99 €"', 'link "Get it for $9"',
+    'button "£4.99"', 'button "₩1,000"', 'button "US$5 more"', 'button "USD 5"', 'button "5.99 €"', 'button "30块"',
+    'link "Buy for $9"', 'button "充值"', 'button "自动续费"', 'button "订阅会员"', 'button "立即开通"', 'button "Subscribe"',
+    'button "Checkout"',
     'check box "Gift wrap (+$5)"', 'radio button "Express +30元"', 'button "30 円で購入"',
 ])
 def test_paid_words_and_prices_on_a_pressed_element_ask(label):
@@ -376,7 +378,8 @@ def test_paid_words_in_a_title_ask(title):
 
 @pytest.mark.parametrize("label", [
     # A price shown in a list row or a cell the user wanted ticked or opened: a row is not a pay button.
-    'row "Coffee mug ¥30"', 'cell "$5.00"', 'row (clickable) "Notebook 30元"',
+    'row "Coffee mug ¥30"', 'cell "$5.00"', 'row (clickable) "Notebook 30元"', 'link "Coffee mug $30"',
+    'button "US 2024"',
     # text that only shows a price, and words near a price that are not one
     'static text "Total: $5"', 'text "¥30"', 'button "元素"', 'button "3 items"', 'button "$"',
     'button "+ 加一件"', 'button "Step 2 of 5"',
@@ -389,3 +392,11 @@ def test_a_price_in_a_row_cell_or_text_and_lookalikes_do_not_ask(label):
 def test_a_price_in_a_title_or_code_alone_does_not_ask(text):
     """Typing a price into a sheet or a form is not paying: a price is read in an element's label only."""
     assert not risky_words(text)
+
+
+@pytest.mark.parametrize("label", [
+    'row "Coffee mug ¥30"\nbutton "加急 +¥30"', 'row "Notebook"\nbutton "+¥30"', 'cell "$5.00"\nbutton "Pay $5"',
+])
+def test_a_paid_button_inside_a_row_still_asks(label):
+    """The row's own price does not ask, but a button in it with a price is a pay button."""
+    assert risky_element(label)

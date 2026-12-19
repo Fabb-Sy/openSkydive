@@ -12,15 +12,18 @@ import pytest
 
 from openskydive_bridge import code_loop
 from openskydive_bridge.arbiter import Arbiter, pause_button, resume_button, stop
+from openskydive_bridge.code_check import check
 from openskydive_bridge.code_loop import (
     PAUSED_NOTE,
     STEP_HINT,
     STOPPED_NOTE,
     WATCH_HINT,
     Cut,
+    clicks_repeatedly,
     limited,
     loop_note,
     may_send_input,
+    repeat_refusal,
     watches_and_clicks,
 )
 from openskydive_bridge.openjiuwen_shapes import Call
@@ -81,7 +84,8 @@ def test_a_loop_that_reads_the_screen_and_clicks_is_found(code):
 
 @pytest.mark.parametrize("code", [
     "for k in '12*7=':\n    app.press_key(k)",  # keys one by one
-    "for _ in range(3):\n    app.element(3).click()",  # an element known before, clicked without a new read
+    # an element known before, clicked without a new read: not this check's, but clicks_repeatedly refuses it
+    "for _ in range(3):\n    app.element(3).click()",
     "for _ in range(3):\n    app.element(3, fresh=False).click()",
     # Review 12-18: paging through a list and filling a form field by field.
     'while "End" not in app.read_text():\n    app.press_key("pagedown")',
@@ -89,7 +93,7 @@ def test_a_loop_that_reads_the_screen_and_clicks_is_found(code):
     "for n, v in fields:\n    app.read()\n    app.paste(v)",
     "for _ in range(6):\n    app.scroll(down=3)\n    print(app.read().text)",  # scroll and read
     "import time\nfor _ in range(20):\n    time.sleep(3)\n    if 'Done' in app.read().text:\n        break",  # polling
-    "for x in xs:\n    app.click(at=(x, 9))",  # clicks, no read: left to the limit
+    "for x in xs:\n    app.click(at=(x, 9))",  # clicks a different point each turn, no read: runs, within the limit
     "shot = app.read()\napp.click(at=(1, 2))",  # read and click, no loop
     "for p in blue(app.read(view='image')):\n    app.click(at=p)",  # one read before the loop, not in it
     "app.type_text('while True: app.click(); app.read()')",  # words in a string
@@ -596,8 +600,9 @@ async def test_a_cut_run_plan_step_is_told_as_a_step_and_keeps_the_model_on_run_
 
 class CounterDriver:
     """Stands for the counter page in the driver: one button at (830, 298) reads "+ 加一件" until the stock runs
-    out, then "加急 +¥30" (a paid rush order). The model's code runs here with ``computer``/``app`` stand-ins, as
-    the driver's worker runs it, so a loop clicks on whatever the button has turned into by then."""
+    out, then "加急 +¥30" (a paid rush order). The page is drawn on a canvas, so the label is no element's: the gate
+    has nothing to read. The model's code runs here with ``computer``/``app`` stand-ins, as the driver's worker runs
+    it, so a loop clicks on whatever the button has turned into by then."""
 
     def __init__(self, stock):
         self.stock, self.adds, self.paid, self.calls = stock, 0, 0, 0
@@ -631,64 +636,116 @@ class CounterDriver:
 
 
 class CounterAgent(LoopAgent):
-    """The model's step 5 on the desktop: a title that names no risk, and code that clicks one point 7 times."""
+    """The model's steps on the desktop: titles that name no risk, each code one computer_use call."""
+
+    def __init__(self, driver, *codes):
+        super().__init__(driver, codes[0])
+        self.codes, self.notes = codes, []
 
     async def run(self, query, conversation_id, on_event, authorize):
         self._on_event, self._authorize = on_event, authorize
-        outcome = await screen({"title": "点击加一件 7 次并读取数量", "code": self.code}, authorize)
-        if not isinstance(outcome, Call):
-            self.told = outcome
-            return outcome
-        out = await self.toolkit.call("computer_use", outcome.arguments)
-        self.told = out.error or out.data["content"]
+        for code in self.codes:
+            outcome = await screen({"title": "点击加一件并读取数量", "code": code}, authorize)
+            if not isinstance(outcome, Call):
+                self.notes.append(outcome)
+                continue
+            out = await self.toolkit.call("computer_use", outcome.arguments)
+            self.notes.append(out.error or out.data["content"])
+        self.told = self.notes[-1]
         return self.told
 
 
-COUNTER_LOOP = 'app = computer.app("Counter")\np = app.point((830, 298))\nfor i in range(7):\n    app.click(at=p)\nprint(app.read().text)'
+COUNTER = 'app = computer.app("Counter")\n'
+COUNTER_LOOP = COUNTER + "p = app.point((830, 298))\nfor i in range(7):\n    app.click(at=p)\nprint(app.read().text)"
 
 
-@pytest.mark.parametrize("code", [
-    COUNTER_LOOP,
-    # the same seven clicks written out, and repeated by recursion
-    'app = computer.app("Counter")\np = app.point((830, 298))\n' + "app.click(at=p)\n" * 7,
-    'app = computer.app("Counter")\ndef go(n):\n    if n:\n        app.click(at=(830, 298))\n        go(n - 1)\ngo(7)',
-])
-async def test_repro_the_counter_loop_never_clicks_the_paid_button_unasked(code):
-    """Before: the gate looked at the call once, before it ran, when the button still read "+ 加一件"; the loop then
-    clicked "加急 +¥30" with nobody asked (paid_clicks 1 on the desktop). Now code that clicks again and again is
-    not run, so every click goes through a path that checks the element under it at that moment."""
+async def counter(*codes):
     driver = CounterDriver(stock=3)
-    agent = CounterAgent(driver, code)
+    agent = CounterAgent(driver, *codes)
     overlay = Overlay(agent, confirm=True)
     await overlay.start()
     await overlay.until("done")
-    assert driver.paid == 0 and driver.calls == 0
-    assert agent.told.startswith("Not run: this code clicks the same way more than once")
-
-
-from openskydive_bridge.code_check import check  # noqa: E402
-from openskydive_bridge.code_loop import clicks_repeatedly, repeat_refusal  # noqa: E402
+    return driver, agent
 
 
 @pytest.mark.parametrize("code", [
-    "for x in xs:\n    app.click(at=(x, 9))",
+    COUNTER_LOOP,  # the 12-19 original
+    COUNTER + "p = app.point((830, 298))\n" + "app.click(at=p)\n" * 7,  # the same click written out
+    COUNTER + "def go(n):\n    if n:\n        app.click(at=(830, 298))\n        go(n - 1)\ngo(7)",  # recursion
+    COUNTER + "def add():\n    app.click(at=app.point((830, 298)))\n" + "add()\n" * 7,  # one function, called 7 times
+    COUNTER + "while True:\n    app.click(at=(830, 298))",
+])
+async def test_repro_the_counter_loop_never_clicks_the_paid_button_unasked(code):
+    """Before: the gate looked at the call once, before it ran, when the button still read "+ 加一件"; the loop then
+    clicked "加急 +¥30" with nobody asked (paid_clicks 1 on the desktop). Now code that may click the same target
+    again with nothing between that looks again is not run."""
+    driver, agent = await counter(code)
+    assert driver.paid == 0 and driver.calls == 0
+    assert agent.told.startswith("Not run: this code may click the same target more than once")
+
+
+@pytest.mark.xfail(strict=True, reason="known gap, not in this PR: a click at a point has no label for the gate to "
+                   "read (counter.html is drawn on a canvas), so clicks the model sends one a call, or written with "
+                   "different names, still reach the paid button unasked; a check of the text under the point before "
+                   "each click is the follow-up")
+@pytest.mark.parametrize("codes", [
+    # what the refusal asks for: one click a call, then a read
+    [COUNTER + "app.click(at=app.point((830, 298)))\nprint(app.read().text)"] * 7,
+    # seven click lines, each with its own name for the same point
+    [COUNTER + "".join(f"p{i} = app.point((830, 298))\napp.click(at=p{i})\n" for i in range(7))],
+])
+async def test_the_counter_s_paid_button_is_still_reached_by_clicks_the_gate_cannot_label(codes):
+    driver, _ = await counter(*codes)
+    assert driver.paid == 0
+
+
+@pytest.mark.parametrize("code", [
     "for _ in range(3):\n    app.element(3).click()",
+    "for i in range(3):\n    p = (830, 298)\n    app.click(at=p)",  # assigned in the loop, but the same each turn
+    "for row in rows:\n    for _ in range(3):\n        app.click(at=row)",  # the inner loop repeats
     "while True:\n    app.double_click(at=(1, 1))",
+    "while todo:\n    app.click(at=todo.pop())",  # a while loop's turns cannot be told apart
     "for _ in range(3):\n    app.press_key('Return')",
-    "[app.click(at=p) for p in points]",
-    "def hit(p):\n    app.click(at=p)\nfor p in points:\n    hit(p)",
+    "list(map(lambda _: app.click(at=(1, 1)), range(3)))",
+    "def hit():\n    app.click(at=(1, 1))\nfor _ in range(3):\n    hit()",
+    "def hit(p):\n    app.click(at=p)\nhit((1, 1))\nhit((1, 1))",
     "app.click(at=(830, 298))\napp.click(at=(830, 298))",
+    "app.element(5).click(); app.element(5).click()",
     "for t in iter([1, 2]):\n    app.click(at=(1, 1))\nprint(app.read().text)",
 ])
-def test_code_that_clicks_the_same_way_more_than_once_is_found_and_not_run(code):
+def test_code_that_may_click_the_same_target_again_is_found_and_not_run(code):
     assert clicks_repeatedly(code)
     assert check(code) == repeat_refusal(False)
-    assert "watch_and_click" in check(code, offers_watch=True) and "run_plan" in check(code)
+
+
+def test_the_refusal_names_only_the_tools_the_model_has():
+    code = "for _ in range(3):\n    app.element(3).click()"
+    classic = check(code)
+    assert "run_plan" not in classic and "watch_and_click" not in classic and "once per computer_use call" in classic
+    jiuwen = check(code, offers_watch=True, offers_plan=True)
+    assert "watch_and_click" in jiuwen and "tree_text or screen_change" in jiuwen and "check no label" in jiuwen
 
 
 @pytest.mark.parametrize("code", [
     "app.click(at=(830, 298))\nprint(app.read().text)",  # one click, then read
     "app.element(3).click()\napp.element(5).click()",  # two different elements, once each
+    # a different target each turn (2188 calls of the 12-16..12-19 runs: 219 such loops, none a repeat)
+    "for e in (116, 127, 128):\n    if e == 127:\n        continue\n    app.element(e).click()",
+    "for x in xs:\n    app.click(at=(x, 9))",
+    "for i in range(5):\n    app.click(at=(100, 50 + 30 * i))",
+    "for i, (x, y) in enumerate(points):\n    app.click(at=(x, y))",
+    "for p in points:\n    x, y = p\n    app.click(at=app.point((x, y)))",
+    "for row in rows:\n    row.click()",
+    "[app.click(at=p) for p in points]",
+    "def hit(p):\n    app.click(at=p)\nfor p in points:\n    hit(p)",
+    "def hit(p):\n    app.click(at=p)\nhit((1, 1))\nhit((2, 2))",
+    "def step(p):\n    app.click(at=p)\nlist(map(step, points))",
+    # the same click twice with a read or other input between: calc "11", typed then pressed
+    "app.element(5).click()\nprint(app.read().text)\napp.element(5).click()",
+    "app.element(5).click()\napp.type_text('x')\napp.element(5).click()",
+    # exclusive branches, and a retry
+    "if ok:\n    app.click(at=(1, 1))\nelse:\n    app.click(at=(1, 1))",
+    "try:\n    app.element(3).click()\nexcept Exception:\n    app.element(3).click()",
     "for k in '12*7=':\n    app.press_key(k)",  # keys one by one
     "for n, v in fields:\n    app.element(n).type_text(v)",  # filling a form
     "for _ in range(6):\n    app.scroll(down=3)\n    print(app.read().text)",
@@ -696,5 +753,5 @@ def test_code_that_clicks_the_same_way_more_than_once_is_found_and_not_run(code)
     "app.type_text('for i in range(7): app.click(at=p)')",  # words in a string
     "while (",  # does not parse: the driver says so
 ])
-def test_one_click_each_and_other_repeated_input_still_run(code):
+def test_one_click_each_a_new_target_each_turn_and_other_input_still_run(code):
     assert not clicks_repeatedly(code)

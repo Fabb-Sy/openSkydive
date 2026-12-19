@@ -139,6 +139,9 @@ predict (a page loads, a menu or dialog opens, a list scrolls).
   `tree_text` or `screen_change` check, no click, Return, Space, Escape or shortcut may have run with
   `expect` `none`. After a
   `screen_change` that opened a dialog, it is asked about.
+- An `at` step's place is checked on no label, and `none` reads nothing after a step: where a button may
+  turn into another as you click (a stock running out turns "add one" into a paid rush), give each click
+  a `tree_text` or `screen_change` check, which reads the app again before the next step.
 - Mark a step `risky` when it sends, submits, deletes, pays or is otherwise hard to undo: the user is
   asked before it runs, and a "no" ends the plan. Typing where a password field is shown, and every
   shortcut other than cmd's copy, cut, paste, undo, redo, select all and find, and moving the cursor,

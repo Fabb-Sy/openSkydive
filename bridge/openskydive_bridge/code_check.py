@@ -612,9 +612,10 @@ def own_tool_note(tree: ast.AST) -> str | None:
             f"computer_use instead.")
 
 
-def check(code: str, offers_watch: bool = False, known: dict[str, str] | None = None) -> str | None:
+def check(code: str, offers_watch: bool = False, known: dict[str, str] | None = None, offers_plan: bool = False) -> str | None:
     """What the model is told in place of running this computer_use code, or None when it may be asked about.
-    ``known``: the names earlier calls' imports bound in the same worker (pass ``KNOWN``), kept up to date here."""
+    ``known``: the names earlier calls' imports bound in the same worker (pass ``KNOWN``), kept up to date here.
+    ``offers_watch`` / ``offers_plan``: whether the model has watch_and_click / run_plan, for the notes' advice."""
     try:
         tree = ast.parse(code or "")
     except (SyntaxError, ValueError):
@@ -623,5 +624,5 @@ def check(code: str, offers_watch: bool = False, known: dict[str, str] | None = 
     if note is None and tree_watches_and_clicks(tree):
         note = loop_refusal(offers_watch)
     if note is None and tree_clicks_repeatedly(tree):
-        note = repeat_refusal(offers_watch)
+        note = repeat_refusal(offers_watch, offers_plan)
     return note
