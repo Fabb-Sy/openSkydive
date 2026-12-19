@@ -538,6 +538,11 @@ in Settings → Updates → *Check for updates*.
 - **Run logs** of the agent stay on your computer: one JSONL file per task, the latest 20, in the `runs` folder of
   openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings and step kinds, not your task, window titles, trees or code; typed
   text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off.
+- **What uninstalling leaves** on Windows: the run logs in `%APPDATA%\dev.thinkflowlab.openskydive` (ticking
+  "Delete the application data" in the uninstaller removes them), any PyTorch you added for the local model in
+  `%LOCALAPPDATA%\openSkydive\bridge` ([how to remove it](docs/local-model.md#with-the-installed-app)), and the
+  local model's files in the Hugging Face cache, which other programs share. The webview's own data
+  (`EBWebView`, about 30 MB in `%LOCALAPPDATA%\dev.thinkflowlab.openskydive`) goes with the app.
 - **Text recognition on Linux** (`watch_and_click` and `locate`'s check, with the `local-ocr` extra) runs on your
   computer (RapidOCR); the window pictures it reads are not sent anywhere by it. The text it finds is used as the
   driver's own recognition is on macOS and Windows: in the answers the agent's model gets.

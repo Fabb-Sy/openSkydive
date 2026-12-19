@@ -268,7 +268,7 @@ class JiuwenAgent(RealAgent):
         from .real_agent import _list_apps_rail
 
         return [SteeringRail(self._steering), PlanRail(self._plans), _list_apps_rail(lambda: self._refresher),
-                _authorize_rail(self._gated, lambda: self._offers_watch), HintRail(toolkit),
+                _authorize_rail(self._gated, lambda: self._offers_watch, offers_plan=True), HintRail(toolkit),
                 TimingRail(lambda: self._run_log)]
 
     def _saw(self, text: str) -> None:
