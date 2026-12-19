@@ -101,9 +101,12 @@ through, say) is not caught by it: that run counts, and a failure in it is the a
 
 The runners pass the browser the page was opened in: Google Chrome on macOS, Microsoft Edge on Windows, Google Chrome
 or Chromium on Linux (whichever `qa/demo/demo_platform.py` started). On Linux a Calculator run has no page window,
-and the Linux helper captures one window only, so the stream is not checked there. The cpu check leaves out the
-bridge itself and what it started (a local model it left running, say): that is the system under test, so such a run
-counts, slow as it may be; elsewhere than macOS and Linux (no `ps`) a busy processor stays environment invalid.
+and the Linux helper captures one window only, so only the display's power state (DPMS) and the cpu are checked
+there (no stream, no picture, no page); the Calculator's Escape-clear runs before the check. The cpu check leaves
+out the bridge itself and what it started (a local model it left running, say), measured as their cpu time inside
+the check's own 2 s window (Linux: /proc; macOS: ps's cumulative time), not as a lifetime average: that is the system
+under test, so such a run counts, slow as it may be. On Windows the bridge's share is not read, and a busy processor
+stays environment invalid.
 
 ## Smoke check
 

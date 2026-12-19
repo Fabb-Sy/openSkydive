@@ -273,11 +273,15 @@ def bridge_task_gate():
 
     asked = []
 
-    def unfit(title, browser="?", own=None):
+    browsers = []
+
+    def unfit(title, browser="Google Chrome", own=None):
         asked.append(title)
+        browsers.append(browser)
         return ep.before_run(title, browser, read=lambda t: fit(cpu_busy=95.0))
 
-    saved = bt.prepare
+    saved = bt.prepare, bt.BROWSER_APP
+    bt.BROWSER_APP = "Microsoft Edge"  # as demo_platform.install_calc sets it on Windows
     try:
         for task, opened, want_title in (("form", (Page(), Chrome()), bt.FORM_TITLE), ("calc", (None, None), None)):
             sent.clear(), closed.clear(), asked.clear()
@@ -285,12 +289,14 @@ def bridge_task_gate():
             rec = bt.run_once(Bridge(), task, 0, Path("."), "x", ".", 5, check_env=unfit)
             check(f"bridge_task {task}: an unfit desktop sends no task", not sent, str(sent))
             check(f"bridge_task {task}: checks the right window ({want_title!r})", asked == [want_title], str(asked))
+            check(f"bridge_task {task}: in the browser the form opens in (BROWSER_APP)", browsers[-1] == "Microsoft Edge",
+                  str(browsers))
             check(f"bridge_task {task}: recorded as environment invalid", rec["valid"] is False and rec["ok"] is False
                   and rec["void"].startswith("environment invalid: ") and "cpu: 95%" in rec["void"], rec.get("void", ""))
             check(f"bridge_task {task}: what it opened is closed", closed == (["page", "chrome"] if opened[0] else []),
                   str(closed))
     finally:
-        bt.prepare = saved
+        bt.prepare, bt.BROWSER_APP = saved
 
 
 def review_225():
@@ -330,20 +336,46 @@ def review_225():
           and err["failed"].startswith("read: the desktop could not be read: FileNotFoundError")
           and not any(n in err["failed"] for n in ("alice", "bob", "carol")), err["failed"])
 
-    # a busy processor that is the bridge itself (a local model it left running) is the system under test
-    ps = "  10     1  0.0\n 500     1 120.0\n 501   500 200.0\n 502   501  80,0\n 900     1  40.0\n"
-    share = ep.own_share([500], ps=ps)
-    check("own_share: the bridge and everything it started, as % of all processors",
-          abs(share - 400.0 / (__import__("os").cpu_count() or 1)) < 1e-6, str(share))
-    check("own_share: no ps output is not known", ep.own_share([500], ps="") is None)
-    busy = lambda t: fit(cpu_busy=90.0)
-    mine = ep.before_run(TITLE, read=busy, own=[500], share=lambda pids: 60.0)
-    check("cpu: busy because of the bridge itself counts the run", mine["valid"]
-          and "system under test" in by_name([ep.Check(**c) for c in mine["checks"]])["cpu"].detail, str(mine))
-    other = ep.before_run(TITLE, read=busy, own=[500], share=lambda pids: 10.0)
+    # a busy processor that is the bridge itself (a local model it left running) is the system under test, measured
+    # as the bridge tree's cpu time inside the check's own window
+    rows = {10: (1, 5.0), 500: (1, 300.0), 501: (500, 200.0), 502: (501, 100.0), 900: (1, 40.0)}
+    check("tree_seconds: the bridge and everything it started", ep.tree_seconds(rows, [500]) == 600.0)
+    check("tree_seconds: a process that is gone is not known", ep.tree_seconds(rows, [7]) is None)
+    check("parse /proc/<pid>/stat: a name with spaces and brackets", ep.parse_proc_pid_stat(
+        "501 (python3 (x) y) S 500 501 501 0 -1 4194304 1 0 0 0 1200 300 0 0 20 0 1 0 1 1 1") == (501, 500, 1500))
+    check("parse ps time", ep.parse_ps_time("1:02.50") == 62.5 and ep.parse_ps_time("1-02:00:00") == 93600.0
+          and ep.parse_ps_time("x") is None)
+    cpus = __import__("os").cpu_count() or 1
+    check("window_share: cpu seconds used in the window, as % of all processors",
+          abs(ep.window_share(600.0, 600.0 + cpus, 2.0) - 50.0) < 1e-6)
+
+    saved = ep.read_locked, ep.read_screen, ep.read_cpu, ep.tree_cpu
+    try:
+        ep.read_locked, ep.read_screen = (lambda: (False, False)), (lambda facts, title: None)
+        ep.read_cpu = lambda: (__import__("time").sleep(0.2), 72.0)[1]  # a 0.2 s window
+        # the bridge idle now, after a cold start that used 600 cpu-s (ps's lifetime %cpu would say about 25% on
+        # 8 cores over 300 s): 72% busy from something else, and nothing of it the bridge's
+        ep.tree_cpu = lambda pids, it=iter([600.0, 600.0]): next(it)
+        idle = ep.gather(TITLE, own=[500])
+        ep.tree_cpu = lambda pids, it=iter([600.0, 600.0 + 0.14 * cpus]): next(it)  # 0.14 cpu-s per processor in 0.2 s: 70% or a bit less
+        busy_bridge = ep.gather(TITLE, own=[500])
+    finally:
+        ep.read_locked, ep.read_screen, ep.read_cpu, ep.tree_cpu = saved
+    check("cpu: an idle bridge with a heavy past, 72% busy from outside, is environment invalid",
+          not ep.valid(ep.blame_cpu(ep.judge(idle, TITLE, "Google Chrome"), idle.cpu_busy, idle.own_busy))
+          and idle.own_busy == 0.0, str(idle.own_busy))
+    mine = ep.blame_cpu(ep.judge(busy_bridge, TITLE, "Google Chrome"), busy_bridge.cpu_busy, busy_bridge.own_busy)
+    check("cpu: busy because the bridge works in the window counts the run (system under test)",
+          40 < busy_bridge.own_busy <= 70 and ep.valid(mine) and "system under test" in by_name(mine)["cpu"].detail, str(busy_bridge.own_busy))
+    busy = lambda t: fit(cpu_busy=90.0, own_busy=60.0)
+    check("before_run: the bridge's share in the window passes on to blame_cpu",
+          ep.before_run(TITLE, read=busy, own=[500])["valid"])
+    check("before_run: without the bridge's pids nothing is blamed on it",
+          not ep.before_run(TITLE, read=busy)["valid"])
+    other = ep.before_run(TITLE, read=lambda t: fit(cpu_busy=90.0, own_busy=10.0), own=[500])
     check("cpu: busy because of something else is still environment invalid", not other["valid"]
           and other["failed"].startswith("cpu: 90%"), other["failed"])
-    unknown = ep.before_run(TITLE, read=busy, own=[500], share=lambda pids: None)
+    unknown = ep.before_run(TITLE, read=lambda t: fit(cpu_busy=90.0, own_busy=None), own=[500])
     check("cpu: the bridge's share unknown (Windows) is still environment invalid", not unknown["valid"])
 
 

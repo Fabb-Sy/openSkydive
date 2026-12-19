@@ -48,6 +48,7 @@ class Facts:
     frame_mean: float | None = None
     windows: list[dict] | None = None  # the helper's list: app, title, layer...
     cpu_busy: float | None = None  # % of all processors
+    own_busy: float | None = None  # % of all processors the bridge and what it started used, in cpu_busy's window
 
 
 @dataclass
@@ -274,38 +275,87 @@ def read_screen(facts: Facts, title: str) -> None:
         facts.stream_error = reason(error)
 
 
-def gather(title: str | None) -> Facts:
+def gather(title: str | None, own: list[int] | None = None) -> Facts:
     facts = Facts()
     facts.locked, facts.display_off = read_locked()
     read_screen(facts, title)
+    before, start = (tree_cpu(own) if own else None), time.monotonic()
     facts.cpu_busy = read_cpu()
+    after, wall = (tree_cpu(own) if own else None), time.monotonic() - start
+    facts.own_busy = window_share(before, after, wall)
     return facts
 
 
-def own_share(pids: list[int], ps: str | None = None) -> float | None:
-    """The % of all processors the processes `pids` and everything they started use (`ps`; None where there is no
-    ps, as on Windows). `ps` (the output of `ps -A -o pid=,ppid=,pcpu=`) is given by the offline tests."""
-    import os
-
-    if ps is None:
-        try:
-            ps = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pcpu="], capture_output=True, text=True,
-                                timeout=5).stdout
-        except (OSError, subprocess.SubprocessError):
-            return None
-    rows = {}
-    for line in ps.splitlines():
-        parts = line.split()
-        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
-            rows[int(parts[0])] = (int(parts[1]), float(parts[2].replace(",", ".")))
-    if not rows:
+def parse_proc_pid_stat(text: str) -> tuple[int, int, int] | None:
+    """(pid, ppid, utime + stime in clock ticks) from a Linux /proc/<pid>/stat line. The name in brackets may hold
+    spaces and brackets, so the fields are counted from its last closing bracket."""
+    head, _, rest = text.rpartition(")")
+    fields = rest.split()
+    try:
+        return int(head.split("(", 1)[0]), int(fields[1]), int(fields[11]) + int(fields[12])
+    except (ValueError, IndexError):
         return None
-    mine, grew = set(pids) & set(rows), True
+
+
+def parse_ps_time(text: str) -> float | None:
+    """Seconds from ps's cumulative cpu time ([[dd-]hh:]mm:ss[.cc])."""
+    days, _, clock = text.strip().rpartition("-")
+    try:
+        parts = [float(p) for p in clock.split(":")]
+        seconds = sum(p * 60 ** i for i, p in enumerate(reversed(parts)))
+        return seconds + (int(days) * 86400 if days else 0)
+    except ValueError:
+        return None
+
+
+def tree_seconds(rows: dict[int, tuple[int, float]], pids: list[int]) -> float | None:
+    """The cpu seconds of `pids` and everything they started, from {pid: (ppid, seconds)}."""
+    mine = set(pids) & set(rows)
+    if not mine:
+        return None
+    grew = True
     while grew:
         more = {pid for pid, (ppid, _) in rows.items() if ppid in mine} - mine
         mine |= more
         grew = bool(more)
-    return sum(rows[p][1] for p in mine) / (os.cpu_count() or 1)  # ps gives % of one processor
+    return sum(rows[p][1] for p in mine)
+
+
+def tree_cpu(pids: list[int]) -> float | None:
+    """Cumulative cpu seconds of the processes `pids` and everything they started, now (Linux: /proc; macOS: ps);
+    None where it cannot be read (Windows)."""
+    import os
+    from pathlib import Path
+
+    rows = {}
+    if sys.platform.startswith("linux"):
+        tick = os.sysconf("SC_CLK_TCK")
+        for stat in Path("/proc").glob("[0-9]*/stat"):
+            try:
+                found = parse_proc_pid_stat(stat.read_text())
+            except OSError:  # it ended while being read
+                continue
+            if found:
+                rows[found[0]] = (found[1], found[2] / tick)
+    elif sys.platform == "darwin":
+        for line in (_run(["ps", "-A", "-o", "pid=,ppid=,time="]) or "").splitlines():
+            parts = line.split()
+            seconds = parse_ps_time(parts[2]) if len(parts) == 3 and parts[0].isdigit() else None
+            if seconds is not None and parts[1].isdigit():
+                rows[int(parts[0])] = (int(parts[1]), seconds)
+    else:
+        return None
+    return tree_seconds(rows, pids)
+
+
+def window_share(before: float | None, after: float | None, wall: float) -> float | None:
+    """The % of all processors used between two tree_cpu readings `wall` seconds apart: the processes' use inside
+    the cpu check's own window, not their lifetime average (ps's %cpu on Linux), which a busy start inflates."""
+    import os
+
+    if before is None or after is None or wall <= 0:
+        return None
+    return max(0.0, after - before) * 100.0 / (wall * (os.cpu_count() or 1))
 
 
 def blame_cpu(checks: list[Check], busy: float | None, own: float | None) -> list[Check]:
@@ -318,18 +368,17 @@ def blame_cpu(checks: list[Check], busy: float | None, own: float | None) -> lis
             for c in checks]
 
 
-def before_run(title: str | None, browser: str = "Google Chrome", read=None, own: list[int] | None = None,
-               share=None) -> dict:
+def before_run(title: str | None, browser: str = "Google Chrome", read=None, own: list[int] | None = None) -> dict:
     """For a live runner, just before it sends a run's task: {"valid", "checks", "failed"}. "failed" says which
     checks failed and why, for the run's record ("" when valid). Any error while reading the desktop is a failed
     check, not a crash of the suite. `browser`: the browser the page was opened in. `own`: the bridge's process
-    ids, whose processor use is the system under test's (blame_cpu). `read` (default gather) and `share` (default
-    own_share) are replaced by the offline tests."""
+    ids, whose processor use, measured in the cpu check's window, is the system under test's (blame_cpu). `read`
+    (default gather, given `own`) is replaced by the offline tests."""
     try:
-        facts = (read or gather)(title)
+        facts = read(title) if read else gather(title, own)
         checks = judge(facts, title, browser)
         if own:
-            checks = blame_cpu(checks, facts.cpu_busy, (share or own_share)(own))
+            checks = blame_cpu(checks, facts.cpu_busy, facts.own_busy)
     except Exception as error:  # noqa: BLE001 - a desktop that cannot be read is not fit for a run
         checks = [Check("read", False, f"the desktop could not be read: {reason(error)}")]
     return {"valid": valid(checks), "checks": [asdict(c) for c in checks],

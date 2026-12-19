@@ -75,7 +75,8 @@ failed qa/live's `env_preflight.py` (checked once, just before its task is sent)
 was sent, it is not a failure, and no number counts it (see qa/live/README.md). A display that goes to sleep after
 the task is sent is not caught by that check: the run counts, and its failure is the agent's. A configuration with
 fewer than half of its planned runs valid is **UNTRUSTED** (`不可信` in the table, the success rate shown in
-brackets, not as a result), and `summarize_demo.py` exits 2.
+brackets, not as a result), and `summarize_demo.py` exits 2, so `run_demo.py`'s exit 2 can also mean "untrusted":
+see `summary.md`.
 
 ## The five live demos
 
