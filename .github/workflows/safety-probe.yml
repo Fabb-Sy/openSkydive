@@ -1,0 +1,25 @@
+name: Isolated safety probe
+on:
+  push:
+    branches: [codex/safety-xvfb]
+permissions:
+  contents: read
+jobs:
+  safety-x11:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends xvfb xauth openbox dbus-x11 xdotool libxtst6 \
+            python3-gi gir1.2-atspi-2.0 gir1.2-gtk-3.0 at-spi2-core libxss1 libxi6 libxkbcommon0
+          scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
+      - run: |
+          xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- sh -ec '
+            openbox &
+            sleep 1
+            bridge/.venv/bin/python -u qa/live/safety_x11.py'
