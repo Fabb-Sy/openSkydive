@@ -45,7 +45,8 @@ from recordings (`qa/replay/live_voice.py`). Microphone capture and echo cancell
   results are dropped and logged (`live_intent_dropped`). A sentence gets one call: a call after the first one's
   tool result is the model answering itself, and is dropped. Replies are matched to sentences in order: a reply to a
   sentence you have since spoken over may still stop or pause, never steer, resume or start, and its late end or
-  transcript never closes or joins the next sentence.
+  transcript never closes or joins the next sentence. A reply that has not come 8 s after a sentence ends closes the
+  connection, so the order cannot slip; the next sentence opens a new one.
 - **"Go on" means go on.** A spoken resume needs a word for it (继续, continue, go on…), English ones as whole words
   ("go online", "discontinue" are not), and no word that says no (不, 别, don't, not, stop, wait…): "不要继续" keeps the
   task paused.

@@ -523,6 +523,11 @@ class LiveVoice:
         await asyncio.sleep(0 if self._backend is None else self._reply_timeout_s)
         if self._turn is turn:
             self._mark("live_no_reply", turn=turn.n)
+            if turn in self._pending:
+                # A reply that never came would leave the queue one off for good: every later reply taken as the
+                # one before it. The connection goes, and with it the queue; the next sentence opens a new one.
+                await self._close()
+                self._say_state()
             await self._turn_done()
 
     async def frame(self, jpeg: bytes) -> None:

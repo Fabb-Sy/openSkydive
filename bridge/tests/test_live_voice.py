@@ -2,6 +2,7 @@
 and the Gemini backend's message shapes. No test here reaches the network."""
 
 import asyncio
+from collections import deque
 import json
 import sys
 from pathlib import Path
@@ -1091,3 +1092,20 @@ async def test_a_reply_with_no_usage_report_is_billed_as_the_most_it_may_cost():
     await app.speak("and this one")
     await app.backend.says(LiveEvent("usage", usd=0.004), LiveEvent("turn_done"))
     assert app.live.spent_usd == pytest.approx(UNREPORTED_REPLY_USD + 0.004)
+
+
+async def test_a_reply_that_never_comes_closes_the_connection_so_the_next_replies_stay_in_order():
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent, reply_timeout_s=0.05)
+    await app.voice_on()
+    await app.start()
+    await app.speak("first sentence here please")
+    await asyncio.sleep(0.2)  # its reply never comes: the turn times out
+    first = app.backend
+    assert first.closed and app.live._pending == deque()
+    for _ in range(2):
+        await app.speak("use my work email please")
+        await app.backend.says(call("steer", text="use my work email please"), LiveEvent("turn_done"))
+    assert app.backend is not first  # a new connection, asked afresh
+    assert len(agent.steered) == 2
+    await app.session.close()
