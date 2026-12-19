@@ -1289,6 +1289,24 @@ describe("a question's picture", () => {
       expect(document.activeElement).not.toBe(button("Take over"));
     });
 
+    it("does not give a new question's Show the rest the focus the last question's had", () => {
+      const view = tall();
+      showRest()?.focus();
+      // A new question comes while the hint has the focus; once its picture is drawn and its parts are looked for, its
+      // own hint comes, which must not take the focus the last question's Show the rest had.
+      view.handle(takeOver({ id: "c2" }));
+      load(images()[0], 480, 600);
+      expect(view.current().confirm?.id).toBe("c2");
+      expect(hint()).toBeNull();
+      const moved = document.activeElement;
+      sight.place({ body: [0, 300], actions: [240, 300], ...PARTS });
+      sight.look();
+      sight.dwell();
+      expect(hint()).not.toBeNull();
+      expect(document.activeElement).toBe(moved);
+      expect(document.activeElement).not.toBe(showRest());
+    });
+
     it("does not take focus that is elsewhere when the hint goes", () => {
       const view = tall();
       view.body.tabIndex = -1;

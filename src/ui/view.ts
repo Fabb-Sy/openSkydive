@@ -734,8 +734,11 @@ class Panel {
   private readonly scrollHintSaid: HTMLElement;
   /** The question the words in `scrollHintSaid` are about. */
   private scrollHintSaidFor = "";
-  /** Show the rest had the keyboard focus when the hint went for a while: it gets it back when the hint comes back. */
-  private showRestFocusLent = false;
+  /**
+   * The question whose Show the rest had the keyboard focus when its hint went for a while: it gets the focus back when
+   * the hint comes back for that same question, never for another.
+   */
+  private showRestFocusLentFor = "";
   private readonly showRest: HTMLButtonElement;
   private readonly body: HTMLElement;
   private readonly seenParts: SeenParts;
@@ -1099,7 +1102,7 @@ class Panel {
     if (!withheld || confirm.id !== this.scrollHintSaidFor) {
       setText(this.scrollHintSaid, "");
       this.scrollHintSaidFor = withheld ? confirm.id : "";
-      this.showRestFocusLent = false;
+      this.showRestFocusLentFor = "";
     }
     if (!shown) {
       if (this.scrollHint.parentNode !== null) {
@@ -1108,7 +1111,7 @@ class Panel {
         // Not left on the page, and not moved to an answer button: a second Enter must not answer. preventScroll, as
         // a scroll would change what is in view.
         if (focused) this.question.focus({ preventScroll: true });
-        this.showRestFocusLent = focused && withheld;
+        this.showRestFocusLentFor = focused && withheld ? confirm.id : "";
       }
       return;
     }
@@ -1118,10 +1121,10 @@ class Panel {
     setText(this.scrollHintSaid, words);
     if (this.scrollHint.parentNode !== this.askFoot) {
       this.askFoot.insertBefore(this.scrollHint, this.askButtons.node);
-      if (this.showRestFocusLent && this.node.ownerDocument.activeElement === this.question) {
+      if (this.showRestFocusLentFor === confirm.id && this.node.ownerDocument.activeElement === this.question) {
         this.showRest.focus({ preventScroll: true });
       }
-      this.showRestFocusLent = false;
+      this.showRestFocusLentFor = "";
     }
     // Disabled only when nothing can be scrolled towards a part not yet seen.
     if (this.showRest.disabled !== (delta === 0)) this.showRest.disabled = delta === 0;
