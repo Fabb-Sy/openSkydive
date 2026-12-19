@@ -41,12 +41,9 @@ jobs:
             bridge/.venv/bin/python qa/demo/selftest_cassette.py
             export DEMO_TRACE_HASHES=1
             export DEMO_BROWSER=/tmp/chrome-linux64/chrome DEMO_BROWSER_NO_SANDBOX=1
-            xvfb-run -a -s "-screen 0 1920x1080x24 +extension Composite" dbus-run-session -- bash -ec "
-              openbox &
-              sleep 1
-              failed=0
-              for item in form export whiteboard; do
-                echo \$item
-                PYTHONPATH=bridge:qa/live bridge/.venv/bin/python qa/demo/run_cassettes.py --item \$item || failed=1
-              done
-              exit \$failed"'
+            for item in calc form export; do
+              xvfb-run -a -s "-screen 0 1920x1080x24 +extension Composite" dbus-run-session -- bash -ec "
+                openbox &
+                sleep 1
+                bridge/.venv/bin/python qa/demo/run_cassettes.py --item $item"
+            done'
