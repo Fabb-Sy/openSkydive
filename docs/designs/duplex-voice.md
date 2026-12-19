@@ -13,7 +13,8 @@ person who sees the agent do the wrong thing must open the bar and type, press E
 
 Terms are defined in Background, "Terms from the app", and in Technical Plan, "Terms of this design". M1 to M5
 are the speech-model criteria in "Model selection". S0 to S6 are the build steps in the Detailed
-Implementation Plan; S0 is spikes with no PR, and S1 to S6 are each one PR, S2 possibly two.
+Implementation Plan; S0 is spikes with no PR, and S1 to S6 are each one PR, except S2, which is three (S2a,
+S2b, S2c).
 
 This design adds duplex voice. "Duplex" means four things in this document:
 
@@ -207,12 +208,12 @@ and G6's targets are measured from the manifest's speech start.
     their tests pass unmodified. `arbiter.py` has exactly three changes, and the NFR and the Verification Plan
     refer to this list: (1) the listen hold, with `_not_listening`, `listen()`, `unlisten()`, `listening`,
     `admit` waiting on both events and counting its waiters, `admit_free()` and `begin()` setting
-    `_not_listening`; (2) the `plan_epoch` counter; (3) holder replacement, with the check that refuses a
-    voice resume unless the holder is voice, in `Arbiter.signal` ("Who may act by voice in each phase", item
-    1). PR 171's `voice_soft_hold` and `VOICE_SOFT` are removed from `arbiter.py`. None of the three changes
-    clears a pause or refuses one that is accepted today. Pass: a new test sends each pause source (pause
-    button, `user_input` from `hands_off.py`, `voice_pause`, a stop word) and `stop` during a listen hold, and
-    each one takes effect and stays after the hold ends.
+    `_not_listening`; (2) the `plan_epoch` counter; (3) `VOICE_PRIORITY` (35) for voice pauses and resumes,
+    and a stronger pause replacing a weaker one in `Arbiter.signal` ("Who may act by voice in each phase",
+    item 1). PR 171's `voice_soft_hold` and `VOICE_SOFT` are removed from `arbiter.py`. None of the three
+    changes clears a pause or refuses one that is accepted today. Pass: a new test sends each pause source
+    (pause button, `user_input` from `hands_off.py`, `voice_pause`, a stop word) and `stop` during a listen
+    hold, and each one takes effect and stays after the hold ends.
 10. **G10, off by default, with the audio destination named (AGENTS.md, "Name what leaves the computer").**
     "Listen during tasks", Cloud voice, "Speak replies" and "Start while I speak" are off after install. The
     README section "What leaves your computer" names the audio destination, and Private mode sends no audio.
@@ -433,23 +434,23 @@ model's `read_result`, the bridge's `voice_read_aloud` and the Mac's own voice o
 ### Who may act by voice in each phase
 
 1.  Voice `resume` resumes only a voice pause.
-    1.  The arbiter's `holder` (PR 171) tells a voice pause from a hand pause. `Arbiter.signal` refuses a
-        voice resume unless `holder` is voice, and `LiveVoice` answers the tool call "not done: paused by the
-        person". This narrows PR 171's rule, where voice resume has button priority (`BUTTON_PRIORITY`) and
-        resumes a Pause button pause.
-    2.  When a hand pause arrives while a voice pause is in force (from `hands_off.py`, or a `pause` command
-        from a client other than the overlay, which shows only Resume in `paused`), the arbiter sets `holder`
-        to the hand source, so that a later voice resume is refused. Today the arbiter refuses a second pause
-        (`arbiter.py:121`). Replacement changes only `holder`: `signal()` returns `True` so that its callers
-        (`session.py:221`, `:260`, `authorizer.py:485` and `:681`) act as on an accepted pause, the bar's
-        `paused` reason is sent again with the hand source, and `epoch` and `plan_epoch` do not move. Through
-        `session.py:221`, a `pause` command during a voice pause also calls `give_back()`, as an accepted
-        `pause` command does today.
+    1.  PR 171 gives voice pauses and resumes `BUTTON_PRIORITY` (40). This design gives them `VOICE_PRIORITY`
+        (35), below the Pause button (40) and `user_input` (50). The arbiter already clears a pause only with
+        a resume at least as strong (`arbiter.py:37`, `:136`). A voice resume therefore cannot end a hand
+        pause. `LiveVoice` answers the refused tool call "not done: paused by the person".
+    2.  A pause stronger than the pause in force replaces it; a hand pause during a voice pause is the case
+        that matters (from `hands_off.py`, or a `pause` command from a client other than the overlay, which
+        shows only Resume in `paused`). Today the arbiter refuses a second pause (`arbiter.py:121`). On
+        replacement `signal()` returns `True` so that its callers (`session.py:221`, `:260`,
+        `authorizer.py:485` and `:681`) act as on an accepted pause, `paused` is sent again with the new
+        reason and `voice: false`, and `epoch` and `plan_epoch` do not move. Through `session.py:221`, a
+        `pause` command during a voice pause also calls `give_back()`, as an accepted `pause` command does
+        today.
     3.  Today `session._watch` signals `user_input` only while the arbiter is free (`session.py:258`). This
-        design makes it also signal while the holder is voice. In `act` mode with no confirmation open, any
-        mouse or keyboard input during a voice pause therefore makes it a hand pause, including the person's
-        own use of the bar (the shortcut, typing a follow-up). The owner chose this rule: the person's hand
-        wins over a later spoken "go on". `hands_off.py` is unchanged.
+        design makes it also signal while a voice pause is in force. In `act` mode with no confirmation open,
+        any mouse or keyboard input during a voice pause therefore makes it a hand pause, including the
+        person's own use of the bar (the shortcut, typing a follow-up). The owner chose this rule: the
+        person's hand wins over a later spoken "go on". `hands_off.py` is unchanged.
     4.  The rule is scoped to `act` mode with no confirmation open and "pause on input" on. With that switch
         off the bridge builds no `HandsOff` (`__main__.py:80`), `_watch` does not run, and input leaves a
         voice pause as it is. `_watch` runs only in `act` mode (`session.py:327`) and skips while a
@@ -462,10 +463,11 @@ model's `read_result`, the bridge's `voice_read_aloud` and the Mac's own voice o
     5.  Driver input that lands more than 0.5 s (`OWN_SLACK`) after a cancelled input call counts as the
         person's input and makes the pause a hand pause. The rule treats uncertain input as the person's; the
         G9 test includes a cancelled call.
-    6.  For 2 s after the phase enters `paused`, the pause key does nothing. A person who says "stop" and
-        presses the pause key at the same moment would otherwise pause by voice and then resume with the key,
-        because the stop word arrives first. The overlay state gains `pausedAt`, set when the phase enters
-        `paused` and kept when a `paused` event repeats in `paused`; `routeShortcut` gains a `now` argument.
+    6.  For 2 s after a voice pause starts, the pause key does nothing. A person who says "stop" and presses
+        the pause key at the same moment would otherwise pause by voice and then resume with the key, because
+        the stop word arrives first. The `paused` event gains a `voice` field. The overlay state gains
+        `voicePausedAt`, set by a `paused` event with `voice: true` and cleared by one with `voice: false`;
+        `routeShortcut` gains a `now` argument. A hand pause leaves the key responsive.
 2.  Voice `start_task` is accepted only in `prompt`, which the person reaches by opening the bar. The bridge
     knows the phase from a new command, `voice_phase` (`phase`), that the overlay sends on each phase change
     and once when Cloud voice turns on. Until the first one the bridge treats the phase as not `prompt`. In
@@ -513,14 +515,10 @@ The listen hold replaces it:
     2.  A new method `admit_free()` waits on `_free` only, and `Authorizer.admitted()` (`authorizer.py:496`)
         uses it, so that `reset_when_held` still sees a second pause made during a hold.
     3.  The arbiter gets a second counter, `plan_epoch`, raised with `epoch` by every pause and stop, and also
-        by `unlisten()` when the hold delayed a step that was waiting at `admit`. `Authorizer.plan_holds()`
-        returns it, `JiuwenAgent` gains `plan_holds()`, and `plan_holds` joins `AUTHORIZER_PARTS`
-        (`jiuwen_agent.py:55`). `RunPlanTool` gets a watch whose `holds()` returns `plan_holds()` and whose
-        `steered()` calls the agent's, in place of `lambda: self` (`jiuwen_agent.py:244`), and
-        `ToolkitDesktop` is built with `holds=plan_holds`. `plan_runner.py` does not change; all its reads
-        (`:203`, `:469`, `:476`, `:478`) then see the same counter. A `run_plan` step that waited out a hold
-        therefore returns `HELD` (`jiuwen_agent.py:346`), and `_boundary` reads the tree again before the step
-        runs.
+        by `unlisten()` when the hold delayed a step that was waiting at `admit`. The plan's freshness checks
+        read `plan_epoch` in every place they read holds today (S2 item 11b gives the wiring; `plan_runner.py`
+        does not change). A `run_plan` step that waited out a hold therefore returns `HELD`, and the plan
+        reads the tree again before the step runs.
     4.  Repeated-click agreements (`authorizer.py:395`, `:421` and `:460`) read `epoch`, which a hold leaves
         unchanged, and do not end because of a hold. A `watch_and_click` click that waited out a hold still
         ends its loop as `stale` or `too_slow`, because the picture is older than `MAX_AGE`
@@ -602,7 +600,8 @@ the utterance whose audio is being sent, not to a reply. S0 spike 5 checks that 
 marker for each cut reply, before any event of the next reply, and that the input transcription of an
 utterance arrives before the next utterance's audio starts (Open Question 7).
 
-If spike 5 fails, `LiveVoice` uses the rules in "Without end markers" below.
+If spike 5 fails, S2c does not start: "Turn handling" is redesigned from the spike's results and reviewed
+again.
 
 #### Intents
 
@@ -614,8 +613,8 @@ If spike 5 fails, `LiveVoice` uses the rules in "Without end markers" below.
 4.  A checkpoint reply accepts only `start_task` and `not_yet` (Early start, first list, item 3).
 5.  A reply to an utterance that started during read-aloud playback, or within 1 s after it, gives only `stop`
     and `pause` ("Spoken replies and barge-in", item 7). Under the echo fallback, a reply to an utterance that
-    overlapped playback gives no intent ("Spoken replies and barge-in", item 8). The bridge knows when
-    playback runs from `voice_playback` lines (New protocol lines).
+    overlapped playback gives no intent ("Spoken replies and barge-in", item 8). Rust marks each speech start
+    with `over_playback` (New protocol lines): `read_aloud` also covers the 1 s after a read-aloud ends.
 
 #### Table
 
@@ -652,41 +651,6 @@ is delivered at most 30 s after the chain first entered Released: when the chain
 step chosen under the old instruction may run before that, and the late steer then preempts. A model that
 passes M1b (p95 at most 3 s, below the 5 s timer) answers after the timer for at most 5% of first utterances
 after an idle close.
-
-#### Without end markers
-
-If S0 spike 5 fails, "the chain resolves" never fires, and these rows replace the Waiting rows of the table:
-
-| State | Event | Action | Next state |
-| --- | --- | --- | --- |
-| Waiting | speech start | cancel the 5 s timer; set the hold; send activity start | Speaking |
-| Waiting | the 5 s timer fires | deliver the batch; clear the hold; start the quiet guard | Quiet |
-| Speaking or Waiting | 60 s since the hold window began | clear the hold; cancel the 5 s timer; in Speaking also send activity end, drop audio up to Ears' speech end and ignore that speech end; start the quiet guard; deliver the batch | Quiet |
-
-Reply events that arrive after a speech end and before its 5 s timer fires count as the current reply; every
-other reply event is dropped and logged, except `stop` and `pause`. There are no cut replies, and
-`reply_timeout` and Released are not used. Early start is off: a checkpoint reply arrives before speech end,
-where no reply event counts. Late events of an earlier reply that arrive in a later utterance's window count
-as that utterance's reply, including `resume`, `steer` and `start_task`; this misattribution is an accepted
-limit of the fallback. The cost: every utterance holds the agent for the full 5 s after speech end, and a
-correction lands no earlier than 5.7 s after the last voiced frame plus one model call, which misses G4's 3.2
-s target. A correction that the model gives more than 5 s after speech end is lost, and the person repeats it.
-A sentence that starts within 2 s after the 5 s timer, while the quiet guard runs, is not held; stop words
-still pause it. These are accepted limits of G2, G4 and G11 under the fallback, and Open Question 7 decides
-whether it applies.
-
-### A step chosen before a correction (G4)
-
-The model chooses a step, and the step check then waits at `admit` (`authorizer.py:391` and `:418`). A spoken
-sentence usually lasts longer than one model call (about 0.8 s). During a listen hold the call in flight is
-therefore expected to return, and its step, chosen under the old instruction, waits at `admit`. When the
-utterance ends in a steer, no model call is left to cancel, and the steer goes on the steering queue.
-
-The existing code already discards that step. After `authorize` returns, `JiuwenAgent._gated` returns
-`STEERED_NOTE` ("Not run: the user gave a new instruction...") when a steer is queued
-(`bridge/openskydive_bridge/jiuwen_agent.py:302`), and `ToolkitDesktop.act` returns `HELD` in the same case
-(`:343`). The model reads the new instruction with that result. This design adds no mechanism here. It adds a
-test: a step parked at `admit` during a listen hold, then a steer, then `unlisten()`, sends zero input events.
 
 ### Microphone and speaker lifetimes (G1, G6)
 
@@ -737,21 +701,21 @@ Each line goes into `protocol/fixtures.jsonl` before the code that uses it.
 
 | Direction | Type | Fields | Sent when |
 | --- | --- | --- | --- |
-| command | `voice_speech` | `state` (`start`, `end` or `partial`), `t_ms`, and `text` for `partial` | Ears changes state (`start`, `end`), or, with early start on, the partial text grew by three words or four Han characters in Mandarin (`partial`) |
+| command | `voice_speech` | `state` (`start`, `end` or `partial`), `t_ms`, `text` for `partial`, and `over_playback` (`none`, `reply` or `read_aloud`) for `start` | Ears changes state (`start`, `end`), or, with early start on, the partial text grew by three words or four Han characters in Mandarin (`partial`) |
 | command | `voice_phase` | `phase` | the overlay's phase changes while Cloud voice is on, and once when Cloud voice turns on |
 | command | `voice_audio` | `pcm` (base64, 16-bit, 16 kHz, 20 ms) | each frame between start and end |
 | command | `voice_stop_word` | `word` | the stop-word match finds a word |
-| command | `voice_playback` | `state` (`start` or `end`), `kind` (`reply` or `read_aloud`) | the Rust speaker starts or stops playing, including a cut |
 | command | `set_live_voice` | `on` (required, as in PR 171); new optional `early_start`, `speak_replies` (booleans) | the person changes Cloud voice or either new switch; resending `on: true` keeps an open connection |
+| event | `paused` (existing) | new optional `voice` (boolean) | the arbiter pauses or replaces a pause; `true` for a voice pause |
 | event | `voice_reply_audio` | `pcm` (base64, 16-bit, 24 kHz) | the speech model speaks |
 | event | `voice_read_aloud` | `text`, `language` | the speech model calls `read_result` |
 
 `voice_audio` is 50 lines per second of about 900 bytes each while the person speaks. Ears ends an utterance
 after 30 s and starts a new one; the bridge streams and keeps no audio.
 
-The shell refuses `voice_speech`, `voice_audio`, `voice_stop_word` and `voice_playback` when they come from
-the web view, in `hands::from_webview` (`src-tauri/src/hands.rs`), as it refuses `hands_ready` today. Only the
-Rust voice module writes them.
+The shell refuses `voice_speech`, `voice_audio` and `voice_stop_word` when they come from the web view, in
+`hands::from_webview` (`src-tauri/src/hands.rs`), as it refuses `hands_ready` today. Only the Rust voice
+module writes them.
 
 ### Preemption (G4)
 
@@ -894,9 +858,9 @@ measured latency reaches that: PR 171's one Gemini run measured 0.5 to 1.2 s wit
 hold and stop words are local for this reason. M1 bounds only the conversation path. What the person waits
 from the last word is M1 plus Ears' 700 ms. The local paths (G2 at 150 ms, G6 at 200 ms) do not depend on the
 model. The replay prints one table row per candidate and criterion. The colleague in China runs the same
-command and sends back the table. Where more than one candidate passes, the cheapest is the default, and the
-panel names the model in use. If no candidate passes, Gemini ships with "Start while I speak" disabled, and
-the failed criteria are listed in `docs/live-voice.md`.
+command and sends back the table. Which model becomes the default when more than one passes, and how the panel
+names it, stays in Open Question 6. If no candidate passes, Gemini ships with "Start while I speak" disabled,
+and the failed criteria are listed in `docs/live-voice.md`.
 
 ### What leaves the computer
 
@@ -951,7 +915,7 @@ with their automatic rows (G2, G4, G6, G7). The human case for G1 is H13.
 | G2 | Rust: Ears reports speech start within 100 ms of the manifest's start for every clip, at babble levels up to 10 dB below the speech; at equal level no pass threshold is set, and H7 records the held time | yes |
 | G2, G9 | pytest: with a backend whose `open()` never returns, `stop` and `pause` sent after speech start and 50 audio lines take effect in the existing bound | yes |
 | G3 | Rust: each stop clip, replayed 20 times through Ears and a scripted recogniser stand-in, gives one `voice_stop_word` (this tests the stop-word matcher, not recognition); a stop word after the opening words gives none; 20 sentences with no stop word give none | yes |
-| G3 | vitest: within 2 s after the phase enters `paused`, the pause key gives no intent; after 2 s it gives `resume` | yes |
+| G3 | vitest: within 2 s after a `paused` event with `voice: true`, the pause key gives no intent; after 2 s, or after a `paused` event with `voice: false`, it gives `resume` | yes |
 | G4 | pytest: one utterance with three `steer` intents gives one cancelled call and one new call | yes, after the spike for Open Question 1 |
 | G4 | pytest: a step parked at `admit` during a listen hold, then a steer, then `unlisten()`, sends zero input events | yes |
 | G4 | pytest: a backend that sends `turn_done` only after every tool response still delivers a queued steer; a second speech start between a reply's `call` and its `turn_done` keeps the call received | yes |
@@ -961,7 +925,7 @@ with their automatic rows (G2, G4, G6, G7). The human case for G1 is H13.
 | G7 | pytest: the G7 conversation and the three sentences addressed to nobody, through the fake backend and the stop-word matcher, during a task, in `paused` after a Pause button press and in `done`, start no task, send no `steer` and resume nothing; nothing pauses except each of the four `expect: pause` sentences, once; a voice `resume` after a Pause button press and a voice `start_task` in `done` are refused | yes |
 | G9 | the existing tests for `gate.py`, `hands_off.py` and `scope.py`, unmodified | yes |
 | G9 | pytest: during a listen hold, the Pause button, `user_input`, `voice_pause`, a stop word and `stop` each take effect and stay after `unlisten()`; a listen hold cancels no input call and sends no `paused` event; a resume during a listen hold keeps `admit` waiting | yes |
-| G9 | Rust: `hands::from_webview` refuses `voice_speech`, `voice_audio`, `voice_stop_word` and `voice_playback` | yes |
+| G9 | Rust: `hands::from_webview` refuses `voice_speech`, `voice_audio` and `voice_stop_word` | yes |
 | G9 | pytest: a `run_plan` step that waited out a listen hold returns `HELD` and the plan looks again, and a repeated-click agreement survives it; `user_input` during a voice pause makes a later voice resume refused | yes |
 | G9, G3 | pytest: in `act` mode, a fake `HandsOff` that reports input during a voice pause, including after a cancelled input call, makes a later voice resume refused; in Dry run, with a confirmation open and with "pause on input" off the same input leaves the voice resume accepted | yes |
 | G10 | Rust and vitest: a fresh settings file and a v0.2.0 settings file both load with "Listen during tasks", Cloud voice, "Speak replies" and "Start while I speak" off | yes |
@@ -1093,7 +1057,7 @@ Clips cut from the reference video, alone or layered with synthesized clips and 
 | Screen text reaches the speech model | A web page with instructions written into it steers or starts a task | Notes contain no task text; conclusions are read on the Mac; during read-aloud only `stop` and `pause` are accepted | Spoken replies and barge-in (G6), items 5 to 7 |
 | Echo cancellation fails | The app hears itself, cuts its reply, and its audio is taken as speech | Raised threshold during playback; intents refused in replies to utterances that overlapped playback | Spoken replies and barge-in (G6), item 8 |
 | The provider cannot be reached | Every utterance would hold the agent; with Cloud voice on, speech in `prompt` cannot start a task | The hold is released by the 5 s timer, or at once when the connection fails or closes (an `open()` can wait up to 30 s before it fails); the person presses Run on the entry text (G13) | Turn handling |
-| A late event from an earlier reply | A correction is credited to the wrong utterance or lost | Events are attributed by order and end markers; S0 spike 5 checks the order; without end markers the misattribution is accepted ("Without end markers") | Turn handling |
+| A late event from an earlier reply | A correction is credited to the wrong utterance or lost | Events are attributed by order and end markers; S0 spike 5 checks the order; if it fails, S2c waits for a redesign | Turn handling |
 | Room talk holds the agent | The task makes no progress while people talk | 60 s cap on each hold window; after a release by the cap or the 5 s timer, no new hold until 2 s of silence; the Ears upgrade at 20% held | Turn handling |
 | openJiuwen cannot cancel a call | Corrections still wait for the model call | Discard the result before its tool runs | Preemption |
 | Other people's voices go to the speech model's provider (Google for `gemini-4-live`) | Bystanders are recorded by a cloud service | Named in "What leaves the computer" and the README; Cloud voice is off after install | What leaves the computer |
@@ -1123,7 +1087,7 @@ Clips cut from the reference video, alone or layered with synthesized clips and 
 *   **Rollout and rollback**: "Listen during tasks", Cloud voice, "Start while I speak" and "Speak replies"
     are off after install. With all four off, two things differ from v0.2.0: typed follow-ups mid-task (G5)
     and the listening language setting (G12). Nothing is held and no audio leaves the Mac. S1 to S6 are each
-    one PR, S2 possibly two (Verification Plan). Steps are reverted newest first.
+    one PR, except S2, which is three (Verification Plan). Steps are reverted newest first.
 *   **Stored settings**: Four new fields in `src-tauri/src/settings.rs`: `listenDuringTasks`, `earlyStart` and
     `speakReplies`, default `false`, and `listeningLanguage`, default `"system"`, through the struct's
     existing `#[serde(default)]`. A settings file written by v0.2.0 loads with the three new switches off and
@@ -1162,11 +1126,11 @@ Questions before S1 starts.
     call finish uncut; (d) send a checkpoint and let its reply finish. Pass: in (a) and (b) each cut reply
     ends with exactly one `interrupted` or `turnComplete` and no event of the next reply comes before it; in
     (c) and (d) each reply ends with exactly one `turnComplete`, after the tool response; input transcriptions
-    arrive before the next utterance's audio starts. If any case fails, S2 item 12 uses "Without end markers".
+    arrive before the next utterance's audio starts. If any case fails, S2c does not start until "Turn
+    handling" is redesigned.
 
 If spike 1 fails, S3 uses the fallback in "Preemption (G4)". If spike 2 fails, S4 uses the close-and-reopen
-checkpoint and logs its cost per hour. If spike 5 fails, S2 item 12 uses no end marker, as "Turn handling"
-says.
+checkpoint and logs its cost per hour. If spike 5 fails, S2c waits for a redesign of "Turn handling".
 
 ### S1: Typed follow-up in every running phase (G5)
 
@@ -1221,13 +1185,14 @@ says.
 #### 4. `protocol/fixtures.jsonl` (Modify)
 
 *   **Type / Scope**: protocol contract.
-*   **Proposed Changes**: one line each for `voice_speech` (`start`, `end`), `voice_audio`, `voice_stop_word`
-    and `voice_phase`.
+*   **Proposed Changes**: one line each for `voice_speech` (`start`, `end`), `voice_audio`, `voice_stop_word`,
+    `voice_phase`, and `paused` with `voice`.
 
 #### 5. `bridge/openskydive_bridge/protocol.py` and `src/core/protocol.ts` (Modify)
 
 *   **Type / Scope**: protocol shapes.
-*   **Proposed Changes**: the shapes of the four commands in item 4, from the table in "New protocol lines".
+*   **Proposed Changes**: the shapes of the four commands and the `paused` field in item 4, from the table in
+    "New protocol lines".
 
 #### 5a. `src-tauri/src/hands.rs` (Modify)
 
@@ -1294,9 +1259,10 @@ says.
 
 *   **Type / Scope**: overlay state.
 *   **Proposed Changes**: `reduceHeard` fills the draft in `prompt`, `done` and `failed` while the mic switch
-    is on. The overlay state records when the phase entered `paused`, and `routeShortcut` returns no intent
-    for the pause key within 2 s of it. Tests: a heard text in `done` and `failed` fills the draft and does
-    not submit; the pause key gives nothing at 1 s after entering `paused` and `resume` at 3 s.
+    is on. The overlay state records `voicePausedAt` from the `paused` event's `voice` field, and
+    `routeShortcut` returns no intent for the pause key within 2 s of it. Tests: a heard text in `done` and
+    `failed` fills the draft and does not submit; the pause key gives nothing at 1 s after a voice pause and
+    `resume` at 3 s, and `resume` at once after a hand pause.
 
 #### 11. `tests/voice.test.ts` (Modify)
 
@@ -1325,15 +1291,17 @@ says.
     without a run, a `listening` property, a `plan_epoch` counter raised by every pause and stop and by
     `unlisten()` when the hold delayed a waiting step, `Authorizer.plan_holds()` and
     `JiuwenAgent.plan_holds()` returning it, `plan_holds` added to `AUTHORIZER_PARTS`, `RunPlanTool` given a
-    watch whose `holds()` returns `plan_holds()`, `ToolkitDesktop` built with `holds=plan_holds`
-    (`plan_runner.py` unchanged), a hand pause during a voice pause replacing `holder` (with `signal()`
-    returning `True` and `paused` sent again), `signal` refusing a voice resume unless `holder` is voice, and
-    `begin()` setting `_not_listening`. `voice_soft_hold` and `VOICE_SOFT` are removed. Tests: every pause
-    source and `stop` during a listen hold; `held()` does not fire on `listen()`; no `paused` event;
-    `unlisten()` leaves a pause in force; `begin()` during a listen hold admits the first step; a `run_plan`
-    step that waited out a hold returns `HELD` and `_boundary` reads the tree again; a repeated-click
-    agreement survives a hold; a voice resume after `user_input` during a voice pause is refused; a resume
-    during a listen hold keeps `admit` waiting. These tests are written first and fail on `claude/live-port`.
+    watch whose `holds()` returns `plan_holds()` and whose `steered()` calls the agent's (in place of `lambda:
+    self`, `jiuwen_agent.py:244`, so that all of `plan_runner.py`'s reads at `:203`, `:469`, `:476` and `:478`
+    see it), `ToolkitDesktop` built with `holds=plan_holds` (`plan_runner.py` unchanged), `VOICE_PRIORITY`
+    (35) for voice pauses and resumes, a stronger pause replacing a weaker one (with `signal()` returning
+    `True`, `paused` sent again with `voice: false` and `epoch` unchanged), and `begin()` setting
+    `_not_listening`. `voice_soft_hold` and `VOICE_SOFT` are removed. Tests: every pause source and `stop`
+    during a listen hold; `held()` does not fire on `listen()`; no `paused` event; `unlisten()` leaves a pause
+    in force; `begin()` during a listen hold admits the first step; a `run_plan` step that waited out a hold
+    returns `HELD` and `_boundary` reads the tree again; a repeated-click agreement survives a hold; a voice
+    resume after `user_input` during a voice pause is refused; a resume during a listen hold keeps `admit`
+    waiting. These tests are written first and fail on `claude/live-port`.
 
 #### 12. `bridge/openskydive_bridge/session.py`, `live_voice.py`, `live_gemini.py` and `live_port.py` (Modify)
 
@@ -1348,32 +1316,32 @@ says.
     `reply_timeout` and the 60 s cap per hold window. The state and timers change only in synchronous code on
     the event loop (`loop.call_later`); the background task does only network I/O. `live_gemini.py`'s
     `events_of` and `live_port.py`'s `LiveEvent` gain the `interrupted` kind from `serverContent.interrupted`.
-    `session._watch` also signals `user_input` while the arbiter's holder is voice (in `act` mode with no
-    confirmation open, as today). If S0 spike 5 failed, it uses the rows in "Without end markers". `turn_off`
-    runs on the background task. A voice `resume` that `Arbiter.signal` refuses is answered "not done: paused
-    by the person". `voice_phase` stores the overlay phase, and voice `start_task` is refused outside
-    `prompt`. `LiveVoice` calls `unlisten()` through `VoiceHands` where the table clears the hold, in place of
-    `release_soft_hold`. `voice_audio` calls `LiveVoice.audio`. `voice_stop_word` sends a voice pause with the
-    reason "Paused: heard '<word>'" (and "Press Resume to go on." with Cloud voice off) when a task runs, and
-    needs no speech model. `VoiceHands.pause` becomes a plain `voice_pause`.
+    `session._watch` also signals `user_input` while a voice pause is in force (in `act` mode with no
+    confirmation open, as today). `turn_off` runs on the background task. A voice `resume` that
+    `Arbiter.signal` refuses is answered "not done: paused by the person". `voice_phase` stores the overlay
+    phase, and voice `start_task` is refused outside `prompt`. `LiveVoice` calls `unlisten()` through
+    `VoiceHands` where the table clears the hold, in place of `release_soft_hold`. `voice_audio` calls
+    `LiveVoice.audio`. `voice_stop_word` sends a voice pause with the reason "Paused: heard '<word>'" (and
+    "Press Resume to go on." with Cloud voice off) when a task runs, and needs no speech model.
+    `VoiceHands.pause` becomes a plain `voice_pause`, and `VoiceHands` sends voice pauses and resumes at
+    `VOICE_PRIORITY`.
 
 #### 13. `bridge/tests/test_live_voice.py` (Modify)
 
 *   **Type / Scope**: pytest with the fake backend.
 *   **Proposed Changes**: G2 (zero input events between speech start and the resolved intent), G7 (sentences
     addressed to nobody start nothing and cancel no call), a `stop` and a `pause` taking effect while the
-    backend's `open()` never returns, one test per row of the "Turn handling" table and of "Without end
-    markers", and these sequences: a `steer` from a cut reply that reaches the agent in the chain's one
-    delivery; a `pause` from a cut reply that still pauses; a `resume` from a cut reply that is refused; two
-    `steer` calls after the timeout that cause one preemption; a second utterance longer than 5 s during which
-    the first utterance's timer does not fire; the stop word pausing with Cloud voice off; a stop word during
-    speech still paused after the turn ends; a `stop` right after `set_live_voice` off that takes effect while
-    `close()` waits, a voice `start_task` refused after `voice_phase` `done`, zero time held with Cloud voice
-    off, and G13 with the fake backend. PR 171's
-    `test_speaking_holds_the_hands_until_the_reply_and_lets_go_without_a_pause` asserts `arbiter.paused`
-    during speech; it is rewritten to assert that no step is admitted during speech and that the arbiter is
-    not paused. This changes what the test checks, because the hold is no longer a pause; it does not loosen
-    it.
+    backend's `open()` never returns, one test per row of the "Turn handling" table, and these sequences: a
+    `steer` from a cut reply that reaches the agent in the chain's one delivery; a `pause` from a cut reply
+    that still pauses; a `resume` from a cut reply that is refused; two `steer` calls after the timeout that
+    cause one preemption; a second utterance longer than 5 s during which the first utterance's timer does not
+    fire; the stop word pausing with Cloud voice off; a stop word during speech still paused after the turn
+    ends; a `stop` right after `set_live_voice` off that takes effect while `close()` waits, a voice
+    `start_task` refused after `voice_phase` `done`, zero time held with Cloud voice off, and G13 with the
+    fake backend. PR 171's `test_speaking_holds_the_hands_until_the_reply_and_lets_go_without_a_pause` asserts
+    `arbiter.paused` during speech; it is rewritten to assert that no step is admitted during speech and that
+    the arbiter is not paused. This changes what the test checks, because the hold is no longer a pause; it
+    does not loosen it.
 
 #### 14. `qa/replay/live_voice.py` (Modify)
 
@@ -1457,12 +1425,12 @@ says.
 
 ### S5: Spoken replies and barge-in (G6)
 
-#### 1. `protocol/fixtures.jsonl`, `bridge/openskydive_bridge/protocol.py`, `src/core/protocol.ts`, `src-tauri/src/hands.rs` (Modify)
+#### 1. `protocol/fixtures.jsonl`, `bridge/openskydive_bridge/protocol.py`, `src/core/protocol.ts` (Modify)
 
 *   **Type / Scope**: protocol.
-*   **Proposed Changes**: the optional `speak_replies` field on `set_live_voice`, the `voice_playback`
-    command, and the `voice_reply_audio` and `voice_read_aloud` events, each in `protocol/fixtures.jsonl`
-    first. `hands::from_webview` refuses `voice_playback`, with a Rust test.
+*   **Proposed Changes**: the optional `speak_replies` field on `set_live_voice`, the `over_playback` field on
+    `voice_speech` `start`, and the `voice_reply_audio` and `voice_read_aloud` events, each in
+    `protocol/fixtures.jsonl` first.
 
 #### 2. `src-tauri/src/voice/speaker.rs` (Create)
 
@@ -1470,11 +1438,11 @@ says.
 *   **Proposed Changes**: a player node on the engine that `macos.rs` opens for the microphone, with voice
     processing on the input node while "Speak replies" is on, a queue of at most 120 s of audio, and `cut()`.
     When the queue is full, new audio is dropped and the drop is logged. Ears speech start calls `cut()`.
-    Closing the engine stops playback. The speaker writes `voice_playback` `start` when a reply or read-aloud
-    begins to play and `end` when its queue empties or `cut()` runs, to the bridge's stdin through the shell's
-    command sender. `read_aloud(text, language)` renders the text with `AVSpeechSynthesizer.write` into
-    buffers and queues them on the same player node. While playback runs, Ears uses a threshold 10 dB higher
-    if the echo fallback is on (S0 spike 4 decides). Unit tests check the 200 ms bound with a stand-in output.
+    Closing the engine stops playback. The speaker tells Ears whether a reply or a read-aloud is playing, or a
+    read-aloud ended less than 1 s ago; Ears puts that in `over_playback` on each speech start.
+    `read_aloud(text, language)` renders the text with `AVSpeechSynthesizer.write` into buffers and queues
+    them on the same player node. While playback runs, Ears uses a threshold 10 dB higher if the echo fallback
+    is on (S0 spike 4 decides). Unit tests check the 200 ms bound with a stand-in output.
 
 #### 3. `src-tauri/src/app.rs` (Modify)
 
@@ -1491,7 +1459,7 @@ says.
     "asks a question" when a task ends or asks; accept `read_result` in the reply to an utterance and send the
     latest summary as `voice_read_aloud`. During read-aloud playback and for 1 s after it, accept only `stop`
     and `pause` from a reply to an utterance that started then. With the echo fallback on, refuse every intent
-    from a reply to an utterance that overlapped playback. Playback times come from `voice_playback`.
+    from a reply to an utterance that overlapped playback. The playback state comes from `over_playback`.
     `live_port.py` gains the `read_result` intent and its tool entry.
 
 #### 5. `src-tauri/src/settings.rs`, `src/ui/view.ts`, `tests/view.test.ts` (Modify)
@@ -1505,8 +1473,9 @@ says.
 *   **Type / Scope**: pytest.
 *   **Proposed Changes**: audio forwarded only with the switch on; forwarding stops on speech start; a note
     asks for no intent and contains no task text; `read_result` sends `voice_read_aloud`; with the echo
-    fallback on, an intent from a reply to an utterance that overlapped playback is refused; `voice_playback`
-    start and end bracket each reply and read-aloud.
+    fallback on, an intent from a reply to an utterance that overlapped playback is refused; `over_playback`
+    is `reply` or `read_aloud` for a speech start during playback, `read_aloud` within 1 s after a read-aloud,
+    and `none` otherwise.
 
 ### S6: Measurements, documentation and human QA
 
@@ -1547,8 +1516,10 @@ says.
 *   **Unit tests**: `scripts/test.sh`, or the suites in the table in `CONTRIBUTING.md`. Every step lists its
     commands and output in its PR, as AGENTS.md requires.
 *   **Size**: each PR follows CONTRIBUTING.md's "Keep it small" rule (under 300 changed lines of code). S2 is
-    the step most likely to pass it; if it does, it splits into S2a (items 1 to 8, with 5a: test audio,
-    protocol, Ears, stop words) and S2b (items 9 to 14: the overlay and bridge wiring). Items keep their S2
+    three PRs: S2a, the reflex path with Cloud voice off (items 1 to 11a: test audio, protocol, Ears, stop
+    words, the microphone in every phase, the listening language; G1, G3, G12, and G13 with Cloud voice off),
+    which changes no safety file; S2b, `arbiter.py` and its callers alone (item 11b), so that the safety
+    change is reviewed on its own; S2c, `LiveVoice` turn handling (items 12 to 14). Items keep their S2
     numbers, and references to "S2 item N" stay valid.
 *   **Five live demos**: CONTRIBUTING.md requires the five live demos (inbox, calc, form, export, whiteboard)
     to pass on the reviewed head before a code PR is merged (`python3 qa/demo/run_demo.py ...`, as
