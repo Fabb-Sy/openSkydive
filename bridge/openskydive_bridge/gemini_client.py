@@ -7,6 +7,7 @@ call's ``extra_content`` by call id as replies are parsed and puts it back on th
 
 from collections import OrderedDict
 from collections.abc import Iterable, Iterator
+from typing import TypedDict, cast
 
 from openai.types.chat import ChatCompletion, ChatCompletionChunk, ChatCompletionMessageToolCallUnion
 from openai.types.chat.chat_completion_chunk import ChoiceDeltaToolCall
@@ -21,6 +22,19 @@ from .model_config import GEMINI_CLIENT
 # extra_content itself (https://github.com/openJiuwen-ai/agent-core/pull/78): the strict xfail in
 # tests/test_gemini_signatures.py then passes.
 KEPT = 512
+# What Google puts under a tool call's extra_content: {"google": {"thought_signature": "..."}}, a JSON object.
+ExtraContent = dict[str, object]
+
+
+class _SentCall(TypedDict, total=False):
+    """A tool call in the request openJiuwen builds, as far as this client reads and writes it."""
+    id: str
+    extra_content: ExtraContent
+
+
+class _SentMessage(TypedDict, total=False):
+    role: str
+    tool_calls: list[_SentCall]
 
 
 class GeminiOpenAIClient(OpenAIModelClient):
@@ -29,13 +43,13 @@ class GeminiOpenAIClient(OpenAIModelClient):
 
     def __init__(self, model_config: ModelRequestConfig, model_client_config: ModelClientConfig):
         super().__init__(model_config, model_client_config)
-        self._signed: OrderedDict[str, dict] = OrderedDict()
+        self._signed: OrderedDict[str, ExtraContent] = OrderedDict()
 
     def _keep(self, calls: Iterable[ChatCompletionMessageToolCallUnion | ChoiceDeltaToolCall] | None) -> None:
         for call in calls or ():
             # The OpenAI SDK keeps the fields it has no name for, extra_content among them, in model_extra.
             extra = (call.model_extra or {}).get("extra_content")
-            if extra is not None:
+            if call.id is not None and isinstance(extra, dict):
                 self._signed[call.id] = extra
                 self._signed.move_to_end(call.id)
         while len(self._signed) > KEPT:
@@ -50,15 +64,17 @@ class GeminiOpenAIClient(OpenAIModelClient):
             self._keep(choice.delta.tool_calls)
         return super()._parse_stream_chunk(chunk)
 
-    def _build_request_params(self, **kwargs) -> dict:
+    def _build_request_params(self, **kwargs: object) -> dict[str, object]:
         params = super()._build_request_params(**kwargs)
-        for call in _assistant_calls(params["messages"]):
-            if call["id"] in self._signed:
-                call["extra_content"] = self._signed[call["id"]]
+        # openJiuwen's own request shape: the parent builds params["messages"] as these dicts.
+        for call in _assistant_calls(cast(list[_SentMessage], params["messages"])):
+            call_id = call.get("id", "")
+            if call_id in self._signed:
+                call["extra_content"] = self._signed[call_id]
         return params
 
 
-def _assistant_calls(messages: list[dict]) -> Iterator[dict]:
+def _assistant_calls(messages: list[_SentMessage]) -> Iterator[_SentCall]:
     for message in messages:
-        if message["role"] == "assistant":
+        if message.get("role") == "assistant":
             yield from message.get("tool_calls") or ()
