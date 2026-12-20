@@ -242,6 +242,7 @@ class _Turn:
     asking: bool = False  # it was too vague: the model was asked to say a question, in a reply of its own (``which_one``)
     asked: bool = False  # it was too vague (``which_one``): a running task stays held
     picture: asyncio.Task | None = None  # the picture taken at speech onset (``VoiceHands.picture``)
+    picture_of_task: bool = False  # it was taken under the task's switch (else the no-task one): sent only under it
     framed: bool = False  # its picture went to the model (at most one a sentence)
 
 
@@ -777,6 +778,7 @@ class LiveVoice:
                 self._mark("live_picture_failed", turn=turn.n, error=type(error).__name__)
                 return None
 
+        turn.picture_of_task = self._hands.may_show()
         turn.picture = asyncio.create_task(take())
 
     async def _offer_picture(self, turn: _Turn) -> None:
@@ -788,7 +790,9 @@ class LiveVoice:
             return
         turn.framed = True
         jpeg = None if task.cancelled() else task.result()
-        if not jpeg:
+        # The switch it was taken under must still allow it: a picture of the whole screen never goes as the task's,
+        # nor the task's window once the task ended.
+        if not jpeg or not (self._hands.may_show() if turn.picture_of_task else self._hands.may_show_idle()):
             return
         sent_before = self._last_frame
         await self._send(self.frame, jpeg)
@@ -798,7 +802,8 @@ class LiveVoice:
     async def frame(self, jpeg: bytes) -> None:
         """Only a changed screen goes, only while connected (no connection is opened for a frame), and only while
         the session lets the screen be shown: a task runs and Private mode is off (``VoiceHands.may_show``), or no
-        task runs and the user turned that on (``VoiceHands.may_show_idle``)."""
+        task runs and the user turned that on (``VoiceHands.may_show_idle``). Its only caller is ``_offer_picture``
+        (one picture a sentence); it is not a way to stream the screen."""
         if not self.on or self._backend is None or not (self._hands.may_show() or self._hands.may_show_idle()):
             return
         accepts = getattr(self._backend, "accepts_frame", None)

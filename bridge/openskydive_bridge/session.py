@@ -317,8 +317,10 @@ class Session:
         if refusal:
             self._emit(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": refusal}))
             return
-        self._voice_screen = command.fields.get("voice_screen") is True
-        self._voice_screen_idle = command.fields.get("voice_screen_idle") is True
+        # Pictures and progress go only to the Qwen voice session (the one these were measured and written for).
+        qwen = self.live.provider == "qwen"
+        self._voice_screen = qwen and command.fields.get("voice_screen") is True
+        self._voice_screen_idle = qwen and command.fields.get("voice_screen_idle") is True
         self.live.turn_on()
 
     def _voice_hands(self) -> VoiceHands:
@@ -376,6 +378,9 @@ class Session:
             return "a task is paused" if self._arbiter.paused else "a task is running"
 
         def progress() -> str:
+            # Step titles are written from the screen: they go only with the task's picture switch (voice_screen).
+            if not self._voice_screen:
+                return ""
             step = self._run.last_step if self._running() else None
             if step is None:
                 return "no step yet" if self._running() else ""
@@ -419,12 +424,18 @@ class Session:
         desktop = getattr(self._driving, "desktop", None)
         if desktop is None:
             return None
-        try:
-            result = await asyncio.wait_for(desktop.call(voice_screen.IDLE_TITLE, voice_screen.IDLE_CODE),
-                                            voice_screen.IDLE_TIMEOUT_S)
-        except Exception as error:  # noqa: BLE001 - no picture: the sentence goes without one
-            log.info("No picture for cloud voice: %s", type(error).__name__)
+        # A read not back in time is left to finish, never cancelled: a call cancelled here would leave the driver's
+        # worker running it (real_desktop.reset), in the way of a task that starts next.
+        reading = asyncio.ensure_future(desktop.call(voice_screen.IDLE_TITLE, voice_screen.IDLE_CODE))
+        done, _ = await asyncio.wait({reading}, timeout=voice_screen.IDLE_TIMEOUT_S)
+        if not done:
+            reading.add_done_callback(lambda task: task.cancelled() or task.exception())
+            log.info("No picture for cloud voice: the screen read was not back in time")
             return None
+        if reading.exception() is not None:
+            log.info("No picture for cloud voice: %s", type(reading.exception()).__name__)
+            return None
+        result = reading.result()
         # A task may have started, or Private mode been chosen, while the screen was read: then it does not go.
         return voice_screen.picture_of_result(result) if self._may_show_idle() else None
 

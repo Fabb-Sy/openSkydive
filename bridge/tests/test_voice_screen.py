@@ -64,7 +64,7 @@ def app_with(agent=None, scope=EveryApp(), desktop=None, **voice):
 async def say(app, heard="what is on the screen", pieces=3):
     await app.live.speech_start()
     for _ in range(pieces):
-        await asyncio.sleep(0)  # the picture taken at onset is ready by the next piece of audio
+        await asyncio.sleep(0.01)  # 20 ms pieces in real life: the picture taken at onset is ready by the next one
         await app.live.audio(b"\0" * 3200)
     await app.backend.says(LiveEvent("heard", text=heard))
     await app.live.speech_end()
@@ -241,7 +241,7 @@ async def test_turning_voice_off_forgets_both_switches():
     app = app_with()
     await app.voice_on(voice_screen=True, voice_screen_idle=True)
     await app.send("set_live_voice", on=False)
-    await app.voice_on()
+    await app.voice_on(voice_provider="qwen")
     await say(app)
     assert frames(app) == [] and app.desktop.calls == []
     await app.session.close()
@@ -317,11 +317,66 @@ async def test_the_session_says_the_step_count_and_the_last_step():
     app = app_with()
     hands = app.session.live._hands
     assert hands.progress() == ""
-    await app.voice_on()
+    await app.voice_on(voice_screen=True)
     await app.start()
     for _ in range(100):
         if app.session._run.last_step is not None:
             break
         await asyncio.sleep(0.01)
     assert hands.progress().startswith("1 step so far; the last one: Reading")
+    await app.session.close()
+
+
+async def test_progress_goes_only_with_the_task_picture_switch():
+    app = app_with()
+    await app.voice_on(voice_screen_idle=True)
+    await app.start()
+    for _ in range(100):
+        if app.session._run.last_step is not None:
+            break
+        await asyncio.sleep(0.01)
+    assert app.session.live._hands.progress() == ""  # step titles are written from the screen
+    await app.session.close()
+
+
+async def test_the_switches_count_only_for_the_qwen_voice_session():
+    app = app_with()
+    await app.send("set_live_voice", on=True, voice_screen=True, voice_screen_idle=True)  # Gemini, the default
+    await app.start()
+    await say(app)
+    assert frames(app) == [] and not app.session._voice_screen and not app.session._voice_screen_idle
+    await app.session.close()
+
+
+async def test_a_picture_of_the_whole_screen_never_goes_as_the_tasks():
+    app = app_with()
+    await app.voice_on(voice_screen=True, voice_screen_idle=True)
+    await app.live.speech_start()  # no task: the whole screen is read
+    for _ in range(3):
+        await asyncio.sleep(0.01)
+    turn = app.live._turn
+    assert turn.picture.done() and not turn.picture_of_task
+    await app.start()  # a task starts before the sentence reaches the model
+    await app.live.audio(b"\0" * 3200)
+    await app.backend.says(LiveEvent("heard", text="what is this"))
+    await app.live.speech_end()
+    assert frames(app) == []
+    await app.session.close()
+
+
+async def test_a_screen_read_not_back_in_time_is_left_to_finish_not_cancelled():
+    finished = []
+
+    class Slow(Desktop):
+        async def call(self, title, code):
+            self.calls.append(code)
+            await asyncio.sleep(1.7)
+            finished.append(True)
+            return self.result
+
+    app = app_with(desktop=Slow())
+    await app.voice_on(voice_screen_idle=True)
+    assert await app.session._voice_picture() is None
+    await asyncio.sleep(0.4)
+    assert finished == [True]
     await app.session.close()

@@ -5,8 +5,9 @@ a stream at 1 fps, one picture attached to each spoken sentence, and none. One p
 "what is on the screen" question the stream did (8/8 against 0/8 without), at no extra delay when it is small
 (640x360), and sends nothing while nobody speaks. So that is what goes, and nothing else:
 
-* while a task runs (``voice_screen``): the newest picture of the task's window that the task's own model was given.
-  No new capture: it is a picture the task already sent to its cloud model, of the window the task may see.
+* while a task runs (``voice_screen``): the newest picture the task's own model was given (a window the task may
+  see, or a part of one). No new capture; with a cloud task model it already left the computer once, with a local
+  one this is the first time.
 * while no task runs (``voice_screen_idle``, a switch of its own): one read of the screen through the driver,
   never in Private mode and never while one app is shared.
 

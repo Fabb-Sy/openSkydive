@@ -131,6 +131,9 @@ class App:
         await self.session.handle(parsed)
 
     async def voice_on(self, **fields):
+        if fields.get("voice_screen") or fields.get("voice_screen_idle"):  # pictures go to the Qwen session only
+            self.live.providers = self.live.providers or {"qwen": self.live._factory}
+            fields.setdefault("voice_provider", "qwen")
         await self.send("set_live_voice", on=True, **fields)
         if self.live is not None and self.live._loading is not None:  # the local spotter loads off the event loop
             await self.live._loading
