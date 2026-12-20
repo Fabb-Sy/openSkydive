@@ -137,36 +137,10 @@ jobs:
       # Live tests skip themselves unless OPENSKYDIVE_LIVE=1. Xvfb gives the X11 tests a display.
       - run: xvfb-run -a python -m pytest -q
 
-  # The jiuwen agent's own build (JiuwenAgent._build) against the computer-use commit in scripts/computer-use.ref and
-  # the openjiuwen release it resolves to now, as an installer would take it: the job above has no computer-use, so
-  # these tests skip there. Stand-in driver and model; no native helper, no key, no network after the install.
+  # The jiuwen agent's own build against the newest openjiuwen release: bridge-jiuwen.yml, which also runs daily.
   bridge-jiuwen:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: Fetch computer-use at the pinned commit, with openSkydive's patches
-        run: |
-          repo=$(sed -n 's/^repo=//p' scripts/computer-use.ref)
-          ref=$(sed -n 's/^ref=//p' scripts/computer-use.ref)
-          git init -q "$RUNNER_TEMP/computer-use"
-          git -C "$RUNNER_TEMP/computer-use" fetch -q --depth 1 "$repo" "$ref"
-          git -C "$RUNNER_TEMP/computer-use" checkout -q FETCH_HEAD
-          python3 scripts/computer_use_patches.py apply "$RUNNER_TEMP/computer-use"
-      - name: Install the bridge with computer-use's agent
-        working-directory: bridge
-        run: |
-          python -m pip install --quiet -e ".[dev,mcp]" -e "$RUNNER_TEMP/computer-use[agent]" opentelemetry-exporter-otlp-proto-common
-          python -m pip show openjiuwen | sed -n 's/^Version: /openjiuwen /p'
-      - name: Check the names the jiuwen agent builds from, then build it in its tests
-        working-directory: bridge
-        run: |
-          python -c "import importlib; from openskydive_bridge.doctor import JIUWEN_BUILD; [getattr(importlib.import_module(m), n) for m, n in JIUWEN_BUILD]; print('jiuwen build names: ok')"
-          xvfb-run -a python -m pytest -q -rs tests/test_doctor.py tests/test_jiuwen_agent.py tests/test_jiuwen_plan_cancel.py tests/test_jiuwen_rails.py tests/test_jiuwen_locate.py
+    uses: ./.github/workflows/bridge-jiuwen.yml
 
   # The screen stream on macOS: the helper (Swift) is built and tests/test_screen_stream.py runs against it, with
   # the codesign, ditto and libproc tests that skip on Ubuntu. Only that file and test_forced_end.py run here: the

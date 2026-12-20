@@ -11,15 +11,16 @@ KEYS = {
 
 
 @pytest.mark.parametrize(
-    ("provider", "api_base", "key_env"),
+    ("provider", "api_base", "key_env", "client"),
     [
-        ("openai", "https://api.openai.com/v1", "OPENAI_API_KEY"),
-        ("google", "https://generativelanguage.googleapis.com/v1beta/openai/", "GEMINI_API_KEY"),
+        ("openai", "https://api.openai.com/v1", "OPENAI_API_KEY", "OpenAI"),
+        # The client that sends Gemini's thought signatures back (gemini_client.py, issue 240).
+        ("google", "https://generativelanguage.googleapis.com/v1beta/openai/", "GEMINI_API_KEY", "GeminiOpenAI"),
     ],
 )
-def test_hosted_providers_have_a_fixed_address_and_name_their_key_variable(provider, api_base, key_env):
+def test_hosted_providers_have_a_fixed_address_and_name_their_key_variable(provider, api_base, key_env, client):
     assert resolve(provider, "some-model", KEYS) == ModelSettings(
-        api_base=api_base, api_key_env=key_env, model="some-model", client_provider="OpenAI"
+        api_base=api_base, api_key_env=key_env, model="some-model", client_provider=client
     )
 
 

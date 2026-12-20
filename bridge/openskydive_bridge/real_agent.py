@@ -205,6 +205,8 @@ class RealAgent:
         from computer_use_agent.resilience import install_stream_retry
         from openjiuwen.core.foundation.llm import Model, ModelClientConfig, ModelRequestConfig
 
+        from . import gemini_client  # noqa: F401 - registers GEMINI_CLIENT with openJiuwen before the model is made
+
         key = self._env[settings.api_key_env] if settings.api_key_env else KEYLESS
         headers, thinking = None, {}
         # Only when set: the other providers' config stays as it was, whatever fields this openJiuwen accepts.

@@ -26,6 +26,9 @@ OPENROUTER_PROFILE = "openrouter"
 # The model makers whose models openJiuwen marks there (its OPENROUTER_EXPLICIT_PROMPT_CACHING_PROVIDERS). Other
 # models get no profile: openJiuwen would only log a warning on every call that it adds no marks for them.
 _OPENROUTER_CACHED_MAKERS = frozenset({"anthropic", "qwen"})
+# Provider google is reached through gemini_client.GeminiOpenAIClient, openJiuwen's OpenAI client that sends each
+# tool call's thought signature back: Gemini 3 and 4 refuse the next call without it (issue 240).
+GEMINI_CLIENT = "GeminiOpenAI"
 # Provider anthropic is reached through openJiuwen's Anthropic client (the Messages API), which marks the
 # tools, the system prompt and the conversation for prompt caching: each step's call then reads the long
 # unchanged prefix from the cache.
@@ -120,6 +123,8 @@ def resolve(provider: str, model: str, env: Mapping[str, str]) -> ModelSettings:
         raise MissingKey(key_env, name)
     if name == "anthropic":
         return ModelSettings(api_base=api_base, api_key_env=key_env, model=model, client_provider=ANTHROPIC_CLIENT)
+    if name == "google":
+        return ModelSettings(api_base=api_base, api_key_env=key_env, model=model, client_provider=GEMINI_CLIENT)
     if name == "openrouter" and _openrouter_caches(model):
         return ModelSettings(api_base=api_base, api_key_env=key_env, model=model, endpoint_profile=OPENROUTER_PROFILE)
     return ModelSettings(api_base=api_base, api_key_env=key_env, model=model)
