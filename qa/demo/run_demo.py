@@ -438,7 +438,7 @@ def voice_intent(bridge, intent: str, log: list, keep: list) -> dict | None:
 # progress cloud voice gets: DEMO_VOICE_SCREEN; what was answered is in the relay's word log, live_relay.py).
 # answer says vague2.wav ("用那个"), then, once asked which, answer.wav ("上面那个蓝色的圆点") and go.wav: the change the
 # task gets is both sentences (live_voice.joined); judged on whiteboard-blue.
-VOICE_PLANS = {"hold": 3, "steer": 1, "deictic": 1, "clarify": 3, "interrupt": 3, "answer": 1, "look": 2}
+VOICE_PLANS = {"hold": 3, "steer": 1, "deictic": 1, "clarify": 3, "interrupt": 3, "answer": 1, "look": 4}
 
 
 def voice_answered(bridge, log: list, kept: list | None = None) -> bool:
