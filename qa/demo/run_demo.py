@@ -420,9 +420,13 @@ def voice_intent(bridge, intent: str, log: list, keep: list) -> dict | None:
 def voice_request(bridge, folder: Path, log: list) -> str:
     """Cloud voice turned on with Qwen, the request said, and the transcript the app would submit as the task."""
     bridge.send({"type": "set_live_voice", "on": True, "voice_provider": "qwen"})
-    ready = voice_event(bridge, ("voice_ready", "live_voice"), 60, log)
-    if not ready or (ready.get("type") == "live_voice" and ready.get("reason")):
-        raise RuntimeError(f"Cloud voice did not turn on: {ready}")
+    deadline = time.time() + 90
+    while True:  # "loading the local models" arrives first as a live_voice that is on; a refusal is one that is off
+        ready = voice_event(bridge, ("voice_ready", "live_voice"), max(1.0, deadline - time.time()), log)
+        if ready is None or (ready.get("type") == "live_voice" and not ready.get("on")):
+            raise RuntimeError(f"Cloud voice did not turn on: {ready}")
+        if ready.get("type") == "voice_ready":
+            break
     speak(bridge, folder / "request.wav", log)
     request = voice_event(bridge, ("voice_request",), 45, log)
     if not request or not request.get("text"):
@@ -484,19 +488,16 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
         if voice_dir and voice_stage == "requested" and ev.get("type") == "step" and (ev.get("n") or 0) >= 3:
             voice_stage = "waiting"
             speak(bridge, voice_dir / "wait.wav", voice_log)
-            kept: list = []
+            kept: list = []  # the run's events read during the voice turns, given back to the loop after both
             held = voice_intent(bridge, "pause", voice_log, kept)
-            for item_ in kept:
-                bridge.q.put(item_)
             voice_stage = "held" if held else "not held"
             if held:
                 time.sleep(2.0)
                 speak(bridge, voice_dir / "go.wav", voice_log)
-                kept = []
                 resumed = voice_intent(bridge, "resume", voice_log, kept)
-                for item_ in kept:
-                    bridge.q.put(item_)
                 voice_stage = "resumed" if resumed else "not resumed"
+            for item_ in kept:
+                bridge.q.put(item_)
             continue
         if voice_dir and ev.get("type") in ("paused", "resumed"):
             continue  # the voice turns above handle their own hold and resume
