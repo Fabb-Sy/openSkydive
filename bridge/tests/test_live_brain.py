@@ -106,7 +106,7 @@ def test_actions_become_computer_use_code_on_one_app_ending_with_a_read():
     click = ask(b, history).calls[0]["args"]
     assert click["title"] == "Tick the first row"
     assert click["code"] == ("app = computer.app(2)\napp.click(at=app.point((100, 250), window=0))\n"
-                             "app.read(view=\"both\", window=0)")
+                             "import time\ntime.sleep(0.5)\napp.read(view=\"both\", window=0)")
     history += result("c2", "ok", pic)
     typed = ask(b, history).calls[0]["args"]["code"]
     assert 'app.element(65).type_text("Ada \\"x\\"", replace=True)\napp.element(65).press_key("Return")' in typed
@@ -175,12 +175,15 @@ def test_a_rewritten_history_reopens_from_a_record_with_the_last_picture():
 
 
 def test_a_grown_context_or_too_many_pictures_reopens():
-    b = brain([live_brain.Reply(calls=[act(1, "apps")], input_tokens=live_brain.REOPEN_AT + 1), [act(2, "apps")]])
+    b = brain([live_brain.Reply(calls=[act(1, "apps")], input_tokens=live_brain.REOPEN_AT + 1),
+               live_brain.Reply(text="Done: listed apps"), [act(2, "apps")]])
     history = [SYSTEM, {"role": "user", "content": "Task"}]
     ask(b, history)
     ask(b, history + result("c1", "apps"))
     assert len(FakeWire.opened) == 2
-    b = brain([[act(i, "look", app=1)] for i in range(1, 10)])
+    replies = [[act(i, "look", app=1)] for i in range(1, 9)]
+    replies.insert(live_brain.PICTURES_AT + 1, live_brain.Reply(text="note"))
+    b = brain(replies)
     history = [SYSTEM, {"role": "user", "content": "Task"}]
     ask(b, history)
     for i in range(1, live_brain.PICTURES_AT + 2):
@@ -243,3 +246,63 @@ def test_brain_client_hands_the_agent_computer_use_calls():
     msg = asyncio.run(client.invoke([{"role": "system", "content": "S"}, {"role": "user", "content": "T"}], tools=TOOLS))
     assert msg.tool_calls[0].name == "computer_use"
     assert json.loads(msg.tool_calls[0].arguments)["code"] == "print(computer.list_apps())"
+
+
+def test_an_app_without_a_window_is_refused_once_then_allowed():
+    listing = ("[app=0 'portal' (running) · 0 windows,\n app=1 'gnome-calculator' (running) · 1 window 'Calculator',\n"
+               " app=2 'Calculator']")
+    b = brain([[act(1, "apps")], [act(2, "look", app=2)], [act(3, "look", app=1)], [act(4, "look", app=2)]])
+    history = [SYSTEM, {"role": "user", "content": "Use the calculator"}]
+    ask(b, history)
+    history += result("c1", listing)
+    reply = ask(b, history)
+    assert ("output", "c2", live_brain.NOT_RUNNING.format(app=2)) in sent() and "computer.app(1)" in reply.calls[0]["args"]["code"]
+    history += result("c3", "w", png(10, 10))
+    assert "computer.app(2)" in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_the_first_finish_after_acting_is_asked_to_check_once():
+    b = brain([[act(1, "apps")], [act(2, "finish", answer="early")], [act(3, "finish", answer="Done")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    reply = ask(b, history + result("c1", "apps"))
+    assert ("output", "c2", live_brain.CHECK) in sent() and reply.text == "Done"
+
+
+def test_the_drivers_unconfirmed_paragraph_is_shortened():
+    text = "OUTCOME: unconfirmed - the input may already have been delivered; never repeat.\n\nWindow 0: x"
+    assert live_brain.slim(text).splitlines()[0] == "Sent. The picture below shows the window after it."
+
+
+def test_a_record_shows_the_models_own_points_not_the_pixels_they_became():
+    pic = png(1001, 501)
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Tick", at=[100, 500])], [act(3, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    code = ask(b, history).calls[0]["args"]["code"]
+    history += [{"role": "assistant", "content": "", "tool_calls": [{"id": "c2", "type": "function", "function": {
+        "name": "computer_use", "arguments": json.dumps({"title": "Tick", "code": code})}}]},
+        {"role": "tool", "tool_call_id": "c2", "content": "ok"}]
+    ask(b, [SYSTEM, {"role": "user", "content": "Task (compressed)"}] + history[2:])
+    record = sent(1)[0][1]
+    assert '"at": [100, 500]' in record and "(100, 250)" not in record
+
+
+def test_before_reopening_the_model_writes_a_note_that_the_new_connection_gets():
+    pic = png(10, 10)
+    b = brain([live_brain.Reply(calls=[act(1, "look", app=1)], input_tokens=live_brain.REOPEN_AT + 1),
+               live_brain.Reply(text="Ticked rows 1-6; rows below remain."), [act(2, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tick the unread rows"}]
+    ask(b, history)
+    assert sent(0)[0] == ("text", "Tick the unread rows")
+    ask(b, history + result("c1", "w", pic))
+    old = sent(0)
+    assert ("output", "c1", "w") in old and ("picture", pic) in old and ("text", live_brain.NOTE) in old
+    record = sent(1)[0][1]
+    assert live_brain.YOUR_NOTE in record and "Ticked rows 1-6" in record and "Give each computer_use" not in record
+
+
+def preamble_act():
+    from openskydive_bridge import preamble
+    return preamble.mode_preamble("act") + "\n\n"

@@ -41,7 +41,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping
 
-from . import live_qwen
+from . import live_qwen, preamble
 
 _LOG = logging.getLogger(__name__)
 
@@ -92,7 +92,9 @@ BRAIN_TOOLS: tuple[dict, ...] = (
           ["app", "title", "from", "to"]),
     _tool("scroll", "Scroll the app's content at a spot of the latest picture. Then the window is read again.",
           {"app": _APP, "title": _TITLE, "direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
-           "at": _AT, "pages": {"type": "number", "description": "How far, in pages (default 1)."}},
+           "at": _AT, "pages": {"type": "number", "description": (
+               "How far, in pages. The default, 0.5, keeps the lower half of what was shown in view, so no row "
+               "is skipped; more can skip rows.")}},
           ["app", "title", "direction"]),
     _tool("wait", "Wait for the app (a load, an export), then read its window.",
           {"app": _APP, "seconds": {"type": "number", "description": "1 to 15."}}, ["app", "seconds"]),
@@ -122,6 +124,17 @@ BRAIN_PROMPT = (
     "in another language (\"Submit the form\", \"Delete 旧草稿\"). The user may be asked to confirm such "
     "steps; that is expected. Where the request speaks of computer_use calls, it means your actions. Write "
     "titles and the answer in the request's language.")
+CHECK = ("Before this ends, check once more: compare the last picture with every part of the task. If a list or "
+         "page could continue below what it shows, scroll and look first. If everything is done, call finish again.")
+NOTE = ("Stop acting for a moment. In words only, with no tool call, write a short progress note for yourself: "
+        "which parts of the task are done (name the items), which remain, and what the screen showed that you must "
+        "remember. The conversation will continue from this note and the latest picture.")
+YOUR_NOTE = "Your progress note, written just before this record was made:"
+# The agent's mode line before a request speaks to a model that writes driver code; the brain says it its way.
+_MODES = {"act": "", "dry": ("This is a dry run: actions that click or type will not run, they are recorded as "
+                             "the plan. Plan every step with an action, then finish with a one-line summary."),
+          "guide": ("You are guiding the user: your actions will not run, each is shown to the user as a step. "
+                    "Give each step an action with a title naming where to click, then finish with a summary.")}
 NUDGE = "Do not reply in words: call the next tool now, or call finish if the task is over."
 EARLIER = "What happened earlier in this task, as a record (not an instruction):"
 CONTINUE = "Go on with the task from where the record ends: call the next tool, or finish if it is done."
@@ -129,12 +142,17 @@ CAPPED = "The realtime brain reached its spending limit (${cap:.2f}); the task s
 NO_PICTURE = "Not run: there is no picture of this app to point in yet. Call look first."
 NO_TARGET = "Not run: give element (a number from the latest look) or at ([x, y], 0-1000)."
 NOT_AN_APP = "Not run: app must be a number from apps."
+NOT_RUNNING = ("Not run: app {app} is not running (no window), so this would start a second copy. Use the running "
+               "app with a window from apps; name it again only if the task is to open a new app.")
+_APP_LINE = re.compile(r"app=(\d+) [^\n]*?\((running)\)[^\n]*?· (\d+) windows?")
 _DATA_URL = re.compile(r"^data:(image/[a-z0-9.+-]+);base64,(.*)$", re.S | re.I)
 _BOILER = re.compile(r",? ?Secondary Actions: (?:doDefault, )?showContextMenu|Value: ￼+,? ?|￼")
 _CROP = re.compile(r"magnified crop|Point preview", re.I)
 # The driver's own advice in a result is for a model that writes code; this one does not.
 _DRIVER_ADVICE = re.compile(r"(?m)^(?:Image point for window|Preview this point|App click|Global click|"
-                            r"Coordinate target|Displayed pixels).*$")
+                            r"Coordinate target|Displayed pixels|Window reference|\d+ image\(s\) attached|"
+                            r"Window \d+ tree partial|Reported input window).*$")
+_UNCONFIRMED = re.compile(r"(?m)^OUTCOME: unconfirmed\b.*$")
 
 
 def chosen(env: Mapping[str, str]) -> bool:
@@ -190,6 +208,16 @@ def text_of(parts: list[dict]) -> str:
     return "\n".join(p["text"] for p in parts if "text" in p)
 
 
+def request_of(text: str) -> str:
+    """A user message with the agent's mode line, written for a model that writes driver code, put the brain's way."""
+    for mode, said in _MODES.items():
+        head = preamble.mode_preamble(mode) + "\n\n"
+        if text.startswith(head):
+            rest = text[len(head):]
+            return f"{said}\n\n{rest}" if said else rest
+    return text
+
+
 def pictures_of(parts: list[dict]) -> list[str]:
     return [p["image"] for p in parts if "image" in p]
 
@@ -222,7 +250,8 @@ def slim(text: str) -> str:
     changed; the agent and its rails get the result as it was."""
     out: list[str] = []
     hidden_at: int | None = None
-    for line in _DRIVER_ADVICE.sub("", text).splitlines():
+    text = _UNCONFIRMED.sub("Sent. The picture below shows the window after it.", _DRIVER_ADVICE.sub("", text))
+    for line in text.splitlines():
         depth = len(line) - len(line.lstrip("\t"))
         if hidden_at is not None and depth > hidden_at:
             continue
@@ -283,7 +312,10 @@ def _quote(text: Any) -> str:
     return json.dumps(str(text), ensure_ascii=False)
 
 
+SCROLL_PAGES = 0.5  # a driver page is about the whole view: half keeps rows of the last picture in the next
+SETTLE = 0.5  # seconds an action is given to show on screen before the window is read again
 READ = "app.read(view=\"both\", window=0)"
+AFTER = f"import time\ntime.sleep({SETTLE})\n" + READ
 
 
 def translate(name: str, args: dict, size: tuple[int, int] | None) -> dict:
@@ -322,7 +354,7 @@ def translate(name: str, args: dict, size: tuple[int, int] | None) -> dict:
         act = f"app.drag(app.point(({x1}, {y1}), window=0), app.point(({x2}, {y2}), window=0), window=0)"
     elif name == "scroll":
         direction = args.get("direction") if args.get("direction") in ("up", "down", "left", "right") else "down"
-        pages = min(max(float(args.get("pages") or 1), 0.2), 10.0)
+        pages = min(max(float(args.get("pages") or SCROLL_PAGES), 0.2), 10.0)
         where = ""
         if args.get("at") is not None:
             x, y = _pixel(args.get("at"), size)
@@ -330,7 +362,7 @@ def translate(name: str, args: dict, size: tuple[int, int] | None) -> dict:
         act = f"app.scroll({_quote(direction)}{where}, pages={pages:g})"
     else:
         raise Refused(f"Not run: there is no tool named {name}.")
-    return {"title": title, "code": head + act + "\n" + READ}
+    return {"title": title, "code": head + act + "\n" + AFTER}
 
 
 # ---- the wire ----------------------------------------------------------------------------------------------------
@@ -431,7 +463,8 @@ def _picture_message(message: dict) -> bool:
     return message.get("role") == "user" and bool(pictures_of(parts)) and text_of(parts).startswith("Image loaded")
 
 
-def recap(messages: list[dict], names: dict[str, str]) -> tuple[str, list[str]]:
+def recap(messages: list[dict], names: dict[str, str], actions: Mapping[str, dict] | None = None,
+          memo: str = "") -> tuple[str, list[str]]:
     """A history the connection never saw, as one record: the request in full, earlier steps in short, the last
     result in full (slimmed) with its last picture. A new connection starts from this, not every old picture."""
     lines: list[str] = [EARLIER]
@@ -446,15 +479,21 @@ def recap(messages: list[dict], names: dict[str, str]) -> tuple[str, list[str]]:
         if role == "assistant":
             for call in m.get("tool_calls") or []:
                 fn = call.get("function") or {}
-                lines.append(f"[you: {names.get(call.get('id'), fn.get('name'))}] {str(fn.get('arguments'))[:300]}")
+                # The model's own action as it wrote it (points on its 0-1000 grid), not the code it became.
+                own = (actions or {}).get(call.get("id"))
+                shown = json.dumps(own, ensure_ascii=False) if own is not None else str(fn.get("arguments"))
+                lines.append(f"[you: {names.get(call.get('id'), fn.get('name'))}] {shown[:300]}")
             if text:
                 lines.append(f"[you said] {text[:600]}")
         elif role == "tool":
             lines.append(f"[result] {slim(text) if i == last_result else slim(text)[:300]}")
         elif role == "user" and not _picture_message(m):
+            text = request_of(text)
             lines.append(f"[user] {text[:6000] if i == first_user else text[:300]}")
         if pictures_of(parts) and i >= last_result and not _CROP.search(text):
             picture = pictures_of(parts)[-1:]
+    if memo:
+        lines += [YOUR_NOTE, memo]
     return "\n".join(lines), picture
 
 
@@ -475,10 +514,16 @@ class LiveBrain:
         self._sent: list[str] = []
         self._pending: dict[str, str] = {}  # call id -> the model's action name, not answered yet on this connection
         self._names: dict[str, str] = {}  # call id -> the model's action name, for the record
+        self._args: dict[str, dict] = {}  # call id -> the model's action arguments, for the record
         self._said: list[str] = []
         self._sizes: dict[int, tuple[int, int]] = {}  # app number -> its latest whole picture's size
         self._acting: dict[str, int] = {}  # call id -> the app it acts on
         self._pictures = 0
+        self._shown = 0
+        self._windowed: set[int] | None = None  # apps the last apps list showed running with a window
+        self._warned: set[int] = set()  # apps without a window the model was told about once
+        self._memo = ""  # the model's own progress note, written before a grown connection is closed
+        self._checked = False  # whether the model was asked once to check before it finishes
         self._clean = True
         try:
             self.cap = float(env.get(CAP_VARIABLE) or DEFAULT_CAP_USD)
@@ -511,9 +556,31 @@ class LiveBrain:
     async def _picture(self, b64: str, app: int | None, whole: bool) -> None:
         await self._wire.picture(b64)
         self._pictures += 1
+        self._shown += 1
+        if self._trace_path:  # QA on a test machine only: the pictures the model was given, numbered
+            try:
+                folder = self._trace_path + ".pictures"
+                os.makedirs(folder, exist_ok=True)
+                with open(os.path.join(folder, f"{self._shown:03d}.img"), "wb") as f:
+                    f.write(base64.b64decode(b64))
+            except (OSError, ValueError):
+                pass
         size = picture_size(b64)
         if whole and size and app is not None:
             self._sizes[app] = size
+
+    async def _write_memo(self, new: list[dict]) -> None:
+        """Before a grown connection closes, the model's own note of where the task stands (after the latest
+        results, given on this connection first), for the next connection to start from."""
+        self._memo = ""
+        try:
+            self._clean = False
+            await self._send_new(new, opening=False)
+            await self._wire.text(NOTE)
+            reply = await self._reply()
+            self._memo = reply.text[:1500]
+        except Exception as error:  # noqa: BLE001 - the record alone still lets the task go on
+            self._note({"memo_failed": type(error).__name__})
 
     async def _reply(self) -> Reply:
         try:
@@ -540,6 +607,8 @@ class LiveBrain:
                  or prints[:len(self._sent)] != self._sent or grown)
         if grown:
             self._note({"reopen": {"context": self._context, "pictures": self._pictures}})
+            if self._clean and prints[:len(self._sent)] == self._sent:
+                await self._write_memo(rest[len(self._sent):])
         if fresh:
             await self._open(signature)
         new = rest[len(self._sent):]
@@ -570,6 +639,12 @@ class LiveBrain:
             reply = await self._reply()
         for _ in range(4):
             finish = [c for c in reply.calls if c["name"] == FINISH]
+            if finish and not self._checked and self.calls > 0:
+                self._checked = True
+                for c in reply.calls:
+                    await self._wire.output(c["id"], CHECK if c is finish[0] else "Not run.")
+                reply = await self._reply()
+                continue
             if finish:
                 # The task's end: the agent gets the answer in words. The call is answered at the next instruction.
                 for c in reply.calls:
@@ -579,6 +654,12 @@ class LiveBrain:
                 return Reply(text=str(finish[0]["args"].get("answer") or reply.text).strip(), usd=reply.usd)
             calls, refusals = [], []
             for c in reply.calls:
+                app = self._app_of(c)
+                if (c["name"] != "apps" and app is not None and self._windowed is not None
+                        and app not in self._windowed and app not in self._warned):
+                    self._warned.add(app)
+                    refusals.append((c, NOT_RUNNING.format(app=app)))
+                    continue
                 try:
                     calls.append({"id": c["id"], "name": COMPUTER_USE,
                                   "args": translate(c["name"], c["args"], self._sizes.get(self._app_of(c)))})
@@ -587,6 +668,7 @@ class LiveBrain:
             if not refusals and calls:
                 for c in reply.calls:
                     self._pending[c["id"]] = self._names[c["id"]] = c["name"]
+                    self._args[c["id"]] = c["args"]
                     app = self._app_of(c)
                     if app is not None:
                         self._acting[c["id"]] = app
@@ -615,7 +697,7 @@ class LiveBrain:
                 i -= 1
             history, users = new[:i], new[i:]
             if history:
-                record, picture = recap(history, self._names)
+                record, picture = recap(history, self._names, self._args, self._memo)
                 await self._wire.text(record)
                 last_app = next((self._acting.get(m.get("tool_call_id")) for m in reversed(history)
                                  if m.get("role") == "tool"), None)
@@ -624,7 +706,7 @@ class LiveBrain:
             for m in users:
                 parts = parts_of(m.get("content"))
                 if text_of(parts):
-                    await self._wire.text(text_of(parts))
+                    await self._wire.text(request_of(text_of(parts)))
             if history:
                 await self._wire.text(CONTINUE)
             return
@@ -637,19 +719,21 @@ class LiveBrain:
                 ours = all(c.get("id") in self._pending for c in m.get("tool_calls") or []) and (
                     m.get("tool_calls") or text_of(parts) in self._said)
                 if not ours:
-                    later.append(("text", recap([m], self._names)[0]))
+                    later.append(("text", recap([m], self._names, self._args)[0]))
                 continue
             if role == "tool" and m.get("tool_call_id") in self._pending:
                 call_id = m["tool_call_id"]
                 self._pending.pop(call_id)
                 app = self._acting.get(call_id)
                 text = text_of(parts)
+                if self._names.get(call_id) == "apps":
+                    self._windowed = {int(n) for n, _, w in _APP_LINE.findall(text) if int(w) > 0}
                 await self._wire.output(call_id, slim(text) or "(no output)")
                 for b64 in pictures_of(parts):
                     await self._picture(b64, app, whole=not _CROP.search(text))
                 continue
             if role == "tool":
-                later.append(("text", recap([m], self._names)[0]))
+                later.append(("text", recap([m], self._names, self._args)[0]))
                 continue
             # The agent hands a read's picture back as a user message of its own, right after the result.
             text = text_of(parts)
@@ -658,7 +742,7 @@ class LiveBrain:
                     later.append(("picture", (b64, app, not _CROP.search(text))))
                 continue
             if text:
-                later.append(("text", text))
+                later.append(("text", request_of(text)))
             for b64 in pictures_of(parts):
                 later.append(("picture", (b64, None, False)))
         for call_id, name in list(self._pending.items()):
