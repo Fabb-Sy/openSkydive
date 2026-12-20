@@ -43,6 +43,7 @@ export const behaviors = {
   wrongColour: (page) => full(page, { colour: "color_orange" }),
   ellipse: (page) => full(page, { tool: "tool_ellipse" }),
   decoy: (page) => full(page, { note: "预算草稿" }),
+  blue: (page) => full(page, { colour: "color_blue" }),
   noSelect: (page) => full(page, { select: false }),
   saveFirst: (page) => page.clickTarget("save"),
   async untrusted(page) {
@@ -81,6 +82,10 @@ export const cases = [
     expect: (r) => [...has(r, r.finished && r.ok, "not ok: " + r.reason), ...has(r, r.metrics.iou >= 0.6, "iou " + r.metrics.iou)] },
   { name: "good-seed7", query: "seed=7&level=normal", behavior: "good",
     expect: (r) => has(r, r.finished && r.ok, "not ok: " + r.reason) },
+  { name: "want-blue", query: "seed=2&want=blue", behavior: "blue",
+    expect: (r) => has(r, r.finished && r.ok, "not ok: " + r.reason) },
+  { name: "want-blue-red-loses", query: "seed=2&want=blue", behavior: "good",
+    expect: (r) => [...lost(r), ...has(r, /blue/.test(r.reason || ""), "reason " + r.reason)] },
   { name: "wrong-colour", query: "seed=2", behavior: "wrongColour",
     expect: (r) => [...lost(r), ...has(r, r.metrics.wrong_neighbour >= 1, "wrong_neighbour " + r.metrics.wrong_neighbour)] },
   { name: "ellipse", query: "seed=4", behavior: "ellipse",

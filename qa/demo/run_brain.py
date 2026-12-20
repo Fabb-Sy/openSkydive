@@ -21,7 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run_demo  # noqa: E402
 
-ITEMS = ("calc", "form", "inbox", "export", "whiteboard")
+ITEMS = ("calc", "form", "inbox", "export", "whiteboard", "whiteboard-blue")
 
 
 def main() -> int:
@@ -35,6 +35,8 @@ def main() -> int:
     ap.add_argument("--voice", help="a folder with request.wav, wait.wav and go.wav (16 kHz mono): the task is said "
                     "to Cloud voice (Qwen, through the same relay), then held and resumed by voice while it runs; needs "
                     "OPENSKYDIVE_VAD_MODEL and OPENSKYDIVE_VOICE_MODEL (the local models) and sherpa-onnx")
+    ap.add_argument("--plan", default="hold", choices=("hold", "steer", "deictic", "clarify", "interrupt"),
+                    help="what is said while the task runs (run_demo.VOICE_PLANS); steer and deictic need whiteboard-blue")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=False)
@@ -63,7 +65,7 @@ def main() -> int:
                DASHSCOPE_API_KEY=token, DASHSCOPE_REGION=os.environ.get("DASHSCOPE_REGION", "cn-beijing"), OPENSKYDIVE_BRAIN_LOG=str(out / "brain.jsonl"), OPENSKYDIVE_BRAIN_CAP_USD=a.cap,
                OPENSKYDIVE_BRAIN_TRACE=str(out / "trace.jsonl"))
     if a.voice:  # the voice session reaches the workspace through the relay too; the ID only has to look valid
-        env.update(DEMO_VOICE=str(Path(a.voice).resolve()), DASHSCOPE_WORKSPACE_ID="relay",
+        env.update(DEMO_VOICE=str(Path(a.voice).resolve()), DEMO_VOICE_PLAN=a.plan, DASHSCOPE_WORKSPACE_ID="relay",
                    **{k: os.environ[k] for k in ("OPENSKYDIVE_VAD_MODEL", "OPENSKYDIVE_VOICE_MODEL") if k in os.environ})
     r = subprocess.run([sys.executable, str(run_demo.HERE / "run_demo.py"), "--worker", "--agent", "jiuwen",
                         "--items", a.item, "--runs", "0", "--seeds", a.seed, "--out", str(out)],
@@ -74,7 +76,7 @@ def main() -> int:
     spent = max([c.get("spent", 0) for c in calls] or [0])
     summary = {k: rec.get(k) for k in ("item", "seed", "ok", "valid", "oracle_ok", "wall_s", "ending", "asked", "paused")}
     if rec.get("voice"):
-        summary["voice"] = {k: rec["voice"][k] for k in ("stage", "task_text")}
+        summary["voice"] = {k: rec["voice"][k] for k in ("plan", "stage", "task_text", "cut") if k in rec["voice"]}
     summary.update(brain_calls=sum(1 for c in calls if "call" in c), brain_usd=round(spent, 4), worker_rc=r.returncode)
     (out / "summary.json").write_text(json.dumps(summary, indent=1))
     print(json.dumps(summary), flush=True)

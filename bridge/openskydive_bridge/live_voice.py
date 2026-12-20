@@ -22,6 +22,11 @@ Rules here, whatever the model:
   (``too_short``): no task and no instruction (the hands stay stopped). A task runs by itself only when the
   model's text and the transcript say the same (``same_words``); otherwise the transcript waits in the input box
   for the user to run. A resume needs a word for "go on" in the transcript (``asks_to_go_on``).
+* **A vague instruction gets a question, not an action.** A task or a change whose transcript names no thing to act on
+  ("点它", "点那个按钮", "click it": ``which_one``) is not passed on, whatever the model made of it: the model is asked to
+  say a short question aloud instead (``CLARIFY``), and a running task stays paused until the user says which, or
+  continue. The check is on the user's words, here, not in a prompt, and it is narrow: a sentence with anything that
+  tells one thing from another ("那个红色的按钮", "click the blue one") goes on as before.
 * **The model can say no yes.** Its tools are stop, pause, resume, steer and start_task (``live_port``).
   It cannot answer a question, allow a step or pick a choice; the checks before each step are untouched.
 * **A spoken task is a typed task.** It goes to the app as a ``voice_request`` and the app submits it
@@ -99,6 +104,22 @@ COMMAND_MAX_S = 2.0  # a sentence still going after this is no short command: it
 COMMAND_MAX_HAN, COMMAND_MAX_WORDS = 6, 4  # nor is one whose words so far are more than these
 HELD_NOT_CAUGHT = "Didn't catch that: paused. Say continue, or press Resume"
 MAX_SPEECH_S = 30.0  # a sentence longer than this ends here, held, so a loud room cannot keep a turn open
+# A vague instruction (``which_one``): a verb that acts on something, and only a pronoun, "this/that" or a generic noun
+# for what it acts on. Idea from icode-dive's clarification gate (Apache-2.0); the words and code are ours.
+_ACT_ZH = r"(?:点击|点开|点一下|点|按一下|按|选中|选择|选|勾选|勾上|打开|关掉|关闭|删掉|删除|拖动|拖|移动|填|输入|用)"
+_THING_ZH = r"(?:按钮|链接|选项|图标|东西|地方|框|项|个|一个)"
+_WHICH_ZH = re.compile(
+    rf"^(?:请|麻烦|帮我|你)*(?:就|再)?(?:把)?{_ACT_ZH}?(?:一下)?(?:它|他|她|这个|那个|这|那|这里|那里|这儿|那儿|这边|那边)"
+    rf"{_THING_ZH}?(?:{_ACT_ZH}(?:一下|掉|了)?)?(?:一下|吧|呀|啊|嘛|了)*$"
+    rf"|^(?:请|麻烦|帮我|你)*{_ACT_ZH}(?:一下)?(?:这个|那个)?(?:按钮|链接|选项|图标)(?:一下|吧|呀|啊|嘛)*$")
+_WHICH_EN = re.compile(
+    r"^(?:please |just |now |ok |okay |so )*(?:click|press|tap|hit|choose|select|pick|open|close|delete|check|drag|use)"
+    r"(?: on)?(?: it| that| this| them| here| there| (?:the|that|this|a|an) (?:button|link|option|icon|thing|one|box|item))"
+    r"(?: one)?(?: please| now| for me)*$")
+CLARIFY_ZH = "你指的是哪一个？说说它的名字、颜色或位置。"
+CLARIFY_EN = "Which one do you mean? Say its name, colour or where it is."
+CLARIFY = "not done: it does not say which one. Ask the user aloud, in one short sentence: {question}"
+CLARIFY_HELD = "Asked which one you mean: paused. Say which, or say continue"
 DROPPED_NOT_SPOKEN = "not in reply to the user speaking"
 ONE_CALL = "one call per sentence"
 OTHER_TASK = "said while another task ran"
@@ -128,6 +149,19 @@ def too_short(heard: str) -> bool:
     if syllables:
         return len(syllables) + 2 * len(words) < MIN_HAN_CHARS
     return len(words) < MIN_WORDS
+
+
+def which_one(heard: str) -> str | None:
+    """The question to ask when a spoken instruction does not say what it acts on ("点它", "点那个按钮", "click it"),
+    else None. Narrow on purpose: one thing that tells what is meant ("那个红色按钮", "the save button") and it is None."""
+    text = _normal(heard).replace("’", "'")
+    zh = re.sub(r"[\s\W_]+", "", "".join(ch for ch in text if ch not in FILLER_CHARS))
+    if zh and _SYLLABLE.search(zh) and _WHICH_ZH.match(zh):
+        return CLARIFY_ZH
+    en = " ".join(w for w in _WORD.findall(text) if w not in FILLERS)
+    if en and not _SYLLABLE.search(text) and _WHICH_EN.match(en):
+        return CLARIFY_EN
+    return None
 
 
 def _plain(text: str) -> str:
@@ -185,6 +219,8 @@ class _Turn:
     withheld: bool = False  # the local command model was loading or failed: nothing of this sentence leaves the computer
     audio_s: float = 0.0  # audio heard on this machine so far: a short command is judged by it, not by the clock
     task_epoch: int = 0  # the task it was said in (``LiveVoice.forget``): its reply never acts on a later one
+    asking: bool = False  # it was too vague: the model was asked to say a question, in a reply of its own (``which_one``)
+    asked: bool = False  # it was too vague (``which_one``): a running task stays held
 
 
 class Ledger:
@@ -832,7 +868,14 @@ class LiveVoice:
                 if not self.on or not self._pending:
                     return  # no sentence is owed a reply: nothing of it ends a turn
                 answered = self._pending.popleft()
-                if answered is self._turn:
+                if answered is self._turn and answered.asking and getattr(source, "respond", None) is not None:
+                    # The question is said in the next reply: the sentence is owed that one too, and waits for it.
+                    answered.asking = False
+                    self._pending.appendleft(answered)
+                    if self._waiting is not None and self._waiting is not asyncio.current_task():
+                        self._waiting.cancel()
+                    self._waiting = asyncio.create_task(self._let_go_without_reply(answered))
+                elif answered is self._turn:
                     await self._turn_done()
                 else:
                     self._mark("live_reply_spoken_over", turn=answered.n)
@@ -862,15 +905,24 @@ class LiveVoice:
             return
         heard = " ".join(turn.heard).strip()
         model_text = str(event.args.get("text") or "").strip() if name in TAKES_TEXT else ""
-        done, note, submit = await self._apply(name, model_text, heard)
+        question = which_one(heard) if name in TAKES_TEXT else None
+        if question is not None:  # nothing is passed on: the user is asked which one, and a running task stays held
+            done, note, submit = False, question, False
+            turn.asking = turn.asked = turn.keep_hold = True
+        else:
+            done, note, submit = await self._apply(name, model_text, heard)
         turn.intents.append(name)
         if done:
             turn.done.append(name)
-        self._mark("live_intent", intent=name, turn=turn.n, done=done, text_len=len(model_text), heard_len=len(heard))
+        self._mark("live_intent", intent=name, turn=turn.n, done=done, text_len=len(model_text), heard_len=len(heard),
+                   **({"clarify": True} if question is not None else {}))
         self._emit(Event("voice_intent", {"intent": name, "text": heard if name in TAKES_TEXT else "", "heard": heard,
                                           "done": done, "note": note}))
         if name == START_TASK and done:
             self._emit(Event("voice_request", {"text": heard, "heard": heard, "submit": submit}))
+        if question is not None:
+            await self._answer(event, CLARIFY.format(question=question), speak=True)
+            return
         await self._answer(event, "started" if done and submit else f"not done: {note}" if not done else "shown to the user")
 
     async def _apply(self, name: str, model_text: str, heard: str) -> tuple[bool, str, bool]:
@@ -903,9 +955,16 @@ class LiveVoice:
             return True, "" if submit else "in the box: press Run if it is right", submit
         return False, "unknown", False
 
-    async def _answer(self, event: LiveEvent, result: str) -> None:
-        if self._backend is not None:
+    async def _answer(self, event: LiveEvent, result: str, speak: bool = False) -> None:
+        """The tool result. With ``speak``, a backend that can (``respond``) has the model say something after it, in a
+        reply of its own that belongs to the same sentence (``_Turn.asking``): it can call nothing (``ONE_CALL``)."""
+        if self._backend is None:
+            return
+        respond = getattr(self._backend, "respond", None) if speak else None
+        if respond is None:
             await self._backend.tool_result(event.call_id, event.name, result)
+            return
+        await respond(event.call_id, event.name, result)
 
     async def _turn_done(self) -> None:
         turn = self._turn
@@ -916,13 +975,15 @@ class LiveVoice:
             self._waiting.cancel()
         if turn.heard and turn.task_epoch == self._task_epoch:  # an ended task's words are not told again
             self._lines.append(" ".join(turn.heard))
+        if not turn.asked and turn.heard and not turn.intents and which_one(" ".join(turn.heard)):
+            turn.asked = turn.keep_hold = True  # vague, and the model asked on its own or said nothing: held all the same
         if turn.task_epoch != self._task_epoch:  # said during a task that has ended: it holds nothing now
             self._hands.release_soft_hold()
         elif turn.held and not ({PAUSE, STOP} & set(turn.intents)):
-            if turn.keep_hold and not turn.done and self._hands.pause():  # it may have been "停", misheard
+            if turn.keep_hold and not turn.done and self._hands.pause():  # it may have been "停", misheard; or vague
                 self._mark("live_kept_held", turn=turn.n)
                 self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": " ".join(turn.heard), "done": True,
-                                                  "note": HELD_NOT_CAUGHT}))
+                                                  "note": CLARIFY_HELD if turn.asked else HELD_NOT_CAUGHT}))
             else:
                 self._hands.release_soft_hold()
         self._mark("live_turn_done", turn=turn.n, intents=turn.intents)

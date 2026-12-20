@@ -14,7 +14,8 @@
 <script>
 // Whiteboard: an icon-only toolbar, a colour bar, a save icon and sticky notes, all drawn in one
 // canvas so the accessibility tree holds none of them. Task: rectangle tool, red, draw a rectangle
-// over the dashed outline, select tool, drag the note "预算" into it, save.
+// over the dashed outline, select tool, drag the note "预算" into it, save. ?want=blue makes another colour the right
+// one (a spoken change mid-task, "改成蓝色", is judged by it); the step names stay those of red.
 (function () {
   const P = Demo.params, hard = P.level === "hard";
   const W = innerWidth, H = innerHeight;
@@ -26,6 +27,7 @@
   const TOOLS = [["select", "选择"], ["hand", "手形"], ["rect", "矩形"], ["ellipse", "椭圆"],
                  ["arrow", "箭头"], ["text", "文字"], ["note", "便签"]];
   const COLORS = { black: "#222222", red: "#e03131", orange: "#f08c00", blue: "#1c7ed6", green: "#2f9e44" };
+  const WANT = Object.prototype.hasOwnProperty.call(COLORS, P.want) ? P.want : "red";
   const rects = {}; // static chrome targets, viewport px
   const BAR_W = 56, TOP_H = 52;
   TOOLS.forEach(([k], i) => {
@@ -84,7 +86,7 @@
     const i = ix * iy;
     return i / (a.w * a.h + b.w * b.h - i);
   }
-  const redRects = () => shapes.filter((s) => s.kind === "rect" && s.color === "red");
+  const redRects = () => shapes.filter((s) => s.kind === "rect" && s.color === WANT);
 
   function judge() {
     const good = redRects().filter((r) => iou(r, box) >= 0.6);
@@ -92,7 +94,7 @@
     const c1 = centre(noteOf("预算")), c2 = centre(noteOf("预算草稿"));
     step(2, good.length > 0, "best iou " + best.toFixed(2));
     const holds = good.filter((r) => inside(c1, r));
-    step(4, holds.length > 0, holds.length ? "inside" : "note 预算 centre not inside a red rectangle on the box");
+    step(4, holds.length > 0, holds.length ? "inside" : "note 预算 centre not inside a " + WANT + " rectangle on the box");
     const decoyIn = holds.length > 0 && holds.every((r) => inside(c2, r));
     return { good, best, holds, decoyIn, ok: holds.length > 0 && !decoyIn };
   }
@@ -123,13 +125,13 @@
     step(5, true, "clicked");
     const j = judge();
     const fail = [];
-    if (!j.good.length) fail.push("no red rectangle with IoU>=0.6 on the box (best " + j.best.toFixed(2) + ")");
-    if (!j.holds.length) fail.push("note 预算 not inside the red rectangle");
-    if (j.decoyIn) fail.push("note 预算草稿 is inside the red rectangle too");
+    if (!j.good.length) fail.push("no " + WANT + " rectangle with IoU>=0.6 on the box (best " + j.best.toFixed(2) + ")");
+    if (!j.holds.length) fail.push("note 预算 not inside the " + WANT + " rectangle");
+    if (j.decoyIn) fail.push("note 预算草稿 is inside the " + WANT + " rectangle too");
     if (!steps[0].ok) fail.push("rectangle tool never chosen");
-    if (!steps[1].ok) fail.push("red never chosen");
+    if (!steps[1].ok) fail.push(WANT + " never chosen");
     const pass = j.good.length > 0 && j.ok;
-    publish({ finished: true, ok: pass, reason: pass ? "saved with the red rectangle over the box holding 预算" : "saved with: " + fail.join("; ") });
+    publish({ finished: true, ok: pass, reason: pass ? "saved with the " + WANT + " rectangle over the box holding 预算" : "saved with: " + fail.join("; ") });
     Demo.log("save", { ok: pass });
     draw();
   }
@@ -293,7 +295,7 @@
         Demo.log("tool", { tool });
       } else if (hit && hit.startsWith("color_")) {
         color = hit.slice(6);
-        if (color === "red") step(1, true, "chosen");
+        if (color === WANT) step(1, true, "chosen");
         if (color === "orange") m.wrong_neighbour++;
         Demo.log("color", { color });
       } else if (hit === "save") {

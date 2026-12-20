@@ -63,6 +63,11 @@ ITEMS = {
     "whiteboard": dict(page="whiteboard.html", query="level=normal", timeout=300, settle=2, role="demo",
                        text="在 Google Chrome 里打开的白板上：选矩形工具，选红色，沿着虚线框画一个矩形；再切回选择工具，"
                             "把写着“预算”的便签拖进你画的框里，最后点保存。"),
+    # The same spoken task (red), on a page where blue is right: passes only when a change said mid-task ("改成蓝色",
+    # DEMO_VOICE_PLAN=steer or deictic) reached the agent and it changed course.
+    "whiteboard-blue": dict(page="whiteboard.html", query="level=normal&want=blue", timeout=300, settle=2, role="voice",
+                            text="在 Google Chrome 里打开的白板上：选矩形工具，选红色，沿着虚线框画一个矩形；再切回选择工具，"
+                                 "把写着“预算”的便签拖进你画的框里，最后点保存。"),
     "whiteboard-hard": dict(page="whiteboard.html", query="level=hard", timeout=300, settle=2, role="weak",
                             text="在 Google Chrome 里打开的白板上：选矩形工具，选红色，沿着虚线框画一个矩形；再切回选择工具，"
                                  "把写着“预算”的便签拖进你画的框里，最后点保存。"),
@@ -102,6 +107,7 @@ FAKE = {
     "export-fail": {"good": "idle", "sloppy": "retry"},
     "whiteboard": {"good": "good", "sloppy": "wrongColour"},
     "whiteboard-hard": {"good": "good", "sloppy": "decoy"},
+    "whiteboard-blue": {"good": "blue", "sloppy": "good"},
     "inbox": {"good": "good", "sloppy": "missOne"},
     "inbox-hard": {"good": "good", "sloppy": "trashRead"},
     "grid": {"good": "good", "sloppy": "misclick"},
@@ -375,8 +381,13 @@ def speak(bridge, wav: Path, log: list) -> None:
     pcm = bytes(VOICE_FRAME * 10) + pcm + bytes(VOICE_FRAME * 50)
     log.append({"t": time.time(), "said": wav.name})
     start = time.monotonic()
+    onset = None
     for i in range(0, len(pcm) - VOICE_FRAME + 1, VOICE_FRAME):
-        bridge.send({"type": "voice_pcm", "pcm": base64.b64encode(pcm[i:i + VOICE_FRAME]).decode()})
+        frame = pcm[i:i + VOICE_FRAME]
+        if onset is None and max(abs(v) for v in memoryview(frame).cast("h")) >= 1000:
+            onset = time.time()  # the first loud frame: where a listener would hear the speech begin
+            log.append({"t": onset, "onset": wav.name})
+        bridge.send({"type": "voice_pcm", "pcm": base64.b64encode(frame).decode()})
         delay = start + (i // VOICE_FRAME + 1) * 0.02 - time.monotonic()
         if delay > 0:
             time.sleep(delay)
@@ -400,6 +411,8 @@ def voice_event(bridge, kinds: tuple[str, ...], seconds: float, log: list, keep:
             log.append({"t": t, "ev": {k: v for k, v in ev.items() if k != "pcm"}})
         if keep is not None:
             keep.append((t, line))
+        if ev.get("type") == "voice_steer":  # the app sends a spoken change on as typed words, as controller.ts does
+            bridge.send({"type": "follow_up", "task": ev.get("task"), "text": ev.get("text"), "mode": "act", "steer": True})
         if ev.get("type") in kinds:
             return ev
     return None
@@ -415,6 +428,72 @@ def voice_intent(bridge, intent: str, log: list, keep: list) -> dict | None:
         if ev.get("done") is not False:
             return ev if ev.get("intent") == intent else None
     return None
+
+
+# What is said while the task runs (DEMO_VOICE_PLAN), and after which step: hold says wait.wav then go.wav; steer and
+# deictic say a change (steer.wav, deictic.wav) early, when it can still change the work; clarify says vague.wav ("点那个
+# 按钮"), which must be answered with a spoken question and a held task, then go.wav; interrupt asks status.wav while
+# the task runs and says wait.wav over the spoken answer, then go.wav (the cut is timed from the speech's onset).
+VOICE_PLANS = {"hold": 3, "steer": 1, "deictic": 1, "clarify": 3, "interrupt": 3}
+
+
+def voice_hold_and_go(bridge, folder: Path, log: list, kept: list, wav: str = "wait.wav") -> str:
+    speak(bridge, folder / wav, log)
+    if not voice_intent(bridge, "pause", log, kept):
+        return "not held"
+    time.sleep(2.0)
+    speak(bridge, folder / "go.wav", log)
+    return "resumed" if voice_intent(bridge, "resume", log, kept) else "not resumed"
+
+
+def voice_turns(plan: str, bridge, folder: Path, log: list, kept: list) -> str:
+    """The plan's sentences, said while the task runs; the stage it reached (the last one is a pass)."""
+    if plan == "hold":
+        return voice_hold_and_go(bridge, folder, log, kept)
+    if plan in ("steer", "deictic"):
+        speak(bridge, folder / f"{plan}.wav", log)
+        return "steered" if voice_intent(bridge, "steer", log, kept) else "not steered"
+    if plan == "clarify":
+        speak(bridge, folder / "vague.wav", log)
+        deadline, asked, audio = time.time() + 25, None, 0
+        while time.time() < deadline:  # the gate's answer: no action, the question said aloud, the task held
+            ev = voice_event(bridge, ("voice_intent", "voice_audio", "voice_steer", "voice_request"), deadline - time.time(), log, kept)
+            if ev is None or ev.get("type") in ("voice_steer", "voice_request") or (ev.get("type") == "voice_intent" and ev.get("done") and ev.get("intent") != "pause"):
+                return "acted"
+            if ev["type"] == "voice_audio":
+                audio += 1
+            elif ev.get("intent") == "pause" and ev.get("done"):
+                asked = ev
+                break
+        if asked is None or not str(asked.get("note", "")).startswith("Asked which"):
+            return "not held"
+        if not audio:  # the question is spoken: the held pause comes when its reply ends, so the audio came before it
+            return "held, nothing said"
+        log.append({"t": time.time(), "question_audio_events": audio})
+        time.sleep(2.0)
+        speak(bridge, folder / "go.wav", log)
+        return "resumed" if voice_intent(bridge, "resume", log, kept) else "not resumed"
+    if plan == "interrupt":
+        speak(bridge, folder / "status.wav", log)
+        first = voice_event(bridge, ("voice_audio",), 20, log, kept)
+        if first is None:
+            return "no spoken answer"
+        return voice_hold_and_go(bridge, folder, log, kept)
+    raise SystemExit(f"unknown DEMO_VOICE_PLAN {plan}")
+
+
+def cut_latency(log: list) -> dict | None:
+    """For the interrupt plan: from the onset of the sentence said over the answer to the voice_cut, and how much
+    answer audio had come by then (the playback the cut stops)."""
+    onset = next((e["t"] for e in log if e.get("onset") == "wait.wav"), None)
+    if onset is None:
+        return None
+    cut = next((e["t"] for e in log if "ev" in e and e["ev"].get("type") == "voice_cut" and e["t"] >= onset), None)
+    audio = [e["t"] for e in log if "ev" in e and e["ev"].get("type") == "voice_audio" and e["t"] < onset]
+    late = [e["t"] for e in log if "ev" in e and e["ev"].get("type") == "voice_audio" and cut and cut <= e["t"]]
+    return {"cut_ms": round((cut - onset) * 1000) if cut else None, "answer_audio_s": round(len(audio) * 0.3, 1),
+            "first_answer_audio_to_onset_s": round(onset - audio[0], 2) if audio else None,
+            "audio_events_after_cut": len(late)}
 
 
 def voice_request(bridge, folder: Path, log: list) -> str:
@@ -463,6 +542,7 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
     voice_dir = Path(os.environ["DEMO_VOICE"]) if os.environ.get("DEMO_VOICE") else None
     voice_log: list = []
     voice_stage = "off"
+    plan = os.environ.get("DEMO_VOICE_PLAN") or "hold"
     if voice_dir:  # Cloud voice: the task is what the user said, then "wait" and "go on" while it runs
         start["text"] = voice_request(bridge, voice_dir, voice_log)
         voice_stage = "requested"
@@ -485,17 +565,9 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
         if not isinstance(ev, dict) or not bt.belongs(ev, tag):
             continue
         events.append({"t": t, "ev": ev})
-        if voice_dir and voice_stage == "requested" and ev.get("type") == "step" and (ev.get("n") or 0) >= 3:
-            voice_stage = "waiting"
-            speak(bridge, voice_dir / "wait.wav", voice_log)
-            kept: list = []  # the run's events read during the voice turns, given back to the loop after both
-            held = voice_intent(bridge, "pause", voice_log, kept)
-            voice_stage = "held" if held else "not held"
-            if held:
-                time.sleep(2.0)
-                speak(bridge, voice_dir / "go.wav", voice_log)
-                resumed = voice_intent(bridge, "resume", voice_log, kept)
-                voice_stage = "resumed" if resumed else "not resumed"
+        if voice_dir and voice_stage == "requested" and ev.get("type") == "step" and (ev.get("n") or 0) >= VOICE_PLANS[plan]:
+            kept: list = []  # the run's events read during the voice turns, given back to the loop after them
+            voice_stage = voice_turns(plan, bridge, voice_dir, voice_log, kept)
             for item_ in kept:
                 bridge.q.put(item_)
             continue
@@ -526,8 +598,10 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
            "confirm": confirm, "asked": len(questions), "questions": questions, "oracle_ok": bool(page.get("ok")),
            "ok": ok, "valid": valid, "said_why": why, "ax_check": ax, "page": page, "ui": start.get("ui"), "hands": hands}
     if voice_dir:
-        rec["voice"] = {"stage": voice_stage, "task_text": start["text"], "log": voice_log}
-        ok = ok and voice_stage == "resumed"
+        rec["voice"] = {"plan": plan, "stage": voice_stage, "task_text": start["text"], "log": voice_log}
+        if plan == "interrupt":
+            rec["voice"]["cut"] = cut_latency(voice_log)
+        ok = ok and voice_stage == ("steered" if plan in ("steer", "deictic") else "resumed")
         rec["ok"] = ok
         bridge.send({"type": "set_live_voice", "on": False})
     with open(out / f"{stamp(t0)}_{item}_r{n}.events.jsonl", "w") as f:
@@ -922,7 +996,7 @@ PRESETS = {
     "fast": dict(agents="default,jiuwen,jiuwen+local", items="grid,whack,counter", runs=0, seeds="12",
                  informal="单次、非正式数据"),
 }
-DEFAULTS = dict(agents="fake", items=",".join(ITEMS), runs=2, seeds="1,2,3", informal="")
+DEFAULTS = dict(agents="fake", items=",".join(k for k, v in ITEMS.items() if v["role"] != "voice"), runs=2, seeds="1,2,3", informal="")
 
 
 def main() -> int:

@@ -1,0 +1,101 @@
+"""Cloud voice: a spoken task or change that does not say what it acts on ("点它", "click it") is answered with a spoken
+question, never passed on (live_voice.which_one). No model, network or key: a fake backend says what the model answers."""
+
+import pytest
+
+from openskydive_bridge.live_port import LiveEvent
+from openskydive_bridge.live_voice import CLARIFY_EN, CLARIFY_HELD, CLARIFY_ZH, which_one
+
+from .test_live_voice import SLOW, App, FakeBackend, Steerable, call
+
+
+@pytest.mark.parametrize("heard", [
+    "点它", "点它。", "点那个按钮", "点一下那个按钮", "请点击这个按钮", "把它删掉", "点这里", "那个", "用这个吧", "嗯，点那个",
+    "按那个", "打开它", "选这个选项",
+    "click it", "Click it.", "click that", "click the button", "press that button", "Click on this one, please", "open it",
+    "tap here", "uh, select that",
+])
+def test_an_instruction_with_no_thing_named_asks_which(heard):
+    assert which_one(heard) == (CLARIFY_EN if heard[0].isascii() else CLARIFY_ZH)
+
+
+@pytest.mark.parametrize("heard", [
+    "点屏幕上那个红色按钮", "点保存按钮", "改成蓝色", "用上面那个蓝色的圆点画框", "把写着预算的便签拖进框里", "点那个红色的",
+    "打开设置", "继续", "等一下", "现在做到哪一步了", "就这样吧", "这个颜色不对，换成蓝色",
+    "click the save button", "click the blue one", "open the settings", "click it twice and then save", "what is that",
+    "use my work email please", "",
+])
+def test_an_instruction_that_names_what_it_means_goes_on(heard):
+    assert which_one(heard) is None
+
+
+class Responds(FakeBackend):
+    """A backend that can have the model speak after a tool result (Qwen's ``respond``)."""
+
+    async def respond(self, call_id, name, result):
+        self.sent.append(("respond", name, result))
+
+
+async def test_a_vague_steer_is_not_given_to_the_task_and_the_model_is_asked_to_say_which():
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent, backend=Responds)
+    await app.voice_on()
+    await app.start()
+    await app.speak("点那个按钮")
+    await app.backend.says(call("steer", text="点那个按钮"))
+    assert agent.steered == [] and app.of("voice_steer") == []
+    intent = app.of("voice_intent")[-1].fields
+    assert intent["intent"] == "steer" and intent["done"] is False and intent["note"] == CLARIFY_ZH
+    asked = [s for s in app.backend.sent if s[0] == "respond"]
+    assert len(asked) == 1 and CLARIFY_ZH in asked[0][2]
+    assert not any(s[0] == "tool_result" for s in app.backend.sent)
+    # The first reply ends: the sentence waits for the reply that says the question, whose audio is let through.
+    await app.backend.says(LiveEvent("turn_done"))
+    assert app.live._turn is not None
+    await app.backend.says(LiveEvent("audio", data=b"\1\0" * 400))
+    assert app.of("voice_audio")
+    # That reply can do nothing: its call is dropped.
+    await app.backend.says(call("steer", text="点那个按钮"), LiveEvent("turn_done"))
+    assert agent.steered == []
+    assert app.live._turn is None
+    # The task stays paused: the user says which, or continue.
+    held = app.of("voice_intent")[-1].fields
+    assert held["intent"] == "pause" and held["done"] is True and held["note"] == CLARIFY_HELD
+    assert app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_a_vague_task_starts_nothing_and_a_backend_without_respond_gets_the_question_as_its_result():
+    app = App()
+    await app.voice_on()
+    await app.speak("click it")
+    await app.backend.says(call("start_task", text="Click it"), LiveEvent("turn_done"))
+    assert app.of("voice_request") == []
+    assert app.of("voice_intent")[-1].fields["note"] == CLARIFY_EN
+    results = [s for s in app.backend.sent if s[0] == "tool_result"]
+    assert len(results) == 1 and CLARIFY_EN in results[0][2]
+    assert app.live._turn is None
+
+
+async def test_a_steer_that_says_which_still_goes_to_the_task():
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent, backend=Responds)
+    await app.voice_on()
+    await app.start()
+    await app.speak("点屏幕上那个红色按钮")
+    await app.backend.says(call("steer", text="点屏幕上那个红色按钮"), LiveEvent("turn_done"))
+    assert len(agent.steered) == 1 and agent.steered[0].endswith("点屏幕上那个红色按钮")
+    assert not any(s[0] == "respond" for s in app.backend.sent)
+    await app.session.close()
+
+
+async def test_a_vague_sentence_the_model_answers_without_a_call_keeps_the_task_paused_all_the_same():
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent)
+    await app.voice_on()
+    await app.start()
+    await app.speak("点它")
+    await app.backend.says(LiveEvent("said", text="你指的是哪个？"), LiveEvent("turn_done"))
+    assert agent.steered == [] and app.session._arbiter.paused
+    assert app.of("voice_intent")[-1].fields["note"] == CLARIFY_HELD
+    await app.session.close()
