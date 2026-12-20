@@ -24,8 +24,8 @@ Rules here, whatever the model:
   for the user to run. A resume needs a word for "go on" in the transcript (``asks_to_go_on``).
 * **A vague instruction gets a question, not an action.** A task or a change whose transcript names no thing to act on
   ("点它", "点那个按钮", "click it": ``which_one``) is not passed on, whatever the model made of it: the model is asked to
-  say a short question aloud instead (``CLARIFY``), and a running task stays paused until the user says which, or
-  continue. The check is on the user's words, here, not in a prompt, and it is narrow: a sentence with anything that
+  say a short question aloud instead (``CLARIFY``), and a running task stays paused: the user's answer goes to the
+  task as any change, and the task goes on only when they say continue (or press Resume), as after any voice pause. The check is on the user's words, here, not in a prompt, and it is narrow: a sentence with anything that
   tells one thing from another ("那个红色的按钮", "click the blue one") goes on as before.
 * **The model can say no yes.** Its tools are stop, pause, resume, steer and start_task (``live_port``).
   It cannot answer a question, allow a step or pick a choice; the checks before each step are untouched.
@@ -120,7 +120,7 @@ CLARIFY_ZH = "你指的是哪一个？说说它的名字、颜色或位置。"
 CLARIFY_EN = "Which one do you mean? Say its name, colour or where it is."
 CLARIFY = ("not done: it does not say which one, and the task is paused. Ask the user aloud, in one short sentence: "
            "{question} Then, if the user says which one, call steer with their words; if they say to go on, call resume.")
-CLARIFY_HELD = "Asked which one you mean: paused. Say which, or say continue"
+CLARIFY_HELD = "Asked which one you mean: paused. Say which, then say continue"
 DROPPED_NOT_SPOKEN = "not in reply to the user speaking"
 ONE_CALL = "one call per sentence"
 OTHER_TASK = "said while another task ran"
