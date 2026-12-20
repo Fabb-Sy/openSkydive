@@ -383,7 +383,7 @@ def install_calc(bt) -> None:
     original_prepare = bt.prepare
 
     def prepare(task, scratch):
-        if task != "calc":
+        if task not in bt.CALC_WANT:
             result = original_prepare(task, scratch)
             if os.getenv("DEMO_PRIVATE_XVFB"):
                 from computer_use import Computer

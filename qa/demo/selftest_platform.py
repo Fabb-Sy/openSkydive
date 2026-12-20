@@ -104,6 +104,9 @@ def install_on_copy() -> None:
           env["OPENROUTER_API_KEY"] == "token-for-the-test")
     import bridge_task
     check("calc control replaced", bridge_task.calc_display is dp.calc_display and bridge_task.windows("x").get("skipped"))
+    check("calculator controls: each has a task text and a run_demo item",
+          all(t in bridge_task.TASKS and rd.ITEMS[t]["control"] == t for t in bridge_task.CALC_WANT)
+          and bridge_task.CALC_WANT["calc-long"] == "3964")
     want = f'the "Planner test page" window ({name})' if dp.WINDOWS else f"the {name} window"
     check("form task names the page's window", want in bridge_task.TASKS["form"])
     launched = form_launch(bridge_task)

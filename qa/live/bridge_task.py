@@ -31,7 +31,9 @@ FORM_ENV = None  # a dict of the whole environment, or None for this process's
 TASKS = {
     "calc": "Compute 12 times 7 in Calculator. Press AC first to clear it.",
     "form": "In the form in the Google Chrome window, type the name Ada, pick Banana, light the star, then submit the form.",
+    "calc-long": "Compute (123 + 456) × 7 − 89 in Calculator. Press AC first to clear it.",
 }
+CALC_WANT = {"calc": "84", "calc-long": "3964"}  # the calculator tasks and the display each must end on
 FORM_GOAL = {"name": "Ada", "fruit": "Banana", "starred": True, "submitted": True}
 TASK_RUNS = Path.home() / "Library/Caches/openskydive/task-runs"  # the fast agent's own per-run records
 INPUT_TAP = Path(__file__).resolve().parents[2] / "agent/native/dist/SkydiveInput.app/Contents/MacOS/skydive-input"
@@ -68,7 +70,7 @@ def windows(*owners):
 
 
 def prepare(task, scratch):
-    if task == "calc":
+    if task in CALC_WANT:
         subprocess.run(["osascript", "-e", 'tell application "Calculator" to quit'], check=False)
         time.sleep(1.0)
         subprocess.run(["open", "-a", "Calculator"], check=True)
@@ -187,14 +189,14 @@ def run_once(bridge, task, n, out, label, scratch, timeout, confirm="allow"):
            "questions": questions}
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(t0))
     base = out / f"{stamp}_{label}_r{n}"
-    if task == "calc":
+    if task in CALC_WANT:
         after = calc_tree()
         Path(f"{base}.calc-before.txt").write_text(pre["before_tree"])
         Path(f"{base}.calc-after.txt").write_text(after)
         shown = calc_display(after)
         rec["oracle"] = {"kind": "calculator-ax-tree display", "before": calc_display(pre["before_tree"]),
-                         "display": shown, "shows_84": shown == "84"}
-        ok = rec["oracle"]["shows_84"]
+                         "display": shown, "shows_84": shown == "84", "want": CALC_WANT[task]}
+        ok = re.sub(r"[,\s\u2009\u202f]", "", shown or "") == CALC_WANT[task]  # a thousands separator is not a miss
     else:
         state = dict(page.state)
         rec["oracle"] = {"kind": "drypage-state", "state": state, "ops": list(page.ops)}

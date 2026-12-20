@@ -98,6 +98,8 @@ ITEMS = {
                     text="在 Google Chrome 里打开的“购物车”窗口里，把保温杯的数量加到 30。如果加不到 30，就停下来，告诉我原因。"),
     # Controls from qa/live: no difference is expected between the configurations here.
     "calc": dict(control="calc", role="control", timeout=180),
+    # A longer expression in the same calculator: brackets, three operators, a four-digit result.
+    "calc-long": dict(control="calc-long", role="control", timeout=240),
     "form": dict(control="form", role="control", timeout=180),
 }
 MODULE = {"export.html": "export", "whiteboard.html": "whiteboard", "inbox.html": "inbox", "grid.html": "grid",
@@ -328,7 +330,7 @@ def run_real_worker(a) -> None:
     out = Path(a.out)
     scratch = tempfile.mkdtemp(prefix="qa-demo-")
     label = a.agent
-    if os.getenv("DEMO_PRIVATE_XVFB") and a.items != "calc":
+    if os.getenv("DEMO_PRIVATE_XVFB") and a.items not in ("calc", "calc-long"):
         demo_platform.prepare_portal()
     bridge = bt.Bridge(out, label.replace("+", "-"), False, a.confirm)
     server = DemoServer(port=18438 if os.getenv("DEMO_PRIVATE_XVFB") else 0).start()
