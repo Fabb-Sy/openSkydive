@@ -115,7 +115,9 @@ _WHICH_ZH = re.compile(
 _WHICH_EN = re.compile(
     r"^(?:please |just |now |ok |okay |so )*(?:click|press|tap|hit|choose|select|pick|open|close|delete|check|drag|use)"
     r"(?: on)?(?: it| that| this| them| here| there| (?:the|that|this|a|an) (?:button|link|option|icon|thing|one|box|item))"
-    r"(?: one)?(?: please| now| for me)*$")
+    r"(?: one)?(?: please| now| for me)*$"
+    r"|^(?:just |ok |okay |so )*(?:it|that|this|them|here|there|(?:the|that|this) (?:button|link|option|icon|thing|one|box|item))"
+    r"(?: one)?(?: please| now)*$")
 CLARIFY_ZH = "你指的是哪一个？说说它的名字、颜色或位置。"
 CLARIFY_EN = "Which one do you mean? Say its name, colour or where it is."
 CLARIFY = ("not done: it does not say which one, and the task is paused. Ask the user aloud, in one short sentence: "
@@ -163,6 +165,13 @@ def which_one(heard: str) -> str | None:
     if en and not _SYLLABLE.search(text) and _WHICH_EN.match(en):
         return CLARIFY_EN
     return None
+
+
+def joined(first: str, then: str) -> str:
+    """Two of the user's sentences as one instruction, in their words: "点那个按钮" + "红色那个" → "点那个按钮，红色那个"."""
+    first = first.strip().rstrip("。.!！?？，,;；")
+    cjk = bool(_SYLLABLE.search(first + then))
+    return f"{first}{'，' if cjk else ', '}{then.strip()}"
 
 
 def _plain(text: str) -> str:
@@ -359,6 +368,9 @@ class LiveVoice:
         self._frames: asyncio.Queue[bytes] = asyncio.Queue(maxsize=50)
         self._turns = 0
         self._task_epoch = 0  # counts the tasks that ended (``forget``)
+        # The last sentence too vague to act on (``which_one``): (turn, task, words). The very next sentence's task or
+        # change is passed on with it, both the user's words: "点那个按钮" + "红色那个" → "点那个按钮，红色那个".
+        self._vague: tuple[int, int, str] | None = None
         self._on_epoch = 0  # counts the times voice was turned on or off: a connection begun before is not kept
         self._turn: _Turn | None = None  # the user's turn whose reply may carry intents
         # Sentences the model was given, oldest first, each until its reply ends (``turn_done``): the model answers in
@@ -909,27 +921,34 @@ class LiveVoice:
         heard = " ".join(turn.heard).strip()
         model_text = str(event.args.get("text") or "").strip() if name in TAKES_TEXT else ""
         question = which_one(heard) if name in TAKES_TEXT else None
+        words = heard
         if question is not None:  # nothing is passed on: the user is asked which one, and a running task stays held
             done, note, submit = False, question, False
             turn.asking = turn.asked = turn.keep_hold = True
+            self._vague = (turn.n, turn.task_epoch, heard)
         else:
-            done, note, submit = await self._apply(name, model_text, heard)
+            vague, self._vague = self._vague, None
+            if name in TAKES_TEXT and vague is not None and vague[:2] == (turn.n - 1, turn.task_epoch) and heard:
+                words = joined(vague[2], heard)  # the answer to the question goes on with what it answers
+            done, note, submit = await self._apply(name, model_text, heard, words)
         turn.intents.append(name)
         if done:
             turn.done.append(name)
         self._mark("live_intent", intent=name, turn=turn.n, done=done, text_len=len(model_text), heard_len=len(heard),
-                   **({"clarify": True} if question is not None else {}))
-        self._emit(Event("voice_intent", {"intent": name, "text": heard if name in TAKES_TEXT else "", "heard": heard,
+                   **({"clarify": True} if question is not None else {}), **({"joined": True} if words != heard else {}))
+        self._emit(Event("voice_intent", {"intent": name, "text": words if name in TAKES_TEXT else "", "heard": heard,
                                           "done": done, "note": note}))
         if name == START_TASK and done:
-            self._emit(Event("voice_request", {"text": heard, "heard": heard, "submit": submit}))
+            self._emit(Event("voice_request", {"text": words, "heard": heard, "submit": submit}))
         if question is not None:
             await self._answer(event, CLARIFY.format(question=question), speak=True)
             return
         await self._answer(event, "started" if done and submit else f"not done: {note}" if not done else "shown to the user")
 
-    async def _apply(self, name: str, model_text: str, heard: str) -> tuple[bool, str, bool]:
-        """(done, note, submit): what voice did. The words of a task or instruction are ``heard``, never ``model_text``."""
+    async def _apply(self, name: str, model_text: str, heard: str, words: str = "") -> tuple[bool, str, bool]:
+        """(done, note, submit): what voice did. The words of a task or instruction are ``words`` (``heard``, or the
+        sentence it answers with it), never ``model_text``; the model's text is checked against ``heard``."""
+        words = words or heard
         h = self._hands
         if name == STOP:
             if not h.running():
@@ -942,14 +961,14 @@ class LiveVoice:
             if not asks_to_go_on(heard):
                 return False, NOT_CAUGHT, False
             return (True, "", True) if h.resume() else (False, "voice can only undo a pause it made", False)
-        if not heard or too_short(heard):
+        if not heard or too_short(words):
             return False, NOT_CAUGHT, False
         if name == STEER:
             if not h.running():
                 return False, "no task is running: say it as a new task", False
             if not same_words(model_text, heard):
                 return False, f"{NOT_CAUGHT}: say it again, or type it", False
-            return (True, "", True) if await h.steer(heard) else (False, STEER_NOT_TAKEN, False)
+            return (True, "", True) if await h.steer(words) else (False, STEER_NOT_TAKEN, False)
         if name == START_TASK:
             if h.running():
                 return False, "a task is running: stop it first", False
@@ -979,7 +998,9 @@ class LiveVoice:
         if turn.heard and turn.task_epoch == self._task_epoch:  # an ended task's words are not told again
             self._lines.append(" ".join(turn.heard))
         if not turn.asked and turn.heard and not turn.intents and which_one(" ".join(turn.heard)):
-            turn.asked = turn.keep_hold = True  # vague, and the model asked on its own or said nothing: held all the same
+            # vague, and the model asked on its own or said nothing: held all the same
+            turn.asked = turn.keep_hold = True
+            self._vague = (turn.n, turn.task_epoch, " ".join(turn.heard))
         if turn.task_epoch != self._task_epoch:  # said during a task that has ended: it holds nothing now
             self._hands.release_soft_hold()
         elif turn.held and not ({PAUSE, STOP} & set(turn.intents)):

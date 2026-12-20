@@ -12,6 +12,12 @@ MODEL = "qwen3.8-omni-flash-realtime"
 PRICES = {"cn-beijing": (.212, .848, .636, 1.696), "ap-southeast-1": (.23, .93, .7, 1.87)}
 
 
+# Said once a reply is on its way, words cost time: on 2026-12-20 the model spoke 1-2 s ("好的，改成蓝色") before its steer
+# call, and the hands waited for the call. The call comes first; the words after it are few.
+CALL_FIRST = (" When the user's words call for a tool, call it first, before you say anything;"
+              " after the tool result say at most a few words.")
+
+
 def endpoint(env):
     region = env.get("DASHSCOPE_REGION")
     workspace = env.get("DASHSCOPE_WORKSPACE_ID", "")
@@ -221,7 +227,7 @@ class QwenLive:
                 if running else
                 " There is no active task. For an explicit new task call start_task."
             )
-            instructions += rules + (
+            instructions += rules + CALL_FIRST + (
                 " Copy the entire spoken instruction verbatim in text, including corrections and prefixes."
                 " Never infer an action from a question. Current task state: "
             ) + state + (

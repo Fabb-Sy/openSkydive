@@ -13,7 +13,7 @@ from .test_live_voice import SLOW, App, FakeBackend, Steerable, call
     "点它", "点它。", "点那个按钮", "点一下那个按钮", "请点击这个按钮", "把它删掉", "点这里", "那个", "用这个吧", "嗯，点那个",
     "按那个", "打开它", "选这个选项",
     "click it", "Click it.", "click that", "click the button", "press that button", "Click on this one, please", "open it",
-    "tap here", "uh, select that",
+    "tap here", "uh, select that", "that one", "this", "the button",
 ])
 def test_an_instruction_with_no_thing_named_asks_which(heard):
     assert which_one(heard) == (CLARIFY_EN if heard[0].isascii() else CLARIFY_ZH)
@@ -134,3 +134,53 @@ async def test_saying_which_after_the_question_changes_the_task_and_it_stays_pau
     await app.backend.says(call("resume"), LiveEvent("turn_done"))
     assert not app.session._arbiter.paused
     await app.session.close()
+
+
+async def test_the_answer_to_the_question_goes_on_with_the_sentence_it_answers():
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent, backend=Responds)
+    await app.voice_on()
+    await app.start()
+    await app.speak("点那个按钮")
+    await app.backend.says(call("steer", text="点那个按钮"), LiveEvent("turn_done"), LiveEvent("turn_done"))
+    # "红色那个" alone is short but answers the question: the task gets both sentences, the model's text matched to the answer.
+    await app.speak("红色那个")
+    await app.backend.says(call("steer", text="红色那个"), LiveEvent("turn_done"))
+    assert len(agent.steered) == 1 and agent.steered[0].endswith("点那个按钮，红色那个")
+    assert app.of("voice_intent")[-1].fields["text"] == "点那个按钮，红色那个"
+    # Only the very next sentence: a later change goes alone.
+    await app.speak("然后把它保存一下")
+    await app.backend.says(call("steer", text="然后把它保存一下"), LiveEvent("turn_done"))
+    assert agent.steered[-1].endswith("然后把它保存一下") and "红色" not in agent.steered[-1]
+    await app.session.close()
+
+
+async def test_an_answer_after_another_sentence_or_another_task_goes_alone():
+    app = App()
+    await app.voice_on()
+    await app.speak("click it")
+    await app.backend.says(call("start_task", text="Click it"), LiveEvent("turn_done"))
+    await app.speak("what can you do")
+    await app.backend.says(LiveEvent("turn_done"))
+    await app.speak("open the settings please")
+    await app.backend.says(call("start_task", text="open the settings please"), LiveEvent("turn_done"))
+    assert app.of("voice_request")[-1].fields["text"] == "open the settings please"
+
+
+async def test_a_still_vague_answer_is_asked_again_and_a_clear_one_after_it_joins_only_the_last():
+    app = App()
+    await app.voice_on()
+    await app.speak("click it")
+    await app.backend.says(call("start_task", text="Click it"), LiveEvent("turn_done"))
+    await app.speak("that one")
+    await app.backend.says(call("start_task", text="That one"), LiveEvent("turn_done"))
+    assert app.of("voice_request") == [] and app.of("voice_intent")[-1].fields["note"] == CLARIFY_EN
+    await app.speak("the blue save button")
+    await app.backend.says(call("start_task", text="the blue save button"), LiveEvent("turn_done"))
+    assert app.of("voice_request")[-1].fields["text"] == "that one, the blue save button"
+
+
+def test_joined_keeps_both_sentences_in_the_users_words():
+    from openskydive_bridge.live_voice import joined
+    assert joined("点那个按钮。", "红色那个") == "点那个按钮，红色那个"
+    assert joined("click it.", "the blue one") == "click it, the blue one"

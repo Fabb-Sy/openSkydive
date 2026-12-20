@@ -315,3 +315,12 @@ async def test_a_task_voice_paused_is_told_so_and_continue_means_resume():
         else:
             assert rules.endswith("state: running")
         await q.receive(dict(type="response.created", response=dict(id=str(n))))
+
+
+def test_the_model_is_told_to_call_before_it_speaks():
+    from openskydive_bridge.live_port import TOOLS
+    from openskydive_bridge.live_qwen import CALL_FIRST
+    q, _ = backend()
+    q._instructions, q._tools = "Original rules.", TOOLS
+    for state in ("idle", "running", "paused"):
+        assert CALL_FIRST in q._settings(state)["instructions"]

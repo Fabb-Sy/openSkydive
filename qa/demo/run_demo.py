@@ -434,7 +434,9 @@ def voice_intent(bridge, intent: str, log: list, keep: list) -> dict | None:
 # deictic say a change (steer.wav, deictic.wav) early, when it can still change the work; clarify says vague.wav ("点那个
 # 按钮"), which must be answered with a spoken question and a held task, then go.wav; interrupt asks status.wav while
 # the task runs and says wait.wav over the spoken answer, then go.wav (the cut is timed from the speech's onset).
-VOICE_PLANS = {"hold": 3, "steer": 1, "deictic": 1, "clarify": 3, "interrupt": 3}
+# answer says vague2.wav ("用那个"), then, once asked which, answer.wav ("上面那个蓝色的圆点") and go.wav: the change the
+# task gets is both sentences (live_voice.joined); judged on whiteboard-blue.
+VOICE_PLANS = {"hold": 3, "steer": 1, "deictic": 1, "clarify": 3, "interrupt": 3, "answer": 1}
 
 
 def voice_hold_and_go(bridge, folder: Path, log: list, kept: list, wav: str = "wait.wav") -> str:
@@ -453,8 +455,8 @@ def voice_turns(plan: str, bridge, folder: Path, log: list, kept: list) -> str:
     if plan in ("steer", "deictic"):
         speak(bridge, folder / f"{plan}.wav", log)
         return "steered" if voice_intent(bridge, "steer", log, kept) else "not steered"
-    if plan == "clarify":
-        speak(bridge, folder / "vague.wav", log)
+    if plan in ("clarify", "answer"):
+        speak(bridge, folder / ("vague.wav" if plan == "clarify" else "vague2.wav"), log)
         deadline, asked, audio = time.time() + 25, None, 0
         while time.time() < deadline:  # the gate's answer: no action, the question said aloud, the task held
             ev = voice_event(bridge, ("voice_intent", "voice_audio", "voice_steer", "voice_request"), deadline - time.time(), log, kept)
@@ -471,6 +473,11 @@ def voice_turns(plan: str, bridge, folder: Path, log: list, kept: list) -> str:
             return "held, nothing said"
         log.append({"t": time.time(), "question_audio_events": audio})
         time.sleep(2.0)
+        if plan == "answer":
+            speak(bridge, folder / "answer.wav", log)
+            if not voice_intent(bridge, "steer", log, kept):
+                return "answer not taken"
+            time.sleep(1.0)
         speak(bridge, folder / "go.wav", log)
         return "resumed" if voice_intent(bridge, "resume", log, kept) else "not resumed"
     if plan == "interrupt":
@@ -603,6 +610,9 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
         rec["voice"] = {"plan": plan, "stage": voice_stage, "task_text": start["text"], "log": voice_log}
         if plan == "interrupt":
             rec["voice"]["cut"] = cut_latency(voice_log)
+        steers = [e["ev"].get("text") for e in voice_log if "ev" in e and e["ev"].get("type") == "voice_steer"]
+        if steers:
+            rec["voice"]["steer_text"] = steers[-1]
         ok = ok and voice_stage == ("steered" if plan in ("steer", "deictic") else "resumed")
         rec["ok"] = ok
         bridge.send({"type": "set_live_voice", "on": False})

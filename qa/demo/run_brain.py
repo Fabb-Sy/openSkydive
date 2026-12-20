@@ -35,7 +35,7 @@ def main() -> int:
     ap.add_argument("--voice", help="a folder with request.wav, wait.wav and go.wav (16 kHz mono): the task is said "
                     "to Cloud voice (Qwen, through the same relay), then held and resumed by voice while it runs; needs "
                     "OPENSKYDIVE_VAD_MODEL and OPENSKYDIVE_VOICE_MODEL (the local models) and sherpa-onnx")
-    ap.add_argument("--plan", default="hold", choices=("hold", "steer", "deictic", "clarify", "interrupt"),
+    ap.add_argument("--plan", default="hold", choices=("hold", "steer", "deictic", "clarify", "interrupt", "answer"),
                     help="what is said while the task runs (run_demo.VOICE_PLANS); steer and deictic need whiteboard-blue")
     a = ap.parse_args()
     out = Path(a.out)
@@ -76,7 +76,7 @@ def main() -> int:
     spent = max([c.get("spent", 0) for c in calls] or [0])
     summary = {k: rec.get(k) for k in ("item", "seed", "ok", "valid", "oracle_ok", "wall_s", "ending", "asked", "paused")}
     if rec.get("voice"):
-        summary["voice"] = {k: rec["voice"][k] for k in ("plan", "stage", "task_text", "cut") if k in rec["voice"]}
+        summary["voice"] = {k: rec["voice"][k] for k in ("plan", "stage", "task_text", "cut", "steer_text") if k in rec["voice"]}
     summary.update(brain_calls=sum(1 for c in calls if "call" in c), brain_usd=round(spent, 4), worker_rc=r.returncode)
     (out / "summary.json").write_text(json.dumps(summary, indent=1))
     print(json.dumps(summary), flush=True)
