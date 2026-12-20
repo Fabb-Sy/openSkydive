@@ -99,3 +99,20 @@ async def test_a_vague_sentence_the_model_answers_without_a_call_keeps_the_task_
     assert agent.steered == [] and app.session._arbiter.paused
     assert app.of("voice_intent")[-1].fields["note"] == CLARIFY_HELD
     await app.session.close()
+
+
+async def test_the_backend_learns_whether_voice_paused_the_task():
+    class Bound(FakeBackend):
+        def bind_task_state(self, running, paused=None):
+            self.running, self.paused = running, paused
+
+    app = App(backend=Bound)
+    await app.voice_on()
+    await app.start()
+    await app.speak("wait a moment")
+    await app.backend.says(call("pause"), LiveEvent("turn_done"))
+    assert app.backend.running() and app.backend.paused()
+    await app.speak("go on please")
+    await app.backend.says(call("resume"), LiveEvent("turn_done"))
+    assert not app.backend.paused()
+    await app.session.close()

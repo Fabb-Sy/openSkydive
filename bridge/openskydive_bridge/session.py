@@ -9,7 +9,7 @@ from typing import Callable
 from uuid import uuid4
 
 from .agent_port import AgentPort
-from .arbiter import (VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, pause_button, resume_button, stop, user_input, voice_pause,
+from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, pause_button, resume_button, stop, user_input, voice_pause,
                       voice_resume, voice_soft_hold)
 from .app_notes import with_app_notes
 from .authorizer import YOU_MOVED, Authorizer
@@ -377,6 +377,7 @@ class Session:
             # Not while the task is paused either (the hold while the user speaks is no pause: they may ask about it).
             may_show=lambda: (self._running() and self._arbiter.holder in (None, VOICE_SOFT) and not self._private
                               and not isinstance(self._scope, OneApp)),
+            paused=lambda: self._running() and self._arbiter.holder == VOICE,
         )
 
     async def _set_mode(self, command: Command) -> None:

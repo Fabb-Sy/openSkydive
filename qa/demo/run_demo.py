@@ -490,10 +490,12 @@ def cut_latency(log: list) -> dict | None:
         return None
     cut = next((e["t"] for e in log if "ev" in e and e["ev"].get("type") == "voice_cut" and e["t"] >= onset), None)
     audio = [e["t"] for e in log if "ev" in e and e["ev"].get("type") == "voice_audio" and e["t"] < onset]
-    late = [e["t"] for e in log if "ev" in e and e["ev"].get("type") == "voice_audio" and cut and cut <= e["t"]]
+    taken = next((e["t"] for e in log if "ev" in e and e["ev"].get("type") == "voice_intent" and cut and e["t"] >= cut), None)
+    # Answer audio that still came between the cut and the sentence's own intent: the cut let the old answer through.
+    late = [e["t"] for e in log if "ev" in e and e["ev"].get("type") == "voice_audio" and cut and taken and cut <= e["t"] < taken]
     return {"cut_ms": round((cut - onset) * 1000) if cut else None, "answer_audio_s": round(len(audio) * 0.3, 1),
             "first_answer_audio_to_onset_s": round(onset - audio[0], 2) if audio else None,
-            "audio_events_after_cut": len(late)}
+            "audio_events_after_cut": len(late), "cut_to_intent_ms": round((taken - cut) * 1000) if taken and cut else None}
 
 
 def voice_request(bridge, folder: Path, log: list) -> str:

@@ -118,7 +118,8 @@ _WHICH_EN = re.compile(
     r"(?: one)?(?: please| now| for me)*$")
 CLARIFY_ZH = "你指的是哪一个？说说它的名字、颜色或位置。"
 CLARIFY_EN = "Which one do you mean? Say its name, colour or where it is."
-CLARIFY = "not done: it does not say which one. Ask the user aloud, in one short sentence: {question}"
+CLARIFY = ("not done: it does not say which one, and the task is paused. Ask the user aloud, in one short sentence: "
+           "{question} Then, if the user says which one, call steer with their words; if they say to go on, call resume.")
 CLARIFY_HELD = "Asked which one you mean: paused. Say which, or say continue"
 DROPPED_NOT_SPOKEN = "not in reply to the user speaking"
 ONE_CALL = "one call per sentence"
@@ -200,6 +201,8 @@ class VoiceHands:
     release_soft_hold: Callable[[], bool]  # only the speaking hold; any other hold stays
     # Whether the screen may go to the model now: a task runs, is not paused, and every app is shared (not Private mode).
     may_show: Callable[[], bool] = lambda: False
+    # Whether voice paused the task (a pause it may resume; not the hold while the user speaks): the model is told.
+    paused: Callable[[], bool] = lambda: False
 
 
 @dataclass
@@ -764,7 +767,7 @@ class LiveVoice:
                 backend = self.providers[self.provider]() if self.providers else self._factory()
                 bind_state = getattr(backend, "bind_task_state", None)
                 if bind_state is not None:
-                    bind_state(self._hands.running)
+                    bind_state(self._hands.running, self._hands.paused)
                 await backend.open(INSTRUCTIONS, TOOLS, lambda event, source=backend: self._on_event(source, event))
                 if self._on_epoch != epoch:  # turned off while it connected: it goes, told nothing
                     await self._quietly_close(backend)

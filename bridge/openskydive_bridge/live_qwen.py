@@ -64,6 +64,7 @@ class QwenLive:
     def __init__(self, env):
         self.env = env
         self._running = None
+        self._paused = None
         self._instructions = ""
         self._tools = ()
         self._configured = None
@@ -88,7 +89,7 @@ class QwenLive:
             self._instructions = instructions
             self._tools = tuple(tools)
             self.ws = await self._connect()
-            self._configured = self._running() if self._running else None
+            self._configured = self._state()
             await self._send("session.update", session={
                 **self._settings(self._configured), "modalities": ["text", "audio"],
                 "input_audio_transcription": {"model": "qwen3-asr-flash-realtime"},
@@ -192,10 +193,20 @@ class QwenLive:
         await self._send("input_audio_buffer.commit")
         await self._request_reply()
 
-    def bind_task_state(self, running):
-        self._running = running
+    def bind_task_state(self, running, paused=None):
+        """``running``: whether a task runs; ``paused``: whether the user holds it (a pause, not the hold while they
+        speak). The model is told which, so "继续" after a pause is a resume, not "go on talking"."""
+        self._running, self._paused = running, paused
 
-    def _settings(self, running):
+    def _state(self):
+        if self._running is None:
+            return None
+        if not self._running():
+            return "idle"
+        return "paused" if self._paused is not None and self._paused() else "running"
+
+    def _settings(self, state):
+        running = None if state is None else state != "idle"
         # Only filter the voice intents. Other callers may supply different tools.
         tools = self._tools
         instructions = self._instructions
@@ -213,17 +224,19 @@ class QwenLive:
             instructions += rules + (
                 " Copy the entire spoken instruction verbatim in text, including corrections and prefixes."
                 " Never infer an action from a question. Current task state: "
-            ) + ("running" if running else "idle")
+            ) + state + (
+                ". The user paused the task: when they say to go on (\"继续\", \"continue\"), call resume."
+                if state == "paused" else "")
         return {"instructions": instructions, "turn_detection": None,
                 "tools": [{"type": "function", "function": t} for t in tools]}
 
     async def _refresh_state(self):
         if self._running is None:
             return
-        running = self._running()
-        if running != self._configured:
-            await self._send("session.update", session=self._settings(running))
-            self._configured = running
+        state = self._state()
+        if state != self._configured:
+            await self._send("session.update", session=self._settings(state))
+            self._configured = state
 
     async def _request_reply(self):
         turn = self.pending[-1]
