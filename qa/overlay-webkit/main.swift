@@ -216,10 +216,11 @@ return c.toDataURL('image/png');
     while presses < 20 {
         let before = await json("return qa.hint()")
         if !before.contains("\"shown\":true") { break }
+        // Read before the click: its scroll can end the hint, and move the focus to the question, before a later read.
+        if await json("return qa.focused()") != "\"show-rest\"" { focusLost += 1 }
         let top0 = (await js("return qa.scroller().scrollTop;") as? Double) ?? 0
         let pressed = (await js("return qa.showRest();") as? Bool) ?? false
         if !pressed { print("    Show the rest cannot be pressed: \(before)"); break }
-        if await json("return qa.focused()") != "\"show-rest\"" { focusLost += 1 }
         restRects.append(before)
         presses += 1
         await settle()
