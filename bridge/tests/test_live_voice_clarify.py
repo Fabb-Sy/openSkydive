@@ -103,7 +103,7 @@ async def test_a_vague_sentence_the_model_answers_without_a_call_keeps_the_task_
 
 async def test_the_backend_learns_whether_voice_paused_the_task():
     class Bound(FakeBackend):
-        def bind_task_state(self, running, paused=None):
+        def bind_task_state(self, running, paused=None, asked=None):
             self.running, self.paused = running, paused
 
     app = App(backend=Bound)
@@ -184,3 +184,20 @@ def test_joined_keeps_both_sentences_in_the_users_words():
     from openskydive_bridge.live_voice import joined
     assert joined("点那个按钮。", "红色那个") == "点那个按钮，红色那个"
     assert joined("click it.", "the blue one") == "click it, the blue one"
+
+
+async def test_the_backend_learns_that_the_user_was_asked_which_until_the_next_sentence_ends():
+    class Bound(Responds):
+        def bind_task_state(self, running, paused=None, asked=None):
+            self.asked = asked
+
+    app = App(backend=Bound)
+    await app.voice_on()
+    await app.start()
+    await app.speak("点那个按钮")
+    await app.backend.says(call("steer", text="点那个按钮"), LiveEvent("turn_done"), LiveEvent("turn_done"))
+    assert app.backend.asked()
+    await app.speak("现在做到哪一步了")
+    await app.backend.says(LiveEvent("turn_done"))
+    assert not app.backend.asked()
+    await app.session.close()

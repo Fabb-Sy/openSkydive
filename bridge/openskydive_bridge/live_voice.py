@@ -779,7 +779,8 @@ class LiveVoice:
                 backend = self.providers[self.provider]() if self.providers else self._factory()
                 bind_state = getattr(backend, "bind_task_state", None)
                 if bind_state is not None:
-                    bind_state(self._hands.running, self._hands.paused)
+                    bind_state(self._hands.running, self._hands.paused,
+                               lambda: self._vague is not None and self._vague[1] == self._task_epoch)
                 await backend.open(INSTRUCTIONS, TOOLS, lambda event, source=backend: self._on_event(source, event))
                 if self._on_epoch != epoch:  # turned off while it connected: it goes, told nothing
                     await self._quietly_close(backend)
@@ -997,6 +998,8 @@ class LiveVoice:
             self._waiting.cancel()
         if turn.heard and turn.task_epoch == self._task_epoch:  # an ended task's words are not told again
             self._lines.append(" ".join(turn.heard))
+        if self._vague is not None and turn.n > self._vague[0]:
+            self._vague = None  # only the sentence right after the question answers it
         if not turn.asked and turn.heard and not turn.intents and which_one(" ".join(turn.heard)):
             # vague, and the model asked on its own or said nothing: held all the same
             turn.asked = turn.keep_hold = True

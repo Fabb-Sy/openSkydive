@@ -324,3 +324,17 @@ def test_the_model_is_told_to_call_before_it_speaks():
     q._instructions, q._tools = "Original rules.", TOOLS
     for state in ("idle", "running", "paused"):
         assert CALL_FIRST in q._settings(state)["instructions"]
+
+
+def test_after_the_question_the_model_is_told_an_answer_is_the_change():
+    from openskydive_bridge.live_port import TOOLS
+    q, _ = backend()
+    q._instructions, q._tools = "Original rules.", TOOLS
+    asked = True
+    q.bind_task_state(lambda: True, lambda: True, lambda: asked)
+    rules = q._settings(q._state())["instructions"]
+    assert "state: paused" in rules and "call steer with their words" in rules
+    asked = False
+    assert "which thing they meant" not in q._settings(q._state())["instructions"]
+    q.bind_task_state(lambda: False, None, lambda: True)
+    assert "call start_task with their words" in q._settings(q._state())["instructions"]

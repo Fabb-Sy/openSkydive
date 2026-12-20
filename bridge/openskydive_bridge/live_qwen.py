@@ -70,7 +70,7 @@ class QwenLive:
     def __init__(self, env):
         self.env = env
         self._running = None
-        self._paused = None
+        self._paused = self._asked = None
         self._instructions = ""
         self._tools = ()
         self._configured = None
@@ -199,19 +199,20 @@ class QwenLive:
         await self._send("input_audio_buffer.commit")
         await self._request_reply()
 
-    def bind_task_state(self, running, paused=None):
+    def bind_task_state(self, running, paused=None, asked=None):
         """``running``: whether a task runs; ``paused``: whether the user holds it (a pause, not the hold while they
-        speak). The model is told which, so "继续" after a pause is a resume, not "go on talking"."""
-        self._running, self._paused = running, paused
+        speak); ``asked``: whether the user was just asked which thing they meant. The model is told, so "继续" after a
+        pause is a resume, not "go on talking", and "红色那个" after the question is the change it answers."""
+        self._running, self._paused, self._asked = running, paused, asked
 
     def _state(self):
         if self._running is None:
             return None
-        if not self._running():
-            return "idle"
-        return "paused" if self._paused is not None and self._paused() else "running"
+        state = "idle" if not self._running() else "paused" if self._paused is not None and self._paused() else "running"
+        return state + ("+asked" if self._asked is not None and self._asked() else "")
 
     def _settings(self, state):
+        state, asked = (state.split("+")[0], "+asked" in state) if state else (state, False)
         running = None if state is None else state != "idle"
         # Only filter the voice intents. Other callers may supply different tools.
         tools = self._tools
@@ -232,7 +233,9 @@ class QwenLive:
                 " Never infer an action from a question. Current task state: "
             ) + state + (
                 ". The user paused the task: when they say to go on (\"继续\", \"continue\"), call resume."
-                if state == "paused" else "")
+                if state == "paused" else "") + (
+                " You just asked the user which thing they meant. If they now name it, even in a few words (\"红色那个\","
+                " \"the blue one\"), call " + ("steer" if running else "start_task") + " with their words." if asked else "")
         return {"instructions": instructions, "turn_detection": None,
                 "tools": [{"type": "function", "function": t} for t in tools]}
 
