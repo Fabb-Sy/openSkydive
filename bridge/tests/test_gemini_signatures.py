@@ -9,17 +9,21 @@ import json
 import os
 from dataclasses import replace
 from functools import reduce
+from typing import TypedDict, cast
 
 import pytest
 
 pytest.importorskip("openjiuwen")
-httpx = pytest.importorskip("httpx")
+pytest.importorskip("httpx")
 
+import httpx  # noqa: E402
+import openai  # noqa: E402
 from openjiuwen.core.common.exception.errors import FrameworkError  # noqa: E402
-from openjiuwen.core.foundation.llm import AssistantMessage, ToolMessage, UserMessage  # noqa: E402
+from openjiuwen.core.foundation.llm import (AssistantMessage, AssistantMessageChunk, BaseMessage, Model,  # noqa: E402
+                                           ToolMessage, UserMessage)
 
 from openskydive_bridge import gemini_client  # noqa: E402
-from openskydive_bridge.model_config import CLIENT_PROVIDER, from_env  # noqa: E402
+from openskydive_bridge.model_config import CLIENT_PROVIDER, ModelSettings, from_env  # noqa: E402
 from openskydive_bridge.real_agent import RealAgent  # noqa: E402
 
 LIVE = os.environ.get("OPENSKYDIVE_LIVE") == "1"
@@ -31,15 +35,28 @@ SIGNATURE = "ErYBCrMBAVjVB3vYhoZmMSFHeqtUsmWa1B9eR8jONhC74x"
 CALL_ID = "call_565537142290554734"
 MISSING = ("Function call is missing a thought_signature in functionCall parts. This is required for tools to work "
            "correctly, and missing thought_signature may lead to degraded model performance.")
+# A JSON object as the fake endpoint reads and writes it.
+JsonObject = dict[str, object]
 
 
-def _call(signed: bool, number: int) -> dict:
+class SentMessage(TypedDict, total=False):
+    role: str
+    tool_calls: list[JsonObject]
+
+
+class SentRequest(TypedDict, total=False):
+    """A chat request as the fake endpoint gets it, as far as the tests read it."""
+    messages: list[SentMessage]
+    stream: bool
+
+
+def _call(signed: bool, number: int) -> JsonObject:
     """A tool call as Gemini's OpenAI-compatible endpoint sends it, in one piece and without an index."""
-    call = {"id": f"{CALL_ID}{number}", "type": "function", "function": {"name": "list_apps", "arguments": "{}"}}
+    call: JsonObject = {"id": f"{CALL_ID}{number}", "type": "function", "function": {"name": "list_apps", "arguments": "{}"}}
     return {**call, "extra_content": _signature(number)} if signed else call
 
 
-def _signature(number: int) -> dict:
+def _signature(number: int) -> JsonObject:
     return {"google": {"thought_signature": f"{SIGNATURE}{number}"}}
 
 
@@ -49,12 +66,12 @@ class FakeGemini:
     With ``checks`` off it answers every request, to show what was sent back.
     """
 
-    def __init__(self, signs: bool, calls: int, checks: bool):
+    def __init__(self, signs: bool, calls: int, checks: bool) -> None:
         self.signs, self.calls, self.checks = signs, calls, checks
-        self.sent: list[dict] = []
+        self.sent: list[SentRequest] = []
 
     def handle(self, request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content)
+        body = cast(SentRequest, json.loads(request.content))
         self.sent.append(body)
         calls = [c for m in body["messages"] if m["role"] == "assistant" for c in m.get("tool_calls") or []]
         if self.checks and self.signs and any(c.get("extra_content") != _signature(n) for n, c in enumerate(calls)):
@@ -76,27 +93,26 @@ def _google(env_model: str, key: str) -> dict[str, str]:
     return {"OPENSKYDIVE_PROVIDER": "google", "GEMINI_API_KEY": key, "OPENSKYDIVE_MODEL": env_model}
 
 
-def _model(settings, fake: FakeGemini | None):
+def _model(settings: ModelSettings, fake: FakeGemini | None) -> Model:
     """The model as the agents build it; with ``fake``, its requests go to the fake instead of Google."""
-    import openai
-
     model = RealAgent(_google(settings.model, "k"))._model(settings)
     if fake is not None:
         client = openai.AsyncOpenAI(api_key="test", base_url=settings.api_base, max_retries=0,
                                     http_client=httpx.AsyncClient(transport=httpx.MockTransport(fake.handle)))
-        model._client._create_async_openai_client = lambda timeout=None: client
+        model._client._create_async_openai_client = lambda timeout: client
     return model
 
 
-async def _reply(model, messages: list, stream: bool) -> AssistantMessage:
+async def _reply(model: Model, messages: list[BaseMessage], stream: bool) -> AssistantMessage:
     if not stream:
         return await model.invoke(messages, tools=TOOLS)
-    return reduce(lambda total, chunk: total + chunk, [chunk async for chunk in model.stream(messages, tools=TOOLS)])
+    chunks: list[AssistantMessageChunk] = [chunk async for chunk in model.stream(messages, tools=TOOLS)]
+    return reduce(lambda total, chunk: total + chunk, chunks)
 
 
-async def _after_tool_calls(model, stream: bool, calls: int) -> AssistantMessage:
+async def _after_tool_calls(model: Model, stream: bool, calls: int) -> AssistantMessage:
     """The model's answer once ``calls`` replies with tool calls are answered, each request carrying the calls back."""
-    history: list = [UserMessage(content=ASK)]
+    history: list[BaseMessage] = [UserMessage(content=ASK)]
     for _ in range(calls):
         reply = await _reply(model, history, stream)
         assert reply.tool_calls, "the model answered without calling list_apps"
@@ -106,7 +122,7 @@ async def _after_tool_calls(model, stream: bool, calls: int) -> AssistantMessage
 
 
 @pytest.mark.parametrize("stream", [False, True], ids=["invoke", "stream"])
-async def test_google_gets_each_tool_calls_signature_back(stream):
+async def test_google_gets_each_tool_calls_signature_back(stream: bool) -> None:
     fake = FakeGemini(signs=True, calls=1, checks=True)
     answer = await _after_tool_calls(_model(from_env(_google("gemini-3.1-flash-lite", "k")), fake), stream, calls=1)
     assert answer.content == "Notepad is open."
@@ -114,7 +130,8 @@ async def test_google_gets_each_tool_calls_signature_back(stream):
     assert [call["extra_content"] for call in sent_back] == [_signature(0)]
 
 
-async def test_only_the_newest_signatures_go_back_once_more_calls_were_made_than_are_kept(monkeypatch):
+async def test_only_the_newest_signatures_go_back_once_more_calls_were_made_than_are_kept(
+        monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gemini_client, "KEPT", 1)
     fake = FakeGemini(signs=True, calls=2, checks=False)
     await _after_tool_calls(_model(from_env(_google("gemini-3.1-flash-lite", "k")), fake), stream=True, calls=2)
@@ -123,7 +140,7 @@ async def test_only_the_newest_signatures_go_back_once_more_calls_were_made_than
 
 
 @pytest.mark.parametrize("stream", [False, True], ids=["invoke", "stream"])
-async def test_a_call_google_sent_unsigned_goes_back_unsigned(stream):
+async def test_a_call_google_sent_unsigned_goes_back_unsigned(stream: bool) -> None:
     fake = FakeGemini(signs=False, calls=1, checks=True)
     answer = await _after_tool_calls(_model(from_env(_google("gemini-2.5-flash", "k")), fake), stream, calls=1)
     assert answer.content == "Notepad is open."
@@ -134,7 +151,7 @@ async def test_a_call_google_sent_unsigned_goes_back_unsigned(stream):
                    reason="openJiuwen's own OpenAI client drops Gemini's thought_signature (openJiuwen-ai/agent-core#78), "
                           "and Google's 400 comes back as FrameworkError. When this passes, openJiuwen keeps it: delete "
                           "gemini_client.py and this test.")
-async def test_openjiuwens_own_client_sends_the_signature_back():
+async def test_openjiuwens_own_client_sends_the_signature_back() -> None:
     fake = FakeGemini(signs=True, calls=1, checks=True)
     stock = replace(from_env(_google("gemini-3.1-flash-lite", "k")), client_provider=CLIENT_PROVIDER)
     answer = await _after_tool_calls(_model(stock, fake), stream=True, calls=1)
@@ -144,7 +161,7 @@ async def test_openjiuwens_own_client_sends_the_signature_back():
 @pytest.mark.live
 @pytest.mark.skipif(not (LIVE and os.environ.get("GEMINI_API_KEY")),
                     reason="live run: set OPENSKYDIVE_LIVE=1 and GEMINI_API_KEY")
-async def test_google_answers_after_a_tool_call():
+async def test_google_answers_after_a_tool_call() -> None:
     # One test for both ways: openJiuwen keeps one HTTP client per process, bound to the first test's event loop.
     env = _google(LIVE_MODEL, os.environ["GEMINI_API_KEY"])
     model = RealAgent(env)._model(from_env(env))
