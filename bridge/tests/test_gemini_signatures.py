@@ -15,6 +15,7 @@ import pytest
 pytest.importorskip("openjiuwen")
 httpx = pytest.importorskip("httpx")
 
+from openjiuwen.core.common.exception.errors import FrameworkError  # noqa: E402
 from openjiuwen.core.foundation.llm import AssistantMessage, ToolMessage, UserMessage  # noqa: E402
 
 from openskydive_bridge import gemini_client  # noqa: E402
@@ -129,9 +130,10 @@ async def test_a_call_google_sent_unsigned_goes_back_unsigned(stream):
     assert ["extra_content" in call for call in fake.sent[1]["messages"][1]["tool_calls"]] == [False]
 
 
-@pytest.mark.xfail(strict=True, reason="openJiuwen's own OpenAI client drops Gemini's thought_signature "
-                                       "(openJiuwen-ai/agent-core#78). When this passes, openJiuwen keeps it: delete "
-                                       "gemini_client.py and this test.")
+@pytest.mark.xfail(strict=True, raises=FrameworkError,
+                   reason="openJiuwen's own OpenAI client drops Gemini's thought_signature (openJiuwen-ai/agent-core#78), "
+                          "and Google's 400 comes back as FrameworkError. When this passes, openJiuwen keeps it: delete "
+                          "gemini_client.py and this test.")
 async def test_openjiuwens_own_client_sends_the_signature_back():
     fake = FakeGemini(signs=True, calls=1, checks=True)
     stock = replace(from_env(_google("gemini-3.1-flash-lite", "k")), client_provider=CLIENT_PROVIDER)
