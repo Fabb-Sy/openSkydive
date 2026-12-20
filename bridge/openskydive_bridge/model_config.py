@@ -30,6 +30,9 @@ _OPENROUTER_CACHED_MAKERS = frozenset({"anthropic", "qwen"})
 # tools, the system prompt and the conversation for prompt caching: each step's call then reads the long
 # unchanged prefix from the cache.
 ANTHROPIC_CLIENT = "Anthropic"
+# Provider google is reached through gemini_client.GeminiOpenAIClient, openJiuwen's OpenAI client that sends each
+# tool call's thought signature back: Gemini 3 and 4 refuse the next call without it (issue 240).
+GEMINI_CLIENT = "GeminiOpenAI"
 # That client sends each signed thinking block back. A block stays valid only while everything before it
 # is unchanged, and computer-use rewrites earlier tool replies before each call (it drops older
 # screenshots and cuts older trees short), so on the models that check this the next call is refused.
@@ -120,6 +123,8 @@ def resolve(provider: str, model: str, env: Mapping[str, str]) -> ModelSettings:
         raise MissingKey(key_env, name)
     if name == "anthropic":
         return ModelSettings(api_base=api_base, api_key_env=key_env, model=model, client_provider=ANTHROPIC_CLIENT)
+    if name == "google":
+        return ModelSettings(api_base=api_base, api_key_env=key_env, model=model, client_provider=GEMINI_CLIENT)
     if name == "openrouter" and _openrouter_caches(model):
         return ModelSettings(api_base=api_base, api_key_env=key_env, model=model, endpoint_profile=OPENROUTER_PROFILE)
     return ModelSettings(api_base=api_base, api_key_env=key_env, model=model)
