@@ -597,13 +597,16 @@ in Settings → Updates → *Check for updates*.
   model like any sentence, with the hands held. While it is on, the panel and the pill say so in orange with what it
   has cost. Closing the overlay turns it off. On macOS this uses microphone permission. Local dictation stops
   during Cloud voice. An AVAudioEngine with voice processing enabled records and plays replies together.
-  Speech detected locally cuts off playback and holds the task. This voice stream sends no desktop pictures.
+  Speech detected locally cuts off playback and holds the task. By default this voice stream sends no desktop
+  pictures; the two picture switches below are off unless the overlay turns voice on with them.
   A desktop task still uses its own configured model and sharing rules.
   - *Where:* Qwen sends speech to the selected Alibaba Cloud workspace at
     `{workspace}.{region}.maas.aliyuncs.com` over WebSocket with `DASHSCOPE_API_KEY` in the Authorization header.
     Set `DASHSCOPE_WORKSPACE_ID` and `DASHSCOPE_REGION` (`cn-beijing` or `ap-southeast-1`) in the launch environment.
     The model is `qwen3.8-omni-flash-realtime`. DashScope transcribes speech and receives tool results.
-    Qwen receives the task state (idle or running) with each reply request. Prior session summaries and status notes stay local for Qwen. [Limits and pricing](docs/qwen-omni-live.md).
+    Qwen receives the task state (idle or running) with each reply request, and while a task runs, before a
+    sentence, a status line with its step count and the title of its last step (written by the task's model from
+    what is on your screen, so it can name what is there). Prior session summaries stay local for Qwen. [Limits and pricing](docs/qwen-omni-live.md).
   - *Where:* By default, Google's Gemini Live API, over one WebSocket to `generativelanguage.googleapis.com`, with your
     `GEMINI_API_KEY` in the request header only. It is billed to that key. Only `gemini-4-live`, whose prices the
     bridge knows, is used.
@@ -616,6 +619,18 @@ in Settings → Updates → *Check for updates*.
     speaking is told on your Mac by the Silero VAD model (`silero_vad.onnx`), and short commands by a local speech
     model, both read from `~/.cache/openskydive/voice/` (or `OPENSKYDIVE_VAD_MODEL`, `OPENSKYDIVE_VOICE_MODEL`); the
     bridge does not download them.
+  - *Pictures with a sentence while a task runs* (`voice_screen` on `set_live_voice`, off unless the overlay sends
+    it): with each sentence that goes to the model, at most one picture: the newest screenshot of the task's window
+    that the task already sent to its own model, scaled down to fit 640x360 and sent as a JPEG (about 8-40 KB). No
+    new capture is made. Not while the task is paused, never in Private mode or while one app is shared, never for a
+    holding word kept on your computer, and nothing between sentences.
+  - *Pictures with a sentence while no task runs* (`voice_screen_idle`, a switch of its own, off unless the overlay
+    sends it): when you speak with no task running, one read of the whole screen through the computer-use driver,
+    made when your Mac hears you start, scaled down to fit 640x360 and sent as a JPEG with that sentence only. It
+    shows whatever is on your screen, other apps included. Never in Private mode or while one app is shared (Cloud
+    voice cannot be on then), never for a holding word, nothing between sentences, nothing while the microphone is
+    off. Only the overlay's own switch line carries either switch; no remote action, MCP tool or voice intent can
+    turn them on, and turning Cloud voice off forgets both. The overlay does not offer these switches yet.
   - *When:* the microphone stays on while Cloud voice is enabled, including during replies. Audio leaves
     the computer only for detected speech after local command checks. The
     connection closes after 60 seconds with nothing said and opens again when you next speak.

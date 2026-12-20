@@ -86,6 +86,30 @@ class TimingRail(AgentRail):
                  skipped=bool(ctx.extra.get("_skip_tool")))
 
 
+class PictureRail(AgentRail):
+    """Before each model call, keeps the newest picture in what the model is given (``voice_screen.LatestPicture``):
+    what cloud voice may be shown with a sentence while the task runs. It reads the messages and changes nothing."""
+
+    priority = 1
+
+    def __init__(self, latest):
+        super().__init__()
+        self._latest = latest
+
+    async def before_invoke(self, ctx):
+        self._latest.forget()
+
+    async def before_model_call(self, ctx):
+        if ctx.context is None:
+            return
+        from openjiuwen.core.foundation.llm.model_clients.base_model_client import BaseModelClient
+
+        self._latest.seen(BaseModelClient._convert_messages_to_dict(list(ctx.context.get_messages())))
+
+    async def after_invoke(self, ctx):
+        self._latest.forget()
+
+
 class SteeringRail(AgentRail):
     """Gives ``Steering`` the invoke's steering queue while the invoke runs, and tells it of each model call."""
 

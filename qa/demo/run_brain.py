@@ -35,8 +35,11 @@ def main() -> int:
     ap.add_argument("--voice", help="a folder with request.wav, wait.wav and go.wav (16 kHz mono): the task is said "
                     "to Cloud voice (Qwen, through the same relay), then held and resumed by voice while it runs; needs "
                     "OPENSKYDIVE_VAD_MODEL and OPENSKYDIVE_VOICE_MODEL (the local models) and sherpa-onnx")
-    ap.add_argument("--plan", default="hold", choices=("hold", "steer", "deictic", "clarify", "interrupt", "answer"),
-                    help="what is said while the task runs (run_demo.VOICE_PLANS); steer and deictic need whiteboard-blue")
+    ap.add_argument("--plan", default="hold", choices=("hold", "steer", "deictic", "clarify", "interrupt", "answer", "look"),
+                    help="what is said while the task runs (run_demo.VOICE_PLANS); steer and deictic need whiteboard-blue; "
+                    "look needs look.wav and status.wav")
+    ap.add_argument("--screen", action="store_true", help="turn Cloud voice on with both picture switches "
+                    "(voice_screen, voice_screen_idle): one small picture with each sentence it hears")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=False)
@@ -65,6 +68,8 @@ def main() -> int:
                DASHSCOPE_API_KEY=token, DASHSCOPE_REGION=os.environ.get("DASHSCOPE_REGION", "cn-beijing"), OPENSKYDIVE_BRAIN_LOG=str(out / "brain.jsonl"), OPENSKYDIVE_BRAIN_CAP_USD=a.cap,
                OPENSKYDIVE_BRAIN_TRACE=str(out / "trace.jsonl"))
     if a.voice:  # the voice session reaches the workspace through the relay too; the ID only has to look valid
+        if a.screen:
+            env["DEMO_VOICE_SCREEN"] = "1"
         env.update(DEMO_VOICE=str(Path(a.voice).resolve()), DEMO_VOICE_PLAN=a.plan, DASHSCOPE_WORKSPACE_ID="relay",
                    **{k: os.environ[k] for k in ("OPENSKYDIVE_VAD_MODEL", "OPENSKYDIVE_VOICE_MODEL") if k in os.environ})
     r = subprocess.run([sys.executable, str(run_demo.HERE / "run_demo.py"), "--worker", "--agent", "jiuwen",

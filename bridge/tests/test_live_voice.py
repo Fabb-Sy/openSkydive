@@ -130,8 +130,8 @@ class App:
         assert parsed is not None
         await self.session.handle(parsed)
 
-    async def voice_on(self):
-        await self.send("set_live_voice", on=True)
+    async def voice_on(self, **fields):
+        await self.send("set_live_voice", on=True, **fields)
         if self.live is not None and self.live._loading is not None:  # the local spotter loads off the event loop
             await self.live._loading
 
@@ -152,7 +152,7 @@ class App:
 # --- 1. only the user's voice asks for anything --------------------------------------------------------
 async def test_a_call_in_reply_to_frames_alone_is_dropped_and_logged():
     app = App(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW))
-    await app.voice_on()
+    await app.voice_on(voice_screen=True)
     await app.start()
     await app.speak("hello")  # connects
     await app.backend.says(LiveEvent("turn_done"))
@@ -166,7 +166,7 @@ async def test_a_call_in_reply_to_frames_alone_is_dropped_and_logged():
 
 async def test_the_screen_goes_only_while_a_task_runs_unpaused_and_never_in_private_mode():
     app = App(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW))
-    await app.voice_on()
+    await app.voice_on(voice_screen=True)
     await app.speak("hello")  # connects
     await app.backend.says(LiveEvent("turn_done"))
     await app.live.frame(b"jpeg: before any task")
@@ -333,12 +333,22 @@ async def test_an_idle_connection_closes_and_the_next_one_gets_the_summary():
 
 async def test_only_a_changed_screen_is_sent():
     app = App(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW))
-    await app.voice_on()
+    await app.voice_on(voice_screen=True)
     await app.start()
     await app.speak("hi")
     for jpeg in (b"a", b"a", b"b", b"b", b"a"):
         await app.live.frame(jpeg)
     assert [s[1] for s in app.backend.sent if s[0] == "frame"] == [b"a", b"b", b"a"]
+    await app.session.close()
+
+
+async def test_no_screen_goes_while_a_task_runs_unless_the_user_turned_it_on_with_voice():
+    app = App(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW))
+    await app.voice_on()
+    await app.start()
+    await app.speak("hi")
+    await app.live.frame(b"jpeg: the task's window")
+    assert not [s for s in app.backend.sent if s[0] == "frame"]
     await app.session.close()
 
 

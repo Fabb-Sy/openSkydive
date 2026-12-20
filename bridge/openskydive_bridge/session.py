@@ -21,6 +21,7 @@ from .preamble import with_preamble
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
 from .protocol import Command, Event, StepAnswer
+from . import voice_screen
 from .live_voice import PRIVATE_REFUSAL, LiveVoice, VoiceHands
 from .scope import OneApp, Scope
 from .hands_off import HandsOff
@@ -131,6 +132,8 @@ class Session:
             "voice_device_failed": self._device_failed,
             "private_mode": self._private_mode,
         }
+        # The overlay's switches for pictures to cloud voice (set_live_voice), off until it turns voice on with them.
+        self._voice_screen = self._voice_screen_idle = False
         self._private = False  # Private mode chosen since this bridge started (its scope is still the one it started with)
         self._voice_steers: list[tuple[str, str, asyncio.Future]] = []  # spoken changes handed to the app, not yet sent
         self.live: LiveVoice | None = live_voice(self._voice_hands(), emit) if live_voice is not None else None
@@ -300,6 +303,7 @@ class Session:
         """Cloud voice on or off. Only the overlay's own switch sends this: no remote action, MCP tool or
         voice intent can make the line, and Private mode refuses it."""
         if not command.on:
+            self._voice_screen = self._voice_screen_idle = False
             if self.live is not None:
                 await self.live.turn_off()
             else:
@@ -313,6 +317,8 @@ class Session:
         if refusal:
             self._emit(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": refusal}))
             return
+        self._voice_screen = command.fields.get("voice_screen") is True
+        self._voice_screen_idle = command.fields.get("voice_screen_idle") is True
         self.live.turn_on()
 
     def _voice_hands(self) -> VoiceHands:
@@ -369,16 +375,58 @@ class Session:
                 return "no task is running"
             return "a task is paused" if self._arbiter.paused else "a task is running"
 
+        def progress() -> str:
+            step = self._run.last_step if self._running() else None
+            if step is None:
+                return "no step yet" if self._running() else ""
+            n, title = step
+            return f"{n} step{'s' if n != 1 else ''} so far; the last one: {title}"
+
         return VoiceHands(
             running=self._running, status=status, pause=pause, resume=resume, stop=self._halt, steer=steer,
             soft_hold=soft_hold,
             release_soft_hold=release_soft_hold,
-            # The screen goes only for a task that runs and is not paused, never while one app is shared (Private mode).
-            # Not while the task is paused either (the hold while the user speaks is no pause: they may ask about it).
-            may_show=lambda: (self._running() and self._arbiter.holder in (None, VOICE_SOFT) and not self._private
-                              and not isinstance(self._scope, OneApp)),
+            # The screen goes only when the user turned it on with voice, for a task that runs and is not paused,
+            # never while one app is shared (Private mode). Not while the task is paused either (the hold while the
+            # user speaks is no pause: they may ask about it).
+            may_show=self._may_show_task,
             paused=lambda: self._running() and self._arbiter.holder == VOICE,
+            # With no task: only with its own switch, and never in Private mode or while one app is shared.
+            may_show_idle=self._may_show_idle,
+            picture=self._voice_picture,
+            progress=progress,
         )
+
+    def _every_app_shown(self) -> bool:
+        return not self._private and not isinstance(self._scope, OneApp)
+
+    def _may_show_task(self) -> bool:
+        return (self._voice_screen and self._running() and self._arbiter.holder in (None, VOICE_SOFT)
+                and self._every_app_shown())
+
+    def _may_show_idle(self) -> bool:
+        return self._voice_screen_idle and not self._running() and self._every_app_shown()
+
+    async def _voice_picture(self) -> bytes | None:
+        """The picture for a sentence (``voice_screen``): while a task runs, the newest one its model was given (of the
+        window it may see; no new capture); while none runs, one read of the screen through the driver. None when
+        neither may go now or there is none."""
+        if self._may_show_task():
+            pictures = getattr(self._agent, "pictures", None)
+            return pictures.take() if pictures is not None else None
+        if not self._may_show_idle():
+            return None
+        desktop = getattr(self._driving, "desktop", None)
+        if desktop is None:
+            return None
+        try:
+            result = await asyncio.wait_for(desktop.call(voice_screen.IDLE_TITLE, voice_screen.IDLE_CODE),
+                                            voice_screen.IDLE_TIMEOUT_S)
+        except Exception as error:  # noqa: BLE001 - no picture: the sentence goes without one
+            log.info("No picture for cloud voice: %s", type(error).__name__)
+            return None
+        # A task may have started, or Private mode been chosen, while the screen was read: then it does not go.
+        return voice_screen.picture_of_result(result) if self._may_show_idle() else None
 
     async def _set_mode(self, command: Command) -> None:
         self._mode = command.mode

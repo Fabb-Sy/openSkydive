@@ -115,7 +115,15 @@ export type AgentCommand =
   /** The core's answer to a `hands` busy: ok once the bar lets clicks through and Esc stops the task. */
   | { type: "hands_ready"; task: string; agreement: string; ok: boolean }
   /** Cloud voice on or off: only the panel's switch sends it. */
-  | { type: "set_live_voice"; voice_provider?: "qwen" | "gemini"; on: boolean };
+  | {
+      type: "set_live_voice";
+      voice_provider?: "qwen" | "gemini";
+      on: boolean;
+      /** One small picture of the task's window with each sentence spoken while a task runs. Off when absent. */
+      voice_screen?: boolean;
+      /** One small picture of the screen with each sentence spoken while no task runs. Off when absent. */
+      voice_screen_idle?: boolean;
+    };
 
 type FieldKind = "string" | "number" | "boolean";
 type EventType = AgentEvent["type"];

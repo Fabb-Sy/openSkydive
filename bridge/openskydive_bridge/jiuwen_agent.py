@@ -27,6 +27,7 @@ from typing import Any
 
 from .agent_choice import AGENT_VARIABLE, CHOICE, CLASSIC, DEFAULT_CHOICES, chosen  # noqa: F401 - used by __main__ and tests
 from .model_config import from_env
+from .voice_screen import LatestPicture
 from . import driver_patches
 from .confirmation import STEERED_NOTE
 from .openjiuwen_shapes import AgentFailed
@@ -108,6 +109,7 @@ class JiuwenAgent(RealAgent):
         self._log_folder = folder(env)
         self._run_log = RunLog.off()
         self._steering = Steering()
+        self.pictures = LatestPicture()  # the newest picture its model was given: what cloud voice may be shown
 
     def steer(self, text: str) -> bool:
         """A new instruction for the run going on: read at its next model call. False when none is going."""
@@ -271,13 +273,13 @@ class JiuwenAgent(RealAgent):
         return Assembled(deep, toolkit, lambda: self._run_log)
 
     def _rails(self, toolkit) -> list:
-        from .jiuwen_rails import HintRail, SteeringRail, TimingRail
+        from .jiuwen_rails import HintRail, PictureRail, SteeringRail, TimingRail
         from .jiuwen_tools import PlanRail
         from .real_agent import _list_apps_rail
 
         return [SteeringRail(self._steering), PlanRail(self._plans), _list_apps_rail(lambda: self._refresher),
                 _authorize_rail(self._gated, lambda: self._offers_watch, offers_plan=True), HintRail(toolkit),
-                TimingRail(lambda: self._run_log)]
+                PictureRail(self.pictures), TimingRail(lambda: self._run_log)]
 
     def _saw(self, text: str) -> None:
         """run_plan's own read: the Authorizer keeps its tree's labels, as it does a call's (gate.risky_element)."""

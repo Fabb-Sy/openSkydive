@@ -34,6 +34,7 @@ class Run:
         self._acted = False
         self._pointer = Pointer(screen)
         self._last_code = ""
+        self.last_step: tuple[int, str] | None = None  # the newest step shown: its number and title (cloud voice's progress)
         self._last_spot: tuple[float, float] | None = None
         self.ended = False
 
@@ -78,6 +79,8 @@ class Run:
         if kind in CALL_ENDED:
             self.keys.release()
         for event in self._mapper.map(kind, data):
+            if event.type == "step":
+                self.last_step = (event.fields.get("n", 0), event.fields.get("title", ""))
             self._emit(event)
             if event.type == "failed":
                 self.ended = True

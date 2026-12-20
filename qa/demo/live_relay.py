@@ -16,6 +16,11 @@ OpenRouter:
   - adds up each reply's cost from its usage (live_qwen.price) and closes every connection and refuses new ones
     once the total reaches CAP_USD (default 1.5).
 One line per connection and per billed reply in LOGFILE: time, event, usd, totals. No bodies, no headers, no key.
+
+QA only, with DEMO_RELAY_WORDS=<file> in the relay's environment: one line per picture sent up (its size), per text
+item sent up (the bridge's own status lines), per transcript of the user's speech and per finished reply (what the
+model said, the tool it called and its arguments), so a test run can be judged by what the voice session saw and
+answered. Never the key or headers; the file holds speech transcripts and the model's words.
 """
 from __future__ import annotations
 
@@ -38,11 +43,53 @@ class Relay:
         self.token, self.key, self.env, self.log, self.cap = token, key, env, log, cap
         self.region = env["DASHSCOPE_REGION"]
         self.spent = 0.0
+        self.words_file = os.environ.get("DEMO_RELAY_WORDS") or None
+        self.conns = 0
 
     def note(self, **rec) -> None:
         if self.log:
             with open(self.log, "a") as f:
                 f.write(json.dumps({"t": time.time(), **rec}) + "\n")
+
+    def words(self, **rec) -> None:
+        if self.words_file:
+            with open(self.words_file, "a") as f:
+                f.write(json.dumps({"t": time.time(), **rec}, ensure_ascii=False) + "\n")
+
+    def words_up(self, msg, cid: int) -> None:
+        if not self.words_file:
+            return
+        try:
+            event = json.loads(msg)
+        except ValueError:
+            return
+        kind = event.get("type")
+        if kind == "input_image_buffer.append":
+            self.words(conn=cid, ev="picture_up", b64_bytes=len(event.get("image", "")))
+        elif kind == "conversation.item.create" and (event.get("item") or {}).get("type") == "message":
+            parts = event["item"].get("content") or [{}]
+            self.words(conn=cid, ev="text_up", text=str(parts[0].get("text", ""))[:300])
+        elif kind == "input_audio_buffer.commit":
+            self.words(conn=cid, ev="commit_up")
+
+    def words_down(self, msg, cid: int) -> None:
+        if not self.words_file:
+            return
+        try:
+            event = json.loads(msg)
+        except ValueError:
+            return
+        kind = event.get("type")
+        if kind == "conversation.item.input_audio_transcription.completed":
+            self.words(conn=cid, ev="heard", text=event.get("transcript", ""))
+        elif kind == "response.audio_transcript.done":
+            self.words(conn=cid, ev="said", text=event.get("transcript", ""))
+        elif kind == "response.function_call_arguments.done":
+            self.words(conn=cid, ev="call", name=event.get("name"), args=event.get("arguments"))
+        elif kind == "response.done":
+            usage = (event.get("response") or {}).get("usage") or {}
+            self.words(conn=cid, ev="reply_done", input_tokens=usage.get("input_tokens"),
+                       details=usage.get("input_tokens_details"))
 
     async def serve(self, client) -> None:
         import websockets
@@ -60,10 +107,13 @@ class Relay:
         upstream = await websockets.connect(live_qwen.endpoint(self.env),
                                             additional_headers={"Authorization": "Bearer " + self.key},
                                             max_size=None, open_timeout=15)
-        self.note(ev="connected", model=live_qwen.MODEL)
+        self.conns += 1
+        cid = self.conns
+        self.note(ev="connected", model=live_qwen.MODEL, conn=cid)
 
         async def up():
             async for msg in client:
+                self.words_up(msg, cid)
                 await upstream.send(msg)
 
         async def down():
@@ -73,6 +123,7 @@ class Relay:
                     usage = (event.get("response") or {}).get("usage") if event.get("type") == "response.done" else None
                 except Exception:  # noqa: BLE001
                     usage = None
+                self.words_down(msg, cid)
                 if usage and "input_tokens" in usage and "output_tokens" in usage:
                     usd = live_qwen.price(usage, self.region)
                     self.spent += usd

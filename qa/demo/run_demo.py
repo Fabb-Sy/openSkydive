@@ -433,10 +433,20 @@ def voice_intent(bridge, intent: str, log: list, keep: list) -> dict | None:
 # What is said while the task runs (DEMO_VOICE_PLAN), and after which step: hold says wait.wav then go.wav; steer and
 # deictic say a change (steer.wav, deictic.wav) early, when it can still change the work; clarify says vague.wav ("点那个
 # 按钮"), which must be answered with a spoken question and a held task, then go.wav; interrupt asks status.wav while
-# the task runs and says wait.wav over the spoken answer, then go.wav (the cut is timed from the speech's onset).
+# the task runs and says wait.wav over the spoken answer, then go.wav (the cut is timed from the speech's onset); look
+# asks look.wav ("屏幕上这是什么？") before the task and status.wav while it runs, each answered aloud (the pictures and
+# progress cloud voice gets: DEMO_VOICE_SCREEN; what was answered is in the relay's word log, live_relay.py).
 # answer says vague2.wav ("用那个"), then, once asked which, answer.wav ("上面那个蓝色的圆点") and go.wav: the change the
 # task gets is both sentences (live_voice.joined); judged on whiteboard-blue.
-VOICE_PLANS = {"hold": 3, "steer": 1, "deictic": 1, "clarify": 3, "interrupt": 3, "answer": 1}
+VOICE_PLANS = {"hold": 3, "steer": 1, "deictic": 1, "clarify": 3, "interrupt": 3, "answer": 1, "look": 2}
+
+
+def voice_answered(bridge, log: list, kept: list | None = None) -> bool:
+    """A spoken answer came (its first audio within 20 s), and the events of the next 5 s are read past it."""
+    if voice_event(bridge, ("voice_audio",), 20, log, kept) is None:
+        return False
+    voice_event(bridge, (), 5, log, kept)
+    return True
 
 
 def voice_hold_and_go(bridge, folder: Path, log: list, kept: list, wav: str = "wait.wav") -> str:
@@ -480,6 +490,9 @@ def voice_turns(plan: str, bridge, folder: Path, log: list, kept: list) -> str:
             time.sleep(1.0)
         speak(bridge, folder / "go.wav", log)
         return "resumed" if voice_intent(bridge, "resume", log, kept) else "not resumed"
+    if plan == "look":
+        speak(bridge, folder / "status.wav", log)
+        return "answered" if voice_answered(bridge, log, kept) else "no spoken answer"
     if plan == "interrupt":
         speak(bridge, folder / "status.wav", log)
         first = voice_event(bridge, ("voice_audio",), 20, log, kept)
@@ -507,7 +520,10 @@ def cut_latency(log: list) -> dict | None:
 
 def voice_request(bridge, folder: Path, log: list) -> str:
     """Cloud voice turned on with Qwen, the request said, and the transcript the app would submit as the task."""
-    bridge.send({"type": "set_live_voice", "on": True, "voice_provider": "qwen"})
+    switch = {"type": "set_live_voice", "on": True, "voice_provider": "qwen"}
+    if os.environ.get("DEMO_VOICE_SCREEN"):  # the overlay's two picture switches for cloud voice (voice_screen.py)
+        switch.update(voice_screen=True, voice_screen_idle=True)
+    bridge.send(switch)
     deadline = time.time() + 90
     while True:  # "loading the local models" arrives first as a live_voice that is on; a refusal is one that is off
         ready = voice_event(bridge, ("voice_ready", "live_voice"), max(1.0, deadline - time.time()), log)
@@ -515,6 +531,9 @@ def voice_request(bridge, folder: Path, log: list) -> str:
             raise RuntimeError(f"Cloud voice did not turn on: {ready}")
         if ready.get("type") == "voice_ready":
             break
+    if os.environ.get("DEMO_VOICE_PLAN") == "look":  # asked with no task running: the idle picture's case
+        speak(bridge, folder / "look.wav", log)
+        log.append({"t": time.time(), "look_answered": voice_answered(bridge, log)})
     speak(bridge, folder / "request.wav", log)
     request = voice_event(bridge, ("voice_request",), 45, log)
     if not request or not request.get("text"):
@@ -613,7 +632,7 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
         steers = [e["ev"].get("text") for e in voice_log if "ev" in e and e["ev"].get("type") == "voice_steer"]
         if steers:
             rec["voice"]["steer_text"] = steers[-1]
-        ok = ok and voice_stage == ("steered" if plan in ("steer", "deictic") else "resumed")
+        ok = ok and voice_stage == {"steer": "steered", "deictic": "steered", "look": "answered"}.get(plan, "resumed")
         rec["ok"] = ok
         bridge.send({"type": "set_live_voice", "on": False})
     with open(out / f"{stamp(t0)}_{item}_r{n}.events.jsonl", "w") as f:

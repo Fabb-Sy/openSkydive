@@ -212,6 +212,14 @@ class VoiceHands:
     may_show: Callable[[], bool] = lambda: False
     # Whether voice paused the task (a pause it may resume; not the hold while the user speaks): the model is told.
     paused: Callable[[], bool] = lambda: False
+    # Whether the screen may go to the model with a sentence spoken while no task runs: the user's own switch for it,
+    # every app shared, not Private mode (``voice_screen``).
+    may_show_idle: Callable[[], bool] = lambda: False
+    # The picture for this sentence, small (``voice_screen``), or None: taken at speech onset, sent at most once,
+    # only once the sentence is the model's. None here: no picture ever.
+    picture: Callable[[], Awaitable[bytes | None]] | None = None
+    # One line on the running task's progress (its step count and last step), "" when none: the model is told.
+    progress: Callable[[], str] = lambda: ""
 
 
 @dataclass
@@ -233,6 +241,8 @@ class _Turn:
     task_epoch: int = 0  # the task it was said in (``LiveVoice.forget``): its reply never acts on a later one
     asking: bool = False  # it was too vague: the model was asked to say a question, in a reply of its own (``which_one``)
     asked: bool = False  # it was too vague (``which_one``): a running task stays held
+    picture: asyncio.Task | None = None  # the picture taken at speech onset (``VoiceHands.picture``)
+    framed: bool = False  # its picture went to the model (at most one a sentence)
 
 
 class Ledger:
@@ -565,6 +575,7 @@ class LiveVoice:
         self._emit(Event("voice_cut"))
         turn.held = self._hands.soft_hold()  # first, before anything is connected or sent
         turn.started = self._speech_started
+        self._take_picture(turn)
         spotter = self._ready_spotter()
         if spotter is None and self._require_local:
             if self._spotter_factory is None:  # it failed to load: nothing goes to the cloud without it
@@ -623,6 +634,7 @@ class LiveVoice:
         for piece in buffer:
             if not await self._send(self._backend.audio, piece):
                 return
+        await self._offer_picture(turn)
 
     async def _send(self, call: Callable[..., Awaitable[None]], *args) -> bool:
         """One send to the model; False when the connection failed. Then it is closed, and only that: a sentence
@@ -664,7 +676,8 @@ class LiveVoice:
             self._checked = self._clock()
             if await self._would_pass_cap():
                 return
-        await self._send(self._backend.audio, pcm16_16k)
+        if await self._send(self._backend.audio, pcm16_16k):
+            await self._offer_picture(turn)
 
     async def _would_pass_cap(self) -> bool:
         """Turns voice off when the next reply, judged by the last (twice it, to be safe), would pass the cap."""
@@ -717,6 +730,7 @@ class LiveVoice:
     async def _finish_speech(self, turn: _Turn) -> None:
         if turn.local:
             await self._hand_over(turn)  # a failure here closes the connection: the turn ends below, with no reply
+        await self._offer_picture(turn)  # taken by now, or this sentence goes without one: its end does not wait
         turn.spoken = True
         if self._backend is not None:
             # Owed a reply before it is asked for: a reply may come before speech_end returns. A failure closes the
@@ -750,10 +764,42 @@ class LiveVoice:
                 self._say_state()
             await self._turn_done()
 
+    def _take_picture(self, turn: _Turn) -> None:
+        """At speech onset: the picture this sentence may carry, taken on this machine (nothing is sent here). Only
+        when the session would let it go now, so no read is made for a sentence that could never carry one."""
+        if self._hands.picture is None or not (self._hands.may_show() or self._hands.may_show_idle()):
+            return
+
+        async def take() -> bytes | None:
+            try:
+                return await self._hands.picture()
+            except Exception as error:  # noqa: BLE001 - no picture is never a failed sentence
+                self._mark("live_picture_failed", turn=turn.n, error=type(error).__name__)
+                return None
+
+        turn.picture = asyncio.create_task(take())
+
+    async def _offer_picture(self, turn: _Turn) -> None:
+        """Sends the sentence's picture once it is taken, while the model has this sentence's audio and it goes on:
+        never for a sentence kept on this machine (a short command), never after its end, at most once."""
+        task = turn.picture
+        if (task is None or not task.done() or turn.framed or turn.local or turn.withheld or turn.spoken
+                or self._turn is not turn or self._backend is None):
+            return
+        turn.framed = True
+        jpeg = None if task.cancelled() else task.result()
+        if not jpeg:
+            return
+        sent_before = self._last_frame
+        await self._send(self.frame, jpeg)
+        if self._last_frame != sent_before:
+            self._mark("live_picture", turn=turn.n, bytes=len(jpeg), task=self._hands.running())
+
     async def frame(self, jpeg: bytes) -> None:
         """Only a changed screen goes, only while connected (no connection is opened for a frame), and only while
-        the session lets the screen be shown: a task runs and Private mode is off (``VoiceHands.may_show``)."""
-        if not self.on or self._backend is None or not self._hands.may_show():
+        the session lets the screen be shown: a task runs and Private mode is off (``VoiceHands.may_show``), or no
+        task runs and the user turned that on (``VoiceHands.may_show_idle``)."""
+        if not self.on or self._backend is None or not (self._hands.may_show() or self._hands.may_show_idle()):
             return
         accepts = getattr(self._backend, "accepts_frame", None)
         if accepts is not None and not accepts():
@@ -781,6 +827,9 @@ class LiveVoice:
                 if bind_state is not None:
                     bind_state(self._hands.running, self._hands.paused,
                                lambda: self._vague is not None and self._vague[1] == self._task_epoch)
+                bind_progress = getattr(backend, "bind_progress", None)
+                if bind_progress is not None:
+                    bind_progress(self._hands.progress)
                 await backend.open(INSTRUCTIONS, TOOLS, lambda event, source=backend: self._on_event(source, event))
                 if self._on_epoch != epoch:  # turned off while it connected: it goes, told nothing
                     await self._quietly_close(backend)

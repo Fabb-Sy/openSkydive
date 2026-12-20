@@ -35,6 +35,10 @@ _REQUIRED: Mapping[str, Mapping[str, tuple]] = {
 # Fields the core may add to a request; a line that has one must have it in this shape.
 _OPTIONAL: Mapping[str, Callable[[object], bool]] = {
     "voice_provider": lambda value: value in ("gemini", "qwen"),
+    # set_live_voice, from the overlay's own switch only: a picture of the task's window with a sentence spoken while a
+    # task runs (voice_screen), and of the screen with a sentence spoken while none runs (voice_screen_idle). Off when absent.
+    "voice_screen": lambda value: isinstance(value, bool),
+    "voice_screen_idle": lambda value: isinstance(value, bool),
     "notes": is_app_notes,
     "front_app": lambda value: isinstance(value, str),
     "ui": lambda value: isinstance(value, list) and all(isinstance(item, str) for item in value),

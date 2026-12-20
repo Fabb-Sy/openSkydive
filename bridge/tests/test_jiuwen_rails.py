@@ -92,3 +92,29 @@ async def test_screenshots_the_history_no_longer_holds_are_forgotten_between_tur
     await rail.before_invoke(_ctx(None))
     await rail.before_model_call(_ctx(Context([UserMessage(content="task")])))
     assert rail._hints._image_scopes == {}
+
+
+async def test_the_picture_rail_keeps_the_newest_picture_and_changes_nothing():
+    import base64
+    import io
+
+    from PIL import Image
+
+    from openskydive_bridge.jiuwen_rails import PictureRail
+    from openskydive_bridge.voice_screen import LatestPicture
+
+    out = io.BytesIO()
+    Image.new("RGB", (800, 600), (0, 0, 255)).save(out, "PNG")
+    url = "data:image/png;base64," + base64.b64encode(out.getvalue()).decode()
+    messages = [UserMessage(content="task"),
+                ToolMessage(content=[{"type": "text", "text": "window"}, {"type": "image_url", "image_url": {"url": url}}],
+                            tool_call_id="t0")]
+    context = Context(messages)
+    latest = LatestPicture()
+    rail = PictureRail(latest)
+    await rail.before_invoke(_ctx(context))
+    await rail.before_model_call(_ctx(context))
+    assert context.writes == 0
+    assert Image.open(io.BytesIO(latest.take())).size == (480, 360)
+    await rail.after_invoke(_ctx(context))
+    assert latest.take() is None
