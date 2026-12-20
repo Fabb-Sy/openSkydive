@@ -1,7 +1,10 @@
 """The Qwen brain as the person's choice: the app sets OPENSKYDIVE_BRAIN from Settings, Private mode never runs it,
 and each run tells the panel which model it asks."""
 
+import asyncio
+
 from openskydive_bridge import __main__ as bridge_main
+from openskydive_bridge import session as session_module
 from openskydive_bridge import live_qwen
 from openskydive_bridge.fake_agent import DEMO_SCRIPT, FakeAgent
 from openskydive_bridge.session import Session
@@ -65,5 +68,49 @@ async def test_no_label_without_a_model():
     try:
         await session.handle(command("start", task="t1", text="Export this report", mode="dry"))
         assert "task_model" not in [e.type for e in events]
+    finally:
+        await session.close()
+
+
+class _Waits:
+    """An agent whose run waits until it is cancelled, as a model call in flight does."""
+
+    async def run(self, query, conversation_id, emit, authorize):
+        await asyncio.Event().wait()
+
+    async def close(self):
+        return None
+
+
+def _session(events, brain):
+    return Session(_Waits(), events.append, scope=EveryApp(), confirm=False,
+                   task_model=(live_qwen.MODEL, brain))
+
+
+async def test_private_mode_during_a_brain_task_ends_it_at_once_and_no_later_run_asks_the_brain():
+    events = []
+    session = _session(events, brain=True)
+    try:
+        await session.handle(command("start", task="t1", text="Export this report", mode="act"))
+        await session.handle(command("private_mode", on=True))
+        failed = [e for e in events if e.type == "failed"]
+        assert [dict(f.fields)["reason"] for f in failed] == [session_module.BRAIN_PRIVATE]
+        assert not session._running()
+        await session.handle(command("start", task="t2", text="Again", mode="act"))
+        second = [e for e in events if e.type == "failed" and e.fields["task"] == "t2"]
+        assert second and second[0].fields["reason"] == session_module.BRAIN_PRIVATE
+        assert [e.type for e in events if e.fields.get("task") == "t2"] == ["failed"]
+    finally:
+        await session.close()
+
+
+async def test_private_mode_leaves_a_task_of_the_configured_model_running():
+    events = []
+    session = _session(events, brain=False)
+    try:
+        await session.handle(command("start", task="t1", text="Export this report", mode="act"))
+        await session.handle(command("private_mode", on=True))
+        assert session._running()
+        assert "failed" not in [e.type for e in events]
     finally:
         await session.close()

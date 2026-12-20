@@ -27,6 +27,8 @@ from .scope import OneApp, Scope
 from .hands_off import HandsOff
 from .run import CALL_ENDED, Run, sends_input
 
+BRAIN_PRIVATE = "Private mode is on, so the Qwen brain stopped. Run the task again: your own model runs it."
+
 log = logging.getLogger(__name__)
 
 WATCH_EVERY = 0.25  # how often to look for your mouse and keyboard while the agent works
@@ -95,6 +97,7 @@ class Session:
     ):
         self._agent = agent
         self._task_model = task_model
+        self._brain_stopped = False  # Private mode came on while this bridge's agent is the Qwen brain
         self._scope = scope
         self._app_is_gone = False
         self._on_app_gone = on_app_gone
@@ -296,10 +299,17 @@ class Session:
             await self.live.turn_off("Cloud voice stopped. Allow Microphone in System Settings → Privacy & Security, check audio devices, then turn Cloud voice on again.")
 
     async def _private_mode(self, command: Command) -> None:
-        """The app's core says Private mode was chosen or left while this bridge runs: cloud voice goes off at once."""
+        """The app's core says Private mode was chosen or left while this bridge runs: cloud voice goes off at once,
+        and so does the Qwen brain. Its run ends now with why, and this bridge asks it nothing more (the core starts
+        another bridge, without the brain, for the next task)."""
         self._private = command.on
         if command.on and self.live is not None and self.live.on:
             await self.live.turn_off(PRIVATE_REFUSAL)
+        if command.on and self._task_model is not None and self._task_model[1]:
+            self._brain_stopped = True
+            if self._running() and self._driver is None:
+                self._run.failed(RuntimeError(BRAIN_PRIVATE))
+                await self._halt()
 
     async def _set_live_voice(self, command: Command) -> None:
         """Cloud voice on or off. Only the overlay's own switch sends this: no remote action, MCP tool or
@@ -483,6 +493,9 @@ class Session:
             self.live.forget()  # a reply to words said before this task never acts on it, also if the last one never ran
         if self._app_is_gone:
             return  # nobody would see the run: it does not begin
+        if self._brain_stopped and not isinstance(agent, Driver):
+            self._emit(Event("failed", {"task": task, "reason": BRAIN_PRIVATE, "detail": "nothing changed"}))
+            return
         self._driver = agent if isinstance(agent, Driver) else None
         run = Run(task, self._emit, self._keys_timeout, screen=self._screen, hands_timeout=self._hands_timeout)
         self._arbiter.begin(run.say, on_resume=self._resumed, steer=getattr(agent, "steer", None))

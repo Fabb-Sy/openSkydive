@@ -42,6 +42,7 @@ pub enum TaskModel {
 pub struct Settings {
     pub model: ModelRef,
     /// Off (`Configured`) until the person picks the Qwen brain here; never in effect in Private mode (`brain`).
+    #[serde(deserialize_with = "task_model_or_configured")]
     pub task_model: TaskModel,
     pub appearance: Appearance,
     pub default_view: View,
@@ -63,6 +64,13 @@ pub struct Settings {
     pub show_shortcut_hints: bool,
     /// Ask GitHub once a day whether a newer release exists.
     pub check_updates: bool,
+}
+
+/// A task model this version does not know (a file from a newer one) reads as `Configured`, and the rest of the
+/// file is kept: it never resets the other settings, Private mode among them.
+fn task_model_or_configured<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<TaskModel, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 pub trait SettingsStore: Send + Sync {
@@ -369,6 +377,11 @@ mod tests {
         assert_eq!(store.load(), chosen);
         fs::write(&store.path, r#"{"micOn": false}"#).unwrap();
         assert_eq!(store.load().task_model, TaskModel::Configured);
+        // A value from a newer version is the configured model, and the rest of the file is kept.
+        fs::write(&store.path, r#"{"privateMode": true, "taskModel": "some-later-brain"}"#).unwrap();
+        let later = store.load();
+        assert_eq!(later.task_model, TaskModel::Configured);
+        assert!(later.private_mode);
     }
 
     #[test]
