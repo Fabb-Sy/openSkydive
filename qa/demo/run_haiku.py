@@ -26,7 +26,7 @@ MODEL = "anthropic/claude-haiku-5.5"
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--item", choices=("calc", "form", "inbox", "export", "whiteboard"), required=True)
+    ap.add_argument("--item", choices=tuple(run_demo.ITEMS), required=True)
     ap.add_argument("--seed", default="12")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
@@ -54,6 +54,7 @@ def main() -> int:
     rec = json.loads((out / "runs.jsonl").read_text().splitlines()[-1]) if (out / "runs.jsonl").exists() else {}
     calls = [json.loads(s) for s in (out / "proxy.jsonl").read_text().splitlines()] if (out / "proxy.jsonl").exists() else []
     summary = {k: rec.get(k) for k in ("item", "seed", "ok", "valid", "oracle_ok", "wall_s", "ending", "asked", "paused")}
+    summary.update(run_demo.claim_check(run_demo.ITEMS[a.item], rec) if rec else {})
     summary.update(model_calls=len(calls), usd=round(sum(float((c.get("usage") or {}).get("cost") or 0) for c in calls), 4),
                    model_ok=all(c.get("model_ok") for c in calls), worker_rc=r.returncode)
     (out / "summary.json").write_text(json.dumps(summary, indent=1))

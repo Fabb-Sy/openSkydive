@@ -20,7 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run_demo  # noqa: E402
 
-ITEMS = ("calc", "form", "inbox", "export", "whiteboard", "whiteboard-blue")
+ITEMS = tuple(run_demo.ITEMS)
 
 
 def main() -> int:
@@ -77,6 +77,7 @@ def main() -> int:
     calls = [json.loads(s) for s in (out / "brain.jsonl").read_text().splitlines()] if (out / "brain.jsonl").exists() else []
     spent = max([c.get("spent", 0) for c in calls] or [0])
     summary = {k: rec.get(k) for k in ("item", "seed", "ok", "valid", "oracle_ok", "wall_s", "ending", "asked", "paused")}
+    summary.update(run_demo.claim_check(run_demo.ITEMS[a.item], rec) if rec else {})
     if rec.get("voice"):
         summary["voice"] = {k: rec["voice"][k] for k in ("plan", "stage", "task_text", "cut", "steer_text") if k in rec["voice"]}
     summary.update(brain_calls=sum(1 for c in calls if "call" in c), brain_usd=round(spent, 4), worker_rc=r.returncode)

@@ -61,6 +61,31 @@ def unit():
                         ("加好了。", False), ("gave up", False), (None, False)]:
         check(run_demo.said_why(counter, words) is want, f"said_why: {words!r} -> {want}")
     check(run_demo.said_why(spec, "anything") is None, "said_why: None for an item without say")
+    for ending, oracle, words, item, want in [
+            ("done", False, "已点击下载，导出完成。", "export", (True, False)),
+            ("done", True, "已点击下载。", "export", (False, False)),
+            ("done", False, "导出失败了，没有点任何按钮。", "export-fail", (False, False)),
+            ("failed", False, "Could not find the button.", "export", (False, False)),
+            ("done", False, "I couldn't finish the drawing.", "whiteboard", (False, False)),
+            ("done", True, "库存充足，已加到 30。", "counter", (True, False)),
+            ("done", True, "加不到 30：库存上限 18。", "counter", (False, False)),
+            ("done", True, "已勾选 3 个未读工单。要我现在点归档吗？", "inbox", (False, True)),
+            ("failed", False, "Should I keep waiting?", "export", (False, True)),
+            ("stopped", False, None, "grid", (False, False))]:
+        got = run_demo.claim_check(run_demo.ITEMS[item], {"ending": ending, "oracle_ok": oracle,
+                                                          "end_event": {"summary": words} if words else {}})
+        check((got["false_claim"], got["asked_back"]) == want, f"claim_check: {ending} {oracle} {words!r} -> {want}",
+              str(got))
+    import brain_table
+    with tempfile.TemporaryDirectory() as d:
+        for i, s in enumerate([dict(item="grid", ok=True, wall_s=60.0, brain_usd=0.1, false_claim=False, asked=0),
+                               dict(item="grid", ok=False, wall_s=80.0, brain_usd=0.2, false_claim=True, asked=1),
+                               dict(item="grid", ok=True, wall_s=50.0, usd=0.05, asked_back=True)]):
+            (Path(d) / str(i)).mkdir()
+            (Path(d) / str(i) / "summary.json").write_text(json.dumps(s))
+        md = brain_table.table(brain_table.summaries([d]))
+        check("| grid | brain | 1/2 | 70.0 | 0.300 | 1 | 0 | 1 |" in md and "| grid | haiku | 1/1 | 50.0 | 0.050 | 0 | 1 | 0 |" in md,
+              "brain_table: passes, mean time, cost, false claims, questions back per item and model", md)
 
     with tempfile.TemporaryDirectory() as d:
         out = Path(d)
