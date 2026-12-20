@@ -6,7 +6,7 @@ import struct
 
 import pytest
 
-from openskydive_bridge import live_brain
+from openskydive_bridge import live_brain, live_qwen
 
 SYSTEM = {"role": "system", "content": "You are the jiuwen agent (a long prompt the brain does not send)."}
 TOOLS = [{"type": "function", "function": {"name": n, "description": "", "parameters": {"type": "object"}}}
@@ -114,7 +114,7 @@ def test_actions_become_computer_use_code_on_one_app_ending_with_a_read():
     assert "app.drag(app.point((0, 0), window=0), app.point((1000, 500), window=0), window=0)" in \
         ask(b, history).calls[0]["args"]["code"]
     history += result("c4", "ok", pic)
-    assert 'app.scroll("down", at=app.point((500, 250), window=0), pages=3)' in ask(b, history).calls[0]["args"]["code"]
+    assert 'app.scroll("down", at=app.point((500, 250), window=0), pages=0.6)' in ask(b, history).calls[0]["args"]["code"]
     history += result("c5", "ok", pic)
     assert 'app.press_key("Return")' in ask(b, history).calls[0]["args"]["code"]
 
@@ -211,9 +211,9 @@ def test_choice_and_relay_address_are_checked():
     assert live_brain.chosen({"OPENSKYDIVE_BRAIN": "qwen-omni"}) and not live_brain.chosen({})
     with pytest.raises(ValueError):
         live_brain.chosen({"OPENSKYDIVE_BRAIN": "gemini-live"})
-    assert live_brain.brain_url({"OPENSKYDIVE_BRAIN_URL": "ws://127.0.0.1:18521/api-ws/v1/realtime?model=m"})
+    assert live_qwen.address({"OPENSKYDIVE_QWEN_URL": "ws://127.0.0.1:18521/api-ws/v1/realtime?model=m"})
     with pytest.raises(ValueError):
-        live_brain.brain_url({"OPENSKYDIVE_BRAIN_URL": "wss://example.com/api-ws/v1/realtime?model=m"})
+        live_qwen.address({"OPENSKYDIVE_QWEN_URL": "wss://example.com/api-ws/v1/realtime?model=m"})
 
 
 def test_picture_size_reads_png_and_jpeg_headers():
@@ -261,14 +261,6 @@ def test_an_app_without_a_window_is_refused_once_then_allowed():
     assert "computer.app(2)" in ask(b, history).calls[0]["args"]["code"]
 
 
-def test_the_first_finish_after_acting_is_asked_to_check_once():
-    b = brain([[act(1, "apps")], [act(2, "finish", answer="early")], [act(3, "finish", answer="Done")]])
-    history = [SYSTEM, {"role": "user", "content": "Task"}]
-    ask(b, history)
-    reply = ask(b, history + result("c1", "apps"))
-    assert ("output", "c2", live_brain.CHECK) in sent() and reply.text == "Done"
-
-
 def test_the_drivers_unconfirmed_paragraph_is_shortened():
     text = "OUTCOME: unconfirmed - the input may already have been delivered; never repeat.\n\nWindow 0: x"
     assert live_brain.slim(text).splitlines()[0] == "Sent. The picture below shows the window after it."
@@ -306,3 +298,22 @@ def test_before_reopening_the_model_writes_a_note_that_the_new_connection_gets()
 def preamble_act():
     from openskydive_bridge import preamble
     return preamble.mode_preamble("act") + "\n\n"
+
+
+def test_the_first_finish_after_acting_is_asked_once_whether_the_list_ended():
+    b = brain([[act(1, "apps")], [act(2, "finish", answer="early")], [act(3, "finish", answer="Done")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    reply = ask(b, history + result("c1", "apps"))
+    assert ("output", "c2", live_brain.ENDS) in sent() and reply.text == "Done"
+
+
+def test_a_scroll_that_moves_nothing_is_said_to_be_the_end():
+    pic = png(10, 10)
+    b = brain([[act(1, "look", app=1)], [act(2, "scroll", app=1, title="Down", direction="down")], [act(3, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    ask(b, history)
+    ask(b, history + result("c2", "w", pic))
+    assert sent()[-2:] == [("text", live_brain.UNMOVED), ("reply",)]

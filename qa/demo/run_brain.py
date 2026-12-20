@@ -1,6 +1,6 @@
 """One demo item on a private Linux Xvfb with the realtime brain (Qwen Omni realtime as the jiuwen agent's model).
 
-  DASHSCOPE_API_KEY=<relay token> OPENSKYDIVE_BRAIN_URL=ws://127.0.0.1:R/api-ws/v1/realtime?model=... \
+  DASHSCOPE_API_KEY=<relay token> OPENSKYDIVE_QWEN_URL=ws://127.0.0.1:R/api-ws/v1/realtime?model=... \
     bridge/.venv/bin/python qa/demo/run_brain.py --item calc --seed 12 --out DIR
 
 Run inside the same private X server, D-Bus session and desktop menu as run_cassettes.py (see qa/demo/README.md,
@@ -32,13 +32,16 @@ def main() -> int:
     ap.add_argument("--cap", default="0.5", help="the brain's own spending cap for this run, in dollars")
     ap.add_argument("--local", action="store_true", help="offer the local model's tools (locate, watch_and_click), "
                     "as the jiuwen+local configuration does; the weights come from HF_HOME, offline")
+    ap.add_argument("--voice", help="a folder with request.wav, wait.wav and go.wav (16 kHz mono): the task is said "
+                    "to Cloud voice (Qwen, through the same relay), then held and resumed by voice while it runs; needs "
+                    "OPENSKYDIVE_VAD_MODEL and OPENSKYDIVE_VOICE_MODEL (the local models) and sherpa-onnx")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=False)
     token = os.environ.get("DASHSCOPE_API_KEY", "")
-    url = os.environ.get("OPENSKYDIVE_BRAIN_URL", "")
+    url = os.environ.get("OPENSKYDIVE_QWEN_URL", "")
     if not token or not url.startswith("ws://127.0.0.1:"):
-        raise SystemExit("needs the relay token and a loopback OPENSKYDIVE_BRAIN_URL")
+        raise SystemExit("needs the relay token and a loopback OPENSKYDIVE_QWEN_URL")
     # The agent's provider settings are unused with the brain on; a throwaway value stands in for their key.
     os.environ[run_demo.KEY_VARIABLE] = secrets.token_hex(16)
     env = run_demo.agent_env("jiuwen+local" if a.local else "jiuwen", "anthropic/claude-haiku-5.5", 9, run_demo.REPO)
@@ -56,9 +59,12 @@ def main() -> int:
     calc = Path("/usr/share/applications/org.gnome.Calculator.desktop")
     (data / "applications" / calc.name).symlink_to(calc)
     env.update(XDG_DATA_DIRS=str(data), XDG_DATA_HOME=str(out / "user-data"), DEMO_PRIVATE_XVFB="1",
-               OPENSKYDIVE_RUN_LOGS="off", OPENSKYDIVE_BRAIN="qwen-omni", OPENSKYDIVE_BRAIN_URL=url,
+               OPENSKYDIVE_RUN_LOGS="off", OPENSKYDIVE_BRAIN="qwen-omni", OPENSKYDIVE_QWEN_URL=url,
                DASHSCOPE_API_KEY=token, DASHSCOPE_REGION=os.environ.get("DASHSCOPE_REGION", "cn-beijing"), OPENSKYDIVE_BRAIN_LOG=str(out / "brain.jsonl"), OPENSKYDIVE_BRAIN_CAP_USD=a.cap,
                OPENSKYDIVE_BRAIN_TRACE=str(out / "trace.jsonl"))
+    if a.voice:  # the voice session reaches the workspace through the relay too; the ID only has to look valid
+        env.update(DEMO_VOICE=str(Path(a.voice).resolve()), DASHSCOPE_WORKSPACE_ID="relay",
+                   **{k: os.environ[k] for k in ("OPENSKYDIVE_VAD_MODEL", "OPENSKYDIVE_VOICE_MODEL") if k in os.environ})
     r = subprocess.run([sys.executable, str(run_demo.HERE / "run_demo.py"), "--worker", "--agent", "jiuwen",
                         "--items", a.item, "--runs", "0", "--seeds", a.seed, "--out", str(out)],
                        cwd=run_demo.REPO / "bridge", env=env)
@@ -67,6 +73,8 @@ def main() -> int:
     calls = [json.loads(s) for s in (out / "brain.jsonl").read_text().splitlines()] if (out / "brain.jsonl").exists() else []
     spent = max([c.get("spent", 0) for c in calls] or [0])
     summary = {k: rec.get(k) for k in ("item", "seed", "ok", "valid", "oracle_ok", "wall_s", "ending", "asked", "paused")}
+    if rec.get("voice"):
+        summary["voice"] = {k: rec["voice"][k] for k in ("stage", "task_text")}
     summary.update(brain_calls=sum(1 for c in calls if "call" in c), brain_usd=round(spent, 4), worker_rc=r.returncode)
     (out / "summary.json").write_text(json.dumps(summary, indent=1))
     print(json.dumps(summary), flush=True)

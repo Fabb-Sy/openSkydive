@@ -359,6 +359,77 @@ def model_check(log: Path, t0: float, t1: float) -> str | None:
             f"served by {c.get('served_by')!r}" + (f", {c['refused']}" if c.get("refused") else ""))
 
 
+VOICE_FRAME = 640  # bytes of one voice_pcm command: 320 mono 16-bit samples, 20 ms at 16 kHz
+
+
+def speak(bridge, wav: Path, log: list) -> None:
+    """A recording said into Cloud voice as the app's microphone would send it: 20 ms frames in real time, then a
+    second of quiet so the local detector hears the sentence end."""
+    import base64
+    import wave
+
+    with wave.open(str(wav)) as w:
+        if (w.getframerate(), w.getnchannels(), w.getsampwidth()) != (16000, 1, 2):
+            raise SystemExit(f"{wav}: needs 16 kHz mono 16-bit")
+        pcm = w.readframes(w.getnframes())
+    pcm = bytes(VOICE_FRAME * 10) + pcm + bytes(VOICE_FRAME * 50)
+    log.append({"t": time.time(), "said": wav.name})
+    start = time.monotonic()
+    for i in range(0, len(pcm) - VOICE_FRAME + 1, VOICE_FRAME):
+        bridge.send({"type": "voice_pcm", "pcm": base64.b64encode(pcm[i:i + VOICE_FRAME]).decode()})
+        delay = start + (i // VOICE_FRAME + 1) * 0.02 - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+
+
+def voice_event(bridge, kinds: tuple[str, ...], seconds: float, log: list, keep: list | None = None) -> dict | None:
+    """The next voice event of these kinds; every event read meanwhile is logged (and kept for the run if asked)."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        try:
+            t, line = bridge.q.get(timeout=max(0.05, deadline - time.time()))
+        except queue.Empty:
+            break
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        if ev.get("type", "").startswith(("voice", "live_voice")) or ev.get("type") in ("paused", "resumed"):
+            log.append({"t": t, "ev": {k: v for k, v in ev.items() if k != "pcm"}})
+        if keep is not None:
+            keep.append((t, line))
+        if ev.get("type") in kinds:
+            return ev
+    return None
+
+
+def voice_intent(bridge, intent: str, log: list, keep: list) -> dict | None:
+    """The voice intent the sentence just said was taken as, if it was this one and done, within 20 s."""
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        ev = voice_event(bridge, ("voice_intent",), deadline - time.time(), log, keep)
+        if ev is None:
+            return None
+        if ev.get("done") is not False:
+            return ev if ev.get("intent") == intent else None
+    return None
+
+
+def voice_request(bridge, folder: Path, log: list) -> str:
+    """Cloud voice turned on with Qwen, the request said, and the transcript the app would submit as the task."""
+    bridge.send({"type": "set_live_voice", "on": True, "voice_provider": "qwen"})
+    ready = voice_event(bridge, ("voice_ready", "live_voice"), 60, log)
+    if not ready or (ready.get("type") == "live_voice" and ready.get("reason")):
+        raise RuntimeError(f"Cloud voice did not turn on: {ready}")
+    speak(bridge, folder / "request.wav", log)
+    request = voice_event(bridge, ("voice_request",), 45, log)
+    if not request or not request.get("text"):
+        raise RuntimeError("Cloud voice gave no request")
+    return request["text"]
+
+
 def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> dict:
     spec = ITEMS[item]
     task = MODULE[spec["page"]]
@@ -385,6 +456,12 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
     if ui:  # jiuwen+local: say this client can show the area mode's question with its picture
         start["ui"] = WATCH["ui"]
     hands = []
+    voice_dir = Path(os.environ["DEMO_VOICE"]) if os.environ.get("DEMO_VOICE") else None
+    voice_log: list = []
+    voice_stage = "off"
+    if voice_dir:  # Cloud voice: the task is what the user said, then "wait" and "go on" while it runs
+        start["text"] = voice_request(bridge, voice_dir, voice_log)
+        voice_stage = "requested"
     bridge.send(start)
     deadline = t0 + spec["timeout"]
     while not events or events[-1]["ev"].get("type") not in bt.ENDINGS:
@@ -404,6 +481,25 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
         if not isinstance(ev, dict) or not bt.belongs(ev, tag):
             continue
         events.append({"t": t, "ev": ev})
+        if voice_dir and voice_stage == "requested" and ev.get("type") == "step" and (ev.get("n") or 0) >= 3:
+            voice_stage = "waiting"
+            speak(bridge, voice_dir / "wait.wav", voice_log)
+            kept: list = []
+            held = voice_intent(bridge, "pause", voice_log, kept)
+            for item_ in kept:
+                bridge.q.put(item_)
+            voice_stage = "held" if held else "not held"
+            if held:
+                time.sleep(2.0)
+                speak(bridge, voice_dir / "go.wav", voice_log)
+                kept = []
+                resumed = voice_intent(bridge, "resume", voice_log, kept)
+                for item_ in kept:
+                    bridge.q.put(item_)
+                voice_stage = "resumed" if resumed else "not resumed"
+            continue
+        if voice_dir and ev.get("type") in ("paused", "resumed"):
+            continue  # the voice turns above handle their own hold and resume
         if ev.get("type") == "hands" and ev.get("state") == "busy":
             # The area mode's "step the bar aside": there is no overlay bar here (the bridge is this script's own),
             # so nothing covers the window; answered at once, as the protocol asks, within the bridge's 1 s.
@@ -428,6 +524,11 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
            "end_event": events[-1]["ev"], "n_events": len(events), "reset_ok": reset_ok, "paused": paused,
            "confirm": confirm, "asked": len(questions), "questions": questions, "oracle_ok": bool(page.get("ok")),
            "ok": ok, "valid": valid, "said_why": why, "ax_check": ax, "page": page, "ui": start.get("ui"), "hands": hands}
+    if voice_dir:
+        rec["voice"] = {"stage": voice_stage, "task_text": start["text"], "log": voice_log}
+        ok = ok and voice_stage == "resumed"
+        rec["ok"] = ok
+        bridge.send({"type": "set_live_voice", "on": False})
     with open(out / f"{stamp(t0)}_{item}_r{n}.events.jsonl", "w") as f:
         for e in events:
             f.write(json.dumps(e, ensure_ascii=False) + "\n")

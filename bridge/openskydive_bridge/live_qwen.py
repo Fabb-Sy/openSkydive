@@ -20,6 +20,19 @@ def endpoint(env):
     return f"wss://{workspace}.{region}.maas.aliyuncs.com/api-ws/v1/realtime?model={MODEL}"
 
 
+RELAY_VARIABLE = "OPENSKYDIVE_QWEN_URL"  # QA: a loopback relay (ws://127.0.0.1:PORT/api-ws/...), nothing else
+
+
+def address(env):
+    """The workspace's realtime address, or a loopback relay for tests on another machine; any other is refused."""
+    url = (env.get(RELAY_VARIABLE) or "").strip()
+    if not url:
+        return endpoint(env)
+    if not re.fullmatch(r"ws://127\.0\.0\.1:\d{2,5}/api-ws/v1/realtime\?model=[a-z0-9.-]+", url):
+        raise ValueError(f"{RELAY_VARIABLE} must be a ws://127.0.0.1 realtime address")
+    return url
+
+
 def price(usage, region):
     # USD per million tokens, international Model Studio price list (2026-12-20).
     rates = PRICES[region]
@@ -64,7 +77,7 @@ class QwenLive:
         key = self.env.get("DASHSCOPE_API_KEY", "").strip()
         if not key:
             raise ValueError("Missing DashScope credential")
-        return await websockets.connect(endpoint(self.env), additional_headers={"Authorization": "Bearer " + key},
+        return await websockets.connect(address(self.env), additional_headers={"Authorization": "Bearer " + key},
                                         open_timeout=15, max_size=4 << 20)
 
     async def _send(self, kind, **fields):
