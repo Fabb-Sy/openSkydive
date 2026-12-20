@@ -190,6 +190,14 @@ class JiuwenAgent(RealAgent):
     def _config(self):
         return with_driver_env(super()._config(), driver_env(self._env, area_possible(self._env)))
 
+    def _model(self, settings):
+        """The provider's model, or the multimodal brain (``OPENSKYDIVE_BRAIN=qwen-omni``) in its place."""
+        from . import live_brain
+
+        if live_brain.chosen(self._env):
+            return live_brain.model(self._env)
+        return super()._model(settings)
+
     def _record_plan(self, outcome) -> None:
         self._run_log.mark("plan", before=outcome.before, steps=outcome.records, complete=outcome.complete,
                            finished=outcome.finished, refused=outcome.refused, cut=outcome.cut)

@@ -580,6 +580,15 @@ in Settings → Updates → *Check for updates*.
   cannot be recognised on the Mac, voice is off and nothing is sent. On Windows it uses the webview's speech
   recognition, which may send your audio to Microsoft; type instead to keep it local. On Linux, voice works
   only where WebKitGTK has speech recognition.
+- **The Qwen brain** is off by default: only `OPENSKYDIVE_BRAIN=qwen-omni` in the bridge's launch environment turns
+  it on, and it replaces the jiuwen agent's configured model for desktop tasks. Each action of a task then sends
+  the request and what the action read back, the app's window tree as text and a screenshot of that app's window,
+  to the selected Alibaba Cloud workspace at `{workspace}.{region}.maas.aliyuncs.com` over WebSocket
+  (`qwen3.8-omni-flash-realtime`, `DASHSCOPE_API_KEY` in the Authorization header, `DASHSCOPE_WORKSPACE_ID` and
+  `DASHSCOPE_REGION` as for Cloud voice). Each screenshot rides on 0.2 s of silence, because the realtime API takes
+  pictures only with audio; no microphone audio is sent by the brain. Every action still runs through the jiuwen
+  agent's computer-use tool and asks first as any model's would. Spending stops at `OPENSKYDIVE_BRAIN_CAP_USD`
+  (0.5 dollar by default) per bridge run.
 - **Cloud voice** is off by default. Only a click on the panel's **Cloud voice** switch turns it on, never another
   agent, a shortcut or something said, and it cannot be on in Private mode: choosing Private mode turns it off. It
   cannot be turned on unless both local models are on your computer (below), so when you start speaking is never
