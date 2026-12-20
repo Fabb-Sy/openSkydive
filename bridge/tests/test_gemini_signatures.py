@@ -14,9 +14,10 @@ from typing import TypedDict, cast
 import pytest
 
 pytest.importorskip("openjiuwen")
-pytest.importorskip("httpx")
+# The OpenAI SDK's own copy of httpx, which its client is typed against.
+pytest.importorskip("httpx2")
 
-import httpx  # noqa: E402
+import httpx2  # noqa: E402
 import openai  # noqa: E402
 from openjiuwen.core.common.exception.errors import FrameworkError  # noqa: E402
 from openjiuwen.core.foundation.llm import (AssistantMessage, AssistantMessageChunk, BaseMessage, Model,  # noqa: E402
@@ -70,22 +71,22 @@ class FakeGemini:
         self.signs, self.calls, self.checks = signs, calls, checks
         self.sent: list[SentRequest] = []
 
-    def handle(self, request: httpx.Request) -> httpx.Response:
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
         body = cast(SentRequest, json.loads(request.content))
         self.sent.append(body)
         calls = [c for m in body["messages"] if m["role"] == "assistant" for c in m.get("tool_calls") or []]
         if self.checks and self.signs and any(c.get("extra_content") != _signature(n) for n, c in enumerate(calls)):
-            return httpx.Response(400, json=[{"error": {"code": 400, "message": MISSING, "status": "INVALID_ARGUMENT"}}])
+            return httpx2.Response(400, json=[{"error": {"code": 400, "message": MISSING, "status": "INVALID_ARGUMENT"}}])
         done = len(calls) >= self.calls
         message = {"role": "assistant", "content": "Notepad is open."} if done else \
             {"role": "assistant", "content": None, "tool_calls": [_call(self.signs, len(calls))]}
         finish = "stop" if done else "tool_calls"
         if not body.get("stream"):
-            return httpx.Response(200, json={"id": "r", "object": "chat.completion", "created": 0, "model": "m",
+            return httpx2.Response(200, json={"id": "r", "object": "chat.completion", "created": 0, "model": "m",
                                              "choices": [{"index": 0, "message": message, "finish_reason": finish}]})
         chunk = {"id": "r", "object": "chat.completion.chunk", "created": 0, "model": "m",
                  "choices": [{"index": 0, "delta": message, "finish_reason": finish}]}
-        return httpx.Response(200, content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode(),
+        return httpx2.Response(200, content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode(),
                               headers={"content-type": "text/event-stream"})
 
 
@@ -98,7 +99,7 @@ def _model(settings: ModelSettings, fake: FakeGemini | None) -> Model:
     model = RealAgent(_google(settings.model, "k"))._model(settings)
     if fake is not None:
         client = openai.AsyncOpenAI(api_key="test", base_url=settings.api_base, max_retries=0,
-                                    http_client=httpx.AsyncClient(transport=httpx.MockTransport(fake.handle)))
+                                    http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(fake.handle)))
         model._client._create_async_openai_client = lambda timeout: client
     return model
 
