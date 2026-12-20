@@ -247,7 +247,7 @@ much the agent may do.
 | Before risky steps | Tries to ask before sending, deleting or paying. Dry run, Guide and *Ask before every click or keystroke* limit it further. | Asks before it sends a message or shares sensitive information |
 
 On macOS, the opt-in [Cloud voice](docs/live-voice.md) switch lets you interrupt a spoken reply and
-change a running task. It requires a Gemini key and two local speech models.
+change a running task. Choose Gemini or Qwen before turning it on. Both require the matching provider credentials and two local speech models.
 
 Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgpt.com/docs/features/skydive),
 [Mac guide](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac) and
@@ -581,7 +581,12 @@ in Settings → Updates → *Check for updates*.
   during Cloud voice. An AVAudioEngine with voice processing enabled records and plays replies together.
   Speech detected locally cuts off playback and holds the task. This voice stream sends no desktop pictures.
   A desktop task still uses its own configured model and sharing rules.
-  - *Where:* Google's Gemini Live API, over one WebSocket to `generativelanguage.googleapis.com`, with your
+  - *Where:* Qwen sends speech to the selected Alibaba Cloud workspace at
+    `{workspace}.{region}.maas.aliyuncs.com` over WebSocket with `DASHSCOPE_API_KEY` in the Authorization header.
+    Set `DASHSCOPE_WORKSPACE_ID` and `DASHSCOPE_REGION` (`cn-beijing` or `ap-southeast-1`) in the launch environment.
+    The model is `qwen3.8-omni-flash-realtime`. DashScope transcribes speech and receives tool results.
+    Qwen receives the task state (idle or running) with each reply request. Prior session summaries and status notes stay local for Qwen. [Limits and pricing](docs/qwen-omni-live.md).
+  - *Where:* By default, Google's Gemini Live API, over one WebSocket to `generativelanguage.googleapis.com`, with your
     `GEMINI_API_KEY` in the request header only. It is billed to that key. Only `gemini-4-live`, whose prices the
     bridge knows, is used.
   - *What:* your voice as 16 kHz mono audio for each sentence that is not a holding word: from 300 ms before your

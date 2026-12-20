@@ -1,0 +1,261 @@
+"""DashScope manual audio turns. Frames can only accompany real speech."""
+import asyncio
+import base64
+import json
+import re
+from collections import deque
+from dataclasses import dataclass
+
+from .live_port import LiveEvent
+
+MODEL = "qwen3.8-omni-flash-realtime"
+PRICES = {"cn-beijing": (.212, .848, .636, 1.696), "ap-southeast-1": (.23, .93, .7, 1.87)}
+
+
+def endpoint(env):
+    region = env.get("DASHSCOPE_REGION")
+    workspace = env.get("DASHSCOPE_WORKSPACE_ID", "")
+    if region not in PRICES or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,61}[a-z0-9]", workspace):
+        raise ValueError("Set the DashScope workspace ID and region")
+    return f"wss://{workspace}.{region}.maas.aliyuncs.com/api-ws/v1/realtime?model={MODEL}"
+
+
+def price(usage, region):
+    # USD per million tokens, international Model Studio price list (2026-12-20).
+    rates = PRICES[region]
+    total = 0
+    for side, (text, audio) in zip(("input", "output"), (rates[:2], rates[2:])):
+        count = usage[side + "_tokens"]
+        details = usage.get(side + "_tokens_details") or {}
+        spoken = details.get("audio_tokens", count)
+        if not isinstance(count, int) or not isinstance(spoken, int) or not 0 <= spoken <= count:
+            raise ValueError("invalid usage")
+        total += (count - spoken) * text + spoken * audio
+    return total / 1_000_000
+
+
+@dataclass
+class Reply:
+    interrupted: bool = False
+    item: str = ""
+    response: str = ""
+    continue_after: bool = False
+
+
+class QwenLive:
+    name = "qwen"
+    model = MODEL
+    supports_silent_task = False
+    transcribes_committed_audio_only = True
+
+    def __init__(self, env):
+        self.env = env
+        self._running = None
+        self._instructions = ""
+        self._tools = ()
+        self._configured = None
+        self.ws = self.reader = self.emit = None
+        self.pending = deque()
+        self.speaking = self.has_audio = False
+        self.sent_frame = False
+
+    async def _connect(self):
+        import websockets
+        key = self.env.get("DASHSCOPE_API_KEY", "").strip()
+        if not key:
+            raise ValueError("Missing DashScope credential")
+        return await websockets.connect(endpoint(self.env), additional_headers={"Authorization": "Bearer " + key},
+                                        open_timeout=15, max_size=4 << 20)
+
+    async def _send(self, kind, **fields):
+        await self.ws.send(json.dumps(dict(type=kind, **fields)))
+
+    async def open(self, instructions, tools, on_event):
+        try:
+            self._instructions = instructions
+            self._tools = tuple(tools)
+            self.ws = await self._connect()
+            self._configured = self._running() if self._running else None
+            await self._send("session.update", session={
+                **self._settings(self._configured), "modalities": ["text", "audio"],
+                "input_audio_transcription": {"model": "qwen3-asr-flash-realtime"},
+                "audio": {"input": {"format": {"type": "pcm", "sample_rate": 16000, "channels": 1,
+                                               "sample_format": "s16le", "packing": "interleaved", "channel_layout": "mono"}},
+                          "output": {"voice": "Tina", "format": {"type": "pcm", "sample_rate": 24000}}},
+            })
+            async with asyncio.timeout(15):
+                while True:
+                    kind = json.loads(await self.ws.recv())["type"]
+                    if kind == "session.updated":
+                        break
+                    if kind == "error":
+                        raise ConnectionError("setup rejected")
+            self.emit = on_event
+            self.reader = asyncio.create_task(self._read())
+        except Exception as error:
+            await self.close()
+            raise ConnectionError(type(error).__name__) from None
+
+    async def _read(self):
+        reason = "ended"
+        try:
+            async for raw in self.ws:
+                await self.receive(json.loads(raw))
+        except Exception as error:
+            reason = type(error).__name__
+        if self.emit:
+            await self.emit(LiveEvent("closed", reason=reason))
+
+    async def receive(self, event):
+        kind = event["type"]
+        if kind == "error":
+            raise ConnectionError("provider error")
+        if not self.pending:
+            return
+        turn = self.pending[0]
+        if kind == "input_audio_buffer.committed":
+            target = next((p for p in self.pending if not p.item), None)
+            if target:
+                target.item = event["item_id"]
+        elif kind == "conversation.item.input_audio_transcription.completed":
+            if turn.item and event.get("item_id") == turn.item and not turn.interrupted:
+                await self.emit(LiveEvent("heard", text=event["transcript"]))
+        elif kind == "response.created":
+            if turn.response:
+                raise RuntimeError("overlapping replies")
+            turn.response = event["response"]["id"]
+        elif kind == "response.done":
+            response = event["response"]
+            if not turn.response or response["id"] != turn.response:
+                return
+            self.pending.popleft()
+            usage = response.get("usage")
+            if usage and "input_tokens" in usage and "output_tokens" in usage:
+                await self.emit(LiveEvent("usage", usd=price(usage, self.env["DASHSCOPE_REGION"]),
+                                          tokens={k: usage[k] for k in ("input_tokens", "output_tokens")}))
+            if self.emit:
+                await self.emit(LiveEvent("turn_done"))
+            if self.emit and turn.continue_after and not turn.interrupted and not self.speaking and not self.pending:
+                await self._continue()
+        elif turn.response and event.get("response_id") == turn.response and not turn.interrupted:
+            if kind == "response.audio.delta":
+                await self.emit(LiveEvent("audio", data=base64.b64decode(event["delta"], validate=True)))
+            elif kind in ("response.audio_transcript.delta", "response.text.delta"):
+                await self.emit(LiveEvent("said", text=event["delta"]))
+            elif kind == "response.function_call_arguments.done":
+                args = json.loads(event["arguments"])
+                if isinstance(args, dict):
+                    await self.emit(LiveEvent("call", name=event["name"], call_id=event["call_id"], args=args))
+
+    async def speech_start(self):
+        if self.pending:
+            self.pending[-1].interrupted = True
+            await self._send("response.cancel")
+        await self._refresh_state()
+        self.sent_frame = False
+        self.speaking = True
+        self.has_audio = False
+
+    async def audio(self, pcm16_16k):
+        if self.speaking and pcm16_16k:
+            await self._send("input_audio_buffer.append", audio=base64.b64encode(pcm16_16k).decode())
+            self.has_audio = True
+
+    def accepts_frame(self):
+        return self.speaking and self.has_audio and not self.sent_frame and self.ws is not None
+
+    async def frame(self, jpeg):
+        # No frame queue: the caller checked permission immediately before this send.
+        if self.accepts_frame() and jpeg and len(jpeg) <= 192 * 1024:
+            self.sent_frame = True
+            await self._send("input_image_buffer.append", image=base64.b64encode(jpeg).decode())
+
+    async def speech_end(self):
+        self.speaking = False
+        if not self.has_audio:
+            raise ValueError("Qwen requires speech")
+        self.has_audio = False
+        self.pending.append(Reply())
+        await self._send("input_audio_buffer.commit")
+        await self._request_reply()
+
+    def bind_task_state(self, running):
+        self._running = running
+
+    def _settings(self, running):
+        # Only filter the voice intents. Other callers may supply different tools.
+        tools = self._tools
+        instructions = self._instructions
+        if running is not None:
+            excluded = {"start_task"} if running else {"steer", "stop", "pause", "resume"}
+            tools = [t for t in tools if t["name"] not in excluded]
+            rules = (
+                " A task is already active. The user's speech temporarily holds it."
+                " For a status question, answer aloud in one short sentence without calling a tool."
+                " If progress is unknown, say so. For an explicit change to the current task call steer,"
+                " even if phrased as a new command."
+                if running else
+                " There is no active task. For an explicit new task call start_task."
+            )
+            instructions += rules + (
+                " Copy the entire spoken instruction verbatim in text, including corrections and prefixes."
+                " Never infer an action from a question. Current task state: "
+            ) + ("running" if running else "idle")
+        return {"instructions": instructions, "turn_detection": None,
+                "tools": [{"type": "function", "function": t} for t in tools]}
+
+    async def _refresh_state(self):
+        if self._running is None:
+            return
+        running = self._running()
+        if running != self._configured:
+            await self._send("session.update", session=self._settings(running))
+            self._configured = running
+
+    async def _request_reply(self):
+        turn = self.pending[-1]
+        await self._refresh_state()
+        if self.speaking or not self.pending or self.pending[-1] is not turn or turn.interrupted:
+            raise RuntimeError("superseded response")
+        await self._send("response.create")
+
+    async def tool_result(self, call_id, name, result):
+        await self._send("conversation.item.create", item={"type": "function_call_output",
+                                                          "call_id": call_id, "output": result})
+
+    async def respond(self, call_id, name, result):
+        turn = self.pending[0] if self.pending else None
+        await self.tool_result(call_id, name, result)
+        if turn:
+            turn.continue_after = True
+        elif not self.speaking:
+            await self._continue()
+
+    async def _continue(self):
+        self.pending.append(Reply(item="continuation"))
+        await self._request_reply()
+
+    async def task(self, text):
+        raise NotImplementedError("No documented silent text-and-frame turn")
+
+    async def context(self, summary):
+        # Never put untrusted history in system instructions.
+        pass
+
+    async def note(self, text):
+        pass
+
+    async def close(self):
+        self.emit = None
+        self.speaking = self.has_audio = False
+        self.pending.clear()
+        if self.reader and self.reader is not asyncio.current_task():
+            self.reader.cancel()
+            await asyncio.gather(self.reader, return_exceptions=True)
+        ws, self.ws = self.ws, None
+        if ws is not None:
+            # Native stops capture on the off event. Its input queue holds only 500 ms.
+            try:
+                await asyncio.wait_for(ws.close(), 0.25)
+            except TimeoutError:
+                ws.transport.abort()

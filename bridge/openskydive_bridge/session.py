@@ -305,8 +305,11 @@ class Session:
             else:
                 self._emit(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": ""}))
             return
+        if self.live is not None and self.live.on:
+            return  # duplicate requests cannot switch providers or hide an active microphone
         refusal = (PRIVATE_REFUSAL if isinstance(self._scope, OneApp) or self._private else NO_LIVE_VOICE if self.live is None
-                   else RUNNING_REFUSAL if self._running() else self.live.missing_local())
+                   else RUNNING_REFUSAL if self._running()
+                   else self.live.select_provider(command.fields.get("voice_provider", "gemini")) or self.live.missing_local())
         if refusal:
             self._emit(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": refusal}))
             return

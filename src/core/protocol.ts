@@ -65,7 +65,7 @@ export type AgentEvent =
    * Cloud voice: whether it is on, connected, what it has cost so far, and why it changed when it was not asked to
    * (Private mode, no key, the cost cap). Not tied to a task.
    */
-  | { type: "live_voice"; on: boolean; connected: boolean; spent_usd: number; reason: string }
+  | { type: "live_voice"; voice_provider?: "qwen" | "gemini"; on: boolean; connected: boolean; spent_usd: number; reason: string }
   /** What cloud voice heard and did: the intent, the model's words for it and the transcript of the user. */
   | { type: "voice_intent"; intent: string; text: string; heard: string; done: boolean; note: string }
   /**
@@ -115,7 +115,7 @@ export type AgentCommand =
   /** The core's answer to a `hands` busy: ok once the bar lets clicks through and Esc stops the task. */
   | { type: "hands_ready"; task: string; agreement: string; ok: boolean }
   /** Cloud voice on or off: only the panel's switch sends it. */
-  | { type: "set_live_voice"; on: boolean };
+  | { type: "set_live_voice"; voice_provider?: "qwen" | "gemini"; on: boolean };
 
 type FieldKind = "string" | "number" | "boolean";
 type EventType = AgentEvent["type"];

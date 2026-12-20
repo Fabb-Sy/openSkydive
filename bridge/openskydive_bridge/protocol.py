@@ -34,6 +34,7 @@ _REQUIRED: Mapping[str, Mapping[str, tuple]] = {
 }
 # Fields the core may add to a request; a line that has one must have it in this shape.
 _OPTIONAL: Mapping[str, Callable[[object], bool]] = {
+    "voice_provider": lambda value: value in ("gemini", "qwen"),
     "notes": is_app_notes,
     "front_app": lambda value: isinstance(value, str),
     "ui": lambda value: isinstance(value, list) and all(isinstance(item, str) for item in value),

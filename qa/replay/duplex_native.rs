@@ -10,6 +10,13 @@ use std::time::Instant;
 static LISTENING: AtomicBool = AtomicBool::new(false);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static COMPLETED: AtomicBool = AtomicBool::new(false);
+fn replay_ns() -> u64 {
+    static CLOCK: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    CLOCK.get_or_init(Instant::now).elapsed().as_nanos() as u64
+}
+
+static FIRST_FRAME_NS: AtomicU64 = AtomicU64::new(0);
+static CORRECTION_NS: AtomicU64 = AtomicU64::new(0);
 static CUT_MS: AtomicU64 = AtomicU64::new(0);
 static ENDED: AtomicBool = AtomicBool::new(false);
 
@@ -21,9 +28,15 @@ fn synthetic(
     overflow: &AtomicBool,
 ) -> Result<(), String> {
     let load = |name| {
-        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../build")
-            .join(name);
+        if std::env::var_os("OPENSKYDIVE_QA_QWEN_SCRIPT").is_some() {
+            return (0..24)
+                .map(|n| Frame {
+                    samples: vec![if n < 8 { 0.0 } else { 0.25 }; 320],
+                    t_ns: n * 20_000_000,
+                })
+                .collect::<Vec<_>>();
+        }
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../build").join(name);
         let wav = read_wav(&std::fs::read(file).unwrap()).unwrap();
         Framer::new(wav.rate as f64).push(&wav.samples, 0)
     };
@@ -58,6 +71,10 @@ fn synthetic(
                     "cut during correction at frame {n} after {:?}, epoch {epoch} -> {current}",
                     second
                 );
+                println!(
+                    "cut_from_correction_ms={}",
+                    (replay_ns() - CORRECTION_NS.load(Ordering::Acquire)) / 1_000_000
+                );
                 CUT_MS.store((end - now).as_millis() as u64, Ordering::Release);
             }
             end = now;
@@ -66,16 +83,18 @@ fn synthetic(
         while let Ok((seq, samples)) = output.try_recv() {
             if seq == epoch {
                 end = end.max(now) + Duration::from_secs_f64(samples.len() as f64 / 48000.);
-                if ask.is_some_and(|at| n > at + first.len()) {
-                    second.get_or_insert(n);
+                if ask.is_some_and(|at| n > at + first.len()) && second.is_none() {
+                    CORRECTION_NS.store(replay_ns(), Ordering::Release);
+                    second = Some(n);
                 }
             }
         }
         if RUNNING.load(Ordering::Acquire) {
             ask.get_or_insert(n + 70);
         }
-        if LISTENING.load(Ordering::Acquire) {
-            begin.get_or_insert(n);
+        if LISTENING.load(Ordering::Acquire) && begin.is_none() {
+            FIRST_FRAME_NS.store(replay_ns(), Ordering::Release);
+            begin = Some(n);
         }
         let piece = match (ask, second) {
             (_, Some(at)) => change.get(n - at),
@@ -84,15 +103,14 @@ fn synthetic(
         };
         sink(piece.unwrap_or(&quiet));
         std::thread::sleep(
-            (start + Duration::from_millis(20 * (n + 1) as u64))
-                .saturating_duration_since(Instant::now()),
+            (start + Duration::from_millis(20 * (n + 1) as u64)).saturating_duration_since(Instant::now()),
         );
     }
     Err("No response before timeout".into())
 }
 
 #[test]
-#[ignore = "paid Gemini Live, synthetic recordings only"]
+#[ignore = "paid live voice unless OPENSKYDIVE_QA_QWEN_SCRIPT is set"]
 fn duplex_native_replay() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let (tx, rx) = mpsc::channel();
@@ -146,6 +164,10 @@ fn duplex_native_replay() {
             if kind == "start" {
                 let request = v["text"].as_str().unwrap().to_lowercase();
                 assert!(spoken && (request.contains("first row") || request.contains("第一行")));
+                println!(
+                    "first_frame_to_start_ms={}",
+                    (replay_ns() - FIRST_FRAME_NS.load(Ordering::Acquire)) / 1_000_000
+                );
                 submitted = true;
             }
             if kind == "set_live_voice" && v["on"] == true {
@@ -162,7 +184,15 @@ fn duplex_native_replay() {
                 "voice_request" => spoken = v["submit"] == true,
                 "thinking" if submitted => RUNNING.store(true, Ordering::Release),
                 "paused" => held += 1,
-                "steer" => taken = v["state"] == "taken",
+                "steer" => {
+                    taken = v["state"] == "taken";
+                    if taken {
+                        println!(
+                            "correction_to_taken_ms={}",
+                            (replay_ns() - CORRECTION_NS.load(Ordering::Acquire)) / 1_000_000
+                        );
+                    }
+                }
                 "done" if v["summary"] == "Read row two" => {
                     COMPLETED.store(true, Ordering::Release);
                     changed = true;
@@ -179,17 +209,8 @@ fn duplex_native_replay() {
     }
     std::thread::sleep(Duration::from_millis(100));
     let cut = CUT_MS.load(Ordering::Acquire);
-    println!(
-        "held={held} cut_remaining_ms={cut} follow_up={correction} taken={taken} changed={changed}"
-    );
+    println!("held={held} cut_remaining_ms={cut} follow_up={correction} taken={taken} changed={changed}");
     assert!(
-        spoken
-            && submitted
-            && cut > 0
-            && held >= 1
-            && correction
-            && taken
-            && changed
-            && ENDED.load(Ordering::Acquire)
+        spoken && submitted && cut > 0 && held >= 1 && correction && taken && changed && ENDED.load(Ordering::Acquire)
     );
 }

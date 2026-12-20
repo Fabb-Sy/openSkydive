@@ -1,0 +1,292 @@
+"""Offline checks for Qwen manual turns and the workspace boundary."""
+import json
+import pytest
+
+from openskydive_bridge.live_qwen import QwenLive, endpoint, price
+from openskydive_bridge.realtime_backend import create_backend
+
+
+def test_workspace_and_selection():
+    assert create_backend({}).name == "gemini"
+    assert create_backend({"OPENSKYDIVE_LIVE_BACKEND": "qwen"}).name == "qwen"
+    with pytest.raises(ValueError):
+        create_backend({"OPENSKYDIVE_LIVE_BACKEND": "unknown"})
+    for region in ("cn-beijing", "ap-southeast-1"):
+        env = dict(DASHSCOPE_REGION=region, DASHSCOPE_WORKSPACE_ID="ws-example")
+        assert endpoint(env).startswith(f"wss://ws-example.{region}.maas.aliyuncs.com/")
+        with pytest.raises(ValueError):
+            endpoint(dict(env, DASHSCOPE_WORKSPACE_ID="ws.example/path"))
+
+
+def test_price():
+    usage = dict(input_tokens=20, output_tokens=10, input_tokens_details=dict(audio_tokens=10),
+                 output_tokens_details=dict(audio_tokens=5))
+    assert price(usage, "cn-beijing") == pytest.approx((2.12+8.48+3.18+8.48)/1e6)
+    with pytest.raises(ValueError):
+        price(dict(usage, output_tokens=-1), "cn-beijing")
+
+
+class Sink:
+    def __init__(self):
+        self.sent = []
+        self.events = []
+
+    async def send(self, raw):
+        self.sent.append(json.loads(raw))
+
+    async def close(self):
+        pass
+
+    async def emit(self, event):
+        self.events.append(event)
+
+
+def backend():
+    q = QwenLive({"DASHSCOPE_REGION": "cn-beijing"})
+    q.ws = sink = Sink()
+    q.emit = sink.emit
+    return q, sink
+
+
+async def test_manual_buffers_and_silent_result():
+    q, sink = backend()
+    await q.frame(b"outside")
+    await q.speech_start()
+    await q.frame(b"first")
+    await q.frame(b"last")
+    await q.audio(bytes(640))
+    assert len(sink.sent) == 1
+    await q.frame(b"last")
+    assert sink.sent[-1]["type"] == "input_image_buffer.append"
+    await q.speech_end()
+    await q.tool_result("one", "pause", "held")
+    assert [m["type"] for m in sink.sent] == ["input_audio_buffer.append", "input_image_buffer.append",
+                                                "input_audio_buffer.commit", "response.create", "conversation.item.create"]
+    assert sink.sent[1]["image"] == "bGFzdA=="
+    with pytest.raises(NotImplementedError):
+        await q.task("look")
+
+
+async def test_spoken_over_reply_cannot_control_next_turn():
+    q, sink = backend()
+    await q.speech_start()
+    await q.audio(bytes(640))
+    await q.speech_end()
+    await q.receive(dict(type="input_audio_buffer.committed", item_id="old"))
+    await q.receive(dict(type="response.created", response=dict(id="previous")))
+    await q.speech_start()
+    assert sink.sent[-1]["type"] == "response.cancel"
+    await q.receive(dict(type="response.audio.delta", response_id="previous", delta="AAAA"))
+    await q.receive(dict(type="response.function_call_arguments.done", response_id="previous",
+                         arguments="{}", name="resume", call_id="old"))
+    await q.receive(dict(type="response.done", response=dict(id="previous", usage=dict(input_tokens=10, output_tokens=1))))
+    await q.audio(bytes(640))
+    await q.speech_end()
+    await q.receive(dict(type="input_audio_buffer.committed", item_id="new"))
+    await q.receive(dict(type="conversation.item.input_audio_transcription.completed", item_id="old", transcript="resume"))
+    await q.receive(dict(type="response.created", response=dict(id="current")))
+    await q.receive(dict(type="response.audio.delta", response_id="previous", delta="AAAA"))
+    assert [e.kind for e in sink.events] == ["usage", "turn_done"]
+
+
+async def test_done_before_transcript_does_not_attach_old_speech_to_new_turn():
+    q, sink = backend()
+    for turn in ("a", "b"):
+        await q.speech_start()
+        await q.audio(bytes(640))
+        await q.speech_end()
+        await q.receive(dict(type="input_audio_buffer.committed", item_id=turn))
+        await q.receive(dict(type="response.created", response=dict(id=turn)))
+        if turn == "a":
+            await q.receive(dict(type="response.done", response=dict(id="a")))
+    for item in ("a", "b"):
+        await q.receive(dict(type="conversation.item.input_audio_transcription.completed", item_id=item, transcript=item))
+    assert [e.text for e in sink.events if e.kind == "heard"] == ["b"]
+
+
+async def test_continuation_after_done_and_no_cached_frame():
+    q, sink = backend()
+    await q.speech_start()
+    await q.frame(b"revoked")
+    await q.audio(bytes(640))
+    await q.speech_end()
+    assert not any(e["type"] == "input_image_buffer.append" for e in sink.sent)
+    await q.receive(dict(type="response.created", response=dict(id="a")))
+    await q.respond("one", "inspect", "finished")
+    assert sink.sent[-1]["type"] == "conversation.item.create"
+    await q.receive(dict(type="response.done", response=dict(id="a")))
+    assert sink.sent[-1]["type"] == "response.create"
+    await q.frame(b"outside")
+    assert sink.sent[-1]["type"] == "response.create"
+
+
+async def test_unavailable_selection_cannot_start_gemini_or_change_while_on():
+    from .test_live_voice import App, FakeBackend
+    app = App()
+    try:
+        app.live.providers = {"gemini": FakeBackend}
+        await app.send("set_live_voice", on=True, voice_provider="qwen")
+        assert not app.live.on and not app.backends
+        await app.voice_on()
+        assert app.live.provider == "gemini"
+        await app.send("set_live_voice", on=True, voice_provider="qwen")
+        assert app.live.provider == "gemini"
+    finally:
+        await app.session.close()
+
+
+async def test_no_deferred_picture_survives_close():
+    q, sink = backend()
+    await q.speech_start()
+    await q.frame(b"old")
+    q.ws = None
+    await q.close()
+    await q.frame(b"private")
+    assert not sink.sent
+
+
+async def test_qwen_only_never_takes_an_implicit_gemini_request():
+    from .test_live_voice import App, FakeBackend
+    app = App()
+    opened = []
+    app.live.providers = {"qwen": lambda: opened.append("qwen") or FakeBackend()}
+    try:
+        for provider in ({}, {"voice_provider": "gemini"}):
+            await app.send("set_live_voice", on=True, **provider)
+            assert not app.live.on and not opened
+        await app.send("set_live_voice", on=True, voice_provider="qwen")
+        await app.live.speech_start()
+        assert opened == ["qwen"]
+        await app.send("set_live_voice", on=False)
+        await app.send("set_live_voice", on=True)
+        assert not app.live.on and opened == ["qwen"]
+    finally:
+        await app.session.close()
+
+
+async def test_task_state_is_sampled_for_each_reply_even_after_cancel():
+    q, sink = backend()
+    q._instructions = "Original rules."
+    q.bind_task_state(lambda: running)
+    await q.context("untrusted history")
+    await q.note("untrusted UI")
+    for n, running in enumerate((False, True, False)):
+        await q.speech_start()
+        if n:
+            await q.receive(dict(type="response.done", response=dict(id=str(n-1))))
+        await q.audio(bytes(640))
+        await q.speech_end()
+        update = next(m for m in reversed(sink.sent) if m["type"] == "session.update")
+        create = sink.sent[-1]
+        assert create["type"] == "response.create"
+        assert update["type"] == "session.update"
+        rules = update["session"]["instructions"]
+        assert rules.startswith("Original rules.") and "untrusted" not in rules
+        assert rules.endswith("state: running" if running else "state: idle")
+        await q.receive(dict(type="response.created", response=dict(id=str(n))))
+    assert sum(m["type"] == "response.cancel" for m in sink.sent) == 2
+
+
+async def test_running_at_open_and_tools_before_audio(monkeypatch):
+    import asyncio
+    from openskydive_bridge.live_port import INSTRUCTIONS, TOOLS
+
+    class Peer(Sink):
+        async def recv(self):
+            return json.dumps({"type": "session.updated", "session": self.sent[-1]["session"]})
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            await asyncio.Event().wait()
+
+        async def close(self):
+            pass
+
+    peer = Peer()
+    q = QwenLive({})
+
+    async def connect():
+        return peer
+
+    monkeypatch.setattr(q, "_connect", connect)
+    running = True
+    q.bind_task_state(lambda: running)
+    await q.open(INSTRUCTIONS, TOOLS, peer.emit)
+    try:
+        for i, running in enumerate((True, False, True)):
+            await q.speech_start()
+            await q.audio(bytes(640))
+            assert peer.sent[-1]["type"] == "input_audio_buffer.append"
+            update = next(m["session"] for m in reversed(peer.sent) if m["type"] == "session.update")
+            names = {t["function"]["name"] for t in update["tools"]}
+            assert names == ({"pause", "resume", "stop", "steer"} if running else {"start_task"})
+            assert update["instructions"].endswith("state: running" if running else "state: idle")
+            await q.speech_end()
+            await q.receive(dict(type="response.created", response=dict(id=str(i))))
+            await q.receive(dict(type="response.done", response=dict(id=str(i))))
+    finally:
+        await q.close()
+
+
+async def test_slow_provider_cannot_delay_local_privacy_shutdown():
+    import asyncio
+
+    class SlowPeer:
+        def __init__(self):
+            self.transport = self
+            self.aborted = False
+
+        def abort(self):
+            self.aborted = True
+
+        async def close(self):
+            await asyncio.sleep(2.88)
+
+    q, sink = backend()
+    q.ws = peer = SlowPeer()
+    await asyncio.wait_for(q.close(), 0.45)
+    assert peer.aborted and q.ws is None and q.emit is None
+
+
+async def test_old_transcript_during_local_command_detection_cannot_join_new_turn():
+    from .test_live_voice import App
+    from .test_local_words import FakeSpotter
+
+    class Offline(QwenLive):
+        async def open(self, instructions, tools, on_event):
+            self.emit = on_event
+            self.ws = Sink()
+
+    app = App(spotter=FakeSpotter("read the first row"))
+    q = Offline({"DASHSCOPE_REGION": "cn-beijing"})
+    app.live.providers = {"qwen": lambda: q}
+    try:
+        await app.send("set_live_voice", on=True, voice_provider="qwen")
+        await app.live._loading
+        await app.start()
+        await app.live.speech_start()
+        await app.live.audio(bytes(640))
+        await app.live.speech_end()
+        await q.receive(dict(type="input_audio_buffer.committed", item_id="old"))
+        await q.receive(dict(type="response.created", response=dict(id="old")))
+        await app.live.speech_start()
+        assert app.live._turn.local
+        await q.receive(dict(type="conversation.item.input_audio_transcription.completed",
+                             item_id="old", transcript="old speech"))
+        assert app.live._turn.heard == []
+        await app.live.audio(bytes(640))
+        await app.live.speech_end()
+        await q.receive(dict(type="response.done", response=dict(id="old", usage=dict(input_tokens=2, output_tokens=1))))
+        await q.receive(dict(type="input_audio_buffer.committed", item_id="new"))
+        await q.receive(dict(type="conversation.item.input_audio_transcription.completed",
+                             item_id="new", transcript="new speech"))
+        assert app.live._turn.heard == ["new speech"]
+        await app.send("private_mode", on=True)
+        assert not app.live.on and q.ws is None and not q.pending
+        await q.receive(dict(type="response.function_call_arguments.done", response_id="old",
+                             arguments="{}", name="resume", call_id="late"))
+        assert not any(e.type == "voice_intent" for e in app.events)
+    finally:
+        await app.session.close()

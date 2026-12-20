@@ -40,3 +40,5 @@
 {"dir":"event","type":"voice_cut"}
 {"dir":"event","type":"voice_ready"}
 {"dir":"event","type":"voice_listening"}
+{"dir":"command","type":"set_live_voice","on":true,"voice_provider":"qwen"}
+{"dir":"event","type":"live_voice","on":true,"connected":false,"spent_usd":0.0,"reason":"","voice_provider":"qwen"}

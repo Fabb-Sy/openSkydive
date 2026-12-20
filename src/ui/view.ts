@@ -555,7 +555,9 @@ export function cloudLine(state: OverlayState): string {
   if (!liveVoice.on) return liveVoice.note;
   if (!liveVoice.listening) return liveVoice.note || "Please wait for microphone access. Allow it in System Settings if prompted.";
   const spent = `$${liveVoice.spentUsd.toFixed(2)} so far`;
-  const where = "your microphone is on. Speech goes to Gemini, billed to your Gemini key";
+  const where = liveVoice.provider === "qwen"
+    ? "your microphone is on. Speech goes to Qwen, billed to your DashScope key"
+    : "your microphone is on. Speech goes to Gemini, billed to your Gemini key";
   return `${CLOUD_ON}: ${where}, ${spent}.${liveVoice.note === "" ? "" : ` ${liveVoice.note}`}`;
 }
 
@@ -719,6 +721,7 @@ class Panel {
   private readonly hinted: [HTMLElement, keyof KeyLabels][] = [];
   private readonly input: HTMLInputElement;
   private readonly mic: HTMLButtonElement;
+  private readonly cloudProvider: HTMLSelectElement;
   private readonly cloudSwitch: HTMLButtonElement;
   private readonly cloudNote: HTMLElement;
   private readonly run: HTMLButtonElement;
@@ -812,7 +815,11 @@ class Panel {
     this.steerNote = el("p", { class: "voice-note", "data-part": "steer-note", role: "status" });
     // Off until the person clicks it: no remote request, shortcut or spoken word turns it on.
     this.cloudSwitch = el("button", { type: "button", class: "btn cloud-switch", "data-part": "cloud-switch" }, ["Cloud voice"]);
-    this.cloudSwitch.addEventListener("click", () => emit({ type: "toggleLiveVoice" }));
+    this.cloudProvider = el("select", { "aria-label": "Cloud voice provider", "data-part": "cloud-provider" }, [
+      el("option", { value: "gemini" }, ["Gemini"]), el("option", { value: "qwen", title: "Requires speech. Silent screen tasks are unavailable." }, ["Qwen · voice"]),
+    ]);
+    this.cloudSwitch.addEventListener("click", () => emit(this.cloudProvider.value === "qwen"
+      ? { type: "toggleLiveVoice", provider: "qwen" } : { type: "toggleLiveVoice" }));
     this.cloudNote = el("p", { class: "cloud-note", "data-part": "cloud-note", role: "status" });
     this.run = el("button", { type: "button", class: "btn primary" }, ["Run"]);
     this.run.addEventListener("click", () => emit({ type: "submit", text: this.input.value }));
@@ -890,7 +897,7 @@ class Panel {
 
     this.node = el("div", { class: "glass panel", "data-part": "panel" }, [
       head,
-      el("div", { class: "row" }, [this.mic, this.cloudSwitch, this.input, this.run]),
+      el("div", { class: "row" }, [this.mic, this.cloudProvider, this.cloudSwitch, this.input, this.run]),
       this.cloudNote,
       this.voiceNote,
       this.steerNote,
@@ -941,7 +948,10 @@ class Panel {
     const clickable = state.liveVoice.on || (shared && !isRunning(state.phase));
     if (this.cloudSwitch.disabled === clickable) this.cloudSwitch.disabled = !clickable;
     setAttr(this.cloudSwitch, "aria-pressed", String(state.liveVoice.on));
-    setAttr(this.cloudSwitch, "title", shared ? "Use your microphone and send speech to Gemini" : CLOUD_PRIVATE);
+    this.cloudProvider.disabled = !clickable || state.liveVoice.on;
+    if (state.liveVoice.on && state.liveVoice.provider) this.cloudProvider.value = state.liveVoice.provider;
+    const provider = this.cloudProvider.value === "qwen" ? "Qwen" : "Gemini";
+    setAttr(this.cloudSwitch, "title", shared ? `Use your microphone and send speech to ${provider}` : CLOUD_PRIVATE);
     const cloud = cloudLine(state);
     setText(this.cloudNote, cloud);
     setAttr(this.cloudNote, "data-on", String(state.liveVoice.on));

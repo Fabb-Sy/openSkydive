@@ -78,11 +78,24 @@ def _desktop(args) -> Desktop:
 
 
 def _live_voice(args):
-    """Cloud voice, built when the user turns it on: None without a Gemini key (the switch then says so), and the
+    """Cloud voice, built when the user turns it on: None without a configured provider (the switch then says so), and the
     demo never has it. The key stays in the environment; only the backend reads it, per connection."""
-    from . import live_gemini
+    from . import live_gemini, live_qwen, realtime_backend
 
-    if args.fake or not live_gemini.available(os.environ):
+    if args.fake:
+        return None
+    providers = {}
+    if live_gemini.available(os.environ):
+        providers["gemini"] = lambda: live_gemini.GeminiLive(os.environ)
+    if os.environ.get("DASHSCOPE_API_KEY"):
+        try:
+            live_qwen.endpoint(os.environ)
+        except ValueError:
+            pass
+        else:
+            providers["qwen"] = lambda: realtime_backend.create_backend(
+                {**os.environ, "OPENSKYDIVE_LIVE_BACKEND": "qwen"})
+    if not providers:
         return None
     from pathlib import Path
 
@@ -101,9 +114,11 @@ def _live_voice(args):
             log[0].mark(event, **fields)
 
         ledger = Ledger(mcp_file(os.environ, sys.platform, Path.home()).parent / "live-voice-spend.jsonl")
-        return LiveVoice(lambda: live_gemini.GeminiLive(os.environ), hands, emit, mark, ledger=ledger,
+        live = LiveVoice(lambda: providers["gemini"](), hands, emit, mark, ledger=ledger,
                          spotter=default_spotter, detector_factory=lambda: speech_detect.default_detector(),
                          require_local=True)
+        live.providers = providers
+        return live
 
     return build
 

@@ -460,6 +460,14 @@ describe("private mode with no app picked", () => {
 });
 
 describe("cloud voice", () => {
+  it("requests Qwen explicitly and reports the active provider", () => {
+    controller.handle({ type: "toggleLiveVoice", provider: "qwen" });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen" });
+    transport.deliver({ type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" });
+    expect(last().liveVoice.provider).toBe("qwen");
+  });
+
+
   const on = (fields: Partial<{ on: boolean; connected: boolean; spent_usd: number; reason: string }> = {}): void =>
     transport.deliver({ type: "live_voice", on: true, connected: false, spent_usd: 0, reason: "", ...fields });
 

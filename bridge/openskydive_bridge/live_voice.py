@@ -305,6 +305,8 @@ class LiveVoice:
         require_local: bool = False,
     ):
         self._factory = backend_factory
+        self.providers: dict[str, Callable[[], LiveBackend]] = {}
+        self.provider = "gemini"
         self._hands = hands
         self._emit = emit
         self._mark = mark
@@ -347,6 +349,16 @@ class LiveVoice:
         self._require_local = require_local
 
     # --- on / off: only the session calls these, for the overlay's switch ------------------------------
+    def select_provider(self, name: str) -> str:
+        if self.on:
+            return "" if name == self.provider else "Turn off cloud voice before switching providers"
+        if not self.providers and name == "gemini":
+            return ""
+        if name not in self.providers:
+            return f"Cloud voice is not configured for {name}"
+        self.provider = name
+        return ""
+
     def missing_local(self) -> str:
         """Why cloud voice may not be turned on for want of a local model, or "" when nothing is missing (or none is
         required). Without Silero, speech onset would be loudness alone; without the command model, "停" and "wait"
@@ -451,7 +463,7 @@ class LiveVoice:
         self._task_epoch += 1
 
     def _say_state(self, reason: str = "") -> None:
-        self._emit(Event("live_voice", {"on": self.on, "connected": self._backend is not None,
+        self._emit(Event("live_voice", {"voice_provider": self.provider, "on": self.on, "connected": self._backend is not None,
                                         "spent_usd": round(self.spent_usd, 4), "reason": reason}))
 
     # --- input from the local activity detector and the screen ---------------------------------------
@@ -692,6 +704,9 @@ class LiveVoice:
         the session lets the screen be shown: a task runs and Private mode is off (``VoiceHands.may_show``)."""
         if not self.on or self._backend is None or not self._hands.may_show():
             return
+        accepts = getattr(self._backend, "accepts_frame", None)
+        if accepts is not None and not accepts():
+            return
         digest = hashlib.sha256(jpeg).digest()
         if digest == self._last_frame:
             return
@@ -710,7 +725,10 @@ class LiveVoice:
             backend = None
             epoch = self._on_epoch
             try:
-                backend = self._factory()
+                backend = self.providers[self.provider]() if self.providers else self._factory()
+                bind_state = getattr(backend, "bind_task_state", None)
+                if bind_state is not None:
+                    bind_state(self._hands.running)
                 await backend.open(INSTRUCTIONS, TOOLS, lambda event, source=backend: self._on_event(source, event))
                 if self._on_epoch != epoch:  # turned off while it connected: it goes, told nothing
                     await self._quietly_close(backend)
@@ -730,7 +748,7 @@ class LiveVoice:
                     await self._quietly_close(backend)
                 if not self.on:
                     return
-                self._emit(Event("live_voice", {"on": self.on, "connected": False, "spent_usd": round(self.spent_usd, 4),
+                self._emit(Event("live_voice", {"voice_provider": self.provider, "on": self.on, "connected": False, "spent_usd": round(self.spent_usd, 4),
                                                 "reason": "Could not reach the cloud voice model"}))
                 return
             self._backend = backend
@@ -794,6 +812,10 @@ class LiveVoice:
                         pcm = event.data[start:start + 9600]
                         self._emit(Event("voice_audio", {"pcm": base64.b64encode(pcm).decode("ascii")}))
             case "heard":
+                # A committed transcript cannot belong to speech still being checked locally.
+                if getattr(source, "transcribes_committed_audio_only", False):
+                    if not self._pending or self._pending[0] is not self._turn:
+                        return
                 # What the user says now is the sentence being spoken; once it ended, a transcript is the oldest
                 # unanswered sentence's: a late one never joins the next sentence.
                 speaking = self._turn if self._turn is not None and not self._turn.spoken else None

@@ -183,6 +183,7 @@ export interface OverlayState {
 }
 
 export interface LiveVoice {
+  provider?: "gemini" | "qwen";
   listening: boolean;
   on: boolean;
   connected: boolean;
@@ -594,7 +595,7 @@ function closeStaleConfirm(before: ConfirmRequest | null, state: OverlayState): 
 function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type: "live_voice" }>): OverlayState {
   // What the bridge says, even in Private mode: a line that says on while Private is chosen must show it is on.
   const { on } = event;
-  return { ...state, micOn: on ? false : state.micOn, liveVoice: { on, listening: on && state.liveVoice.listening, connected: on && event.connected, spentUsd: event.spent_usd, note: event.reason } };
+  return { ...state, micOn: on ? false : state.micOn, liveVoice: { ...(event.voice_provider ? { provider: event.voice_provider } : {}), on, listening: on && state.liveVoice.listening, connected: on && event.connected, spentUsd: event.spent_usd, note: event.reason } };
 }
 
 /** What was heard and done, as the bar shows it: the user's words, then what voice did with them. */

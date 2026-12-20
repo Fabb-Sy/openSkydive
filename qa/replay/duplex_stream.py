@@ -1,20 +1,21 @@
 """Feed two synthetic, mono PCM16 16 kHz WAVs through the app's voice_pcm protocol.
 
 The second interrupts the first reply. No microphone, speaker or desktop. The
-speaker clock counts actual 24 kHz samples until the native cut event. Uses
-Gemini Live and incurs charges. Run only with explicit permission.
+speaker clock counts actual 24 kHz samples until the native cut event. Use --fake for a scripted Qwen peer.
+Live runs with Gemini or Qwen cost money and require explicit permission.
 """
 import argparse
 import asyncio
 import base64
 import json
+import os
 import sys
 import time
 import wave
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bridge"))
-from openskydive_bridge import live_gemini, local_words, speech_detect
+from openskydive_bridge import realtime_backend, local_words, speech_detect
 from openskydive_bridge.fake_agent import FakeAgent
 from openskydive_bridge.live_voice import LiveVoice
 from openskydive_bridge.protocol import parse_command
@@ -81,16 +82,31 @@ async def replay(args):
         elif event.type == "voice_intent":
             stats.setdefault("intents", []).append((event.fields["intent"], event.fields["done"]))
 
+    provider = "qwen" if args.fake else args.backend
+
     def build(hands, em):
-        return LiveVoice(live_gemini.GeminiLive, hands, em, cap_usd_per_hour=args.cap,
-                         detector_factory=speech_detect.default_detector,
-                         spotter=local_words.default_spotter, require_local=True)
+        if args.fake:
+            from qwen_script import ScriptedQwen
+            factory = lambda: ScriptedQwen(args.language)
+            live = LiveVoice(factory, hands, em, cap_usd_per_hour=args.cap)
+        else:
+            env = dict(os.environ, OPENSKYDIVE_LIVE_BACKEND=provider)
+            factory = lambda: realtime_backend.create_backend(env)
+            live = LiveVoice(factory, hands, em, cap_usd_per_hour=args.cap,
+                             detector_factory=speech_detect.default_detector,
+                             spotter=local_words.default_spotter, require_local=True)
+        live.providers = {provider: factory}
+        return live
 
     session = Session(agent, emit, scope=EveryApp(), live_voice=build)
     live = session.live
-    first, second = clip(args.first), clip(args.second)
+    if args.fake:
+        first = second = [bytes(640)] * 8 + [b"\x00\x20" * 320] * 16
+        stats.update(scripted=True, language=args.language)
+    else:
+        first, second = clip(args.first), clip(args.second)
     try:
-        await send("set_live_voice", on=True)
+        await send("set_live_voice", on=True, voice_provider=provider)
         if not live.on:
             raise RuntimeError("local voice unavailable")
         if live._loading is not None:
@@ -125,7 +141,13 @@ async def replay(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("first", type=Path)
-    parser.add_argument("second", type=Path)
+    parser.add_argument("first", type=Path, nargs="?")
+    parser.add_argument("second", type=Path, nargs="?")
+    parser.add_argument("--backend", choices=["gemini", "qwen"], default="gemini")
+    parser.add_argument("--fake", action="store_true", help="scripted Qwen events and synthetic PCM only")
+    parser.add_argument("--language", choices=["en", "zh"], default="en")
     parser.add_argument("--cap", type=float, default=.05)
-    raise SystemExit(0 if asyncio.run(replay(parser.parse_args())) else 1)
+    args = parser.parse_args()
+    if not args.fake and not (args.first and args.second):
+        parser.error("two WAVs required for a live replay")
+    raise SystemExit(0 if asyncio.run(replay(args)) else 1)
