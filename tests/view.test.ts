@@ -532,6 +532,30 @@ describe("icon buttons", () => {
   });
 });
 
+describe("the model label", () => {
+  const label = () => root.querySelector<HTMLElement>("[data-part=task-model]");
+
+  it("names the Qwen brain in the panel while the task runs", () => {
+    show(state([...started, { type: "task_model", task: "t1", model: "qwen3.8-omni-flash-realtime", brain: true }, { type: "ui/open" }]));
+    expect(label()?.hidden).toBe(false);
+    expect(label()?.textContent).toBe("Qwen Omni · realtime");
+    expect(label()?.getAttribute("data-brain")).toBe("true");
+    expect(label()?.title).toContain("qwen3.8-omni-flash-realtime");
+  });
+
+  it("names the configured model by its own name, with provider and maker on hover", () => {
+    show(state([...started, { type: "task_model", task: "t1", model: "openrouter/anthropic/claude-haiku-5.5", brain: false }, { type: "ui/open" }]));
+    expect(label()?.textContent).toBe("claude-haiku-5.5");
+    expect(label()?.title).toBe("openrouter/anthropic/claude-haiku-5.5");
+    expect(label()?.getAttribute("data-brain")).toBe("false");
+  });
+
+  it("shows nothing until the bridge says", () => {
+    show(state([...started, { type: "ui/open" }]));
+    expect(label()?.hidden).toBe(true);
+  });
+});
+
 describe("private mode", () => {
   const sharingMail: OverlayInput[] = [
     { type: "ui/setPreferences", chosen: { defaultView: "pill", sharing: { kind: "app", app: "Mail" } } },

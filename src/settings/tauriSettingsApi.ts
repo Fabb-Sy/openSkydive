@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Platform } from "../core/shortcuts";
-import type { AppNotes, HistoryItem, KeyStatus, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "./api";
+import type { AppNotes, BrainStatus, HistoryItem, KeyStatus, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "./api";
 
 /** A command's failure as a message a person can read. */
 async function readable<T>(command: Promise<T>): Promise<T> {
@@ -24,6 +24,7 @@ export function tauriSettingsApi(platform: Platform): SettingsApi {
     history: () => invoke<HistoryItem[]>("list_history"),
     clearHistory: () => invoke<void>("clear_history"),
     keyStatus: () => invoke<KeyStatus>("key_status"),
+    brainStatus: () => invoke<BrainStatus>("brain_status"),
     storeKey: (variable, key) => invoke<void>("store_key", { variable, key }),
     updateStatus: () => invoke<UpdateStatus>("update_status"),
     openUpdate: async () => {

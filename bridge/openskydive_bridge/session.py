@@ -91,8 +91,10 @@ class Session:
         hands_timeout: float = HANDS_TIMEOUT,
         on_app_gone: Callable[[], None] = lambda: None,
         live_voice: Callable[[VoiceHands, Callable[[Event], None]], LiveVoice] | None = None,
+        task_model: tuple[str, bool] | None = None,
     ):
         self._agent = agent
+        self._task_model = task_model
         self._scope = scope
         self._app_is_gone = False
         self._on_app_gone = on_app_gone
@@ -500,6 +502,9 @@ class Session:
         self._run = run
         self._authorize = authorize
         run.say("thinking")
+        if self._task_model is not None and self._driver is None:
+            model, brain = self._task_model
+            run.say("task_model", model=model, brain=brain)  # the panel's label: which model this run asks
         if self._app_is_gone:
             return  # saying so found the app gone: no worker, no model call
         self._worker = asyncio.create_task(self._drive(agent, run, request, self._conversations[task], authorize))

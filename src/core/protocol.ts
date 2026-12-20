@@ -62,6 +62,11 @@ export type AgentEvent =
    */
   | { type: "steer"; task: string; state: SteerState }
   /**
+   * The model this run of the task asks: `brain` when it is the Qwen Omni realtime brain the person chose in Settings,
+   * otherwise the configured provider/model. Sent once as each run begins; the panel shows it as a small label.
+   */
+  | { type: "task_model"; task: string; model: string; brain: boolean }
+  /**
    * Cloud voice: whether it is on, connected, what it has cost so far, and why it changed when it was not asked to
    * (Private mode, no key, the cost cap). Not tied to a task.
    */
@@ -154,6 +159,7 @@ const EVENT_FIELDS: Record<EventType, Record<string, FieldKind>> = {
   failed: { task: "string", reason: "string", detail: "string" },
   stopped: { task: "string" },
   steer: { task: "string", state: "string" },
+  task_model: { task: "string", model: "string", brain: "boolean" },
   live_voice: { on: "boolean", connected: "boolean", spent_usd: "number", reason: "string" },
   voice_intent: { intent: "string", text: "string", heard: "string", done: "boolean", note: "string" },
   voice_request: { text: "string", heard: "string", submit: "boolean" },

@@ -43,3 +43,5 @@
 {"dir":"command","type":"set_live_voice","on":true,"voice_provider":"qwen"}
 {"dir":"event","type":"live_voice","on":true,"connected":false,"spent_usd":0.0,"reason":"","voice_provider":"qwen"}
 {"dir":"command","type":"set_live_voice","on":true,"voice_provider":"qwen","voice_screen":true,"voice_screen_idle":true}
+{"dir":"event","type":"task_model","task":"t1","model":"openrouter/anthropic/claude-haiku-5.5","brain":false}
+{"dir":"event","type":"task_model","task":"t1","model":"qwen3.8-omni-flash-realtime","brain":true}

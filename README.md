@@ -580,8 +580,13 @@ in Settings → Updates → *Check for updates*.
   cannot be recognised on the Mac, voice is off and nothing is sent. On Windows it uses the webview's speech
   recognition, which may send your audio to Microsoft; type instead to keep it local. On Linux, voice works
   only where WebKitGTK has speech recognition.
-- **The Qwen brain** is off by default: only `OPENSKYDIVE_BRAIN=qwen-omni` in the bridge's launch environment turns
-  it on, and it replaces the jiuwen agent's configured model for desktop tasks. Each action of a task then sends
+- **The Qwen brain** is off by default. Only **Settings → Models → Desktop task model → Qwen Omni (realtime)** turns
+  it on in the app, never another agent, a shortcut or something said; it cannot be picked without the DashScope
+  variables below, and it is never used in Private mode, where your configured model runs. A change applies from the
+  next task, and the panel shows which model a task uses. The app then hands `DASHSCOPE_API_KEY`,
+  `DASHSCOPE_REGION` and `DASHSCOPE_WORKSPACE_ID` from your environment or login shell to the bridge it starts; they
+  are not written to any file. A bridge run on its own (QA) is turned on by `OPENSKYDIVE_BRAIN=qwen-omni` instead.
+  It replaces the jiuwen agent's configured model for desktop tasks. Each action of a task then sends
   the request and what the action read back, the app's window tree as text and a screenshot of that app's window,
   to the selected Alibaba Cloud workspace at `{workspace}.{region}.maas.aliyuncs.com` over WebSocket
   (`qwen3.8-omni-flash-realtime`, `DASHSCOPE_API_KEY` in the Authorization header, `DASHSCOPE_WORKSPACE_ID` and

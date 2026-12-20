@@ -63,10 +63,38 @@ def _agent(args):
         print(f"openSkydive bridge: {error}", file=sys.stderr, flush=True)
         return Refused(str(error))
     if jiuwen:
-        return JiuwenAgent(os.environ)
+        return JiuwenAgent(_agent_env(args))
     from .real_agent import RealAgent
 
     return RealAgent(os.environ)
+
+
+BRAIN_VARIABLE = "OPENSKYDIVE_BRAIN"
+
+
+def _agent_env(args):
+    """The agent's environment. Private mode never runs the Qwen brain, whatever the environment says: the app
+    leaves it out there, and the bridge drops it here as well, so the configured model runs."""
+    if args.private_app is None or BRAIN_VARIABLE not in os.environ:
+        return os.environ
+    return {name: value for name, value in os.environ.items() if name != BRAIN_VARIABLE}
+
+
+def _task_model(args, env) -> "tuple[str, bool] | None":
+    """The model each task asks, for the panel's label: the Qwen brain, or the configured provider/model. None for the
+    demo, which asks no model, and for an agent choice that runs none."""
+    if args.fake:
+        return None
+    from . import agent_choice, live_brain, live_qwen, model_config
+
+    try:
+        if agent_choice.chosen(env) and live_brain.chosen(env):
+            return live_qwen.MODEL, True
+    except ValueError:
+        return None
+    provider = (env.get(model_config.PROVIDER_VARIABLE) or "").strip() or model_config.DEFAULT_PROVIDER
+    model = (env.get(model_config.MODEL_VARIABLE) or "").strip() or model_config.DEFAULT_MODEL
+    return f"{provider}/{model}", False
 
 
 def _desktop(args) -> Desktop:
@@ -154,6 +182,7 @@ async def _run(args, redactor: Redactor) -> None:
         foreground=None if args.fake else desktop_foreground(),
         on_app_gone=lambda: end_within(CLOSE_SECONDS),
         live_voice=live_voice,
+        task_model=_task_model(args, _agent_env(args)),
     )
     if live_voice is not None:
         # A new bridge starts with cloud voice off: the overlay's switch shows what this one says, not the last one.

@@ -4,9 +4,14 @@ import type { Platform } from "../core/shortcuts";
 
 export type Appearance = "pill" | "popover" | "mascot";
 
+/** The model that decides desktop tasks: the configured `model`, or the Qwen Omni realtime brain in its seat. */
+export type TaskModel = "configured" | "qwen-omni";
+
 /** Mirrors `Settings` in src-tauri/src/settings.rs. */
 export interface Settings {
   model: ModelRef;
+  /** Off ("configured") until picked here; the core refuses it in Private mode and without DashScope variables. */
+  taskModel: TaskModel;
   appearance: Appearance;
   /** Where a task goes once it is sent: the steady pill, or the full panel. */
   defaultView: View;
@@ -44,6 +49,14 @@ export interface KeyStatus {
   found: boolean;
   /** True when the Demo model is chosen: it needs no key and no permissions. */
   demo?: boolean;
+}
+
+/** Whether the Qwen brain can be picked (`brain_status`, src-tauri/src/brain.rs): variable names only, never a value. */
+export interface BrainStatus {
+  available: boolean;
+  missing: string[];
+  /** What the brain may spend before it stops, in dollars, until the agent restarts. */
+  capUsd: number;
 }
 
 /** Whether the fast local model is on, or why not: the `--doctor` check's line (src-tauri/src/doctor.rs). */
@@ -84,6 +97,7 @@ export interface SettingsApi extends NotesApi {
   history(): Promise<HistoryItem[]>;
   clearHistory(): Promise<void>;
   keyStatus(): Promise<KeyStatus>;
+  brainStatus(): Promise<BrainStatus>;
   /** Keeps the key in the system keychain. It is never written to a file. */
   storeKey(variable: string, key: string): Promise<void>;
   updateStatus(): Promise<UpdateStatus>;

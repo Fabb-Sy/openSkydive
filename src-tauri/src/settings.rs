@@ -27,10 +27,22 @@ pub enum View {
     Panel,
 }
 
+/// The model that decides desktop tasks: the configured `model`, or the Qwen Omni realtime brain in its seat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum TaskModel {
+    #[default]
+    #[serde(rename = "configured")]
+    Configured,
+    #[serde(rename = "qwen-omni")]
+    QwenOmni,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub model: ModelRef,
+    /// Off (`Configured`) until the person picks the Qwen brain here; never in effect in Private mode (`brain`).
+    pub task_model: TaskModel,
     pub appearance: Appearance,
     pub default_view: View,
     pub mic_on: bool,
@@ -75,6 +87,7 @@ impl Default for Settings {
                 provider: "openrouter".into(),
                 model: "anthropic/claude-haiku-5.5".into(),
             },
+            task_model: TaskModel::default(),
             appearance: Appearance::default(),
             default_view: View::default(),
             mic_on: true,
@@ -98,9 +111,16 @@ impl Settings {
         self.private_mode.then(|| self.private_app.as_deref().unwrap_or(""))
     }
 
-    /// Whether going to `after` needs a new bridge, which reads these settings only when it starts.
+    /// Whether the Qwen brain decides the next task: chosen here, and Private mode is off.
+    pub fn brain(&self) -> bool {
+        self.task_model == TaskModel::QwenOmni && !self.private_mode
+    }
+
+    /// Whether going to `after` needs a new bridge, which reads these settings only when it starts. A bridge running
+    /// a task is replaced once the task ends, so a change applies from the next task.
     pub fn restarts_bridge(&self, after: &Settings) -> bool {
         self.model != after.model
+            || self.brain() != after.brain()
             || self.confirm_risky != after.confirm_risky
             || self.confirm_all != after.confirm_all
             || self.pause_on_input != after.pause_on_input
@@ -310,6 +330,45 @@ mod tests {
         for after in &unread {
             assert!(!before.restarts_bridge(after), "{after:?}");
         }
+    }
+
+    #[test]
+    fn the_brain_is_off_by_default_and_never_in_private_mode() {
+        let before = Settings::default();
+        assert_eq!(before.task_model, TaskModel::Configured);
+        assert!(!before.brain());
+        let chosen = Settings {
+            task_model: TaskModel::QwenOmni,
+            ..before.clone()
+        };
+        assert!(chosen.brain());
+        assert!(before.restarts_bridge(&chosen));
+        let private = Settings {
+            private_mode: true,
+            ..chosen.clone()
+        };
+        assert!(!private.brain());
+        // Already in Private mode: picking the brain changes nothing the bridge reads.
+        let private_before = Settings {
+            private_mode: true,
+            ..before.clone()
+        };
+        assert!(!private_before.restarts_bridge(&private));
+    }
+
+    #[test]
+    fn the_task_model_is_stored_by_name_and_an_older_file_keeps_the_configured_model() {
+        let (_dir, store) = store();
+        let chosen = Settings {
+            task_model: TaskModel::QwenOmni,
+            ..Settings::default()
+        };
+        store.save(&chosen).unwrap();
+        let text = fs::read_to_string(&store.path).unwrap();
+        assert!(text.contains(r#""taskModel": "qwen-omni""#), "{text}");
+        assert_eq!(store.load(), chosen);
+        fs::write(&store.path, r#"{"micOn": false}"#).unwrap();
+        assert_eq!(store.load().task_model, TaskModel::Configured);
     }
 
     #[test]

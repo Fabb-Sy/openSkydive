@@ -4,7 +4,7 @@ import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, type Action, type Bi
 import { el } from "../ui/dom";
 import { VOICE_UNAVAILABLE } from "../ui/voice";
 import type { View } from "../core/overlayState";
-import type { Appearance, HistoryItem, KeyStatus, Settings, SettingsApi, UpdateStatus } from "./api";
+import type { Appearance, BrainStatus, HistoryItem, KeyStatus, Settings, SettingsApi, TaskModel, UpdateStatus } from "./api";
 import { notesPane } from "./notesPane";
 
 export interface SettingsView {
@@ -275,6 +275,45 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     return row;
   };
 
+  /**
+   * Which model decides desktop tasks. The Qwen brain is greyed out in Private mode and without its DashScope
+   * variables; the core refuses it there too. A change applies from the next task: a running task keeps its model.
+   */
+  const taskModelRows = async (into: HTMLElement): Promise<HTMLElement[]> => {
+    let brain: BrainStatus;
+    try {
+      brain = await api.brainStatus();
+    } catch (error) {
+      brain = { available: false, missing: [], capUsd: 0 };
+      into.append(alert(`Qwen Omni: not checked (${messageOf(error)})`));
+    }
+    const cap = `$${brain.capUsd.toFixed(2)}`;
+    const needs = brain.missing.length > 0 ? brain.missing.join(", ") : "the DashScope variables";
+    const why = settings.privateMode
+      ? "Off in Private mode: your model above runs every task."
+      : brain.available
+        ? `Sends your request, the window text and screenshots of the apps it works in to your Alibaba Cloud Model Studio workspace, billed to your DashScope key. Stops spending at ${cap} until the agent restarts.`
+        : `Needs ${needs} set in your shell.`;
+    const options: [TaskModel, string, string, boolean][] = [
+      ["configured", "Your model", "The model above decides each step.", true],
+      ["qwen-omni", "Qwen Omni (realtime)", why, brain.available && !settings.privateMode],
+    ];
+    const rows = options.map(([value, label, hint, enabled]) => {
+      const input = el("input", { type: "radio", name: "taskModel", value });
+      input.checked = (settings.privateMode ? "configured" : settings.taskModel) === value;
+      input.disabled = !enabled;
+      input.addEventListener("change", () => input.checked && void save({ ...settings, taskModel: value }, into));
+      const row = field(label, input, hint);
+      row.setAttribute("data-part", `task-model-${value}`);
+      return row;
+    });
+    return [
+      el("h3", {}, ["Desktop task model"]),
+      ...rows,
+      el("p", { class: "hint" }, ["A change applies from the next task. The panel shows which model a task uses."]),
+    ];
+  };
+
   const panes: Record<Pane, (into: HTMLElement) => Promise<void>> = {
     async models(into) {
       const input = el("input", { type: "text", spellcheck: "false" });
@@ -306,6 +345,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         demo,
       );
       if (status.variable !== null) into.append(...keyEntry(status.variable, statusLine));
+      into.append(...(await taskModelRows(into)));
       into.append(el("h3", {}, ["Fast local model"]), localModelLine());
     },
     async appearance(into) {

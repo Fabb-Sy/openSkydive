@@ -11,6 +11,20 @@ const submitted = (mode: "act" | "dry" | "guide" = "act"): OverlayState =>
     { type: "ui/submit", task: "t1", text: "Export this report", at: 1_000 },
   ]);
 
+describe("the model a task uses", () => {
+  it("is unknown until the bridge says, then kept for the task and forgotten once it is over", () => {
+    expect(submitted().taskModel).toBeNull();
+    const said = reduce(submitted(), { type: "task_model", task: "t1", model: "qwen3.8-omni-flash-realtime", brain: true });
+    expect(said.taskModel).toEqual({ model: "qwen3.8-omni-flash-realtime", brain: true });
+    expect(reduce(said, { type: "stopped", task: "t1" }).taskModel).toBeNull();
+  });
+
+  it("ignores another task's model", () => {
+    const other = reduce(submitted(), { type: "task_model", task: "t9", model: "x/y", brain: false });
+    expect(other.taskModel).toBeNull();
+  });
+});
+
 describe("opening and closing the bar", () => {
   it("starts idle with the mic on and Act mode", () => {
     expect(initialState()).toMatchObject({ phase: "idle", micOn: true, mode: "act", task: null });

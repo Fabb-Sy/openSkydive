@@ -2,6 +2,7 @@ pub mod agent;
 mod app;
 pub mod backend;
 pub mod bar_spot;
+pub mod brain;
 pub mod dev_home;
 pub mod doctor;
 pub mod esc_esc;

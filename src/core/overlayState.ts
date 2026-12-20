@@ -180,6 +180,15 @@ export interface OverlayState {
   handsNotice: string;
   /** Cloud voice as the bridge last said it is; off until the bridge says on. */
   liveVoice: LiveVoice;
+  /** The model this task's run asks, as the bridge said when the run began; `null` until it says. */
+  taskModel: TaskModel | null;
+}
+
+export interface TaskModel {
+  /** The configured provider/model, or the Qwen Omni realtime model's name. */
+  model: string;
+  /** True when it is the Qwen brain picked in Settings. */
+  brain: boolean;
 }
 
 export interface LiveVoice {
@@ -253,6 +262,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     hands: null,
     handsNotice: "",
     liveVoice: LIVE_VOICE_OFF,
+    taskModel: null,
     ...preferences,
     view: defaultView,
     defaultView,
@@ -531,6 +541,8 @@ function reduceTaskEvent(
       return state;
     case "steer":
       return steered(state, event.state);
+    case "task_model":
+      return { ...state, taskModel: { model: event.model, brain: event.brain } };
     case "undone":
       return { ...state, phase: "undone", message: event.summary };
     case "done":

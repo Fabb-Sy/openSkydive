@@ -544,6 +544,22 @@ const answerButtons = (state: OverlayState): ButtonSpec[] =>
     ? [{ label: state.confirm?.allow ?? "Allow", intent: { type: "answer", allow: true }, primary: true, key: "allow" }, SKIP]
     : [SKIP];
 
+// ---- task model ----------------------------------------------------------------------------------
+
+export const BRAIN_LABEL = "Qwen Omni · realtime";
+
+/**
+ * The small label of the model a task asks, so the person can tell the Qwen brain from their configured model: the
+ * model's own name (the part after its maker), with the whole provider/model on hover. Empty until the bridge says.
+ */
+export function taskModelLabel(state: Pick<OverlayState, "taskModel">): { text: string; title: string } {
+  const chosen = state.taskModel;
+  if (chosen === null) return { text: "", title: "" };
+  if (chosen.brain) return { text: BRAIN_LABEL, title: `${chosen.model}: the Qwen brain you picked in Settings` };
+  const name = chosen.model.split("/").pop() ?? chosen.model;
+  return { text: name, title: chosen.model };
+}
+
 // ---- cloud voice -------------------------------------------------------------------------------
 
 export const CLOUD_ON = "Cloud voice on";
@@ -740,6 +756,7 @@ class Panel {
   private readonly now: HTMLElement;
   private readonly request: HTMLElement;
   private readonly elapsed: HTMLElement;
+  private readonly model: HTMLElement;
   private readonly sharing: HTMLElement;
   private readonly nowButtons: ButtonRow;
   private readonly steps: HTMLOListElement;
@@ -860,6 +877,7 @@ class Panel {
     this.request = el("span", { class: "request", "data-part": "request" });
     this.elapsed = el("span", { class: "elapsed", "data-part": "elapsed" });
     this.sharing = el("span", { class: "tag", "data-part": "sharing" });
+    this.model = el("span", { class: "tag model-tag", "data-part": "task-model" });
     this.nowButtons = new ButtonRow(emit, "actions");
     this.steps = el("ol", { class: "steps", "data-part": "steps" });
     this.stepsMore = el("button", { type: "button", class: "turn-more steps-more", "data-part": "steps-more", "aria-expanded": "false" });
@@ -898,7 +916,7 @@ class Panel {
     this.resultButtons = new ButtonRow(emit, "actions");
     this.result = el("div", { class: "result" }, [this.answer, this.detail, this.resultButtons.node]);
     this.now = el("section", { class: "now", "data-part": "now" }, [
-      el("div", { class: "now-head" }, [this.request, this.sharing, this.elapsed, this.nowButtons.node]),
+      el("div", { class: "now-head" }, [this.request, this.sharing, this.model, this.elapsed, this.nowButtons.node]),
       this.steps,
       this.stepsMore,
       this.ask,
@@ -1092,6 +1110,11 @@ class Panel {
     const sharing = sharingLabel(state);
     setText(this.sharing, sharing);
     setShown(this.sharing, sharing !== "");
+    const model = taskModelLabel(state);
+    setText(this.model, model.text);
+    setAttr(this.model, "title", model.title || null);
+    setAttr(this.model, "data-brain", String(state.taskModel?.brain === true));
+    setShown(this.model, model.text !== "");
     this.nowButtons.update(running ? (state.phase === "paused" ? [STOP] : [PAUSE, STOP]) : [], labels);
     this.updateSteps(state, running);
     this.updateAsk(state, labels);

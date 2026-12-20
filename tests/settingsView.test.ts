@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { defaultBindings } from "../src/core/shortcuts";
-import type { AppNotes, HistoryItem, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
+import type { AppNotes, BrainStatus, HistoryItem, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
 
 const DEFAULTS: Settings = {
   model: { provider: "openrouter", model: "anthropic/claude-haiku-5.5" },
+  taskModel: "configured",
   appearance: "pill",
   defaultView: "pill",
   micOn: true,
@@ -54,6 +55,11 @@ class FakeApi implements SettingsApi {
   async keyStatus() {
     if (this.settings.model.provider === "demo") return { variable: null, found: true, demo: true };
     return { variable: "OPENROUTER_API_KEY", found: this.keyFound };
+  }
+  brain: BrainStatus | Error = { available: true, missing: [], capUsd: 0.5 };
+  async brainStatus() {
+    if (this.brain instanceof Error) throw this.brain;
+    return this.brain;
   }
   update: UpdateStatus = { current: "0.1.0", available: null };
   opened = 0;
@@ -286,6 +292,64 @@ describe("models", () => {
     expect(byLabel<HTMLInputElement>("Model").value).toBe("demo/scripted");
     expect(text()).toContain("Demo is on");
     expect(text()).toContain("needs no key");
+  });
+});
+
+describe("desktop task model", () => {
+  const radio = (value: string): HTMLInputElement =>
+    root.querySelector(`[data-part=task-model-${value}] input`) as HTMLInputElement;
+  const hint = (value: string): string => root.querySelector(`[data-part=task-model-${value}] .hint`)?.textContent ?? "";
+
+  it("is your model by default and offers Qwen Omni with what it sends and its cap", async () => {
+    await open("models");
+    expect(radio("configured").checked).toBe(true);
+    expect(radio("qwen-omni").checked).toBe(false);
+    expect(radio("qwen-omni").disabled).toBe(false);
+    expect(hint("qwen-omni")).toContain("screenshots of the apps it works in");
+    expect(hint("qwen-omni")).toContain("Alibaba Cloud Model Studio");
+    expect(hint("qwen-omni")).toContain("$0.50");
+    expect(text()).toContain("A change applies from the next task.");
+  });
+
+  it("saves the pick, and picking your model again turns it off", async () => {
+    await open("models");
+    change(radio("qwen-omni"), true);
+    await flush();
+    expect(api.saved.at(-1)?.taskModel).toBe("qwen-omni");
+    change(radio("configured"), true);
+    await flush();
+    expect(api.saved.at(-1)?.taskModel).toBe("configured");
+  });
+
+  it("is greyed out without the DashScope variables and names them", async () => {
+    api.brain = { available: false, missing: ["DASHSCOPE_REGION", "DASHSCOPE_WORKSPACE_ID"], capUsd: 0.5 };
+    await open("models");
+    expect(radio("qwen-omni").disabled).toBe(true);
+    expect(hint("qwen-omni")).toBe("Needs DASHSCOPE_REGION, DASHSCOPE_WORKSPACE_ID set in your shell.");
+  });
+
+  it("is greyed out in Private mode, where your model runs even if Qwen was picked before", async () => {
+    api.settings = { ...api.settings, privateMode: true, taskModel: "qwen-omni" };
+    await open("models");
+    expect(radio("qwen-omni").disabled).toBe(true);
+    expect(radio("qwen-omni").checked).toBe(false);
+    expect(radio("configured").checked).toBe(true);
+    expect(hint("qwen-omni")).toContain("Off in Private mode");
+  });
+
+  it("says when the core refuses the pick", async () => {
+    api.rejectWith = "Qwen Omni is off in Private mode.";
+    await open("models");
+    change(radio("qwen-omni"), true);
+    await flush();
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("Qwen Omni is off in Private mode.");
+  });
+
+  it("is greyed out when the check fails, and says so", async () => {
+    api.brain = new Error("no answer");
+    await open("models");
+    expect(radio("qwen-omni").disabled).toBe(true);
+    expect(text()).toContain("Qwen Omni: not checked (no answer)");
   });
 });
 

@@ -207,6 +207,7 @@ body {
 .now-head { display: flex; align-items: center; gap: 10px; min-height: 32px; }
 .request { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .elapsed { font-size: 12px; color: var(--meta); font-variant-numeric: tabular-nums; }
+.model-tag { max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .steps {
   list-style: none;
