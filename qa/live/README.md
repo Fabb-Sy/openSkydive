@@ -8,7 +8,6 @@ python3 qa/live/run.py --preflight-only   # check the preconditions only
 python3 qa/live/run.py --smoke-only       # preconditions + smoke check (~20 s, no cloud, clicks Calculator's AC once)
 python3 qa/live/run.py                    # calc and form with v1, the classic agent (`default`), 1 cold + 3 warm runs each
 python3 qa/live/selftest.py               # offline check of the reset, success and verdict rules (no screen, no cloud)
-python3 qa/live/selftest_env_preflight.py  # offline check of the environment check below
 python3 qa/live/e2e.py                    # two checks through the app's own window (needs the debug app)
 ```
 
@@ -66,28 +65,6 @@ two checks that need `openskydive` importable. Where `agent/` is present they ru
   preflight prints; it checks both). The suite always uses the driver as installed (`BENCH_GRANTED_DRIVER=0`).
 - Google Chrome in `/Applications`.
 - With two displays, each run records the task windows and the Dock's window (`windows_before` in `runs.jsonl`).
-
-## Is the desktop fit for a run? (`env_preflight.py`)
-
-The preflight above checks the setup; `env_preflight.py` checks the desktop itself, once the task's page is open
-and before the task starts. When it fails, mark the run **environment invalid**, not failed: the desktop was not
-ready, and the agent was not measured. It exits 3 then.
-
-```sh
-bridge/.venv/bin/python qa/live/env_preflight.py --title "<the page's window title>" --browser "Google Chrome"
-```
-
-| Check | Fails when | Seen before |
-| --- | --- | --- |
-| lock | the screen is locked (read on macOS only) | |
-| screen | the display is off (X11 DPMS), or its picture is one flat colour | the display had slept; every picture was blank |
-| stream | the screen stream helper gives no frame. Asked for what each helper offers: the main display at a quarter of its pixels (macOS), the main display at its own pixels (Windows), the page's window at its own pixels (Linux) | helper not built, or Screen Recording off |
-| page | no window, or more than one, has the page's title | the page had not loaded |
-| browser | the page's window is not the browser the task names | #181: the form opened in Microsoft Edge |
-| cpu | the processors are more than 50% busy over 2 s | local text recognition had held every core |
-
-A check this platform cannot read (the lock state on Windows, say) is printed as SKIP and does not make the run
-invalid. `run.py` and `run_demo.py` do not call it yet: that needs a check on a real desktop of each.
 
 ## Smoke check
 
@@ -181,3 +158,31 @@ timing and token usage, never request bodies or headers.
 `summary.md` / `summary.json`, `proxy.jsonl` (one line per model call), `tasks/` (`runs.jsonl`, events per run,
 Calculator trees before/after), and `qally-runs/`: one QAlly run record (`qally.run/1`) per run with evidence
 hashes. If a QAlly checkout is at `~/Projects/qally` (or `QALLY_HOME`), the summary schema-checks those records.
+
+## Linux safety checks
+
+In the `linux-remote-start` job, a private Xvfb and session bus keep the test input away from a real desktop.
+The checks strip API keys and use the local scripted model from `bridge/tests/jiuwen_stand_ins.py`.
+The actual bridge, jiuwen, driver and safety checks run against a temporary GTK text field.
+
+- During a model wait, a mouse move and a key press must each pause their own task within one second.
+- A step called “Pay the invoice” only types four digits into the test field. It must ask first.
+  Refusal must leave the entire input log empty. Approval must type the digits. A neutral control must type without asking.
+- Pause and Stop each have to land during a 190-character entry. At most five more characters may arrive,
+  the entry must remain incomplete, and its length must then stay fixed. Only a pause from the requested
+  command counts. Input takeover or a pause already queued before the command fails the test.
+- A separate run uses the built app in demo mode. A single Escape must leave the MCP task working for over a
+  second. Two quick presses must stop it within 1.5 seconds.
+
+The `linux-remote-start` CI artifact includes the startup log, the Escape app and check logs, and per-case
+bridge stderr under `safety-x11/`. It excludes the GTK input files. Logs from completed steps survive later failures.
+
+With the Linux dependencies from `.github/workflows/tests.yml`, run `scripts/setup-agent.sh` and build the app
+as in that job. Run each command from the repository root.
+
+```sh
+xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- sh -ec \
+  'openbox & sleep 1; bridge/.venv/bin/python qa/live/safety_x11.py'
+xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- sh -ec \
+  'openbox & sleep 1; bridge/.venv/bin/python qa/linux-remote-start/check.py --check-escape --app src-tauri/target/debug/openskydive'
+```

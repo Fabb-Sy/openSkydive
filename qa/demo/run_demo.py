@@ -297,8 +297,10 @@ def run_real_worker(a) -> None:
     out = Path(a.out)
     scratch = tempfile.mkdtemp(prefix="qa-demo-")
     label = a.agent
+    if os.getenv("DEMO_PRIVATE_XVFB") and a.items != "calc":
+        demo_platform.prepare_portal()
     bridge = bt.Bridge(out, label.replace("+", "-"), False, a.confirm)
-    server = DemoServer().start()
+    server = DemoServer(port=18438 if os.getenv("DEMO_PRIVATE_XVFB") else 0).start()
     try:
         for item in a.items.split(","):
             spec = ITEMS[item]
@@ -366,6 +368,8 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
     chrome, profile = open_chrome(url, scratch, f"{item}-{n}")
     time.sleep(4.0)
     tree = driver_tree(title)
+    if os.getenv("DEMO_PRIVATE_XVFB") and not tree.get("ok"):
+        raise RuntimeError("Demo window unavailable before starting the agent")
     found = [w for w in TARGET_WORDS[spec["page"]] if tree.get("text") and w in tree["text"]]
     ax = {"kind": "driver tree of the page's window", "ok": tree.get("ok") and not found, "found": found,
           "error": tree.get("error"), "tree_chars": len(tree.get("text") or "")}

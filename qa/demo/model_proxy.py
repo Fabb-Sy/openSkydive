@@ -76,7 +76,7 @@ def summarize(body: bytes, ctype: str) -> dict:
     return out
 
 
-def handler(want: str, pin: str | None, log: str):
+def handler(want: str, pin: str | None, log: str, *, tape=None):
     class H(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -124,13 +124,16 @@ def handler(want: str, pin: str | None, log: str):
                 if not chunk: break
                 buf += chunk
                 self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk)); self.wfile.flush()
+            if tape is not None and r.status == 200:
+                tape.capture(req, bytes(buf), r.getheader("content-type") or "")
             self.wfile.write(b"0\r\n\r\n"); self.wfile.flush()
             t2 = time.time()
             rec.update(first_byte=t1, end=t2, ms=round((t2 - t0) * 1000, 1), ttfb_ms=round((t1 - t0) * 1000, 1),
                        req_bytes=len(body), status=r.status, injected=injected)
             rec.update(summarize(bytes(buf), r.getheader("content-type") or ""))
             if r.status >= 400:
-                rec["error_body"] = bytes(buf[:300]).decode("utf-8", "replace")
+                if tape is None:
+                    rec["error_body"] = bytes(buf[:300]).decode("utf-8", "replace")
                 rec["model_ok"] = None  # no answer to check; the run records the failure itself
             else:
                 served_ok = not pin or (rec.get("served_by") or "").strip().lower() == pin.lower()

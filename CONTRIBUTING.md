@@ -55,7 +55,11 @@ request can merge:
 | `overlay` | `npx tsc --noEmit`, `npx vitest run` | `npx vitest run tests/voice.test.ts` |
 | `core` | `cargo test` and `cargo clippy -- -D warnings` in `src-tauri`, and the build scripts' tests in `scripts/tests` | `cargo test --lib keys` in `src-tauri` |
 | `bridge` | `pytest` in `bridge` | `bridge/.venv/bin/python -m pytest bridge/tests/test_gate.py -q` |
+| `demo-replay` | Five recorded jiuwen demos on Linux Xvfb for code changes, with no paid calls | `bridge/.venv/bin/python qa/demo/selftest_cassette.py` ([Linux replay](qa/demo/README.md#replay-on-linux-x11)) |
 | `actionlint` | the workflow files in `.github/workflows` | CI only |
+
+`linux-remote-start` also exercises [takeover, typing interruption, payment consent and Esc Esc](qa/live/README.md#linux-safety-checks)
+in isolated Xvfb sessions. These checks use scripted replies and skip documentation-only pull requests.
 
 `overlay-macos` also runs `qa/overlay-webkit/run.sh`: the bar's picture questions in Apple's WebKit, in a page
 that is never on screen (no model, no input). Run it yourself on a Mac when you change `src/ui/view.ts`.

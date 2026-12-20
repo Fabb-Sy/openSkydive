@@ -48,6 +48,11 @@
       }
     },
     "category": "Productivity",
-    "shortDescription": "A glass overlay that lets an agent operate your computer"
+    "shortDescription": "A glass overlay that lets an agent operate your computer",
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/installer-hooks.nsh"
+      }
+    }
   }
 }

@@ -243,7 +243,7 @@ def _with_note(output: Any, note: str | None) -> Any:
     return output
 
 
-async def screen(arguments: object, authorize: Authorize, offers_watch: bool = False) -> Call | str:
+async def screen(arguments: object, authorize: Authorize, offers_watch: bool = False, offers_plan: bool = False) -> Call | str:
     """The call to run, as it was checked, or the note the model is told in its place.
 
     Code that code_check.py refuses (an own tool called in the code, what computer_use code may not use, clicks in a
@@ -252,7 +252,7 @@ async def screen(arguments: object, authorize: Authorize, offers_watch: bool = F
         call = read_call(arguments)
         if call is None:
             return UNREADABLE
-        note = check(call.code, offers_watch, KNOWN)
+        note = check(call.code, offers_watch, KNOWN, offers_plan)
         if note is not None:
             return note
         note = await authorize(call.title, call.code)
@@ -278,9 +278,9 @@ def _list_apps_rail(refresher):
     return ListAppsRail()
 
 
-def _authorize_rail(authorize: Authorize, offers_watch: Callable[[], bool] = lambda: False):
+def _authorize_rail(authorize: Authorize, offers_watch: Callable[[], bool] = lambda: False, offers_plan: bool = False):
     """A rail that asks before each computer_use call and skips a refused one; ``offers_watch`` says whether
-    the model has watch_and_click, read at each call."""
+    the model has watch_and_click, read at each call, ``offers_plan`` whether it has run_plan (the default agent)."""
     from openjiuwen.core.foundation.llm import ToolMessage
     from openjiuwen.core.single_agent.rail.base import AgentRail, ToolCallInputs
 
@@ -289,7 +289,7 @@ def _authorize_rail(authorize: Authorize, offers_watch: Callable[[], bool] = lam
             inputs = ctx.inputs
             if not isinstance(inputs, ToolCallInputs) or inputs.tool_name != GATED_TOOL:
                 return
-            outcome = await screen(inputs.tool_args, authorize, offers_watch())
+            outcome = await screen(inputs.tool_args, authorize, offers_watch(), offers_plan)
             if isinstance(outcome, Call):
                 # openJiuwen runs these in place of the arguments it was sent, which it would repair if broken.
                 inputs.tool_args = as_sent(outcome, inputs.tool_args)

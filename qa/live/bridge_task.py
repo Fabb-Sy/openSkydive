@@ -77,7 +77,7 @@ def prepare(task, scratch):
         return {"before_tree": before, "reset_ok": calc_display(before) == "0"}, None, None
     sys.path.insert(0, str(Path(__file__).parent))
     from form_page import DryPage
-    page = DryPage().start()
+    page = DryPage(port=18437 if os.getenv("DEMO_PRIVATE_XVFB") else 0).start()
     profile = Path(scratch) / "chrome-form-profile"
     shutil.rmtree(profile, ignore_errors=True)
     (profile / "Default").mkdir(parents=True)

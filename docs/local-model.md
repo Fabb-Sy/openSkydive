@@ -39,8 +39,22 @@ This is the command that was run on 2026-12-18 on Windows Server 2025 with an NV
 from main `85cf2ce` with `/S`. The app's folder grew from 441 MB to 4.7 GB. With the model's files downloaded as in
 step 2, the installed app offered `locate` and `watch_and_click`, and the model loaded in 20.6 s. `cu128` is the
 CUDA 12.8 build. For another card or driver, take the index URL from pytorch.org and keep `torch` and
-`torchvision` from the same one. Uninstalling the app removes its folder, and these packages with it. Whether an
-update of the app keeps them has not been checked.
+`torchvision` from the same one.
+
+Uninstalling the app leaves these packages behind (about 4.3 GB): the uninstaller deletes only the files it put
+there, and they are in the app's `bridge` folder. Checked on 2026-12-19 on the same machine. After uninstalling,
+remove them in PowerShell with
+
+```powershell
+Remove-Item -Recurse -Force "$env:LOCALAPPDATA\openSkydive\bridge"
+```
+
+The empty `%LOCALAPPDATA%\openSkydive` folder stays after that; delete it too if you like. An app installed
+elsewhere with `/D=` has its `bridge` folder there instead.
+
+Installing the app again over them with `/S` kept them on the same day. Not run, read from Tauri's installer: the
+in-app update runs no uninstaller and keeps them; in the installer's window, upgrading with "Uninstall before
+installing" leaves them too. The model's files from step 2 stay as well, in the Hugging Face cache.
 
 **Linux, with an NVIDIA card.** By analogy with Windows:
 
