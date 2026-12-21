@@ -472,7 +472,7 @@ impl Session {
 #[cfg(not(test))]
 pub(super) fn duplex(
     sink: FrameSink,
-    output: mpsc::Receiver<(u64, Vec<u8>)>,
+    output: super::duplex::Output,
     generation: &AtomicU64,
     stopped: &AtomicBool,
     overflow: &AtomicBool,
@@ -520,7 +520,7 @@ pub(super) fn duplex(
                 std::thread::sleep(Duration::from_millis(5));
                 continue;
             }
-            let Ok((seq, bytes)) = output.recv_timeout(Duration::from_millis(5)) else {
+            let Some((seq, bytes)) = output.recv_timeout(Duration::from_millis(5)) else {
                 continue;
             };
             if seq != generation.load(Ordering::Acquire) || stopped.load(Ordering::Acquire) {

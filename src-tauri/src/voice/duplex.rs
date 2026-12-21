@@ -1,6 +1,7 @@
 //! Cloud voice audio never travels through a webview or a remote client.
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 
 use super::frames::{Frame, FrameSink};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -16,15 +17,59 @@ pub(crate) struct Duplex {
     active: Mutex<Option<Stream>>,
 }
 
+#[derive(Default)]
 struct Stream {
     stopped: Arc<AtomicBool>,
     generation: Arc<AtomicU64>,
-    speaker: mpsc::SyncSender<(u64, Vec<u8>)>,
+    speaker: Output,
+}
+
+type Packet = (u64, Vec<u8>);
+pub(super) type Output = Arc<Playback>;
+const MAX_PACKETS: usize = 32;
+
+/// The bridge never waits for space. The player releases the lock before waiting or scheduling audio.
+#[derive(Default)]
+pub(super) struct Playback {
+    queue: Mutex<VecDeque<Packet>>,
+    ready: Condvar,
+}
+
+impl Playback {
+    fn clear(&self) {
+        self.queue.lock().unwrap().clear();
+        self.ready.notify_one();
+    }
+
+    fn push(&self, packet: Packet) {
+        let mut queue = self.queue.lock().unwrap();
+        if queue.len() < MAX_PACKETS {
+            queue.push_back(packet);
+            self.ready.notify_one();
+        }
+    }
+
+    #[cfg(any(test, target_os = "macos"))]
+    pub(super) fn recv_timeout(&self, timeout: std::time::Duration) -> Option<Packet> {
+        let mut queue = self.queue.lock().unwrap();
+        if queue.is_empty() && !timeout.is_zero() {
+            // A cut may wake us without a packet so the player can stop immediately.
+            queue = self.ready.wait_timeout(queue, timeout).unwrap().0;
+        }
+        queue.pop_front()
+    }
+
+    #[cfg(test)]
+    fn try_recv(&self) -> Result<Packet, mpsc::TryRecvError> {
+        self.recv_timeout(std::time::Duration::ZERO)
+            .ok_or(mpsc::TryRecvError::Empty)
+    }
 }
 
 impl Drop for Stream {
     fn drop(&mut self) {
         self.stopped.store(true, Ordering::Release);
+        self.speaker.clear();
     }
 }
 
@@ -56,7 +101,9 @@ impl Duplex {
 
     fn cut(&self) {
         if let Some(stream) = self.active.lock().unwrap().as_ref() {
+            // Invalidate audio already in the player's hands, and reclaim every queued slot before the next reply.
             stream.generation.fetch_add(1, Ordering::AcqRel);
+            stream.speaker.clear();
         }
     }
 
@@ -105,7 +152,7 @@ impl Duplex {
                     if let Some(data) = value["pcm"].as_str().filter(|s| s.len() <= 12800) {
                         if let Ok(bytes) = STANDARD.decode(data) {
                             if !bytes.is_empty() && bytes.len() % 2 == 0 {
-                                let _ = stream.speaker.try_send((seq, bytes));
+                                stream.speaker.push((seq, bytes));
                             }
                         }
                     }
@@ -117,7 +164,6 @@ impl Duplex {
     }
 }
 
-type Output = mpsc::Receiver<(u64, Vec<u8>)>;
 type Device = fn(FrameSink, Output, &AtomicU64, &AtomicBool, &AtomicBool) -> Result<(), String>;
 
 #[cfg(any(test, not(target_os = "macos")))]
@@ -127,14 +173,10 @@ fn unavailable(_: FrameSink, _: Output, _: &AtomicU64, _: &AtomicBool, _: &Atomi
 
 impl Stream {
     fn start(send: SendLine, device: Device) -> Self {
-        let stopped = Arc::new(AtomicBool::new(false));
-        let generation = Arc::new(AtomicU64::new(0));
-        let (speaker, rx) = mpsc::sync_channel(32);
-        let stream = Self {
-            stopped: stopped.clone(),
-            generation: generation.clone(),
-            speaker,
-        };
+        let stream = Self::default();
+        let stopped = stream.stopped.clone();
+        let generation = stream.generation.clone();
+        let rx = stream.speaker.clone();
         std::thread::spawn(move || {
             // Neither the real-time tap nor the playback loop can block on bridge stdin.
             let (tx, frames) = mpsc::sync_channel::<Frame>(25);
@@ -200,22 +242,45 @@ mod tests {
     }
 
     #[test]
+    fn cut_makes_room_for_the_first_packet_of_a_new_reply() {
+        let device = Duplex::default();
+        let stream = Stream::default();
+        let rx = stream.speaker.clone();
+        let generation = stream.generation.clone();
+        *device.active.lock().unwrap() = Some(stream);
+        let send: SendLine = Arc::new(|_| panic!("unexpected input"));
+        // A slow player has not consumed anything when the next reply arrives.
+        for _ in 0..=MAX_PACKETS {
+            assert!(device.receive(AUDIO, send.clone()));
+        }
+        assert_eq!(rx.queue.lock().unwrap().len(), MAX_PACKETS);
+        assert!(device.receive(r#"{"type":"voice_cut"}"#, send.clone()));
+        assert!(device.receive(r#"{"type":"voice_audio","pcm":"AgA="}"#, send.clone()));
+        assert!(device.receive(r#"{"type":"voice_audio","pcm":"AwA="}"#, send));
+        let current = generation.load(Ordering::Acquire);
+        assert_eq!(rx.recv_timeout(Duration::from_millis(5)), Some((current, vec![2, 0])));
+        assert_eq!(rx.try_recv().unwrap(), (current, vec![3, 0]));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
     fn audio_stays_native_and_cut_invalidates_queued_samples() {
         let device = Duplex::default();
-        let (speaker, rx) = mpsc::sync_channel(2);
-        let generation = Arc::new(AtomicU64::new(0));
-        let stopped = Arc::new(AtomicBool::new(false));
-        *device.active.lock().unwrap() = Some(Stream {
-            speaker,
-            generation: generation.clone(),
-            stopped: stopped.clone(),
-        });
+        let stream = Stream::default();
+        let rx = stream.speaker.clone();
+        let generation = stream.generation.clone();
+        let stopped = stream.stopped.clone();
+        *device.active.lock().unwrap() = Some(stream);
         let send: SendLine = Arc::new(|_| panic!("unexpected input"));
         assert!(device.receive(AUDIO, send.clone()));
-        assert!(device.receive(r#"{"type":"voice_cut"}"#, send.clone()));
+        // The player can already have taken a packet out of the queue when the cut arrives.
         let (seq, data) = rx.try_recv().unwrap();
+        assert!(device.receive(AUDIO, send.clone()));
+        assert!(device.receive(r#"{"type":"voice_cut"}"#, send.clone()));
         assert_ne!(seq, generation.load(Ordering::Acquire));
         assert_eq!(data, [1, 0]);
+        assert!(rx.try_recv().is_err());
+        assert!(device.receive(AUDIO, send.clone()));
         device.stop();
         assert!(stopped.load(Ordering::Acquire));
         assert!(device.receive(AUDIO, send));

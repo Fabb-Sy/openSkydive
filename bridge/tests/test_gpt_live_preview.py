@@ -89,10 +89,15 @@ async def test_interrupt_stops_playback_but_all_audio_keeps_flowing_and_tools_ar
     await until(lambda: len(peer.uplink) == 4)
     assert pauses == [1] and peer.muted and events[-1].type == "voice_cut"
     assert peer.uplink == [QUIET, LOUD, LOUD, LOUD]
-    for _ in range(6):
-        voice.feed(QUIET)
+    # A short pause in a correction must not release playback or cause a second cut.
+    for block in [QUIET] * 10 + [LOUD] * 3 + [QUIET] * 14:
+        voice.feed(block)
+    await until(lambda: len(peer.uplink) == 31)
+    assert peer.muted and pauses == [1]
+    assert [e.type for e in events].count("voice_cut") == 1
+    voice.feed(QUIET)
     await until(lambda: not peer.muted)
-    assert len(peer.uplink) == 10
+    assert len(peer.uplink) == 32
     await peer.emit(LiveEvent("audio", data=LOUD))
     assert events[-1].type == "voice_audio"
     at = len(events)
@@ -104,6 +109,103 @@ async def test_interrupt_stops_playback_but_all_audio_keeps_flowing_and_tools_ar
     assert peer.closed and not events[-1].fields["on"]
     await peer.emit(LiveEvent("audio", data=LOUD))
     assert events[-1].type == "live_voice"
+
+
+@pytest.mark.parametrize("keeps_talking", [False, True])
+async def test_quick_answer_starts_once_only_if_the_user_finishes(keeps_talking):
+    voice, peer, events, _ = setup()
+    voice.feed(QUIET)
+    await until(lambda: voice._backend is not None)
+    for block in (LOUD, LOUD):
+        voice.feed(block)
+    await until(lambda: peer.muted)
+    gate = live_openai.ReplyAudio()
+    gate.cut()
+    peer.interrupt_playback = gate.cut
+    peer.resume_playback = gate.resume
+    for _ in range(10):
+        voice.feed(QUIET)
+    await until(lambda: len(peer.uplink) == 12)
+    assert gate.feed(NEW, 0) == b""
+    assert events[-1].type == "voice_cut"
+    blocks = [LOUD] + [QUIET] * 15 if keeps_talking else [QUIET] * 5
+    for block in blocks:
+        voice.feed(block)
+    await until(lambda: len(peer.uplink) == 12 + len(blocks))
+    expected = [] if keeps_talking else [NEW]
+    assert [base64.b64decode(e.fields["pcm"]) for e in events if e.type == "voice_audio"] == expected
+    assert [e.type for e in events].count("voice_cut") == 1
+    await voice.turn_off()
+
+
+OLD = b"\x00\x40" * 480  # 20 ms of 24 kHz mono playback
+NEW = b"\x00\x20" * 480
+SILENT = bytes(960)
+
+
+def test_continuous_old_audio_is_discarded_even_after_local_release():
+    gate = live_openai.ReplyAudio()
+    assert gate.feed(OLD, None) == OLD
+    gate.cut()
+    assert gate.feed(OLD, None) == gate.resume() == b""
+    for _ in range(35):
+        assert gate.feed(OLD, None) == b""
+    for _ in range(3):
+        gate.feed(SILENT, None)
+    assert gate.feed(OLD, None) == b""  # a brief dip inside the old answer
+    for _ in range(6):
+        gate.feed(SILENT, None)
+    assert gate.feed(NEW, None) == NEW
+
+
+def test_gap_in_the_media_clock_preserves_the_next_reply_without_silence_packets():
+    gate = live_openai.ReplyAudio()
+    gate.feed(OLD, 0)
+    gate.cut()
+    assert gate.feed(OLD, 480) == b""
+    assert gate.feed(NEW, 9600) == b""
+    assert gate.resume() == NEW
+    assert gate.resume() == b""
+    assert gate.feed(NEW, 10080) == NEW
+
+
+@pytest.mark.parametrize("count", [11, 15])
+def test_fast_reply_survives_the_full_local_release(count):
+    gate = live_openai.ReplyAudio()
+    gate.feed(OLD, None)
+    gate.cut()
+    for _ in range(6):
+        gate.feed(SILENT, None)
+    for _ in range(count):
+        assert gate.feed(NEW, None) == b""
+    assert gate.resume() == NEW * count
+    assert gate.feed(NEW, None) == NEW
+
+
+def test_overlapping_audio_is_never_replayed_from_the_middle():
+    gate = live_openai.ReplyAudio()
+    gate.cut()
+    for _ in range(25):
+        assert gate.feed(OLD, None) == b""
+    assert gate.resume() == gate.feed(OLD, None) == b""
+    for _ in range(6):
+        gate.feed(SILENT, None)
+    assert gate.feed(NEW, None) == NEW
+
+
+def test_short_fragment_expires_on_stall_and_is_discarded_on_another_cut(monkeypatch):
+    now = 0
+    monkeypatch.setattr(live_openai, "monotonic", lambda: now)
+    gate = live_openai.ReplyAudio()
+    gate.cut()
+    gate.feed(OLD, None)
+    now = 1
+    assert gate.resume() == b""
+    gate = live_openai.ReplyAudio()
+    gate.cut()
+    assert gate.feed(NEW, 100) == b"" and gate.lead
+    gate.cut()
+    assert gate.resume() == b""
 
 
 async def test_slow_handshake_does_not_delay_local_stop_or_replay_queued_speech():

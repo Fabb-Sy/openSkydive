@@ -68,7 +68,7 @@ from typing import Awaitable, Callable
 from .live_port import INSTRUCTIONS, INTENTS, PAUSE, RESUME, START_TASK, STEER, STOP, TAKES_TEXT, TOOLS, LiveBackend, LiveEvent
 from .local_words import Spotter, command_of, sounds_like_a_hold
 from .protocol import Event
-from .speech_detect import FloorDetector
+from .speech_detect import BLOCK_MS, FloorDetector
 
 log = logging.getLogger(__name__)
 
@@ -475,10 +475,12 @@ class LiveVoice:
         self._on_epoch += 1
         if self.provider == "gpt-live":
             # The continuous mic has separate consent. The local VAD cuts playback, never gates the uplink.
+            from .live_openai import RELEASE_MS
+
             self._preview_reserve = 0.0
-            # A short release avoids swallowing a quick reply under the command recognizer's 500 ms tail.
+            # Keep short pauses within a correction together. Only playback waits, the mic stays live.
             if self._new_detector is not None:
-                self._detector.end_blocks = 6  # 120 ms at 20 ms per frame
+                self._detector.end_blocks = RELEASE_MS // BLOCK_MS
             self._say_state()
             self._emit(Event("voice_ready"))
             return
@@ -558,15 +560,19 @@ class LiveVoice:
                 while self.on:
                     pcm = await self._frames.get()
                     backend = self._backend
-                    for edge in self._detector.feed(pcm):
+                    edges = self._detector.feed(pcm)
+                    if backend and self._detector.voiced_now:
+                        # The user continued after a short hesitation. Drop any speculative reply prefix.
+                        backend.interrupt_playback()
+                    for edge in edges:
                         if edge.kind == "start":
                             self._emit(Event("voice_cut"))
-                            if backend:
-                                backend.interrupt_playback()
                             if self._hands.running():
                                 self._hands.pause()  # only the person may resume it
                         elif backend:
-                            backend.resume_playback()
+                            first = backend.resume_playback()
+                            if first:
+                                self._play_audio(first)
                     if backend:
                         await backend.audio(pcm)  # includes silence and speech while the assistant talks
         except TimeoutError:

@@ -61,6 +61,11 @@ class _Blocks:
         raise NotImplementedError
 
     @property
+    def voiced_now(self) -> bool:
+        """The last block contained speech, excluding the quiet tail before an end edge."""
+        return self.speaking and self._quiet_run == 0
+
+    @property
     def speech_s(self) -> float:
         """Time from first to last voiced block, including pauses between words but no padding at either end."""
         return (self._blocks - self._start_block - self._quiet_run) * BLOCK_MS / 1000 if self.speaking else 0.0

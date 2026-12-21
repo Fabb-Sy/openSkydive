@@ -33,6 +33,18 @@ session with an environment key. This sends synthetic English speech and two sol
 temporary local audio files for speech synthesis and deletes them after decoding. Neither check records
 the screen or microphone. A gap in received audio alone cannot establish that the model followed a new instruction.
 
+### Interrupting an answer
+
+The app stops playback and clears queued audio when it detects your voice. It keeps sending microphone
+audio and waits for 300 ms of local quiet before playing a reply. The preview asks GPT-Live to wait through
+hesitations using [low speech eagerness](https://developers.openai.com/api/docs/guides/live-conversations).
+This can add a short pause. Continuing a sentence discards any answer that started during the hesitation.
+
+WebRTC gives the app a single audio track. If the interrupted voice continues, the app discards it until
+it detects a 120 ms quiet interval or a gap in media timestamps. It can hold the beginning of a new reply
+in memory during the local pause. A gap is an estimate. A long pause in the previous answer or two
+answers without a gap can still confuse playback.
+
 ## Gemini and Qwen
 
 Open the panel before starting a task, click **Cloud voice**, allow microphone access and wait for the local

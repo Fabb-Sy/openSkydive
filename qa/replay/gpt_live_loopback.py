@@ -57,10 +57,11 @@ def has_tone(pcm: bytes, rate: int, hz: int) -> bool:
 
 class Reply(AudioStreamTrack):
     sent = 0
+    hz = 950
 
     async def recv(self):
         frame = await super().recv()  # aiortc's paced 20 ms mono PCM16 track
-        frame.planes[0].update(tone(frame.sample_rate, 950))
+        frame.planes[0].update(tone(frame.sample_rate, self.hz))
         self.sent += 1
         return frame
 
@@ -88,7 +89,7 @@ async def run():
     close_requested = False
     cuts = 0
     colours = []
-    uplink, downlink = [], []
+    uplink, downlink, leaked = [], [], []
     audio_events = 0
     loop = asyncio.get_running_loop()
 
@@ -108,6 +109,7 @@ async def run():
 
     async def exchange(payload):
         assert payload["session"]["model"] == "gpt-live-1.2"
+        assert payload["session"]["speech_eagerness"] == "low"
         assert payload["session"]["delegation"]["type"] == "client"
         assert payload["transport"]["type"] == "webrtc"
         await peer.setRemoteDescription(RTCSessionDescription(sdp=payload["transport"]["sdp"], type="offer"))
@@ -118,7 +120,10 @@ async def run():
         nonlocal audio_events, cuts
         if event.type == "voice_audio":
             audio_events += 1
-            if has_tone(base64.b64decode(event.fields["pcm"]), 24_000, 950):
+            pcm = base64.b64decode(event.fields["pcm"])
+            if cuts and has_tone(pcm, 24_000, 950):
+                leaked.append(loop.time())
+            if has_tone(pcm, 24_000, 1450 if cuts else 950):
                 downlink.append(loop.time())
         elif event.type == "voice_cut":
             cuts += 1
@@ -189,7 +194,16 @@ async def run():
             assert audio_events == before, "Playback audio leaked through interruption"
             interrupt = False
             picture = jpeg("blue")
-            await require(overlapping, "Two-way audio did not resume")
+            # Keep sending the interrupted answer well beyond the local end-of-speech decision.
+            sent = reply.sent
+            await require(lambda: reply.sent >= sent + 35, "Old audio stopped too early")
+            assert not leaked, "The old 950 Hz reply came back during the pause"
+            reply.hz = 0
+            sent = reply.sent
+            await require(lambda: reply.sent >= sent + 12, "No quiet interval")
+            reply.hz = 1450
+            await require(overlapping, "New 1450 Hz reply did not play")
+            assert not leaked, "The interrupted reply was replayed before the new one"
             await require(lambda: colours == ["red", "blue"], "Missing change from red to blue")
             sender.cancel()
         finally:
@@ -202,7 +216,7 @@ async def run():
 
     assert close_requested and channel.readyState == "closed", "Missing session.close or channel shutdown"
     assert peer.connectionState == "closed" and not session.live.on, "Expected quiet local shutdown"
-    print("PASS  Voice switch, two-way WebRTC tones, local cut, uplink during mute, resume, red to blue, close.")
+    print("PASS  Two-way WebRTC, cut, continuous uplink, no old tone, new reply, red to blue, close.")
 
 
 if __name__ == "__main__":
