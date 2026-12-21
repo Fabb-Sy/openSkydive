@@ -1,5 +1,5 @@
 // Starts the view this window was opened for. Wiring only: each part is tested on its own.
-import { chosenIn, initialState, preferencesIn, type OverlayState } from "./core/overlayState";
+import { chosenIn, preferencesIn, type OverlayState } from "./core/overlayState";
 import { routeRemote, type RemoteRequest } from "./core/remoteRouter";
 import { routeShortcut } from "./core/shortcutRouter";
 import type { Platform } from "./core/shortcuts";
@@ -11,10 +11,8 @@ import { inTauri, listenJson, tauriShell } from "./transport/tauriShell";
 import { TauriTransport } from "./transport/tauriTransport";
 import { Controller } from "./ui/controller";
 import { createInkView } from "./ui/inkView";
-import { createMascotView } from "./ui/mascotView";
 import { createWelcomeView, type Permissions } from "./welcome/welcomeView";
 import type { KeyStatus } from "./settings/api";
-import { attachBarDrag } from "./ui/barDrag";
 import { createBarSizer } from "./ui/barSizer";
 import { createShellSync } from "./ui/shellSync";
 import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
@@ -36,13 +34,8 @@ async function startBar(): Promise<void> {
   const tauri = inTauri();
   const settings = tauri ? await tauriShell.invoke("get_settings") as Settings : null;
   const transport = tauri && params.get("fake") !== "1" ? new TauriTransport(tauriShell) : new FakeTransport();
-  let appearance = settings?.appearance ?? "pill";
-  // The popover hangs from the tray icon; the other styles can be dragged.
-  const movable = (): boolean => appearance !== "popover";
-  const markMovable = (): void => void (document.documentElement.dataset["movable"] = String(movable()));
-  markMovable();
   const keys = await PanelKeys.load(await shortcutSource());
-  const sync = tauri ? createShellSync(tauriShell, () => ({ quiet: appearance === "mascot" })) : () => {};
+  const sync = tauri ? createShellSync(tauriShell) : () => {};
   let controller: Controller | null = null;
   const speech = await speechSourceFor(tauri ? ((await tauriShell.invoke("platform")) as string) : "", tauri ? tauriShell : null, navigator.language);
   let voice: VoiceLink | null = null;
@@ -86,14 +79,12 @@ async function startBar(): Promise<void> {
     newTaskId,
     openPane: (pane) => void tauriShell.invoke("open_settings", { pane }),
     declineRemote: (request) => void tauriShell.invoke("remote_declined", { request }),
-    preferences: preferencesIn(settings),
+    preferences: { ...preferencesIn(settings), defaultView: "pill" },
   });
   const active = controller;
   if (tauri) {
     listenJson<Settings>("settings-changed", (next) => {
-      appearance = next.appearance;
-      markMovable();
-      active.handle({ type: "setPreferences", chosen: chosenIn(next) });
+      active.handle({ type: "setPreferences", chosen: { ...chosenIn(next), defaultView: "pill" } });
       void keys.reload().then(() => show(active.current));
     });
   }
@@ -113,7 +104,6 @@ async function startBar(): Promise<void> {
       const intent = routeShortcut(action, active.current);
       if (intent !== null) active.handle(intent);
     });
-    attachBarDrag(root, tauriShell, movable, (run) => requestAnimationFrame(run));
     // A long answer may use most of the screen before the panel scrolls.
     const bodyMax = Math.max(320, Math.round(screen.availHeight - 300));
     document.documentElement.style.setProperty("--body-max", `${bodyMax}px`);
@@ -139,12 +129,6 @@ async function startBar(): Promise<void> {
 
 function startInk(): void {
   const show = createInkView(root);
-  listenJson<OverlayState>("overlay-state", show);
-}
-
-function startMascot(): void {
-  const show = createMascotView(root, () => void tauriShell.invoke("mascot_clicked"));
-  show(initialState());
   listenJson<OverlayState>("overlay-state", show);
 }
 
@@ -198,7 +182,6 @@ async function startWelcome(): Promise<void> {
 const views: Record<string, () => void | Promise<void>> = {
   bar: startBar,
   ink: startInk,
-  mascot: startMascot,
   settings: startSettings,
   welcome: startWelcome,
 };

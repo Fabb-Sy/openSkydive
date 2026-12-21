@@ -27,7 +27,7 @@ describe("createShellSync", () => {
     expect(shell.calls[0]).toEqual(["forward_state", { state: initialState() }]);
   });
 
-  it("asks for the edge ring when a task starts, and only when the marks change", () => {
+  it("keeps the screen clear while a task runs", () => {
     const shell = recorder();
     const sync = createShellSync(shell);
     const idle = initialState();
@@ -38,7 +38,7 @@ describe("createShellSync", () => {
     sync(running);
     sync(reduce(running, { type: "step", task: "t1", n: 1, title: "Clicking", dry: false }));
     const marks = shell.calls.filter(([name]) => name === "set_marks").map(([, args]) => args);
-    expect(marks).toEqual([{ marks: { ring: "none", ink: false } }, { marks: { ring: "blue", ink: false } }]);
+    expect(marks).toEqual([{ marks: { ink: false } }]);
   });
 
   it("records a finished task", () => {

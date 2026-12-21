@@ -11,39 +11,33 @@ use serde::Deserialize;
 use tauri::menu::{Menu, MenuBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder, Window,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use crate::agent::{bridge_dir, Agent};
 use crate::backend::Invocation;
-use crate::bar_spot::SpotFile;
 use crate::esc_esc::EscEsc;
 use crate::focus::{system_focus, SystemFocus};
 use crate::hands::{self, Hands, Received};
 use crate::history::{History, HistoryEntry};
 use crate::key_hold::{self, KeyLine};
 use crate::keys::{self, key_variable, SystemVault};
-use crate::layout::{
-    bar_origin, clamp_size, dragged, nearest_area, needs_move, popover_origin, spot_of, spot_origin, Area, Placement,
-    Spot,
-};
+use crate::layout::{bar_origin, clamp_size, needs_move, Area, Placement};
 use crate::login_env;
 use crate::login_item;
 use crate::notes::{self, AppNotes, NotesFile};
 use crate::permissions::{self, Permissions};
 use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
-use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
-use crate::settings::{Appearance, FileStore, Settings, SettingsStore};
+use crate::settings::{FileStore, Settings, SettingsStore};
 use crate::shortcuts::{self, Platform};
 use crate::update::{self, CheckError, Curl, Os, Update, Version};
 
 const BAR: &str = "bar";
 const INK: &str = "ink";
 const SETTINGS: &str = "settings";
-const MASCOT: &str = "mascot";
 const WELCOME: &str = "welcome";
 const ESCAPE: &str = "Escape";
 
@@ -76,20 +70,13 @@ struct Core {
     /// Step id to the client that sent the step, until the bridge answers it.
     pending_steps: Mutex<HashMap<String, Reply>>,
     mcp_file: PathBuf,
-    /// Where the tray icon was last clicked, in logical pixels, for the popover style.
-    tray_icon: Mutex<Option<Area>>,
     /// Where the bar was last put, so an unchanged size never touches the window.
     placed: Mutex<Option<Placement>>,
-    /// Where the person dragged the bar; none puts it in its default place.
-    spot: Mutex<Option<Spot>>,
-    /// The spot when the current drag began, while one is under way.
-    drag_from: Mutex<Option<Spot>>,
-    spot_file: SpotFile,
     /// The newer release the last check found, for the tray and Settings.
     update: Mutex<Option<Update>>,
     /// Wakes the update watcher early, when its switch in Settings changes.
     update_nudge: mpsc::Sender<()>,
-    /// The edge ring and whether the guide ink is up, as last asked by the overlay. Used on the main thread only.
+    /// Whether the guide ink is up, as last asked by the overlay. Used on the main thread only.
     marks: Mutex<Marks>,
 }
 
@@ -171,23 +158,6 @@ fn logical_work_area(monitor: &tauri::Monitor) -> Area {
         w: rect.size.width as f64 / scale,
         h: rect.size.height as f64 / scale,
     }
-}
-
-fn work_area(win: &WebviewWindow) -> Option<(Area, f64)> {
-    let monitor = win
-        .current_monitor()
-        .ok()
-        .flatten()
-        .or_else(|| win.primary_monitor().ok().flatten())?;
-    Some((logical_work_area(&monitor), monitor.scale_factor()))
-}
-
-// ponytail: exact on macOS, where tao scales each screen's points by its own factor; on Windows and Linux,
-// screens with different scales leave gaps or overlaps in this space. Placing in physical pixels fixes that.
-fn work_areas(win: &WebviewWindow) -> Vec<Area> {
-    win.available_monitors()
-        .map(|monitors| monitors.iter().map(logical_work_area).collect())
-        .unwrap_or_default()
 }
 
 fn cover_screen(win: &Window) {
@@ -285,20 +255,10 @@ fn with_app_notes(core: &Core, line: String) -> String {
 fn place_bar(app: AppHandle, width: f64, height: f64) {
     let Some(bar) = window(&app, BAR) else { return };
     let core = app.state::<Core>();
-    let appearance = core.store.load().appearance;
-    // The popover hangs from the tray icon, so a spot dragged in another style does not apply to it.
-    let spot = (*core.spot.lock().unwrap()).filter(|_| appearance != Appearance::Popover);
-    let area = spot.and_then(|spot| nearest_area((spot.centre_x, spot.top), &work_areas(&bar)));
-    let Some(area) = area.or_else(|| work_area(&bar).map(|(area, _)| area)) else {
-        return;
-    };
+    let Ok(Some(monitor)) = bar.primary_monitor() else { return };
+    let area = logical_work_area(&monitor);
     let (w, h) = clamp_size(area, width.ceil(), height.ceil());
-    let icon = *core.tray_icon.lock().unwrap();
-    let (x, y) = match (appearance, icon, spot) {
-        (Appearance::Popover, Some(icon), _) => popover_origin(icon, area, w, h),
-        (_, _, Some(spot)) => spot_origin(spot, area, w, h),
-        _ => bar_origin(area, w),
-    };
+    let (x, y) = bar_origin(area, w);
     move_bar(&bar, &core, (x, y, w, h));
 }
 
@@ -314,63 +274,6 @@ fn move_bar(bar: &WebviewWindow, core: &Core, next: Placement) {
     }
     let _ = bar.set_size(LogicalSize::new(w, h));
     let _ = bar.set_position(LogicalPosition::new(x, y));
-}
-
-#[tauri::command]
-fn begin_bar_drag(core: tauri::State<'_, Core>) {
-    let placed = *core.placed.lock().unwrap();
-    *core.drag_from.lock().unwrap() = placed.map(spot_of);
-}
-
-/// Moves the bar by the pointer's offset from where the drag began.
-#[tauri::command]
-fn drag_bar(app: AppHandle, dx: f64, dy: f64) {
-    let Some(bar) = window(&app, BAR) else { return };
-    let core = app.state::<Core>();
-    // The style can switch to the popover mid-drag; the popover stays under the tray icon.
-    if core.store.load().appearance == Appearance::Popover {
-        return;
-    }
-    let from = *core.drag_from.lock().unwrap();
-    let placed = *core.placed.lock().unwrap();
-    let (Some(from), Some((_, _, w, h))) = (from, placed) else {
-        return;
-    };
-    let spot = dragged(from, dx, dy, &work_areas(&bar), w, h);
-    *core.spot.lock().unwrap() = Some(spot);
-    move_bar(&bar, &core, (spot.centre_x - w / 2.0, spot.top, w, h));
-}
-
-#[tauri::command]
-fn end_bar_drag(core: tauri::State<'_, Core>) {
-    if core.drag_from.lock().unwrap().take().is_none() {
-        return;
-    }
-    save_spot(&core);
-}
-
-/// Sends the bar back to its default place, now and after a restart.
-#[tauri::command]
-fn reset_bar_spot(app: AppHandle) {
-    let core = app.state::<Core>();
-    *core.spot.lock().unwrap() = None;
-    save_spot(&core);
-    place_again(&app);
-}
-
-/// Places the bar again at its current size, after something other than its size changed where it goes.
-fn place_again(app: &AppHandle) {
-    let placed = *app.state::<Core>().placed.lock().unwrap();
-    if let Some((_, _, w, h)) = placed {
-        place_bar(app.clone(), w, h);
-    }
-}
-
-fn save_spot(core: &Core) {
-    let spot = *core.spot.lock().unwrap();
-    if let Err(error) = core.spot_file.save(spot) {
-        eprintln!("openSkydive: could not save where the bar is: {error}");
-    }
 }
 
 #[tauri::command]
@@ -609,30 +512,27 @@ fn register_escape(app: &AppHandle) {
 #[tauri::command]
 fn forward_state(app: AppHandle, state: serde_json::Value) {
     let _ = app.emit_to(INK, "overlay-state", &state);
-    let _ = app.emit_to(MASCOT, "overlay-state", &state);
 }
 
-/// The overlay's marks: the edge ring while the agent acts, and the full-screen ink only while a guide shows a mark.
+#[derive(Deserialize, Default)]
+struct Marks {
+    ink: bool,
+}
+
+/// Show full-screen ink only while a guide shows a mark.
 #[tauri::command]
 fn set_marks(app: AppHandle, core: tauri::State<'_, Core>, marks: Marks) {
     let mut held = core.marks.lock().unwrap();
-    let change = ring::change(*held, marks);
+    if held.ink == marks.ink {
+        return;
+    }
+    let wanted = marks.ink;
     *held = marks;
     drop(held);
-    if let Some(next) = change.ring {
-        show_ring(&app, next);
+    if let Some(ink) = app.get_webview_window(INK) {
+        let ink = ink.as_ref().window();
+        let _ = if wanted && see_through(&ink) { show_ink(&ink) } else { ink.hide() };
     }
-    if let Some(wanted) = change.ink {
-        if let Some(ink) = app.get_webview_window(INK) {
-            let ink = ink.as_ref().window();
-            let _ = if wanted && see_through(&ink) { show_ink(&ink) } else { ink.hide() };
-        }
-    }
-}
-
-#[tauri::command]
-fn mascot_clicked(app: AppHandle) {
-    shortcut_fired(&app, "toggle");
 }
 
 #[tauri::command]
@@ -656,10 +556,6 @@ fn save_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
     }
     if before.restarts_bridge(&settings) {
         core.agent.restart();
-    }
-    if before.appearance != settings.appearance {
-        show_mascot(&app, settings.appearance == Appearance::Mascot);
-        place_again(&app);
     }
     if before.mcp_enabled != settings.mcp_enabled {
         set_remote(&app, settings.mcp_enabled);
@@ -932,18 +828,6 @@ fn show_settings(app: &AppHandle, pane: &str) {
         .map(|w| w.set_focus());
 }
 
-/// Native glass behind the bar: vibrancy on macOS. Windows draws the CSS tint alone for now.
-/// The glass is square here; `round_corners` clips the whole window, anti-aliased.
-fn glass_effect() -> tauri::utils::config::WindowEffectsConfig {
-    use tauri::window::{Effect, EffectState, EffectsBuilder};
-    let effect = if cfg!(target_os = "macos") {
-        Effect::HudWindow
-    } else {
-        Effect::Acrylic
-    };
-    EffectsBuilder::new().effect(effect).state(EffectState::Active).build()
-}
-
 fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
     let bar = WebviewWindowBuilder::new(app, BAR, WebviewUrl::App("index.html?view=bar".into()))
         .title("openSkydive")
@@ -958,8 +842,7 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
         // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
         .content_protected(hidden_from_capture())
         .accept_first_mouse(true)
-        .inner_size(600.0, 92.0)
-        .effects(glass_effect());
+        .inner_size(480.0, 48.0);
     // On Linux a window that is not resizable stays at least 200 pixels tall (GTK), as the edge ring's strips did:
     // the bar's pill (48 px while a task acts) kept a 200 px window, and its clear lower part lay over the window
     // being worked on, so the screen stream counted that window as covered. The bar has no frame to drag it larger.
@@ -982,90 +865,12 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
         .content_protected(hidden_from_capture())
         .visible(false)
         .build()?;
-    WebviewWindowBuilder::new(app, MASCOT, WebviewUrl::App("index.html?view=mascot".into()))
-        .title("openSkydive mascot")
-        .transparent(true)
-        .decorations(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .resizable(false)
-        .shadow(false)
-        .focused(false)
-        .visible_on_all_workspaces(true)
-        // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
-        .content_protected(hidden_from_capture())
-        .accept_first_mouse(true)
-        .inner_size(MASCOT_SIZE.0, MASCOT_SIZE.1)
-        .visible(false)
-        .build()?;
     let ink = ink.as_ref().window();
     above_the_dock(&ink);
     keep_click_through(&ink);
     follow_compositor(&ink);
-    for side in ring::SIDES {
-        let strip = tauri::window::WindowBuilder::new(app, side)
-            .title("openSkydive ring")
-            .decorations(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .resizable(false)
-            .shadow(false)
-            .focused(false)
-            .focusable(false)
-            .visible_on_all_workspaces(true)
-            // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
-            .content_protected(hidden_from_capture())
-            .visible(false);
-        // On Linux a strip that is not resizable stays at least 200 pixels thick (GTK), and one built at the default
-        // 800 by 600 is pushed inside the screen's edge when placed (ring::BUILT_PX).
-        #[cfg(target_os = "linux")]
-        let strip = strip.inner_size(ring::BUILT_PX, ring::BUILT_PX).resizable(true);
-        let strip = strip.build()?;
-        above_the_dock(&strip);
-        keep_click_through(&strip);
-    }
     Ok(())
 }
-
-/// Shows the four edge strips in the ring's colour, or hides them. A strip is a plain window with no web view.
-fn show_ring(app: &AppHandle, next: Ring) {
-    let strips: Vec<Window> = ring::SIDES.iter().filter_map(|side| app.get_window(side)).collect();
-    let Some(color) = next.color() else {
-        for strip in &strips {
-            let _ = strip.hide();
-        }
-        return;
-    };
-    let Some(screen) = strips.first().and_then(|strip| strip.primary_monitor().ok().flatten()) else {
-        return;
-    };
-    let (at, size) = (screen.position(), screen.size());
-    let rects = ring::strips(at.x, at.y, size.width, size.height, screen.scale_factor());
-    for (strip, rect) in strips.iter().zip(rects) {
-        let _ = strip.set_background_color(Some(color.into()));
-        if !strip.is_visible().unwrap_or(false) {
-            let _ = show_click_through(strip);
-        }
-        // Placed once it is up: at this level, showing it moves it off the top of the screen.
-        let _ = strip.set_position(PhysicalPosition::new(rect.x, rect.y));
-        let _ = strip.set_size(PhysicalSize::new(rect.w, rect.h));
-        opaque_layer(strip);
-    }
-}
-
-/// Windows: click-through makes a window layered (WS_EX_LAYERED), and a layered window that was never given its
-/// layer's opacity is not drawn at all: the strips were there, took no clicks, and showed nothing. They are solid.
-#[cfg(windows)]
-fn opaque_layer(win: &Window) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{SetLayeredWindowAttributes, LWA_ALPHA};
-    if let Ok(hwnd) = win.hwnd() {
-        // SAFETY: the handle is this live window's; the call only sets its layer's opacity.
-        unsafe { SetLayeredWindowAttributes(hwnd.0 as _, 0, 255, LWA_ALPHA) };
-    }
-}
-
-#[cfg(not(windows))]
-fn opaque_layer(_win: &Window) {}
 
 /// Shows a window that never takes the mouse.
 fn show_click_through(win: &Window) -> tauri::Result<()> {
@@ -1227,37 +1032,6 @@ unsafe fn clip_view(view: *mut objc2::runtime::AnyObject) {
 #[cfg(not(target_os = "macos"))]
 fn round_corners(_window: &WebviewWindow) {}
 
-const MASCOT_SIZE: (f64, f64) = (240.0, 180.0);
-const MASCOT_MARGIN: f64 = 16.0;
-
-/// Shows Beebou in the bottom-right corner of the screen, or hides it.
-fn show_mascot(app: &AppHandle, on: bool) {
-    let Some(mascot) = window(app, MASCOT) else { return };
-    if !on {
-        let _ = mascot.hide();
-        return;
-    }
-    if let Some((area, _)) = work_area(&mascot) {
-        let x = area.x + area.w - MASCOT_SIZE.0 - MASCOT_MARGIN;
-        let y = area.y + area.h - MASCOT_SIZE.1 - MASCOT_MARGIN;
-        let _ = mascot.set_position(LogicalPosition::new(x, y));
-    }
-    let _ = mascot.show();
-}
-
-fn remember_tray_icon(app: &AppHandle, rect: tauri::Rect) {
-    let scale = window(app, BAR).and_then(|bar| bar.scale_factor().ok()).unwrap_or(1.0);
-    let position = rect.position.to_logical::<f64>(scale);
-    let size = rect.size.to_logical::<f64>(scale);
-    let icon = Area {
-        x: position.x,
-        y: position.y,
-        w: size.width,
-        h: size.height,
-    };
-    *app.state::<Core>().tray_icon.lock().unwrap() = Some(icon);
-}
-
 /// The menu bar glyph: one colour, drawn as a template so macOS tints it for light and dark menu bars.
 const TRAY_GLYPH: tauri::image::Image<'static> = tauri::include_image!("icons/tray-template.png");
 /// The app icon, shown beside the name at the top of the tray menu.
@@ -1273,7 +1047,6 @@ fn tray_menu(app: &AppHandle, update: Option<&Update>) -> tauri::Result<Menu<tau
     };
     menu.separator()
         .text("open", "Open openSkydive")
-        .text("history", "History")
         .text("settings", "Settings…")
         .text("welcome", "Permissions and key…")
         .separator()
@@ -1297,19 +1070,16 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     };
     tray.on_tray_icon_event(|tray, event| {
         if let TrayIconEvent::Click {
-            rect,
             button: MouseButton::Left,
             button_state: MouseButtonState::Up,
             ..
         } = event
         {
-            remember_tray_icon(tray.app_handle(), rect);
             shortcut_fired(tray.app_handle(), "toggle");
         }
     })
     .on_menu_event(|app, event| match event.id.as_ref() {
         "open" | "about" => shortcut_fired(app, "toggle"),
-        "history" => show_settings(app, "history"),
         "settings" => show_settings(app, "models"),
         "welcome" => show_welcome(app),
         "update" => {
@@ -1600,7 +1370,6 @@ pub fn run() {
             let (commands, queue) = mpsc::channel::<String>();
             let worker = agent.clone();
             std::thread::spawn(move || queue.iter().for_each(|line| worker.send(&line)));
-            let spot_file = SpotFile::new(config.join("bar-spot.json"));
             let (nudge, nudges) = mpsc::channel::<()>();
             app.manage(crate::voice::Voice::default());
             app.manage(Core {
@@ -1620,14 +1389,7 @@ pub fn run() {
                 pending_remote: remote::Waiting::default(),
                 bar_inbox: Mutex::new(BarInbox::default()),
                 pending_steps: Mutex::new(HashMap::new()),
-                tray_icon: Mutex::new(None),
                 placed: Mutex::new(None),
-                spot: Mutex::new(spot_file.load().unwrap_or_else(|error| {
-                    eprintln!("openSkydive: ignoring the saved bar spot: {error}");
-                    None
-                })),
-                drag_from: Mutex::new(None),
-                spot_file,
                 update: Mutex::new(None),
                 update_nudge: nudge,
                 mcp_file: std::env::var_os("OPENSKYDIVE_MCP_FILE")
@@ -1642,7 +1404,6 @@ pub fn run() {
             set_remote(&handle, settings.mcp_enabled);
             let watcher = handle.clone();
             std::thread::spawn(move || watch_updates(watcher, nudges));
-            show_mascot(&handle, settings.appearance == Appearance::Mascot);
             if !demo_from_env() {
                 // The check starts the helper and may ask the login shell for the key: off the main thread.
                 let checking = handle.clone();
@@ -1659,10 +1420,6 @@ pub fn run() {
             send_command,
             remote_declined,
             place_bar,
-            begin_bar_drag,
-            drag_bar,
-            end_bar_drag,
-            reset_bar_spot,
             show_bar,
             bar_listening,
             hide_bar,
@@ -1680,7 +1437,6 @@ pub fn run() {
             close_welcome,
             forward_state,
             set_marks,
-            mascot_clicked,
             get_settings,
             save_settings,
             get_bindings,

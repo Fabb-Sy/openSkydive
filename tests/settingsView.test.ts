@@ -163,15 +163,15 @@ describe("navigation", () => {
   it("lists every pane and marks the open one", async () => {
     await open("models");
     const items = [...root.querySelectorAll("nav button")].map((b) => b.textContent);
-    expect(items).toEqual(["Models", "Appearance", "Shortcuts", "Privacy and safety", "Notes for one app", "History", "Updates"]);
+    expect(items).toEqual(["Models", "General", "Shortcuts", "Privacy and safety", "Notes for one app", "Updates"]);
     expect(root.querySelector("nav [aria-current=page]")?.textContent).toBe("Models");
   });
 
   it("switches pane from the list", async () => {
     await open("models");
-    button("History").click();
+    button("Updates").click();
     await flush();
-    expect(root.querySelector("h1")?.textContent).toBe("History");
+    expect(root.querySelector("h1")?.textContent).toBe("Updates");
   });
 
   it("can be told to show a pane", async () => {
@@ -368,26 +368,9 @@ describe("api key", () => {
 });
 
 describe("appearance", () => {
-  it("offers the three styles with the top pill chosen", async () => {
+  it("has no style or expanded view choices", async () => {
     await open("appearance");
-    expect(byLabel<HTMLInputElement>("Top pill").checked).toBe(true);
-    expect(byLabel<HTMLInputElement>("Menu bar popover").checked).toBe(false);
-    expect(byLabel<HTMLInputElement>("Mascot").checked).toBe(false);
-  });
-
-  it("saves the chosen style at once", async () => {
-    await open("appearance");
-    change(byLabel("Mascot"), true);
-    await flush();
-    expect(api.saved.at(-1)?.appearance).toBe("mascot");
-  });
-
-  it("opens tasks in the pill unless you choose the panel", async () => {
-    await open("appearance");
-    expect(byLabel<HTMLInputElement>("Pill").checked).toBe(true);
-    change(byLabel("Panel"), true);
-    await flush();
-    expect(api.saved.at(-1)?.defaultView).toBe("panel");
+    expect(root.querySelector("input[type=radio]")).toBeNull();
   });
 
   it("turns the mic on when the bar opens unless switched off", async () => {
@@ -510,7 +493,6 @@ describe("start at login", () => {
     expect(box().disabled).toBe(true);
     expect(box().checked).toBe(false);
     expect(text()).toContain("The system cannot find the path specified. (os error 3)");
-    expect(byLabel<HTMLInputElement>("Top pill").checked).toBe(true);
     expect(byLabel<HTMLInputElement>("Microphone on when the bar opens").checked).toBe(true);
   });
 
@@ -558,7 +540,7 @@ describe("shortcuts", () => {
   it("separates the keys that work anywhere from the ones that work in the panel", async () => {
     await open("shortcuts");
     const headings = [...root.querySelectorAll("h3")].map((h) => h.textContent);
-    expect(headings).toEqual(["Anywhere", "In the panel"]);
+    expect(headings).toEqual(["Anywhere", "In the island"]);
   });
 
   it("says Esc twice stops, and that it cannot be changed", async () => {
@@ -787,42 +769,6 @@ describe("private mode", () => {
     expect(root.querySelector("[role=alert]")?.textContent).toBe("disk full");
   });
 });
-
-describe("history", () => {
-  it("says when there is nothing yet", async () => {
-    await open("history");
-    expect(text()).toContain("No tasks yet");
-  });
-
-  it("lists what was asked and how it ended", async () => {
-    api.entries = [
-      { atMs: 1, request: "Export this report", mode: "act", outcome: "done", summary: "Saved it", steps: 4 },
-    ];
-    await open("history");
-    const row = root.querySelector("[data-part=history] li")?.textContent ?? "";
-    expect(row).toContain("Export this report");
-    expect(row).toContain("Saved it");
-  });
-
-  it("shows the step count and how long each task took, and old entries without a duration still list", async () => {
-    api.entries = [
-      { atMs: 2, request: "Export this report", mode: "act", outcome: "done", summary: "Saved it", steps: 4, durationMs: 12_000 },
-      { atMs: 1, request: "An older task", mode: "act", outcome: "done", summary: "Done", steps: 1 },
-    ];
-    await open("history");
-    const metas = [...root.querySelectorAll("[data-part=history] .meta")].map((node) => node.textContent);
-    expect(metas).toEqual(["4 steps · 12s", "1 step"]);
-  });
-
-  it("clears the list", async () => {
-    api.entries = [{ atMs: 1, request: "x", mode: "act", outcome: "done", summary: "", steps: 0 }];
-    await open("history");
-    button("Clear history").click();
-    await flush();
-    expect(text()).toContain("No tasks yet");
-  });
-});
-
 
 describe("notes for one app", () => {
   const notesList = () => root.querySelector("[data-part=app-notes]")?.textContent ?? "";
