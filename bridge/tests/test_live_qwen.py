@@ -255,12 +255,13 @@ class Offline(QwenLive):
         self.ws = Sink()
 
 
-async def test_padding_does_not_send_a_local_pause_to_qwen():
+@pytest.mark.parametrize("words", ["停一下", "好的请先停一下", "okay please stop for a moment"])
+async def test_padding_does_not_send_a_local_pause_to_qwen(words):
     from .test_live_voice import App
     from .test_local_words import FakeSpotter
     from openskydive_bridge.speech_detect import SpeechDetector
 
-    app = App(detector=SpeechDetector(), spotter=FakeSpotter("停一下"))
+    app = App(detector=SpeechDetector(), spotter=FakeSpotter(words))
     q = Offline({"DASHSCOPE_REGION": "cn-beijing"})
     app.live.providers = {"qwen": lambda: q}
     try:
@@ -273,6 +274,33 @@ async def test_padding_does_not_send_a_local_pause_to_qwen():
         assert q.ws.sent == []
         assert app.session._arbiter.holder == "voice"
         assert len(app.of("voice_intent")) == 1
+    finally:
+        await app.session.close()
+
+
+async def test_a_polite_pause_followed_by_a_correction_is_one_utterance():
+    from .test_live_voice import App
+    from .test_local_words import FakeSpotter
+    from openskydive_bridge.speech_detect import SpeechDetector
+
+    spotter = FakeSpotter("好的请先停一下改成第二行", partial="好的请先停一下")
+    app = App(detector=SpeechDetector(), spotter=spotter)
+    q = Offline({"DASHSCOPE_REGION": "cn-beijing"})
+    app.live.providers = {"qwen": lambda: q}
+    try:
+        await app.voice_on(voice_provider="qwen")
+        await app.start()
+        quiet, voice = bytes(640), b"\x00\x20" * 320
+        prefix = [voice] * 25 + [quiet] * 24  # 480 ms, just short of an end
+        for block in prefix:
+            await app.live.listen(block)
+        assert not q.ws.sent and not app.of("voice_intent")
+        spotter.partial = spotter.final
+        for block in [voice] * 15 + [quiet] * 25:
+            await app.live.listen(block)
+        assert sum(m["type"] == "input_audio_buffer.commit" for m in q.ws.sent) == 1
+        audio = b"".join(base64.b64decode(m["audio"]) for m in q.ws.sent if "audio" in m)
+        assert audio.startswith(b"".join(prefix) + voice * 15)
     finally:
         await app.session.close()
 

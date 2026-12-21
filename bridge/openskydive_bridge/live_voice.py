@@ -671,8 +671,10 @@ class LiveVoice:
             # Keep all samples for recognition, but padding cannot turn a local pause into a long sentence.
             turn.audio_s = speech_s if speech_s is not None else turn.audio_s + len(pcm16_16k) / 32000
             han, words = len(_SYLLABLE.findall(text)), len(_WORD.findall(_SYLLABLE.sub(" ", text)))
-            # Judged by the audio heard, not the clock: a slow connection does not make "停" a long sentence.
-            if turn.audio_s < COMMAND_MAX_S and han <= COMMAND_MAX_HAN and words <= COMMAND_MAX_WORDS:
+            # Polite words may push a pause past the word limit. Only the final text can act on it.
+            if turn.audio_s < COMMAND_MAX_S and (
+                (han <= COMMAND_MAX_HAN and words <= COMMAND_MAX_WORDS) or command_of(text) in LOCAL_ACTS
+            ):
                 return
             if self._connecting is not None and not self._connecting.done():
                 return  # held locally until connected, bounded by MAX_SPEECH_S
