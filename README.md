@@ -528,6 +528,11 @@ in Settings → Updates → *Check for updates*.
   agent works in. In [Private mode](#private-mode), only steps that pass the check run. Those steps read
   screenshots and accessibility text from the one app you share. Code written to get past the check is not covered; see
   [what Private mode does not guarantee](docs/private-mode.md#what-private-mode-does-not-guarantee). With Ollama or LM Studio, model calls stay on your computer.
+- **With Codex CLI as the provider** (`codex/<model>`), the same task, screenshots and accessibility text go to
+  OpenAI through your own Codex login (a ChatGPT plan or the key Codex was given), by the `codex app-server` that
+  openSkydive starts. openSkydive never reads or stores that login. Codex gets only openSkydive's two tools (look
+  and act, each checked like every other step): no shell, no files and none of its own tools or MCP servers. Its
+  threads are ephemeral (Codex is asked not to keep them). Codex may keep its own logs under `~/.codex`.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to.
 - **Notes for one app** stay on your computer and go to the model provider only with a request for that app.
   In Private mode only the shared app's notes are sent.

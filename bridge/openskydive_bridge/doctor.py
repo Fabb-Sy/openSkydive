@@ -4,6 +4,7 @@ line; the app turns it into the report.
 """
 
 import argparse
+import asyncio
 import importlib
 import json
 import os
@@ -218,6 +219,8 @@ def probe(ping: bool, env: Mapping[str, str], load: Importer, send: Sender) -> P
     # Demo is scripted: no model settings to resolve and nothing to ping.
     if (env.get(PROVIDER_VARIABLE) or "").strip().lower() == "demo":
         return Probe(runtime=runtime, model=None, ping=None, local_model=found)
+    if (env.get(PROVIDER_VARIABLE) or "").strip().lower() == "codex":
+        return _codex_probe(ping, env, runtime, found)
     try:
         settings = from_env(env)
     except MissingKey as error:
@@ -227,6 +230,19 @@ def probe(ping: bool, env: Mapping[str, str], load: Importer, send: Sender) -> P
     except ConfigError as error:
         return Probe(runtime=runtime, model=str(error), ping=None, local_model=found)
     return Probe(runtime=runtime, model=None, ping=_ping(settings, env, send) if ping else None, local_model=found)
+
+
+def _codex_probe(ping: bool, env: Mapping[str, str], runtime: str | None, found: dict | None) -> Probe:
+    """Codex CLI signs in with the user's own Codex login: found is checked always, signed in only with ping (it
+    starts Codex's app server, which asks no model)."""
+    from openskydive_bridge import codex_cli
+
+    if codex_cli.find_codex(env) is None:
+        return Probe(runtime=runtime, model=codex_cli.NOT_FOUND, ping=None, local_model=found)
+    if not ping:
+        return Probe(runtime=runtime, model=None, ping=None, local_model=found)
+    reason = asyncio.run(codex_cli.check(env))
+    return Probe(runtime=runtime, model=None, ping=Ping(ok=reason is None, reason=reason or ""), local_model=found)
 
 
 def send_request(request: Request, timeout: float) -> bytes:

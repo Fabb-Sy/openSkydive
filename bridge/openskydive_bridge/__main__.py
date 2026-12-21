@@ -69,6 +69,16 @@ def _agent(args):
     return RealAgent(os.environ)
 
 
+def _codex_agent(args, desktop: Desktop):
+    """The Codex CLI agent when Codex is the provider, else None. Codex decides each step; the steps run on the
+    session's own desktop, as a task another agent drives does."""
+    if args.fake:
+        return None
+    from . import codex_agent
+
+    return codex_agent.CodexAgent(os.environ, desktop) if codex_agent.chosen(os.environ) else None
+
+
 def _desktop(args) -> Desktop:
     if args.fake:
         return DemoDesktop(step_delay=args.step_delay)
@@ -143,8 +153,8 @@ async def _run(args, redactor: Redactor) -> None:
     def answer(step: StepAnswer) -> None:
         print(encode_reply(step, redactor.scrub), file=events, flush=True)
 
-    agent = _agent(args)
     desktop = _desktop(args)
+    agent = _codex_agent(args, desktop) or _agent(args)
     live_voice = _live_voice(args)
     session = Session(
         agent,
