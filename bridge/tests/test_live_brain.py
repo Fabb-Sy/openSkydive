@@ -163,6 +163,37 @@ def test_after_finish_a_follow_up_answers_the_finish_call_first():
     assert sent()[2:] == [("output", "c1", "Finished."), ("text", "Now 4+4"), ("reply",)]
 
 
+@pytest.mark.parametrize("reopen", [False, True])
+def test_steering_keeps_the_goal_and_progress_with_the_new_colour(reopen):
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="选蓝色", element=3)]])
+    goal = "用红色画框并保存"
+    change = "换成屏幕上方那个蓝色的圆点"
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + goal}]
+    ask(b, history)
+    if reopen:
+        asyncio.run(b.close())
+    pic = png(30, 20)
+    history += result("c1", "3 button Blue", pic)
+    history.append({"role": "user", "content": "[STEERING] " + change})
+    ask(b, history)
+    events = sent(-1)
+    update = next(e[1] for e in events if e[0] == "text" and change in e[1])
+    assert goal in update and "Give each computer_use" not in update
+    assert events.index(("picture", pic)) < events.index(("text", update))
+    assert any("3 button Blue" in e[-1] for e in events)
+    assert history[-1]["content"] == "[STEERING] " + change
+
+
+def test_a_late_change_supersedes_finish_and_keeps_the_current_goal():
+    b = brain([[act(1, "finish", answer="Done")], [act(2, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Draw a box and save it"}]
+    ask(b, history)
+    ask(b, history + [{"role": "assistant", "content": "Done"},
+                      {"role": "user", "content": "[STEERING] Use blue"}])
+    assert sent()[2][:2] == ("output", "c1") and sent()[2][2] != "Finished."
+    assert "Draw a box and save it" in sent()[3][1] and "Use blue" in sent()[3][1]
+
+
 def test_a_rewritten_history_reopens_from_a_record_with_the_last_picture():
     b = brain([[act(1, "look", app=1)], [act(9, "apps")]])
     ask(b, [SYSTEM, {"role": "user", "content": "The task"}])

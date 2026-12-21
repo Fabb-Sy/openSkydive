@@ -28,7 +28,7 @@ from typing import Any
 from .agent_choice import AGENT_VARIABLE, CHOICE, CLASSIC, DEFAULT_CHOICES, chosen  # noqa: F401 - used by __main__ and tests
 from .model_config import from_env
 from .voice_screen import LatestPicture
-from . import driver_patches
+from . import driver_patches, live_brain
 from .confirmation import STEERED_NOTE
 from .openjiuwen_shapes import AgentFailed
 from .plan_runner import HELD, Held, PlanState, Reply
@@ -166,7 +166,11 @@ class JiuwenAgent(RealAgent):
             answer = await super().run(query, conversation_id, on_event, authorize)
             # Instructions that came after the last model call: the next turn of the same run.
             while left := self._steering.take():
-                answer = await super().run("\n\n".join(left), conversation_id, on_event, authorize)
+                update = "\n\n".join(left)
+                if live_brain.chosen(self._env):
+                    # Match the marker openJiuwen adds when it reads the queue inside a turn.
+                    update = live_brain.STEERING + update
+                answer = await super().run(update, conversation_id, on_event, authorize)
             result = "answered"
             self._task_going = False
             await self._worker.clear()  # the task ended: what its code left running ends with it
@@ -200,8 +204,6 @@ class JiuwenAgent(RealAgent):
         self._run_log.mark(tool, **record)
 
     def _build(self):
-        from . import live_brain
-
         # The Qwen brain replaces the configured provider, including its credential requirements.
         settings = None if live_brain.chosen(self._env) else from_env(self._env)
         try:

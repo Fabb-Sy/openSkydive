@@ -972,10 +972,11 @@ def test_the_agents_gate_takes_every_option_the_authorizer_takes():
     assert options(JiuwenAgent._gated) == options(Authorizer.__call__)  # noqa: SLF001
 
 
-async def test_once_the_run_has_read_its_last_instruction_it_takes_no_more(monkeypatch):
+@pytest.mark.parametrize("brain, change", [("", "make it 20 instead"), ("qwen-omni", "[STEERING] make it 20 instead")])
+async def test_once_the_run_has_read_its_last_instruction_it_takes_no_more(monkeypatch, brain, change):
     """After its last turn, the run clears the worker before it answers: words sent meanwhile are not taken (the
     app gives them back) instead of being said to be taken and then lost."""
-    agent = JiuwenAgent({})
+    agent = JiuwenAgent({"OPENSKYDIVE_BRAIN": brain, "OPENSKYDIVE_RUN_LOGS": "off"})
     agent._agent = object()  # built
     turns, late = [], []
 
@@ -991,5 +992,5 @@ async def test_once_the_run_has_read_its_last_instruction_it_takes_no_more(monke
     monkeypatch.setattr(RealAgent, "run", turn)
     monkeypatch.setattr(agent._worker, "clear", clears)
     await agent.run("make it 30", "c1", lambda kind, data: None, None)
-    assert turns == ["make it 30", "make it 20 instead"]
+    assert turns == ["make it 30", change]
     assert late == [False]
