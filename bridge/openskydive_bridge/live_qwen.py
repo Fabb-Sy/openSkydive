@@ -56,6 +56,7 @@ class Reply:
     item: str = ""
     response: str = ""
     continue_after: bool = False
+    transcript: str | None = None
 
 
 class QwenLive:
@@ -137,8 +138,14 @@ class QwenLive:
             if target:
                 target.item = event["item_id"]
         elif kind == "conversation.item.input_audio_transcription.completed":
-            if turn.item and event.get("item_id") == turn.item and not turn.interrupted:
-                await self.emit(LiveEvent("heard", text=event["transcript"]))
+            # A correction can be transcribed before the previous reply finishes cancelling.
+            # Keep one final transcript with its own audio item until LiveVoice expects it.
+            item = event.get("item_id")
+            target = next((p for p in self.pending if item and p.item == item), None)
+            if target and not target.interrupted and target.transcript is None:
+                target.transcript = event["transcript"]
+                if target is turn:
+                    await self.emit(LiveEvent("heard", text=target.transcript))
         elif kind == "response.created":
             if turn.response:
                 raise RuntimeError("overlapping replies")
@@ -154,6 +161,10 @@ class QwenLive:
                                           tokens={k: usage[k] for k in ("input_tokens", "output_tokens")}))
             if self.emit:
                 await self.emit(LiveEvent("turn_done"))
+            if self.emit and self.pending:
+                following = self.pending[0]
+                if not following.interrupted and following.transcript is not None:
+                    await self.emit(LiveEvent("heard", text=following.transcript))
             if self.emit and turn.continue_after and not turn.interrupted and not self.speaking and not self.pending:
                 await self._continue()
         elif turn.response and event.get("response_id") == turn.response and not turn.interrupted:

@@ -250,14 +250,71 @@ async def test_slow_provider_cannot_delay_local_privacy_shutdown():
     assert peer.aborted and q.ws is None and q.emit is None
 
 
+class Offline(QwenLive):
+    async def open(self, instructions, tools, on_event):
+        self.emit = on_event
+        self.ws = Sink()
+
+
+@pytest.mark.parametrize("transcript_first", [False, True])
+async def test_spoken_correction_reaches_the_task_once_even_if_cancel_finishes_late(transcript_first):
+    from .test_live_voice import App, SLOW, Steerable
+    from .test_local_words import FakeSpotter
+
+    change = "改成第二行"
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent, spotter=FakeSpotter(change))
+    q = Offline({"DASHSCOPE_REGION": "cn-beijing"})
+    app.live.providers = {"qwen": lambda: q}
+    try:
+        await app.voice_on(voice_provider="qwen")
+        await app.start()
+        await app.speak()
+        await q.receive(dict(type="input_audio_buffer.committed", item_id="a"))
+        await q.receive(dict(type="response.created", response=dict(id="old")))
+        await app.speak()
+        done = dict(type="response.done", response=dict(id="old", usage=dict(input_tokens=2, output_tokens=1)))
+        transcript = dict(type="conversation.item.input_audio_transcription.completed", item_id="b", transcript=change)
+        if not transcript_first:
+            await q.receive(done)
+        await q.receive(dict(type="input_audio_buffer.committed", item_id="b"))
+        await q.receive(transcript)
+        if transcript_first:
+            assert app.live._turn.heard == [] and app.session._arbiter.paused
+            await q.receive(done)
+        assert app.live._turn.heard == [change]
+        await q.receive(transcript)  # a repeated completion must not double the words
+        await q.receive(dict(type="response.created", response=dict(id="new")))
+        await q.receive(dict(type="response.function_call_arguments.done", response_id="new",
+                             name="steer", call_id="edit", arguments=json.dumps({"text": change})))
+        await q.receive(dict(type="response.done", response=dict(id="new", usage=dict(input_tokens=2, output_tokens=1))))
+        assert agent.steered == [change]
+        assert not app.session._arbiter.paused
+    finally:
+        await app.session.close()
+
+
+async def test_another_interruption_discards_the_buffered_correction():
+    q, sink = backend()
+    for item in ("first", "second", "third"):
+        await q.speech_start()
+        await q.audio(bytes(640))
+        await q.speech_end()
+        await q.receive(dict(type="input_audio_buffer.committed", item_id=item))
+        if item == "first":
+            await q.receive(dict(type="response.created", response=dict(id=item)))
+        else:
+            await q.receive(dict(type="conversation.item.input_audio_transcription.completed",
+                                 item_id=item, transcript=item))
+    await q.receive(dict(type="response.done", response=dict(id="first")))
+    await q.receive(dict(type="response.created", response=dict(id="second")))
+    await q.receive(dict(type="response.done", response=dict(id="second")))
+    assert [event.text for event in sink.events if event.kind == "heard"] == ["third"]
+
+
 async def test_old_transcript_during_local_command_detection_cannot_join_new_turn():
     from .test_live_voice import App
     from .test_local_words import FakeSpotter
-
-    class Offline(QwenLive):
-        async def open(self, instructions, tools, on_event):
-            self.emit = on_event
-            self.ws = Sink()
 
     app = App(spotter=FakeSpotter("read the first row"))
     q = Offline({"DASHSCOPE_REGION": "cn-beijing"})
