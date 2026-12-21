@@ -7,9 +7,12 @@
 
 pub mod frames;
 pub(crate) mod duplex;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod local;
 #[cfg(target_os = "macos")]
 mod macos;
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -146,38 +149,58 @@ impl Utterance {
 pub struct Voice {
     #[cfg(target_os = "macos")]
     engine: macos::MacVoice,
+    #[cfg(windows)]
+    engine: local::LocalVoice,
 }
 
 impl Voice {
-    pub fn status(&self, locale: &str) -> Status {
+    /// `bridge_dir` holds the Python that listens on Windows; macOS listens in the app itself.
+    pub fn status(&self, locale: &str, bridge_dir: &Path) -> Status {
         #[cfg(target_os = "macos")]
-        return self.engine.status(locale);
-        #[cfg(not(target_os = "macos"))]
-        {
+        return {
+            let _ = bridge_dir;
+            self.engine.status(locale)
+        };
+        #[cfg(windows)]
+        return {
             let _ = locale;
+            self.engine.status(bridge_dir)
+        };
+        #[cfg(not(any(target_os = "macos", windows)))]
+        {
+            let _ = (locale, bridge_dir);
             Status::unavailable("This system has no built-in listener in openSkydive yet.")
         }
     }
 
-    pub fn start(&self, locale: &str, events: Events) -> Result<(), String> {
+    pub fn start(&self, locale: &str, bridge_dir: &Path, events: Events) -> Result<(), String> {
         #[cfg(target_os = "macos")]
-        return self.engine.start(locale, events);
-        #[cfg(not(target_os = "macos"))]
+        return {
+            let _ = bridge_dir;
+            self.engine.start(locale, events)
+        };
+        #[cfg(windows)]
+        return self.engine.start(bridge_dir, locale, events);
+        #[cfg(not(any(target_os = "macos", windows)))]
         {
-            let _ = (locale, events);
+            let _ = (locale, bridge_dir, events);
             Err("This system has no built-in listener in openSkydive yet.".into())
         }
     }
 
     pub fn stop(&self) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         self.engine.stop();
     }
 }
 
 #[tauri::command]
-pub fn voice_status(voice: tauri::State<'_, Voice>, locale: String) -> Status {
-    voice.status(&locale)
+pub fn voice_status(app: AppHandle, voice: tauri::State<'_, Voice>, locale: String) -> Status {
+    voice.status(&locale, &bridge_dir(&app))
+}
+
+fn bridge_dir(app: &AppHandle) -> std::path::PathBuf {
+    crate::agent::bridge_dir(app.path().resource_dir().ok())
 }
 
 #[tauri::command]
@@ -191,7 +214,7 @@ pub fn voice_start(app: AppHandle, locale: String) -> Result<(), String> {
             let _ = sender.emit("voice-ended", stopped);
         }
     });
-    app.state::<Voice>().start(&locale, events)
+    app.state::<Voice>().start(&locale, &bridge_dir(&app), events)
 }
 
 #[tauri::command]

@@ -240,13 +240,18 @@ export class NativeSpeechSource implements SpeechSource, VoiceInfo {
   }
 }
 
-/** The listener for this platform: the app's own on macOS, the webview's elsewhere. */
+/**
+ * The listener for this platform: the app's own on macOS; on Windows the app's local Whisper when its model is on this
+ * computer (nothing leaves it), else the webview's, as on Linux.
+ */
 export async function speechSourceFor(platform: string, shell: VoiceShell | null, locale: string): Promise<SpeechSource & VoiceInfo> {
-  if (platform !== "mac" || shell === null) return new WebSpeechSource();
+  if ((platform !== "mac" && platform !== "windows") || shell === null) return new WebSpeechSource();
+  let status: VoiceStatus;
   try {
-    const status = (await shell.invoke("voice_status", { locale })) as VoiceStatus;
-    return new NativeSpeechSource(shell, status, locale);
+    status = (await shell.invoke("voice_status", { locale })) as VoiceStatus;
   } catch (error) {
-    return new NativeSpeechSource(shell, { available: false, reason: String(error) }, locale);
+    status = { available: false, reason: String(error) };
   }
+  if (platform === "windows" && !status.available) return new WebSpeechSource();
+  return new NativeSpeechSource(shell, status, locale);
 }

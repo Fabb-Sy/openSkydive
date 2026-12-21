@@ -13,6 +13,8 @@ live = ["websockets>=13,<17"]
 gpt-live = ["aiortc>=1.14,<2", "httpx>=0.27,<1", "pillow>=12.3,<13", "sherpa-onnx>=1.12,<2", "numpy>=1.26,<3"]
 # Short spoken commands told on this machine (local_words.py); the model files are not fetched by the bridge.
 local-words = ["sherpa-onnx>=1.12", "numpy"]
+# The bar's microphone on Windows: Whisper on this computer (dictation.py, docs/local-voice.md); the model is not fetched.
+local-voice = ["sherpa-onnx>=1.12,<3", "numpy", "sounddevice>=0.5,<1"]
 # Pillow reads the window pictures for local checks; the bundled runtime has it through computer-use.
 dev = ["pytest>=8", "pytest-asyncio>=0.24", "pillow>=12.3,<13"]
 # The local model's backends (docs/local-model.md); none is installed by default.

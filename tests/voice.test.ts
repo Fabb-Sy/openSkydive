@@ -313,10 +313,22 @@ describe("speechSourceFor", () => {
     expect(shell.calls).toEqual([["voice_status", { locale: "xx" }]]);
   });
 
-  it("keeps the webview's recognition on Windows and Linux", async () => {
+  it("uses local Whisper on Windows when its model is there, else the webview's recognition", async () => {
+    const { speechSourceFor, NativeSpeechSource, WebSpeechSource } = await import("../src/ui/voice");
+    const shell = new FakeShell();
+    shell.status = { available: true, reason: null };
+    expect(await speechSourceFor("windows", shell, "id-ID")).toBeInstanceOf(NativeSpeechSource);
+    shell.status = { available: false, reason: "Voice needs a Whisper model on this computer." };
+    expect(await speechSourceFor("windows", shell, "id-ID")).toBeInstanceOf(WebSpeechSource);
+    expect(shell.calls).toEqual([
+      ["voice_status", { locale: "id-ID" }],
+      ["voice_status", { locale: "id-ID" }],
+    ]);
+  });
+
+  it("keeps the webview's recognition on Linux", async () => {
     const { speechSourceFor, WebSpeechSource } = await import("../src/ui/voice");
     const shell = new FakeShell();
-    expect(await speechSourceFor("windows", shell, "en-US")).toBeInstanceOf(WebSpeechSource);
     expect(await speechSourceFor("linux", shell, "en-US")).toBeInstanceOf(WebSpeechSource);
     expect(shell.calls).toEqual([]);
   });

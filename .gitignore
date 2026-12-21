@@ -3,6 +3,8 @@ dist/
 src-tauri/target/
 src-tauri/gen/
 .venv/
+# Local voice's Whisper model (docs/local-voice.md)
+bridge/models/
 __pycache__/
 *.pyc
 .pytest_cache/
