@@ -67,6 +67,8 @@ STEP_ACTIONS = ("click", "type", "key", "drag", "scroll")
 RESULT_KEEP = 12000  # characters of one result's text the model is given; the rest is cut with a note
 
 _APP = {"type": "integer", "description": "The app's number from apps."}
+_DOUBLE = {"type": "boolean", "description": "A double-click (select a word, open an item); two single clicks are "
+                                              "not one."}
 _TITLE = {"type": "string", "description": "A short imperative title of this step, in the request's language."}
 _AT = {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
        "description": "[x, y] on a 0-1000 grid across the latest picture of this app (x from the left edge, y "
@@ -84,7 +86,7 @@ BRAIN_TOOLS: tuple[dict, ...] = (
     _tool("look", "Read one app's window: its numbered elements and a picture.", {"app": _APP}, ["app"]),
     _tool("click", "Click a numbered element, or a spot of the latest picture. Then the window is read again."
           " One action: when the picture already shows the next targets too, use steps instead.",
-          {"app": _APP, "title": _TITLE, "element": _ELEMENT, "at": _AT}, ["app", "title"]),
+          {"app": _APP, "title": _TITLE, "element": _ELEMENT, "at": _AT, "double": _DOUBLE}, ["app", "title"]),
     _tool("type", "Type text into a numbered element (or, without one, where the app's focus is). Then the "
           "window is read again. One action: when the picture already shows the next targets too, use steps instead.",
           {"app": _APP, "title": _TITLE, "text": {"type": "string"}, "element": _ELEMENT,
@@ -111,7 +113,8 @@ BRAIN_TOOLS: tuple[dict, ...] = (
           {"app": _APP, "actions": {"type": "array", "minItems": 1, "maxItems": 16, "items": {
               "type": "object", "required": ["do", "title"], "properties": {
                   "do": {"type": "string", "enum": list(STEP_ACTIONS)}, "title": _TITLE,
-                  "element": _ELEMENT, "at": _AT, "text": {"type": "string", "description": "type: the text."},
+                  "element": _ELEMENT, "at": _AT, "double": _DOUBLE,
+                  "text": {"type": "string", "description": "type: the text."},
                   "replace": {"type": "boolean"}, "enter": {"type": "boolean"},
                   "key": {"type": "string", "description": "key: a key or combination."},
                   "from": _AT, "to": _AT,
@@ -417,11 +420,12 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
     element = args.get("element")
     has_element = isinstance(element, int) and not isinstance(element, bool)
     if name == "click":
+        option = "ClickOption(count=2), " if args.get("double") is True else ""
         if has_element:
-            act = f"app.element({element}).click()"
+            act = f"app.element({element}).click({option.rstrip(', ')})"
         elif args.get("at") is not None:
             x, y = _pixel(args.get("at"), size)
-            act = f"app.click(at=app.point(({x}, {y}), window=0))"
+            act = f"app.click({option}at=app.point(({x}, {y}), window=0))"
         else:
             raise Refused(NO_TARGET)
     elif name == "type":
@@ -449,7 +453,7 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
 
 
 POINTER_GAP = 0.25  # seconds between pointer actions run as one call
-_POINTER = re.compile(r"^app\.(?:click\(at=|drag\(|scroll\()")
+_POINTER = re.compile(r"^app\.(?:click\((?:ClickOption\(count=2\), )?at=|drag\(|scroll\()")
 _PLAIN_KEY = re.compile(r"^(?:[A-Za-z0-9]|[-+*/=.,%()]|BackSpace|Backspace|Delete|space|Space)$")
 
 

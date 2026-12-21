@@ -860,3 +860,22 @@ def test_the_same_actions_asked_for_again_without_a_look_get_a_look_made_for_the
     assert ("output", "c5", live_brain.BANNED) in sent() and ("output", "c6", live_brain.LOOKED_FOR_YOU) in sent()
     history += result(look["id"], "w", pic)
     assert ask(b, history).calls[0]["id"] == "c7"
+
+
+def test_a_double_click_is_one_double_click_by_element_or_at_a_point_and_in_steps():
+    size = (1000, 1000)
+    by_element = live_brain.translate("click", {"app": 1, "title": "Open", "element": 4, "double": True}, size)
+    assert "app.element(4).click(ClickOption(count=2))" in by_element["code"]
+    at = live_brain.translate("click", {"app": 1, "title": "Select word", "at": [500, 500], "double": True}, size)
+    assert "app.click(ClickOption(count=2), at=app.point((500, 500), window=0))" in at["code"]
+    single = live_brain.translate("click", {"app": 1, "title": "Tick", "element": 4}, size)
+    assert "app.element(4).click()\n" in single["code"]
+    assert live_brain._POINTER.match("app.click(ClickOption(count=2), at=app.point((1, 1), window=0))")
+    pic = png(1000, 1000)
+    b = brain([[act(1, "look", app=1)],
+               [steps(2, 1, {"do": "click", "title": "Select 12", "at": [10, 10], "double": True},
+                      {"do": "type", "title": "Type 6", "text": "6"})]])
+    history = [SYSTEM, {"role": "user", "content": "Edit"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    assert "click(ClickOption(count=2), at=" in ask(b, history).calls[0]["args"]["code"]
