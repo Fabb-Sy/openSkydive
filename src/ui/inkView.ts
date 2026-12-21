@@ -30,7 +30,7 @@ function guideMarks(guide: GuideMark): HTMLElement[] {
   return [spot, mark, arrow, label];
 }
 
-/** Draws guide marks on the whole screen, never takes the mouse. The edge ring is drawn by the shell (core/ring). */
+/** Draws guide marks on the whole screen, never takes the mouse. */
 export function createInkView(root: HTMLElement): (state: OverlayState) => void {
   let drawn = "";
   return (state) => {

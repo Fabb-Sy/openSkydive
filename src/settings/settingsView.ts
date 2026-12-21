@@ -1,10 +1,8 @@
-import { historyMeta } from "../core/format";
 import { CODEX_MODEL, DEMO_MODEL, formatModelRef, isDemoModel, parseModelRef, PROVIDERS, type ModelRef } from "../core/modelRef";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, type Action, type Bindings, type Platform } from "../core/shortcuts";
 import { el } from "../ui/dom";
 import { VOICE_UNAVAILABLE } from "../ui/voice";
-import type { View } from "../core/overlayState";
-import type { Appearance, HistoryItem, KeyStatus, Settings, SettingsApi, UpdateStatus } from "./api";
+import type { KeyStatus, Settings, SettingsApi, UpdateStatus } from "./api";
 import { notesPane } from "./notesPane";
 
 export interface SettingsView {
@@ -13,11 +11,10 @@ export interface SettingsView {
 
 const PANES = [
   ["models", "Models"],
-  ["appearance", "Appearance"],
+  ["appearance", "General"],
   ["shortcuts", "Shortcuts"],
   ["privacy", "Privacy and safety"],
   ["notes", "Notes for one app"],
-  ["history", "History"],
   ["updates", "Updates"],
 ] as const;
 
@@ -36,17 +33,6 @@ const ACTION_LABELS: Record<Action, string> = {
   history: "History",
   settings: "Settings",
 };
-
-const VIEWS: [View, string, string][] = [
-  ["pill", "Pill", "One steady line while it works. Press the open shortcut, or Expand, to see everything."],
-  ["panel", "Panel", "The whole task: every step, the full answer and a box to follow up."],
-];
-
-const APPEARANCES: [Appearance, string, string][] = [
-  ["pill", "Top pill", "A glass pill at the top centre of the screen. The default."],
-  ["popover", "Menu bar popover", "Opens from the menu bar or tray icon, with a small companion while it works."],
-  ["mascot", "Mascot", "Beebou sits in a corner and shows what the agent is doing. Click it to open the bar."],
-];
 
 const isPane = (pane: string): pane is Pane => PANES.some(([id]) => id === pane);
 
@@ -344,19 +330,6 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       into.append(el("h3", {}, ["Fast local model"]), localModelLine());
     },
     async appearance(into) {
-      for (const [value, label, hint] of APPEARANCES) {
-        const input = el("input", { type: "radio", name: "appearance", value });
-        input.checked = settings.appearance === value;
-        input.addEventListener("change", () => input.checked && void save({ ...settings, appearance: value }, into));
-        into.append(field(label, input, hint));
-      }
-      into.append(el("h3", {}, ["Open tasks as"]));
-      for (const [value, label, hint] of VIEWS) {
-        const input = el("input", { type: "radio", name: "defaultView", value });
-        input.checked = settings.defaultView === value;
-        input.addEventListener("change", () => input.checked && void save({ ...settings, defaultView: value }, into));
-        into.append(field(label, input, hint));
-      }
       const micLabel = "Microphone on when the bar opens";
       into.append(voice ? toggle(micLabel, "micOn", "You can always type instead.", into) : unavailableToggle(micLabel, voiceUnavailable));
       into.append(await startAtLoginRow(into));
@@ -390,9 +363,9 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         el("h3", {}, ["Anywhere"]),
         ...ACTIONS.filter(isGlobal).map(row),
         el("p", { class: "hint" }, ["Stop: Esc Esc (press Esc twice within a second) while a task runs. This one is fixed."]),
-        el("h3", {}, ["In the panel"]),
-        ...ACTIONS.filter((action) => !isGlobal(action)).map(row),
-        el("p", { class: "hint" }, ["These work while the panel is open and has the keyboard. Click a shortcut, then press the new keys."]),
+        el("h3", {}, ["In the island"]),
+        ...ACTIONS.filter((action) => !isGlobal(action) && action !== "history").map(row),
+        el("p", { class: "hint" }, ["These work while the island is open and has the keyboard. Click a shortcut, then press the new keys."]),
         toggle("Show shortcuts on buttons", "showShortcutHints", "Each button in the overlay shows its key.", into),
       );
     },
@@ -423,29 +396,6 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       );
     },
     notes: (into) => notesPane(into, api),
-    async history(into) {
-      const list = el("ul", { "data-part": "history", class: "history" });
-      const fill = (entries: HistoryItem[]) => {
-        if (entries.length === 0) return list.replaceChildren(el("li", { class: "empty" }, ["No tasks yet."]));
-        list.replaceChildren(
-          ...entries.map((entry) =>
-            el("li", { "data-outcome": entry.outcome }, [
-              el("span", { class: "request" }, [entry.request]),
-              el("span", { class: "summary" }, [entry.summary || entry.outcome]),
-              el("span", { class: "meta" }, [historyMeta(entry.steps, entry.durationMs)]),
-              el("span", { class: "when" }, [new Date(entry.atMs).toLocaleString()]),
-            ]),
-          ),
-        );
-      };
-      const clear = el("button", { type: "button", class: "btn" }, ["Clear history"]);
-      clear.addEventListener("click", async () => {
-        await api.clearHistory();
-        fill([]);
-      });
-      fill(await api.history());
-      into.append(list, clear);
-    },
     async updates(into) {
       into.append(
         updateLine(await api.updateStatus(), () => api.openUpdate()),

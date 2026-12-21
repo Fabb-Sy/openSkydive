@@ -1,7 +1,6 @@
 pub mod agent;
 mod app;
 pub mod backend;
-pub mod bar_spot;
 pub mod dev_home;
 pub mod doctor;
 pub mod esc_esc;
@@ -18,7 +17,6 @@ pub mod notes;
 pub mod model_ref;
 pub mod permissions;
 pub mod remote;
-pub mod ring;
 pub mod running_apps;
 pub mod settings;
 pub mod shortcuts;

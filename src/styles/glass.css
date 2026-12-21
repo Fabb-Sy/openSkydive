@@ -1,4 +1,3 @@
-/* openSkydive design language: one glass material, four colours, two shapes. */
 :root {
   --blue: #9bd8ff;
   --amber: #ffc566;
@@ -21,26 +20,37 @@ body {
   -webkit-user-select: none;
 }
 
-/* The material. In the app the window behind it is native vibrancy; the tint keeps text legible on white. */
-.glass {
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.04) 46%, rgba(255, 255, 255, 0.09)),
-    rgba(18, 20, 30, 0.4);
-  -webkit-backdrop-filter: blur(36px) saturate(190%) brightness(0.72);
-  backdrop-filter: blur(36px) saturate(190%) brightness(0.72);
-  /* One even hairline all round; the gradient above lights the top. */
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  color: var(--text);
+/* One solid surface shared by task entry, status and approvals. */
+[data-view="bar"] .glass {
+  --blue: #dedede;
+  --amber: #dedede;
+  --red: #fff;
+  background: #19191b;
+  color: #fafafa;
+  border: 1px solid #404043;
   box-sizing: border-box;
+  width: 480px;
 }
-
-[data-shell="browser"] .glass {
-  box-shadow: 0 22px 60px rgba(8, 10, 30, 0.38);
+[data-view="bar"] .btn { font-size: 13px; height: 30px; }
+[data-view="bar"] .dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: #c6c6cb; }
+[data-view="bar"] .title { cursor: text; }
+[data-view="bar"] .request, [data-view="bar"] .answer, [data-view="bar"] .meta {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+[data-view="bar"] .answer { flex: 1; }
+[data-view="bar"] .row { padding: 0 10px; }
+[data-view="bar"] .field { padding: 0; height: 38px; font-size: 16px; }
+[data-view="bar"] .panel { padding: 4px 10px; }
+[data-view="bar"] .now { padding: 4px 8px 8px; }
+[data-view="bar"] .ask-foot { background: #19191b; }
+[data-view="bar"] .voice-note { margin: 4px 10px; font-size: 13px; color: var(--meta); }
 
 [data-shell="browser"] body {
   min-height: 100vh;
-  background: linear-gradient(135deg, #dfe7f3, #f6f2ea 60%, #e8eef8);
+  background: #eee;
 }
 
 /* ---- the bar -------------------------------------------------------------- */
@@ -50,7 +60,7 @@ body {
 
 [data-shell="browser"][data-view="bar"] #root {
   position: fixed;
-  top: 16px;
+  top: 8vh;
   left: 50%;
   transform: translateX(-50%);
 }
@@ -58,10 +68,8 @@ body {
 /* Fixed widths: the window only ever changes height, so it never jumps sideways. */
 .pill {
   box-sizing: border-box;
-  width: 640px;
   border-radius: var(--radius);
   min-height: 48px;
-  animation: drop 220ms ease-out;
 }
 
 .pill-row {
@@ -72,30 +80,21 @@ body {
   padding: 0 8px 0 12px;
 }
 
-/* Six dots that say the bar can be dragged; any empty part of it drags too. */
-.grip {
-  flex: none;
-  width: 8px;
-  height: 14px;
-  margin-right: -2px;
-  background: radial-gradient(circle, rgba(255, 255, 255, 0.5) 1.1px, transparent 1.6px) 0 0 / 4px 5px;
-  cursor: grab;
+[data-phase="confirm"] .pill-row {
+  height: auto;
+  min-height: 46px;
+  padding: 10px 16px;
+  flex-wrap: wrap;
 }
-[data-movable="false"] .grip { display: none; }
-
-.dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  flex: none;
-  background: var(--blue);
-  box-shadow: 0 0 10px currentColor;
+[data-phase="confirm"] .pill-row .title {
+  flex: 1 1 85%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: var(--body-max, 560px);
+  overflow-y: auto;
 }
-.dot[data-tone="blue"] { background: var(--blue); color: var(--blue); animation: breathe 1.6s ease-in-out infinite; }
-.dot[data-tone="amber"] { background: var(--amber); color: var(--amber); }
-.dot[data-tone="green"] { background: var(--green); color: var(--green); }
-.dot[data-tone="red"] { background: var(--red); color: var(--red); }
-
+[data-phase="confirm"] .pill-row .actions { margin-left: auto; }
+.panel-body:has(> .now[hidden]) { display: none; }
 .title {
   flex: 1;
   min-width: 0;
@@ -121,7 +120,7 @@ body {
   font-weight: 600;
   padding: 2px 7px;
   border-radius: 999px;
-  border: 1px dashed var(--blue);
+  border: 1px solid #555;
   color: var(--blue);
 }
 
@@ -145,7 +144,7 @@ body {
 .btn.icon { width: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .btn .glyph { width: 12px; height: 12px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 
-/* a button's shortcut, drawn as a small key cap after its label */
+/* A button's shortcut, drawn as a small key cap after its label. */
 .key-hint {
   font: inherit;
   font-size: 11px;
@@ -158,23 +157,12 @@ body {
 }
 .btn.primary .key-hint { color: rgba(17, 24, 39, 0.62); border-color: rgba(17, 24, 39, 0.22); }
 .btn.icon:has(.key-hint), .panel-head .btn.icon:has(.key-hint) { width: auto; padding: 0 8px; }
-.segment .key-hint { font-size: 10px; margin-left: 5px; }
-
-/* the panel: input on top, then the conversation, the steps and the answer */
 .panel {
   box-sizing: border-box;
-  width: 680px;
   border-radius: var(--radius);
   padding: 8px;
-  animation: drop 220ms ease-out;
 }
 [hidden] { display: none !important; }
-/* Every row shares two edges: text and marks start 10 px in, buttons end flush with the panel's padding. */
-.panel-head { display: flex; align-items: center; gap: 10px; padding: 4px 0 8px 10px; }
-.panel-head .status { flex: 1; font-size: 13px; font-weight: 600; color: var(--meta); letter-spacing: 0.02em; }
-.panel-head .btn.icon { width: 26px; height: 26px; }
-.panel-head .btn:not(.icon) { height: 26px; padding: 0 9px; font-size: 12px; color: var(--meta); background: transparent; border-color: transparent; }
-.panel-head .btn:not(.icon):hover { background: rgba(255, 255, 255, 0.14); color: var(--text); }
 .field:disabled { opacity: 0.55; }
 
 .panel-body {
@@ -183,68 +171,9 @@ body {
   overflow-y: auto;
   margin-top: 8px;
 }
-.panel-body:has(> :not([hidden])) { border-top: 1px solid rgba(255, 255, 255, 0.14); }
-
-.turns { list-style: none; margin: 0; padding: 8px 0 0 10px; }
-.turns li { display: flex; flex-direction: column; gap: 2px; padding: 6px 2px; font-size: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
-.turn-request { color: var(--meta); overflow-wrap: anywhere; }
-/* While a question is open, a request in the history takes at most two lines, so the question stays near the top. */
-.turn-request[data-folded] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-.turn-more {
-  align-self: flex-start;
-  padding: 0;
-  font: inherit;
-  font-size: 12px;
-  color: var(--blue);
-  background: none;
-  border: none;
-  cursor: pointer;
-  text-decoration: underline;
-}
-.turn-summary { white-space: pre-wrap; overflow-wrap: anywhere; }
-
 .now { padding: 10px 0 6px 10px; }
 .now-head { display: flex; align-items: center; gap: 10px; min-height: 32px; }
 .request { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
-.elapsed { font-size: 12px; color: var(--meta); font-variant-numeric: tabular-nums; }
-
-.steps {
-  list-style: none;
-  margin: 6px 0 0;
-  padding: 0;
-  font-size: 14px;
-}
-.steps li {
-  position: relative;
-  padding: 4px 0 4px 24px;
-  color: var(--meta);
-  overflow-wrap: anywhere;
-}
-.steps li::before {
-  content: "✓";
-  position: absolute;
-  left: 2px;
-  color: var(--green);
-  font-size: 12px;
-}
-.steps li[data-state="current"] { color: var(--text); font-weight: 500; }
-/* A new instruction the agent read: what it does next follows from it. */
-.steps li[data-kind="instruction"] { color: var(--text); font-style: italic; }
-.steps li[data-kind="instruction"]::before { content: "↪"; color: var(--meta); }
-.steps li[data-state="current"]::before {
-  content: "";
-  top: 8px;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  border: 2px solid var(--blue);
-  border-right-color: transparent;
-  animation: spin 0.9s linear infinite;
-}
-/* While a question is open the steps are folded to the last one; this unfolds them, under the steps' text. */
-.steps-more { display: block; margin: 2px 0 0 24px; }
-.steps li[data-dry="true"]::after { content: " · dry run"; color: var(--blue); font-size: 11px; }
-
 .ask, .result { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
 .question, .answer, .detail { flex: 1 1 100%; margin: 0; font-size: 15px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .question { color: var(--amber); }
@@ -290,7 +219,6 @@ body {
 .scroll-hint .show-rest { flex: none; margin-left: auto; height: 28px; padding: 0 10px; font-size: 12px; }
 .scroll-hint .show-rest:disabled { opacity: 0.45; cursor: default; }
 .detail { font-size: 13px; color: var(--meta); }
-.panel-head .dot[data-tone="green"], .panel-head .dot[data-tone="red"] { animation: none; }
 .panel .row { display: flex; align-items: center; gap: 8px; }
 .panel .row + .row { margin-top: 8px; }
 
@@ -306,32 +234,6 @@ body {
   outline: none;
 }
 .field::placeholder { color: rgba(255, 255, 255, 0.6); }
-
-.mic[aria-pressed="true"] { color: var(--red); border-color: rgba(255, 143, 134, 0.6); }
-.mic[aria-pressed="false"] { color: var(--meta); }
-
-.mode-row { gap: 12px; }
-.mode-hint { font-size: 13px; color: var(--meta); }
-.voice-note { margin: 0; font-size: 13px; color: var(--meta); }
-.modes {
-  display: flex;
-  background: rgba(0, 0, 0, 0.16);
-  border-radius: 14px;
-  padding: 3px;
-  width: max-content;
-}
-.segment {
-  font: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--meta);
-  background: transparent;
-  border: 0;
-  height: 26px;
-  padding: 0 12px;
-  border-radius: 11px;
-}
-.segment[aria-pressed="true"] { background: rgba(255, 255, 255, 0.2); color: var(--text); }
 
 /* ---- the ink window: never takes the mouse -------------------------------- */
 [data-view="ink"] body,
@@ -367,45 +269,12 @@ body {
 }
 .ink-arrow[data-side="above"] { rotate: 180deg; --toward: 6px; }
 .ink-label {
+  background: #19191b;
   position: absolute;
   padding: 7px 12px;
   border-radius: 12px;
   font-size: 13px;
   font-weight: 500;
-}
-
-/* ---- the mascot window ----------------------------------------------------- */
-[data-view="mascot"] #root {
-  position: fixed;
-  inset: 0;
-  display: flex;
-  align-items: flex-end;
-  justify-content: flex-end;
-  gap: 6px;
-}
-.mascot {
-  width: 120px;
-  height: 120px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  flex: none;
-}
-.mascot img {
-  width: 100%;
-  height: 100%;
-  filter: drop-shadow(0 8px 14px rgba(8, 10, 30, 0.35));
-  transition: transform 220ms ease;
-}
-.bubble {
-  max-width: 180px;
-  margin-bottom: 84px;
-  padding: 8px 12px;
-  border-radius: 14px;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.35;
-  background: rgba(18, 20, 30, 0.72);
 }
 
 /* ---- the settings window -------------------------------------------------- */
@@ -441,15 +310,6 @@ body {
 .ok { color: #1a7f37; }
 .warn { color: #9a6700; }
 .checklist li { margin: 8px 0; font-size: 13px; }
-.history { list-style: none; padding: 0; margin: 0; }
-.history li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 10px 0; border-bottom: 1px solid #e3e5ea; font-size: 13px; }
-.history .summary, .history .meta { color: #6b7080; grid-column: 1; }
-.history .meta { font-size: 12px; }
-.history .when { color: #6b7080; grid-row: 1; grid-column: 2; font-size: 12px; }
-.history li[data-outcome="failed"] .summary { color: #b42318; }
-
-@keyframes drop { from { transform: translateY(-8px); opacity: 0; } to { transform: none; opacity: 1; } }
-@keyframes breathe { 50% { opacity: 0.45; } }
 @keyframes radiate {
   from { box-shadow: 0 0 0 0 rgba(255, 176, 50, 0.6); }
   to { box-shadow: 0 0 0 24px rgba(255, 176, 50, 0); }
@@ -483,22 +343,4 @@ body {
 .welcome kbd { font: inherit; font-weight: 600; padding: 1px 6px; border: 1px solid #cfd3da; border-bottom-width: 2px; border-radius: 5px; background: #fff; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* Cloud voice: loud on purpose while speech and the screen leave the machine. */
-.cloud-switch[aria-pressed="true"] { color: #fff; background: #c2410c; border-color: #fb923c; }
-.cloud-note { margin: 0; font-size: 13px; color: var(--meta); }
-.cloud-screen { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 6px; font-size: 13px; }
-.cloud-screen[hidden] { display: none; }
-/* Keep questions and answers scrollable below the longer GPT-Live disclosure. */
-.panel:has(.cloud-screen:not([hidden]) .cloud-preview:not([hidden])) {
-  display: flex;
-  flex-direction: column;
-  max-height: calc(var(--body-max, 560px) + 180px);
-}
-.cloud-preview { line-height: 1.4; padding: 8px; border-radius: 8px; background: rgba(0, 0, 0, 0.18); }
-.cloud-rates { color: var(--meta); margin-top: 3px; }
-.cloud-consent { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; cursor: pointer; }
-.cloud-consent input { flex: none; margin: 3px 0 0; }
-.cloud-screen-option { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; cursor: pointer; }
-.cloud-screen-hint { flex-basis: 100%; padding-left: 20px; font-size: 12px; color: var(--meta); }
-.cloud-note[data-on="true"] { color: #fff; background: #c2410c; border-radius: 6px; padding: 4px 8px; font-weight: 600; }
 .cloud-badge { flex: none; font-size: 12px; font-weight: 700; color: #fff; background: #c2410c; border-radius: 999px; padding: 2px 8px; }

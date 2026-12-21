@@ -85,7 +85,7 @@ impl Default for Settings {
             pause_on_input: true,
             private_mode: false,
             private_app: None,
-            keep_history: true,
+            keep_history: false,
             mcp_enabled: false,
             shortcuts: BTreeMap::new(),
             show_shortcut_hints: true,
@@ -155,7 +155,7 @@ mod tests {
     fn defaults_are_the_top_pill_with_the_mic_on_and_confirmations_on() {
         let settings = Settings::default();
         assert_eq!(settings.appearance, Appearance::Pill);
-        assert!(settings.mic_on && settings.confirm_risky && settings.keep_history);
+        assert!(settings.mic_on && settings.confirm_risky && !settings.keep_history);
         assert!(!settings.mcp_enabled && !settings.private_mode);
         assert!(!settings.confirm_all);
         assert_eq!(settings.default_view, View::Pill);
