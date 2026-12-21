@@ -4,9 +4,9 @@ import base64
 import json
 import re
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from .live_port import LiveEvent
+from .live_port import STEER, LiveEvent
 
 MODEL = "qwen3.8-omni-flash-realtime"
 # Before a sentence, when the running task moved on: what this computer knows of its progress. The step titles are the
@@ -58,6 +58,8 @@ class Reply:
     continue_after: bool = False
     transcript: str | None = None
     audio_started: bool = False
+    waiting_steer: LiveEvent | None = None
+    call_ids: set[str] = field(default_factory=set)
 
 
 class QwenLive:
@@ -149,6 +151,7 @@ class QwenLive:
                 target.transcript = event["transcript"]
                 if target is turn:
                     await self.emit(LiveEvent("heard", text=target.transcript))
+                    await self._finish_steer(turn)
         elif kind == "response.created":
             if turn.response:
                 raise RuntimeError("overlapping replies")
@@ -156,6 +159,10 @@ class QwenLive:
         elif kind == "response.done":
             response = event["response"]
             if not turn.response or response["id"] != turn.response:
+                return
+            # With no transcript LiveVoice rejects the change as unheard before ending the turn.
+            await self._finish_steer(turn)
+            if not self.emit:
                 return
             self.pending.popleft()
             usage = response.get("usage")
@@ -177,9 +184,24 @@ class QwenLive:
             elif kind in ("response.audio_transcript.delta", "response.text.delta"):
                 await self.emit(LiveEvent("said", text=event["delta"]))
             elif kind == "response.function_call_arguments.done":
+                if event["call_id"] in turn.call_ids:
+                    return  # a retransmission must not produce a second result for the same tool call
                 args = json.loads(event["arguments"])
                 if isinstance(args, dict):
-                    await self.emit(LiveEvent("call", name=event["name"], call_id=event["call_id"], args=args))
+                    call = LiveEvent("call", name=event["name"], call_id=event["call_id"], args=args)
+                    turn.call_ids.add(call.call_id)
+                    if turn.waiting_steer is not None:
+                        await self.tool_result(call.call_id, call.name, "ignored: one call per sentence")
+                    elif call.name == STEER and turn.transcript is None and turn.item != "continuation":
+                        # The tool can beat the transcript. Reserve just this turn's one call.
+                        turn.waiting_steer = call
+                    else:
+                        await self.emit(call)
+
+    async def _finish_steer(self, turn):
+        call, turn.waiting_steer = turn.waiting_steer, None
+        if call is not None and not turn.interrupted and self.emit:
+            await self.emit(call)
 
     def interrupt_playback(self):
         """Stop an audible reply at local speech onset, even if the new words stay on the device."""
@@ -277,7 +299,9 @@ class QwenLive:
                 " A task is already active. The user's speech temporarily holds it."
                 " For a status question, answer aloud in one short sentence without calling a tool."
                 " If progress is unknown, say so. For an explicit change to the current task call steer,"
-                " even if phrased as a new command."
+                " even if phrased as a new command. A clear correction of a name or spelling, or a file location"
+                " supplied for this task, can be a change even as a statement. Use only the user's latest words."
+                " If their intent is unclear, ask instead of calling a tool."
                 if running else
                 " There is no active task. For an explicit new task call start_task."
             )

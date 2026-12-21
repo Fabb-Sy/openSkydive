@@ -453,6 +453,90 @@ async def test_spoken_correction_reaches_the_task_once_even_if_cancel_finishes_l
         await app.session.close()
 
 
+@pytest.mark.parametrize("tool_first", [False, True])
+async def test_two_follow_up_changes_reach_the_running_task_once_in_either_order(tool_first):
+    from .test_live_voice import App, SLOW, Steerable
+    from .test_local_words import FakeSpotter
+
+    changes = ["是蓝星，星星的星", "文件在下载目录里"]
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    spotter = FakeSpotter()
+    app = App(agent, spotter=spotter)
+    q = Offline({"DASHSCOPE_REGION": "cn-beijing"})
+    app.live.providers = {"qwen": lambda: q}
+    try:
+        await app.voice_on(voice_provider="qwen")
+        await app.start()
+        for n, change in enumerate(changes):
+            spotter.partial = spotter.final = change
+            await app.speak()
+            await q.receive(dict(type="input_audio_buffer.committed", item_id=f"item{n}"))
+            await q.receive(dict(type="response.created", response=dict(id=f"reply{n}")))
+            call = dict(type="response.function_call_arguments.done", response_id=f"reply{n}", name="steer",
+                        call_id=f"edit{n}", arguments=json.dumps({"text": change}))
+            heard = dict(type="conversation.item.input_audio_transcription.completed", item_id=f"item{n}",
+                         transcript=change)
+            if tool_first:
+                await q.receive(call)
+                await q.receive(call)
+                await q.receive(dict(call, call_id=f"extra{n}", name="resume", arguments="{}"))
+                assert not app.of("voice_request") and len(app.of("voice_intent")) == n
+                await q.receive(dict(heard, item_id="unrelated"))
+                assert agent.steered == changes[:n] and app.session._arbiter.paused
+            await q.receive(heard)
+            await q.receive(heard)
+            if not tool_first:
+                await q.receive(call)
+            await q.receive(call)  # a retransmission after the answer must not get a second result
+            await q.receive(dict(type="response.done", response=dict(id=f"reply{n}")))
+            assert agent.steered == changes[:n + 1]
+        assert [e.fields["text"] for e in app.of("voice_steer")] == changes
+        results = [m["item"] for m in q.ws.sent if m["type"] == "conversation.item.create"
+                   and m["item"]["type"] == "function_call_output"]
+        assert [r["call_id"] for r in results if r["output"] == "started"] == ["edit0", "edit1"]
+        assert len(results) == (4 if tool_first else 2)
+        assert not app.session._arbiter.paused
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("case", ["missing", "different", "interrupted", "changed_task", "closed"])
+async def test_early_change_still_needs_matching_words_and_a_current_task(case):
+    from .test_live_voice import App, SLOW, Steerable
+    from .test_local_words import FakeSpotter
+
+    change = "文件在下载目录里"
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent, spotter=FakeSpotter(change))
+    q = Offline({"DASHSCOPE_REGION": "cn-beijing"})
+    app.live.providers = {"qwen": lambda: q}
+    try:
+        await app.voice_on(voice_provider="qwen")
+        await app.start()
+        await app.speak()
+        await q.receive(dict(type="input_audio_buffer.committed", item_id="a"))
+        await q.receive(dict(type="response.created", response=dict(id="current")))
+        await q.receive(dict(type="response.function_call_arguments.done", response_id="current", name="steer",
+                             call_id="edit", arguments=json.dumps({"text": change})))
+        assert not app.of("voice_intent")
+        done = dict(type="response.done", response=dict(id="current"))
+        if case == "missing":
+            await q.receive(done)
+            assert not app.of("voice_intent")[-1].fields["done"]
+        elif case == "interrupted":
+            await app.speak()
+        elif case == "changed_task":
+            app.live.forget()
+        elif case == "closed":
+            await app.send("set_live_voice", on=False)
+        await q.receive(dict(type="conversation.item.input_audio_transcription.completed", item_id="a",
+                             transcript="换成别的文件" if case == "different" else change))
+        await q.receive(done)
+        assert not agent.steered and not app.of("voice_steer")
+    finally:
+        await app.session.close()
+
+
 async def test_another_interruption_discards_the_buffered_correction():
     q, sink = backend()
     for item in ("first", "second", "third"):
@@ -526,6 +610,7 @@ async def test_a_task_voice_paused_is_told_so_and_continue_means_resume():
         rules = update["session"]["instructions"]
         names = {t["function"]["name"] for t in update["session"]["tools"]}
         assert "resume" in names and "start_task" not in names
+        assert "file location" in rules and "name or spelling" in rules
         if held:
             assert "state: paused" in rules and "call resume" in rules
         else:
