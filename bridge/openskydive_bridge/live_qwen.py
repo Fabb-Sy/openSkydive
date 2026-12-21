@@ -12,10 +12,10 @@ MODEL = "qwen3.8-omni-flash-realtime"
 PRICES = {"cn-beijing": (.212, .848, .636, 1.696), "ap-southeast-1": (.23, .93, .7, 1.87)}
 
 
-# Said once a reply is on its way, words cost time: on 2026-12-20 the model spoke 1-2 s ("好的，改成蓝色") before its steer
-# call, and the hands waited for the call. The call comes first; the words after it are few.
-CALL_FIRST = (" When the user's words call for a tool, call it first, before you say anything;"
-              " after the tool result say at most a few words.")
+# On 2026-12-20 the model spoke 1-2 s ("好的，改成蓝色") before its steer call, and the hands waited for the call: steer
+# comes first. Only steer: told so for every tool, and to say little after a result, it lost 3 of 6 resumes after a
+# clarifying question (2026-12-21), against 6 of 6 without.
+CALL_FIRST = " When you call steer, call it first, before you say anything."
 
 
 def endpoint(env):
