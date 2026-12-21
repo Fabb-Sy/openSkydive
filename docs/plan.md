@@ -25,13 +25,12 @@ event protocol.
    always on top, click-through except on its own controls. Draws the input
    bar, the status pill, the screen ring, Guide mode ink, and the mascot.
 2. **Rust core.** Global hotkeys, Esc twice, tray or menu bar item, starts and
-   stops the bridge, forwards events, stores settings and history, reads keys
+   stops the bridge, forwards events, stores settings, reads keys
    from the OS keychain or the environment.
 3. **Python bridge.** Wraps computer-use's `create_agent`. Prints one JSON
    event per line on stdout and reads commands on stdin. Also hosts the MCP
    server.
-4. **Settings window.** Models, Appearance, Shortcuts, Privacy and safety,
-   History.
+4. **Settings window.** Models, Appearance, Shortcuts, Privacy and safety.
 
 ### Events (bridge to overlay)
 
@@ -117,7 +116,7 @@ acting, amber is your move, green is finished, red is stop or failure.
 | Allow or skip a confirmation | ⌃⌥ ↩ / ⌃⌥ ⌫ | Alt Shift Enter / Backspace |
 | Show or hide the steps | ⌃⌥ S | Alt Shift S |
 | Run the last task again | ⌃⌥ R | Alt Shift R |
-| History, Settings | ⌃⌥ H, ⌃⌥ , | Alt Shift H, Alt Shift , |
+| Settings | ⌃⌥ , | Alt Shift , |
 
 **Models.** Settings has a Provider field and a Model field. The config file
 stores them as separate keys:
@@ -140,7 +139,7 @@ confirmation and mode rules as the overlay.
 
 **Privacy.** The agent sees only the app you are using unless you allow the
 whole screen. Speech is turned into text on the computer. First run says what
-is sent to which provider. History stays local and keeps no screenshots.
+is sent to which provider.
 
 **First run.** macOS checks Accessibility and Screen Recording. Windows checks
 that the driver starts. Both check the model and key, then offer a dry run.
@@ -154,7 +153,7 @@ that the driver starts. Both check the model and key, then offer a dry run.
 | 3 | Bridge and real agent, Act mode | A typed task runs through Haiku 5.5 on OpenRouter; the pill shows Thinking, then each step; a follow-up continues it |
 | 4 | Control | Stop, Esc twice, the pause rule, and Confirm before send, delete, pay or passwords |
 | 5 | Dry run and Guide | Dry run clicks nothing; Guide draws circles and labels and cannot act |
-| 6 | Shortcuts and History | Every shortcut works globally and can be rebound; finished tasks are listed with their steps |
+| 6 | Shortcuts | Every shortcut can be rebound |
 | 7 | Voice in | Mic in the bar, local speech-to-text, mic toggle, hold to talk |
 | 8 | Popover and Mascot styles | Both selectable in Settings; switching keeps a running task |
 | 9 | MCP server | Claude Code starts, follows and stops a task through it |

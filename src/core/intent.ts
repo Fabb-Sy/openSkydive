@@ -2,7 +2,7 @@ import type { AskPart, Chosen } from "./overlayState";
 import type { Mode, VoiceProvider } from "./protocol";
 
 /** The Settings panes the overlay opens. */
-export type Pane = "history" | "models" | "privacy";
+export type Pane = "models" | "privacy";
 
 /** What a person asked the overlay to do, by click or by key. */
 export type Intent =

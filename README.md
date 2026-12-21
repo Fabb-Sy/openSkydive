@@ -270,12 +270,11 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
   reads it before its next step. Clicking and typing in the panel is using the mouse and keyboard, so the agent
   usually pauses meanwhile: press Resume once you have sent it. A question open then is withdrawn and asked again
   only if still needed, and so is a guide's pointers. Words the agent did not get to before it finished come back
-  to the box. Retry, a follow-up and the history keep the changes it read. The classic agent cannot do this and
+  to the box. Retry and follow-ups keep the changes it read. The classic agent cannot do this and
   says so: stop it and start again.
 - **Any model.** OpenRouter, Anthropic, OpenAI, Google, Ollama, LM Studio, or any OpenAI-compatible server.
 - **MCP server.** Claude Code, Codex, Cursor and other MCP clients can start tasks that show in the overlay.
 - **Three looks.** A pill at the top of the screen, a menu bar popover, or Beebou the mascot in a corner.
-- **Local history.** Finished tasks are listed on your computer, with no screenshots.
 - **Private mode.** The agent sees and acts in one app you pick. See [Private mode](#private-mode).
 
 ## Coming soon
@@ -358,7 +357,7 @@ click or keystroke*. With it on, every step that changes anything waits for you.
 ## Private mode
 
 Turn on Settings → Privacy and safety → *Private mode*, then pick the app to share from the list of running
-apps. The agent then works in that app only. The task is not written to History. While a task runs, the
+apps. The agent then works in that app only. While a task runs, the
 pill and the panel show the app, for example "Sharing: Mail". With Private mode on and no app picked, a task
 does not start. The bar says to pick an app, and Settings opens at Privacy and safety. A task from another agent
 through MCP is turned down with the same reason.
@@ -379,7 +378,7 @@ another app, and whatever the shared app shows goes to the model.
 | Act / Dry run / Guide | ⌘1 / ⌘2 / ⌘3 | Ctrl+1 / 2 / 3 | in the panel |
 | Allow / skip a confirmation | ⌘↩ / ⌘⌫ | Ctrl+Enter / Ctrl+Backspace | in the panel |
 | Run again | ⌘R | Ctrl+R | in the panel |
-| History / Settings | ⌘Y / ⌘, | Ctrl+H / Ctrl+, | in the panel |
+| Settings | ⌘, | Ctrl+, | in the panel |
 
 Each button in the overlay shows its shortcut. The pill shows only ⌥Space and Esc Esc, because the other keys
 work only while the panel has the keyboard.
@@ -403,7 +402,7 @@ provider through its OpenAI-compatible endpoint.
 | Custom OpenAI-compatible URL | `OPENSKYDIVE_API_BASE`, and `OPENSKYDIVE_API_KEY` if it needs one |
 | Demo (`demo/scripted`), a scripted task | none; no model runs, nothing is sent over the network, and nothing is clicked |
 
-Error text in the overlay, in History and in the bridge's log shows `[redacted]` in place of a key. The bridge
+Error text in the overlay and in the bridge's log shows `[redacted]` in place of a key. The bridge
 replaces the value of each variable above (8 characters or longer), and anything shaped like a key: a value of 16
 or more characters, with a digit, after `Bearer`, after `sk-`, or after a name such as `key`, `apikey`, `api_key`,
 `x-api-key` or `access_token` followed by `=` or `:`. It also replaces the password in a
@@ -536,7 +535,8 @@ in Settings → Updates → *Check for updates*.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to.
 - **Notes for one app** stay on your computer and go to the model provider only with a request for that app.
   In Private mode only the shared app's notes are sent.
-- **History** stays on your computer and keeps no screenshots. Private mode writes nothing to it.
+- **Finished tasks.** openSkydive no longer saves a list of tasks. On startup it deletes the old
+  `history.jsonl` file from its application data folder.
 - **Demo recordings** are opt-in developer files. Running the Linux demo with `--record-cassettes`
   sends synthetic tasks to OpenRouter and writes model replies and request fingerprints under
   `qa/demo/cassettes/`. These replies may quote screen text. Review them before sharing.
@@ -749,7 +749,7 @@ maintainer publishes it from the Releases page.
 src/core/        pure TypeScript: protocol, overlay state machine, shortcuts, window rules
 src/ui/          views over that state: bar, screen ink, mascot, voice
 src/settings/    the Settings window
-src-tauri/src/   Rust: windows, tray, hotkeys, settings, history, keychain, bridge process, MCP socket
+src-tauri/src/   Rust: windows, tray, hotkeys, settings, keychain, bridge process, MCP socket
 bridge/          Python: adapts computer-use to the protocol; modes, confirmations, MCP server
 protocol/        fixtures.jsonl, the one contract every language tests against
 brand/           logo, app icon and menu bar glyph sources

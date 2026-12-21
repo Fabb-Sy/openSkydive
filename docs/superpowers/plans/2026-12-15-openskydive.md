@@ -4,7 +4,7 @@
 
 **Goal:** A Tauri 2 desktop app (macOS, Windows) whose glass overlay drives and reports on an openJiuwen computer-use agent.
 
-**Architecture:** Three processes' worth of code behind one JSON-lines protocol. The TypeScript overlay is a pure reducer (`event -> view state`) plus dumb DOM views. The Rust core owns OS concerns (hotkeys, windows, settings, history, child process) behind traits. The Python bridge adapts computer-use's agent to the protocol and enforces modes and confirmation.
+**Architecture:** Three processes' worth of code behind one JSON-lines protocol. The TypeScript overlay is a pure reducer (`event -> view state`) plus dumb DOM views. The Rust core owns OS concerns (hotkeys, windows, settings, child process) behind traits. The Python bridge adapts computer-use's agent to the protocol and enforces modes and confirmation.
 
 **Tech Stack:** Tauri 2, Rust (serde, thiserror), TypeScript (Vite, Vitest, jsdom), Python 3.12 (pytest, uv), openJiuwen computer-use.
 
@@ -46,7 +46,6 @@ src-tauri/src/protocol.rs        serde mirror of the protocol
 src-tauri/src/esc_esc.rs         double-press detector with injected time
 src-tauri/src/model_ref.rs       provider/model
 src-tauri/src/settings.rs        Settings + SettingsStore trait + file store
-src-tauri/src/history.rs         HistoryEntry + append/list/clear
 src-tauri/src/shortcuts.rs       action table, validation
 src-tauri/src/backend.rs         AgentBackend trait, ProcessBackend, line pump
 src-tauri/src/lib.rs             Tauri wiring only
@@ -101,11 +100,10 @@ Each task follows red, green, refactor. "Test" names the first failing test.
 - [ ] **5.1 Gate modes.** Dry run and Guide refuse input intents; dry run emits `step{dry:true}`.
 - [ ] **5.2 Guide tool.** `guide(point|circle|label)` -> `guide` events; view draws ink.
 
-### M6 Shortcuts and history
+### M6 Shortcuts
 
 - [ ] **6.1 Shortcut table.** Defaults per platform; `validate(bindings)` reports clashes.
-- [ ] **6.2 History store.** Append on `done|failed|stopped`; list newest first; clear.
-- [ ] **6.3 Panes.** Shortcuts recorder and History list.
+- [ ] **6.2 Shortcuts pane.** Record new bindings.
 
 ### M7 Voice in
 

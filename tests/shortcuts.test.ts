@@ -27,9 +27,9 @@ describe("defaultBindings", () => {
     expect(defaultBindings("windows").pause).toBe("Ctrl+P");
   });
 
-  it("uses each platform's history key", () => {
-    expect(defaultBindings("mac").history).toBe("Cmd+Y");
-    expect(defaultBindings("windows").history).toBe("Ctrl+H");
+  it("leaves the former panel shortcuts unbound", () => {
+    expect(Object.values(defaultBindings("mac"))).not.toContain("Cmd+Y");
+    expect(Object.values(defaultBindings("windows"))).not.toContain("Ctrl+H");
   });
 
   it("needs a modifier to allow a confirmation", () => {

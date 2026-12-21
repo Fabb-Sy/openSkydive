@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-pub const ACTIONS: [&str; 11] = [
+pub const ACTIONS: [&str; 10] = [
     "toggle",
     "pause",
     "mic",
@@ -12,7 +12,6 @@ pub const ACTIONS: [&str; 11] = [
     "allow",
     "skip",
     "rerun",
-    "history",
     "settings",
 ];
 
@@ -53,7 +52,7 @@ pub struct Clash {
 pub type Bindings = BTreeMap<String, String>;
 
 /// Each action's key after the platform's modifier. `src/core/shortcuts.ts` keeps a copy for the browser preview.
-const PANEL_KEYS: [(&str, &str, &str); 10] = [
+const PANEL_KEYS: [(&str, &str, &str); 9] = [
     // (action, Mac key, Windows and Linux key)
     ("pause", "P", "P"),
     ("mic", "D", "D"),
@@ -63,7 +62,6 @@ const PANEL_KEYS: [(&str, &str, &str); 10] = [
     ("allow", "Enter", "Enter"),
     ("skip", "Backspace", "Backspace"),
     ("rerun", "R", "R"),
-    ("history", "Y", "H"),
     ("settings", ",", ","),
 ];
 
@@ -158,8 +156,6 @@ mod tests {
     fn panel_keys_use_cmd_on_mac_and_ctrl_on_windows() {
         assert_eq!(defaults(Platform::Mac)["pause"], "Cmd+P");
         assert_eq!(defaults(Platform::Windows)["pause"], "Ctrl+P");
-        assert_eq!(defaults(Platform::Mac)["history"], "Cmd+Y");
-        assert_eq!(defaults(Platform::Windows)["history"], "Ctrl+H");
     }
 
     #[test]

@@ -30,7 +30,6 @@ const ACTION_LABELS: Record<Action, string> = {
   allow: "Allow a confirmation",
   skip: "Skip a confirmation",
   rerun: "Run again",
-  history: "History",
   settings: "Settings",
 };
 
@@ -129,7 +128,7 @@ function privateModeRows(deps: PrivateModeDeps): HTMLElement[] {
   input.addEventListener("change", async () => {
     if (await deps.change({ privateMode: input.checked })) deps.reshow();
   });
-  const row = field("Private mode", input, "The agent sees and acts in only the app you pick. Nothing is written to History.");
+  const row = field("Private mode", input, "The agent sees and acts in only the app you pick.");
   if (!deps.settings.privateMode) return [row];
   const choose = (app: string | null): void => void deps.change({ privateApp: app });
   return [row, sharedAppField(deps.settings.privateApp, deps.running(), choose, deps.failed)];
@@ -178,7 +177,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     }
   };
 
-  type Switch = "confirmRisky" | "confirmAll" | "pauseOnInput" | "workAlongside" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
+  type Switch = "confirmRisky" | "confirmAll" | "pauseOnInput" | "workAlongside" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
   const toggle = (label: string, key: Switch, hint: string, where: HTMLElement) => {
     const input = el("input", { type: "checkbox" });
     input.checked = settings[key];
@@ -364,7 +363,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         ...ACTIONS.filter(isGlobal).map(row),
         el("p", { class: "hint" }, ["Stop: Esc Esc (press Esc twice within a second) while a task runs. This one is fixed."]),
         el("h3", {}, ["In the island"]),
-        ...ACTIONS.filter((action) => !isGlobal(action) && action !== "history").map(row),
+        ...ACTIONS.filter((action) => !isGlobal(action)).map(row),
         el("p", { class: "hint" }, ["These work while the island is open and has the keyboard. Click a shortcut, then press the new keys."]),
         toggle("Show shortcuts on buttons", "showShortcutHints", "Each button in the overlay shows its key.", into),
       );
@@ -397,7 +396,6 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           reshow: () => void show("privacy"),
           failed: (message) => into.append(alert(message)),
         }),
-        toggle("Keep history", "keepHistory", "What you asked and how it ended. No screenshots.", into),
         toggle("Let other agents use openSkydive (MCP)", "mcpEnabled", "Lets tools like Claude Code start tasks here.", into),
       );
     },

@@ -8,7 +8,6 @@ export const ACTIONS = [
   "allow",
   "skip",
   "rerun",
-  "history",
   "settings",
 ] as const;
 
@@ -34,7 +33,6 @@ const MAC: Bindings = {
   allow: "Cmd+Enter",
   skip: "Cmd+Backspace",
   rerun: "Cmd+R",
-  history: "Cmd+Y",
   settings: "Cmd+,",
 };
 
@@ -49,7 +47,6 @@ const PC: Bindings = {
   allow: "Ctrl+Enter",
   skip: "Ctrl+Backspace",
   rerun: "Ctrl+R",
-  history: "Ctrl+H",
   settings: "Ctrl+,",
 };
 

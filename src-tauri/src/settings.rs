@@ -40,11 +40,10 @@ pub struct Settings {
     /// Pause before a click or keystroke when you have just used the mouse or keyboard.
     pub pause_on_input: bool,
     pub work_alongside: bool,
-    /// Private mode: the agent sees and uses only `private_app`, and nothing is written to History.
+    /// Private mode: the agent sees and uses only `private_app`.
     pub private_mode: bool,
     /// The app Private mode shares, as computer-use names it; none until the person picks one.
     pub private_app: Option<String>,
-    pub keep_history: bool,
     pub mcp_enabled: bool,
     /// Only the shortcuts a person changed; the rest come from the platform defaults.
     pub shortcuts: BTreeMap<String, String>,
@@ -89,7 +88,6 @@ impl Default for Settings {
             work_alongside: false,
             private_mode: false,
             private_app: None,
-            keep_history: false,
             mcp_enabled: false,
             shortcuts: BTreeMap::new(),
             show_shortcut_hints: true,
@@ -125,10 +123,12 @@ impl Settings {
 
 impl SettingsStore for FileStore {
     fn load(&self) -> Settings {
-        fs::read_to_string(&self.path)
+        let mut settings: Settings = fs::read_to_string(&self.path)
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        settings.shortcuts.remove("history");
+        settings
     }
 
     fn save(&self, settings: &Settings) -> io::Result<()> {
@@ -161,7 +161,7 @@ mod tests {
     fn defaults_are_the_top_pill_with_the_mic_on_and_confirmations_on() {
         let settings = Settings::default();
         assert_eq!(settings.appearance, Appearance::Pill);
-        assert!(settings.mic_on && settings.confirm_risky && !settings.keep_history);
+        assert!(settings.mic_on && settings.confirm_risky);
         assert!(!settings.mcp_enabled && !settings.private_mode);
         assert!(!settings.confirm_all);
         assert_eq!(settings.default_view, View::Pill);
@@ -276,6 +276,19 @@ mod tests {
         let blank = Settings { codex_path: Some(" ".into()), ..Settings::default() };
         assert!(before.restarts_bridge(&named));
         assert!(!before.restarts_bridge(&blank));
+    }
+
+    #[test]
+    fn old_history_settings_are_ignored_without_losing_other_preferences() {
+        let (_dir, store) = store();
+        store.save(&Settings::default()).unwrap();
+        let old = r#"{"keepHistory":true,"micOn":false,"shortcuts":{"history":"Ctrl+H","pause":"Ctrl+K"}}"#;
+        fs::write(&store.path, old).unwrap();
+        let settings = store.load();
+        assert!(!settings.mic_on);
+        assert_eq!(settings.shortcuts, BTreeMap::from([("pause".into(), "Ctrl+K".into())]));
+        store.save(&settings).unwrap();
+        assert!(!fs::read_to_string(&store.path).unwrap().contains("keepHistory"));
     }
 
     #[test]

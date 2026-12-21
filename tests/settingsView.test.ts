@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { defaultBindings } from "../src/core/shortcuts";
-import type { AppNotes, CodexStatus, HistoryItem, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
+import type { AppNotes, CodexStatus, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
 
 const DEFAULTS: Settings = {
@@ -16,7 +16,6 @@ const DEFAULTS: Settings = {
   workAlongside: false,
   privateMode: false,
   privateApp: null,
-  keepHistory: true,
   mcpEnabled: false,
   shortcuts: {},
   showShortcutHints: true,
@@ -27,7 +26,6 @@ class FakeApi implements SettingsApi {
   settings: Settings = structuredClone(DEFAULTS);
   saved: Settings[] = [];
   rejectWith: string | null = null;
-  entries: HistoryItem[] = [];
   keyFound = true;
   async load() {
     return structuredClone(this.settings);
@@ -42,12 +40,6 @@ class FakeApi implements SettingsApi {
   }
   platform(): "mac" | "windows" {
     return "mac";
-  }
-  async history() {
-    return this.entries;
-  }
-  async clearHistory() {
-    this.entries = [];
   }
   storedKeys: [string, string][] = [];
   async storeKey(variable: string, key: string) {
@@ -717,10 +709,10 @@ describe("private mode", () => {
   const shared = () => byLabel<HTMLSelectElement>("Shared app");
   const options = () => [...shared().options].map((option) => option.value);
 
-  it("says what it shares and that it keeps History off", async () => {
+  it("says which app the agent can use", async () => {
     await open("privacy");
     expect(text()).toContain("only the app you pick");
-    expect(text()).toContain("Nothing is written to History");
+    expect(text()).not.toContain("History");
   });
 
   it("asks for the shared app only while it is on", async () => {

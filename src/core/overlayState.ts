@@ -308,8 +308,8 @@ export const takesSteering = (state: OverlayState): boolean =>
   isRunning(state.phase) && state.hands === null && !guideFinished(state);
 
 /**
- * What the task was asked, with the changes the agent read while it ran: what a retry runs, what a follow-up
- * recalls and what the history keeps. A change it never read is not in it (it was given back).
+ * What the task was asked, with the changes the agent read while it ran: what a retry runs and what a follow-up
+ * recalls. A change it never read is not in it (it was given back).
  */
 export function adoptedRequest(state: OverlayState): string {
   const read = state.instructions.filter((given) => given.state === "read").map((given) => given.text);

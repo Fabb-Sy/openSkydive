@@ -21,7 +21,6 @@ use crate::backend::Invocation;
 use crate::esc_esc::EscEsc;
 use crate::focus::{system_focus, SystemFocus};
 use crate::hands::{self, Hands, Received};
-use crate::history::{History, HistoryEntry};
 use crate::key_hold::{self, KeyLine};
 use crate::keys::{self, key_variable, SystemVault};
 use crate::layout::{bar_origin, clamp_size, needs_move, Area, Placement};
@@ -54,7 +53,6 @@ struct Core {
     /// The area agreement, while the bar lets the agent's clicks through. Used on the main thread only.
     hands: Mutex<Hands>,
     store: FileStore,
-    history: History,
     notes: NotesFile,
     focus: Mutex<SystemFocus>,
     esc: Mutex<EscEsc>,
@@ -596,36 +594,6 @@ fn platform() -> &'static str {
     Platform::current().name()
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct NewEntry {
-    request: String,
-    mode: String,
-    outcome: String,
-    summary: String,
-    steps: u32,
-    #[serde(default)]
-    duration_ms: Option<u64>,
-}
-
-#[tauri::command]
-fn record_history(core: tauri::State<'_, Core>, entry: NewEntry) {
-    let settings = core.store.load();
-    if !settings.keep_history || settings.private_mode {
-        return;
-    }
-    let entry = HistoryEntry {
-        at_ms: now_ms(),
-        request: entry.request,
-        mode: entry.mode,
-        outcome: entry.outcome,
-        summary: entry.summary,
-        steps: entry.steps,
-        duration_ms: entry.duration_ms,
-    };
-    let _ = core.history.append(&entry);
-}
-
 #[tauri::command]
 fn get_app_notes(core: tauri::State<'_, Core>) -> Result<AppNotes, String> {
     core.notes.load()
@@ -647,16 +615,6 @@ fn set_never_send_notes(core: tauri::State<'_, Core>, on: bool) -> Result<AppNot
         notes.never_send = on;
         Ok(())
     })
-}
-
-#[tauri::command]
-fn list_history(core: tauri::State<'_, Core>) -> Vec<HistoryEntry> {
-    core.history.list(200)
-}
-
-#[tauri::command]
-fn clear_history(core: tauri::State<'_, Core>) -> Result<(), String> {
-    core.history.clear().map_err(|e| e.to_string())
 }
 
 /// Async, so a slow login shell never holds up the main thread.
@@ -1303,6 +1261,15 @@ fn check_setup_if_asked(context: &tauri::Context) {
     std::process::exit(crate::doctor::check(&bridge_dir(resources.ok()), &settings.model, codex_path, asked));
 }
 
+/// Older versions saved task text here. No marker is needed once the file is gone.
+fn remove_legacy_history(data: &std::path::Path) {
+    if let Err(error) = std::fs::remove_file(data.join("history.jsonl")) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("Could not delete legacy history.jsonl: {error}");
+        }
+    }
+}
+
 pub fn run() {
     let context = tauri::generate_context!();
     serve_mcp_if_asked(context.package_info());
@@ -1330,6 +1297,7 @@ pub fn run() {
                 app.path().app_config_dir()?,
                 app.path().app_data_dir()?,
             );
+            remove_legacy_history(&data);
             let handle = app.handle().clone();
             let sink_handle = handle.clone();
             let sink = Arc::new(move |line: String| {
@@ -1384,7 +1352,6 @@ pub fn run() {
                 hands_esc: AtomicBool::new(false),
                 hands: Mutex::new(Hands::new()),
                 store: FileStore::new(config.join("settings.json")),
-                history: History::new(data.join("history.jsonl")),
                 notes: NotesFile::new(data.join("app-notes.json")),
                 focus: Mutex::new(system_focus()),
                 esc: Mutex::new(EscEsc::new()),
@@ -1445,9 +1412,6 @@ pub fn run() {
             save_settings,
             get_bindings,
             platform,
-            record_history,
-            list_history,
-            clear_history,
             get_app_notes,
             add_app_note,
             remove_app_note,
@@ -1484,6 +1448,19 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn startup_removes_only_the_old_task_file_and_tolerates_its_absence() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("history.jsonl");
+        let notes = dir.path().join("app-notes.json");
+        std::fs::write(&old, "old task").unwrap();
+        std::fs::write(&notes, "{}").unwrap();
+        remove_legacy_history(dir.path());
+        assert!(!old.exists());
+        remove_legacy_history(dir.path());
+        assert_eq!(std::fs::read_to_string(notes).unwrap(), "{}");
+    }
 
     /// The highest alpha among the four corner pixels, and whether any pixel is fully drawn.
     fn corner_and_mark(image: &tauri::image::Image<'_>) -> (u8, bool) {

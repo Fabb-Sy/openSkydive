@@ -19,28 +19,16 @@ export interface Settings {
   /** Pause before a click or keystroke when you have just used the mouse or keyboard. */
   pauseOnInput: boolean;
   workAlongside: boolean;
-  /** The agent sees and acts only in `privateApp`, and nothing is written to History. */
+  /** The agent sees and acts only in `privateApp`. */
   privateMode: boolean;
   /** The app Private mode shares, as computer-use names it; `null` until one is picked. */
   privateApp: string | null;
-  keepHistory: boolean;
   mcpEnabled: boolean;
   shortcuts: Record<string, string>;
   /** Draw each button's shortcut on it in the overlay. */
   showShortcutHints: boolean;
   /** Ask GitHub once a day whether a newer release exists. */
   checkUpdates: boolean;
-}
-
-export interface HistoryItem {
-  atMs: number;
-  request: string;
-  mode: string;
-  outcome: string;
-  summary: string;
-  steps: number;
-  /** How long the task took. Absent on entries written before durations were kept. */
-  durationMs?: number | null;
 }
 
 export interface KeyStatus {
@@ -87,8 +75,6 @@ export interface SettingsApi extends NotesApi {
   save(settings: Settings): Promise<void>;
   bindings(): Promise<Record<string, string>>;
   platform(): Platform;
-  history(): Promise<HistoryItem[]>;
-  clearHistory(): Promise<void>;
   keyStatus(): Promise<KeyStatus>;
   /** Keeps the key in the system keychain. It is never written to a file. */
   storeKey(variable: string, key: string): Promise<void>;

@@ -57,8 +57,8 @@ const REFUSED_LINE =
 describe("Controller", () => {
   it("opens a Settings pane without changing the overlay", () => {
     const before = shown.length;
-    controller.handle({ type: "openPane", pane: "history" });
-    expect(opened).toEqual(["history"]);
+    controller.handle({ type: "openPane", pane: "models" });
+    expect(opened).toEqual(["models"]);
     expect(shown).toHaveLength(before);
   });
 

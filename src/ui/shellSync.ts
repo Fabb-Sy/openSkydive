@@ -23,9 +23,6 @@ function call(shell: Invoker, effect: WindowEffect): void {
     case "escape":
       void shell.invoke("set_escape", { on: effect.on });
       return;
-    case "record":
-      void shell.invoke("record_history", { entry: effect.entry });
-      return;
   }
 }
 
@@ -40,7 +37,7 @@ export function forwardedState(state: OverlayState): OverlayState {
 
 const sameMarks = (a: Marks | null, b: Marks): boolean => a !== null && a.ink === b.ink;
 
-/** Keeps the desktop shell in step with the overlay: windows, focus, Esc, history and guide ink. */
+/** Keeps the desktop shell in step with the overlay: windows, focus, Esc and guide ink. */
 export function createShellSync(shell: Invoker, options: () => EffectOptions = () => ({})): (state: OverlayState) => void {
   let previous: OverlayState | null = null;
   let marks: Marks | null = null;

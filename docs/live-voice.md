@@ -74,7 +74,7 @@ Turn the switch off or close the overlay to stop listening. Private mode disable
 The same AVAudioEngine captures and plays speech with system echo cancellation enabled. Local dictation
 gives up the microphone while this switch is on. The native process sends 20 ms frames of 16 kHz mono PCM
 to the bridge. It plays 24 kHz mono replies and discards queued audio on interruption. Audio stays out of
-webviews, MCP and history. The live voice stream has no capture of its own and no stream of the screen. Two
+webviews and MCP. The live voice stream has no capture of its own and no stream of the screen. Two
 switches on `set_live_voice`, both off unless the overlay sends them, let one small picture (JPEG, fit to 640x360 for the
 task's, 960x540 for the whole screen) go with a sentence the model hears: `voice_screen` while a task runs (the newest screenshot of the task's window
 its own model was given; no new capture) and `voice_screen_idle` while none runs (one driver read of the screen at
@@ -106,7 +106,7 @@ desktop agent still uses its own model and sharing settings.
 | Stop | ends the running task |
 | Pause | holds the hands, as the pause button does |
 | Resume | lets go of a pause made by voice, and only when what you said has a word for "go on" (继续, 接着, continue, go on…); never of the pause button, a pause your hands made, a stop or an open question; no grace for input around it |
-| Steer | a follow-up to the running task, in your words (the transcript), only if the model's text says the same; the bridge hands it to the overlay (`voice_steer`), which sends it exactly as words typed while the task runs (`follow_up` with `"steer": true`): one at a time, a question held back meanwhile and withdrawn (answered no) once it is taken, kept with the task's changes for history and Retry. The hands stay held until the overlay has sent it and the agent took it; if the overlay does not send it within 3 s (another change is on its way, your hands have the desk), it was not taken, and the panel and the model are told so |
+| Steer | a follow-up to the running task, in your words (the transcript), only if the model's text says the same; the bridge hands it to the overlay (`voice_steer`), which sends it exactly as words typed while the task runs (`follow_up` with `"steer": true`): one at a time, a question held back meanwhile and withdrawn (answered no) once it is taken, kept with the task's changes for Retry. The hands stay held until the overlay has sent it and the agent took it; if the overlay does not send it within 3 s (another change is on its way, your hands have the desk), it was not taken, and the panel and the model are told so |
 | Start a task | your words go to the overlay, which submits them exactly as typed text when the model's text is nearly the same as them (90% alike, after width, case and punctuation); otherwise they wait in the input box for Run |
 | Answer a question, allow a step, pick a choice | **no**: there is no tool for it. Click on the screen |
 

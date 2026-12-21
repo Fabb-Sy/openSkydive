@@ -1,15 +1,5 @@
 import type { OverlayState, Phase } from "./overlayState";
-import { adoptedRequest, isRunning } from "./overlayState";
-import type { Mode } from "./protocol";
-
-export interface HistoryRecord {
-  request: string;
-  mode: Mode;
-  outcome: "done" | "failed" | "stopped";
-  summary: string;
-  steps: number;
-  durationMs: number;
-}
+import { isRunning } from "./overlayState";
 
 /** What the desktop shell must do because the overlay changed. */
 export type WindowEffect =
@@ -17,24 +7,7 @@ export type WindowEffect =
   | { type: "hide" }
   | { type: "takeFocus" }
   | { type: "returnFocus" }
-  | { type: "escape"; on: boolean }
-  | { type: "record"; entry: HistoryRecord };
-
-function outcomeOf(prev: OverlayState, next: OverlayState): HistoryRecord["outcome"] | null {
-  if (!isRunning(prev.phase)) return null;
-  if (next.phase === "done" || next.phase === "failed") return next.phase;
-  if (next.phase === "idle") return "stopped";
-  return null;
-}
-
-function record(prev: OverlayState, next: OverlayState): WindowEffect[] {
-  const outcome = outcomeOf(prev, next);
-  if (outcome === null) return [];
-  const summary = outcome === "stopped" ? "" : next.message;
-  // The running state holds the elapsed time: stopping a task forgets it in the next state.
-  const entry = { request: adoptedRequest(prev), mode: prev.mode, outcome, summary, steps: prev.steps.length, durationMs: Math.max(0, Math.round(prev.elapsedMs)) };
-  return [{ type: "record", entry }];
-}
+  | { type: "escape"; on: boolean };
 
 export interface EffectOptions {
   /** Mascot style: the bee shows the work, so the bar steps aside while the agent thinks or acts. */
@@ -72,7 +45,6 @@ export function windowEffects(prev: OverlayState, next: OverlayState, options: E
   const letGo = holdsKeyboard(prev) && !holdsKeyboard(next) && next.phase !== "idle";
   if (handedBack || letGo) effects.push({ type: "returnFocus" });
   if (running !== wasRunning) effects.push({ type: "escape", on: running });
-  effects.push(...record(prev, next));
   if (options.quiet === true) effects.push(...quietEffects(prev, next));
   if (next.phase === "idle" && prev.phase !== "idle") effects.push({ type: "hide" }, { type: "returnFocus" });
   return effects;

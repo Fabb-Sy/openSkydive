@@ -19,7 +19,7 @@ fi
 rm -rf "$OUT" && mkdir -p "$HOME_DIR" "$OUT/frames"
 VIEW="${OPENSKYDIVE_RECORD_VIEW:-pill}"
 cat > "$HOME_DIR/settings.json" <<JSON
-{"appearance": "pill", "defaultView": "$VIEW", "micOn": false, "mcpEnabled": true, "keepHistory": false, "shortcuts": {}}
+{"appearance": "pill", "defaultView": "$VIEW", "micOn": false, "mcpEnabled": true, "shortcuts": {}}
 JSON
 
 # OPENSKYDIVE_RECORD_REAL=1 uses the real agent (and your model key) instead of the demo.

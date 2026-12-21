@@ -9,7 +9,7 @@ const ABOUT =
 
 /** The Settings pane that adds and removes notes for one app, and turns sending them off. */
 export async function notesPane(into: HTMLElement, api: NotesApi): Promise<void> {
-  const list = el("ul", { "data-part": "app-notes", class: "history" });
+  const list = el("ul", { "data-part": "app-notes" });
   const never = el("input", { type: "checkbox" });
   const app = el("input", { type: "text" });
   const note = el("input", { type: "text" });

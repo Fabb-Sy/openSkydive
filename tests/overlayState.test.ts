@@ -728,7 +728,7 @@ describe("changing course while the task works", () => {
     );
     expect(state.steering).toMatchObject({ state: "read", after: 2 });
     expect(state.instructions).toEqual([{ text: "Not 30, make it 20", state: "read", after: 2 }]);
-    expect(state.steps).toHaveLength(2); // the history counts steps, not instructions
+    expect(state.steps).toHaveLength(2);
   });
 
   it("ignores a steer event for another task, or with nothing sent", () => {
@@ -871,7 +871,7 @@ describe("changing course while the task works", () => {
     expect(reduce(finished, { type: "ui/steer", text: "Archive it" })).toBe(finished);
   });
 
-  it("says what the task was asked with the changes the agent read, for a retry, a follow-up and the history", () => {
+  it("says what the task was asked with the changes the agent read, for a retry and a follow-up", () => {
     const state = run(
       [
         { type: "ui/steer", text: "Not 30, enter 20" },

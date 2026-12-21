@@ -41,7 +41,7 @@ describe("createShellSync", () => {
     expect(marks).toEqual([{ marks: { ink: false } }]);
   });
 
-  it("records a finished task", () => {
+  it("only updates the overlay and releases Esc when a task finishes", () => {
     const shell = recorder();
     const sync = createShellSync(shell);
     const running = after(initialState(), [
@@ -50,11 +50,9 @@ describe("createShellSync", () => {
       { type: "ui/tick", at: 5_000 },
     ]);
     sync(running);
+    shell.calls.length = 0;
     sync(reduce(running, { type: "done", task: "t1", summary: "ok", steps: 0 }));
-    expect(shell.calls).toContainEqual([
-      "record_history",
-      { entry: { request: "Export", mode: "act", outcome: "done", summary: "ok", steps: 0, durationMs: 5_000 } },
-    ]);
+    expect(shell.calls.map(([name]) => name)).toEqual(["forward_state", "set_escape"]);
   });
 
   it("turns Esc listening on with the task", () => {

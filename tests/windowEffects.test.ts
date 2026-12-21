@@ -57,60 +57,14 @@ describe("windowEffects", () => {
     expect(types(working, after(working, [{ type: "ui/stop" }]))).toContain("returnFocus");
   });
 
-  it("records a finished task with what was asked and how it ended", () => {
-    expect(windowEffects(working, done)).toContainEqual({
-      type: "record",
-      entry: { request: "Export this report", mode: "act", outcome: "done", summary: "Saved it", steps: 1, durationMs: 0 },
-    });
-  });
-
-  it("records a failure", () => {
+  it("ends tasks without sending task details to the shell", () => {
     const failed = after(working, [{ type: "failed", task: "t1", reason: "Couldn't find it", detail: "" }]);
-    expect(windowEffects(working, failed)).toContainEqual({
-      type: "record",
-      entry: { request: "Export this report", mode: "act", outcome: "failed", summary: "Couldn't find it", steps: 1, durationMs: 0 },
-    });
+    expect(windowEffects(working, done)).toEqual([{ type: "escape", on: false }]);
+    expect(windowEffects(working, failed)).toEqual([{ type: "escape", on: false }]);
+    expect(types(working, after(working, [{ type: "ui/stop" }]))).toEqual(["escape", "hide", "returnFocus"]);
   });
 
-  it("records the request with the changes the agent read while it ran", () => {
-    const changed = after(working, [
-      { type: "ui/steer", text: "PDF, not Word" },
-      { type: "steer", task: "t1", state: "taken" },
-      { type: "steer", task: "t1", state: "read" },
-    ]);
-    const ended = after(changed, [{ type: "done", task: "t1", summary: "Saved it", steps: 3 }]);
-    expect(windowEffects(changed, ended)).toContainEqual({
-      type: "record",
-      entry: {
-        request: "Export this report\n\nChanged while it ran: PDF, not Word",
-        mode: "act", outcome: "done", summary: "Saved it", steps: 1, durationMs: 0,
-      },
-    });
-  });
-
-  it("records a task that was stopped", () => {
-    const stopped = after(working, [{ type: "ui/stop" }]);
-    expect(windowEffects(working, stopped)).toContainEqual({
-      type: "record",
-      entry: { request: "Export this report", mode: "act", outcome: "stopped", summary: "", steps: 1, durationMs: 0 },
-    });
-  });
-
-  it("records how long the task took", () => {
-    const timed = after(working, [{ type: "ui/tick", at: 12_000 }]);
-    const finished = after(timed, [{ type: "done", task: "t1", summary: "Saved it", steps: 3 }]);
-    expect(windowEffects(timed, finished)).toContainEqual({
-      type: "record",
-      entry: { request: "Export this report", mode: "act", outcome: "done", summary: "Saved it", steps: 1, durationMs: 12_000 },
-    });
-    // Stopping forgets the elapsed time, so the record must come from the running state.
-    expect(windowEffects(timed, after(timed, [{ type: "ui/stop" }]))).toContainEqual({
-      type: "record",
-      entry: { request: "Export this report", mode: "act", outcome: "stopped", summary: "", steps: 1, durationMs: 12_000 },
-    });
-  });
-
-  it("records nothing when a finished task is dismissed", () => {
+  it("hides the bar and returns focus on dismissal to idle", () => {
     const dismissed = after(done, [{ type: "ui/dismiss" }]);
     expect(types(done, dismissed)).toEqual(["hide", "returnFocus"]);
   });

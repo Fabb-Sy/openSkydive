@@ -129,7 +129,7 @@ def should_inject(state: str, t: float, timeline: list[dict], injections: list[f
 
 def settings(model: str) -> dict:
     return {"model": {"provider": "custom", "model": model}, "micOn": False, "confirmRisky": True,
-            "pauseOnInput": True, "keepHistory": False, "privateMode": True, "showShortcutHints": False}
+            "pauseOnInput": True, "privateMode": True, "showShortcutHints": False}
 
 
 def app_env(home: Path, port: int, key: str) -> dict:

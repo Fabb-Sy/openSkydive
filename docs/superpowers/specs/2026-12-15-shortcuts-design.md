@@ -43,10 +43,9 @@ and lets a person rebind any key by pressing it in Settings.
 | Act / Dry run / Guide | ⌘1 / ⌘2 / ⌘3 | Ctrl+1 / 2 / 3 | in the panel |
 | Allow / skip a confirmation | ⌘↩ / ⌘⌫ | Ctrl+Enter / Ctrl+Backspace | in the panel |
 | Run again | ⌘R | Ctrl+R | in the panel |
-| History | ⌘Y | Ctrl+H | in the panel |
 | Settings | ⌘, | Ctrl+, | in the panel |
 
-⌘D and Ctrl+D match the microphone key in Google Meet. ⌘Y and Ctrl+H match browser history on each platform.
+⌘D and Ctrl+D match the microphone key in Google Meet.
 The Mac keys avoid ⌘H, ⌘M, ⌘Q and ⌘W. The default macOS app menu that Tauri installs may claim them.
 
 ## Decisions
@@ -60,7 +59,7 @@ The Mac keys avoid ⌘H, ⌘M, ⌘Q and ⌘W. The default macOS app menu that Ta
 4. The bar window fetches the bindings with `get_bindings` and fetches them again on `settings-changed`. A
    `keydown` listener on the bar window matches the event against the panel bindings and sends the intent
    through `routeShortcut`, the same function the global shortcuts use.
-5. History and Settings get two small buttons in the panel head, so their keys have a place to show.
+5. Settings opens from the tray or its shortcut.
 6. Settings gains `showKeyHints` (default `true`, serde default for older files). Stored shortcut changes keep their
    format; a stored change for an action that is now a panel key binds that key in the panel.
 7. On the pill, which never has the keyboard, only global keys show: ⌥Space on Expand and Esc Esc on Stop.
