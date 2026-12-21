@@ -842,3 +842,21 @@ def test_a_click_on_an_element_labelled_to_send_is_not_batched_whatever_its_titl
     history += result("c2", DONE, pic)
     ask(b, history)
     assert ("output", "c3", live_brain.ASK_LATER) in sent()
+
+
+def test_the_same_actions_asked_for_again_without_a_look_get_a_look_made_for_the_model_not_a_stop():
+    pic, other = png(100, 100), png(100, 101)
+    press = lambda i: act(i, "click", app=1, title="Tick", at=[50, 50])
+    b = brain([[act(1, "look", app=1)], [press(2)], [act(3, "look", app=1)], [press(4)], [press(5)], [press(6)],
+               [press(7)]])
+    history = [SYSTEM, {"role": "user", "content": "Tick"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    for call_id in ("c2", "c3", "c4"):
+        assert ask(b, history).calls[0]["id"] == call_id
+        history += result(call_id, DONE if call_id != "c3" else "w", pic)
+    look = ask(b, history).calls[0]  # c5 refused (told), c6 the same again: a look instead of a stop
+    assert look["args"]["code"] == "app = computer.app(1)\napp.read(view=\"both\")"
+    assert ("output", "c5", live_brain.BANNED) in sent() and ("output", "c6", live_brain.LOOKED_FOR_YOU) in sent()
+    history += result(look["id"], "w", pic)
+    assert ask(b, history).calls[0]["id"] == "c7"

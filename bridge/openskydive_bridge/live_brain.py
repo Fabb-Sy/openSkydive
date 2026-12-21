@@ -217,6 +217,8 @@ SAME_AGAIN = ("This picture is the same as the one these same actions gave befor
               "run a third time before a look.")
 BANNED = ("Not run: these same actions already gave this same picture twice. Do it another way, or call look "
           "first.")
+LOOKED_FOR_YOU = ("Not run: these same actions already gave this same picture twice. A new look follows; check in it "
+                  "whether they are needed at all, and aim another way (an element number, another point) if so.")
 # The first English word of a title that sends, deletes or submits (BRAIN_PROMPT asks for it): such a step ends a group.
 RISKY_WORDS = frozenset("send sends delete deletes remove removes empty empties pay pays buy buys purchase purchases "
                         "submit submits post posts publish publishes transfer transfers".split())
@@ -718,6 +720,7 @@ class LiveBrain:
         self._sequence: dict[int, tuple] = {}  # app -> its latest group's actions (as written), not pictured yet
         self._outcomes: dict[tuple, set[str]] = {}  # a group's actions -> hashes of the pictures they gave
         self._banned: set[tuple] = set()  # groups that gave the same picture twice, until the next look
+        self._told: set[tuple] = set()  # such groups the model was told about once
         self.handed = 0  # actions handed out without a model call (a group's later actions, the start's reads)
         self._check = (env.get(CHECK_VARIABLE) or "").strip() == "1"
         self._checked = False  # whether a first finish was sent back once for that check
@@ -985,7 +988,21 @@ class LiveBrain:
                     break
             calls, refusals = [], []
             sequence = tuple(_action_key(c) for c in group)
+            if sequence in self._banned and sequence in self._told:
+                # Asked for again without a look: the look is made for the model, and the actions may come after it.
+                app = self._app_of(group[-1])
+                for c in reply.calls:
+                    await self._wire.output(c["id"], LOOKED_FOR_YOU)
+                self._banned.clear()
+                if app is None:
+                    reply = await self._reply()
+                    continue
+                own = self._own_call("look", {"app": app})
+                self._queue, self._handed = [], own["id"]
+                self._note({"looked_for_you": app})
+                return Reply(calls=[own], usd=reply.usd)
             if sequence in self._banned:
+                self._told.add(sequence)
                 refusals += [(c, BANNED) for c in group]
                 group = []
             for i, c in enumerate(group):
