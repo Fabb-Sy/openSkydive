@@ -191,6 +191,7 @@ async def test_codex_steps_run_on_the_desktop_and_its_answer_ends_the_task(stand
     assert [e.fields["title"] for e in overlay.of("step")] == ["Looking at Notepad", "Type Hello World"]
     (done,) = overlay.of("done")
     assert done.fields["summary"].startswith("Did it:")
+    assert len(stand_in.received("turn/start")) == 1
     replies = [m for m in stand_in.received() if "method" not in m]
     assert json.loads(replies[0]["result"]["contentItems"][0]["text"])["outcome"] == "ran"
 
@@ -208,6 +209,91 @@ async def test_a_risky_step_waits_for_the_user_and_codex_hears_the_skip(stand_in
     (reply,) = [m for m in stand_in.received() if "method" not in m]
     assert json.loads(reply["result"]["contentItems"][0]["text"])["outcome"] == "not_run"
     assert reply["result"]["success"] is False
+
+
+async def test_resuming_after_a_question_was_withdrawn_continues_the_task(stand_in):
+    stand_in.script({"tool": "act", "arguments": {"title": "Delete the draft",
+                                                 "code": "computer.app('Mail').element(5).click()"}})
+    overlay = Overlay()
+    await overlay.start("Delete the draft")
+    await overlay.until(lambda: overlay.of("confirm"))
+    await overlay.send("pause", task="t1")
+    # An accepted instruction withdraws the open question. Resume before the driver can send its answer.
+    await overlay.send("follow_up", task="t1", text="Check the draft first")
+    await overlay.send("resume", task="t1")
+    await overlay.until(lambda: len(overlay.of("confirm")) == 2 or overlay.of("done"))
+    assert not overlay.of("done")
+    (reply,) = [m for m in stand_in.received() if "method" not in m]
+    assert json.loads(reply["result"]["contentItems"][0]["text"])["outcome"] == "not_run"
+    first, second = stand_in.received("turn/start")
+    assert second["params"]["threadId"] == first["params"]["threadId"]
+    text = second["params"]["input"][0]["text"]
+    assert "resumed" in text and "Look at the screen again" in text
+    await overlay.send("answer", task="t1", id=overlay.of("confirm")[-1].fields["id"], allow=False)
+    await overlay.ended()
+    await overlay.close()
+    assert overlay.desk.calls == []
+    assert len(overlay.of("done")) == 1
+
+
+@pytest.mark.parametrize("action", ["resume", "stop"])
+async def test_a_turn_that_ends_while_paused_waits_for_the_user(stand_in, action, monkeypatch):
+    overlay = Overlay()
+    completed = asyncio.Event()
+    turn_once = overlay.agent._turn_once
+
+    async def turn(*args):
+        summary = await turn_once(*args)
+        completed.set()
+        return summary
+
+    monkeypatch.setattr(overlay.agent, "_turn_once", turn)
+    await overlay.start()
+    await overlay.send("pause", task="t1")
+    await asyncio.wait_for(completed.wait(), 10)
+    assert not overlay.of("done")
+    assert len(stand_in.received("turn/start")) == 1
+    await overlay.send(action, task="t1")
+    await overlay.ended()
+    await overlay.close()
+    turns = stand_in.received("turn/start")
+    if action == "stop":
+        assert overlay.of("stopped") and not overlay.of("done")
+        assert len(turns) == 1
+        assert not stand_in.received("turn/interrupt")  # the turn already ended
+    else:
+        assert [t["params"]["threadId"] for t in turns] == ["thread-1", "thread-1"]
+        text = turns[1]["params"]["input"][0]["text"]
+        assert "resumed" in text and "Look at the screen again" in text
+        assert overlay.of("done")[0].fields["summary"] == f"Did it: {text}"
+
+
+async def test_a_pause_cut_and_a_late_instruction_share_the_next_turn(stand_in):
+    stand_in.script(READ_NOTEPAD)
+    stand_in.set("STAND_IN_STEER_LATE", "1")
+    started = asyncio.Event()
+
+    class InterruptedDesk(Desk):
+        async def call(self, title, code):
+            if not started.is_set():
+                started.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    await overlay.send("resume", task="t1")  # before Codex gets the cut step's answer
+            return await super().call(title, code)
+
+    overlay = Overlay(desk=InterruptedDesk())
+    await overlay.start()
+    await asyncio.wait_for(started.wait(), 10)
+    assert overlay.agent.steer("Also type Halo")
+    await overlay.send("pause", task="t1")
+    await overlay.ended()
+    await overlay.close()
+    first, second = stand_in.received("turn/start")
+    text = second["params"]["input"][0]["text"]
+    assert "resumed" in text and "Also type Halo" in text
+    assert len(overlay.of("done")) == 1
 
 
 async def test_stopping_interrupts_codexs_turn(stand_in):
