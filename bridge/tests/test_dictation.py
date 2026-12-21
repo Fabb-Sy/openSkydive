@@ -47,6 +47,10 @@ def test_words_whisper_makes_up_from_silence_are_dropped():
     assert dictation.cleaned("  Buka   Notepad, lalu ketik halo. ") == "Buka Notepad, lalu ketik halo."
     assert dictation.cleaned("Terima kasih telah menonton!") == ""
     assert dictation.cleaned("...") == ""
+    assert dictation.cleaned("Simpan file ini di folder dokumen. Simpan file ini di folder dokumen.") == \
+        "Simpan file ini di folder dokumen."
+    assert dictation.cleaned("Tutup jendela ini Tutup jendela ini Tutup") == "Tutup jendela ini"
+    assert dictation.cleaned("Halo halo Bandung") == "Halo halo Bandung"
     said = []
     dictation.heard([b"a", b"b"], lambda pcm: {b"a": "Thank you.", b"b": "Buka kalkulator"}[pcm], said.append)
     assert said == [{"text": "Buka kalkulator", "final": True}]

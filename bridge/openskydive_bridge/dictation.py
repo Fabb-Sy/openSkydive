@@ -72,9 +72,20 @@ def language_of(env: Mapping[str, str], locale: str) -> str:
     return locale.replace("_", "-").split("-")[0].strip().lower() or "id"
 
 
+def _once(text: str) -> str:
+    """The text said once when Whisper repeated it whole ("Tutup jendela ini. Tutup jendela ini."), as large models do
+    at the end of short audio; a repeat that does not cover the whole text is kept."""
+    words = text.split()
+    folded = ["".join(ch for ch in word.lower() if ch.isalnum()) for word in words]
+    for size in range(1, len(words) // 2 + 1):
+        if all(folded[at] == folded[at % size] for at in range(len(words))):
+            return " ".join(words[:size])
+    return text
+
+
 def cleaned(text: str) -> str:
     """The sentence as the bar shows it; empty for what Whisper makes up from silence."""
-    text = " ".join(text.split())
+    text = _once(" ".join(text.split()))
     plain = "".join(ch for ch in text.lower() if ch.isalnum() or ch.isspace()).strip()
     return "" if not plain or plain in MADE_UP else text
 
