@@ -123,6 +123,9 @@ def switches():
     os.environ[run_demo.KEY_VARIABLE] = "placeholder-not-a-key"
     try:
         envs = {a: run_demo.agent_env(a, "m", 4000) for a in run_demo.AGENTS_REAL}
+        qwen = run_demo.agent_env("jiuwen", "", None)
+        check(run_demo.KEY_VARIABLE not in qwen and "QA_OPENROUTER_BASE" not in qwen,
+              "the Qwen demo runs without an OpenRouter key or proxy")
         pre18 = run_demo.agent_env("default@pre18", "m", 4000)
         with tempfile.TemporaryDirectory() as old:  # a bridge from before the jiuwen agent became the default
             (Path(old) / "bridge" / "openskydive_bridge").mkdir(parents=True)

@@ -71,6 +71,30 @@ def needs_computer_use():
     pytest.importorskip("mcp")
 
 
+async def test_qwen_desktop_task_needs_only_dashscope(needs_computer_use, monkeypatch):
+    from openskydive_bridge import live_brain
+    from .test_live_brain import ENV, FakeWire, act
+
+    wire = FakeWire([[act(1, "finish", answer="Ready")]])
+    monkeypatch.setattr(live_brain, "QwenWire", lambda env, url: wire)
+    agent = JiuwenAgent({**ENV, "OPENSKYDIVE_RUN_LOGS": "off", "OPENSKYDIVE_LOCATE": "off"})
+    try:
+        agent._agent = agent._build()
+        agent._agent.toolkit.connection = Connection()
+        answer = await agent.run("Say Ready", "qwen-only", lambda kind, data: None, _allow)
+        assert answer == "Ready"
+        assert wire.instructions == live_brain.BRAIN_PROMPT
+    finally:
+        await agent.close()
+
+
+def test_default_desktop_model_still_requires_its_key():
+    from openskydive_bridge.model_config import MissingKey
+
+    with pytest.raises(MissingKey, match="OPENROUTER_API_KEY"):
+        JiuwenAgent({})._build()
+
+
 def _agent(model: ScriptedModel, connection: Connection) -> JiuwenAgent:
     agent = JiuwenAgent(model.env)
     agent._agent = agent._build()

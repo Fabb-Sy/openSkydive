@@ -13,7 +13,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import secrets
 import subprocess
 import sys
 from pathlib import Path
@@ -47,9 +46,7 @@ def main() -> int:
     url = os.environ.get("OPENSKYDIVE_QWEN_URL", "")
     if not token or not url.startswith("ws://127.0.0.1:"):
         raise SystemExit("needs the relay token and a loopback OPENSKYDIVE_QWEN_URL")
-    # The agent's provider settings are unused with the brain on; a throwaway value stands in for their key.
-    os.environ[run_demo.KEY_VARIABLE] = secrets.token_hex(16)
-    env = run_demo.agent_env("jiuwen+local" if a.local else "jiuwen", "anthropic/claude-haiku-5.5", 9, run_demo.REPO)
+    env = run_demo.agent_env("jiuwen+local" if a.local else "jiuwen", "", None, run_demo.REPO)
     if a.local:  # this machine's backend (NVIDIA), not the Mac's MLX that agent_env names
         env.update(OPENSKYDIVE_LOCATE_BACKEND="torch", HF_HUB_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
         for k in ("HF_HOME",):

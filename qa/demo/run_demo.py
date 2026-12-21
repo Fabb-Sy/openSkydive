@@ -649,7 +649,7 @@ def knows_classic(checkout: Path) -> bool:
                for name in ("agent_choice.py", "jiuwen_agent.py"))
 
 
-def agent_env(agent: str, model: str, port: int, src: Path | None = None, watch: bool = True) -> dict:
+def agent_env(agent: str, model: str, port: int | None, src: Path | None = None, watch: bool = True) -> dict:
     """The environment of one configuration: the model through model_proxy.py to OpenRouter, plus the jiuwen
     switches. NOT VERIFIED: the jiuwen switches follow feat/jiuwen-fast-path and feat/local-model-* as read
     before they were merged."""
@@ -659,8 +659,9 @@ def agent_env(agent: str, model: str, port: int, src: Path | None = None, watch:
     for k in ("OPENSKYDIVE_AGENT", "OPENSKYDIVE_API_BASE", "OPENSKYDIVE_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY",
               KEY_VARIABLE, "QA_ANTHROPIC_BASE", "QA_OPENROUTER_BASE", "OPENSKYDIVE_LOCATE", "OPENSKYDIVE_LOCATE_PRELOAD", "OPENSKYDIVE_LOCATE_BACKEND"):
         env.pop(k, None)
-    env.update(OPENSKYDIVE_PROVIDER="openrouter", QA_OPENROUTER_BASE=f"http://127.0.0.1:{port}/api/v1",
-               **{KEY_VARIABLE: os.environ[KEY_VARIABLE]})
+    if port is not None:  # The Qwen brain uses its own relay.
+        env.update(OPENSKYDIVE_PROVIDER="openrouter", QA_OPENROUTER_BASE=f"http://127.0.0.1:{port}/api/v1",
+                   **{KEY_VARIABLE: os.environ[KEY_VARIABLE]})
     agent = base_agent(agent)
     if agent == "default" and knows_classic(src or REPO):
         # The default agent of these results is computer-use's own, which is the classic one since the jiuwen agent

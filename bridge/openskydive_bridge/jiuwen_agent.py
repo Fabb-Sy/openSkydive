@@ -192,14 +192,6 @@ class JiuwenAgent(RealAgent):
     def _config(self):
         return with_driver_env(super()._config(), driver_env(self._env, area_possible(self._env)))
 
-    def _model(self, settings):
-        """The provider's model, or the multimodal brain (``OPENSKYDIVE_BRAIN=qwen-omni``) in its place."""
-        from . import live_brain
-
-        if live_brain.chosen(self._env):
-            return live_brain.model(self._env)
-        return super()._model(settings)
-
     def _record_plan(self, outcome) -> None:
         self._run_log.mark("plan", before=outcome.before, steps=outcome.records, complete=outcome.complete,
                            finished=outcome.finished, refused=outcome.refused, cut=outcome.cut)
@@ -208,7 +200,10 @@ class JiuwenAgent(RealAgent):
         self._run_log.mark(tool, **record)
 
     def _build(self):
-        settings = from_env(self._env)
+        from . import live_brain
+
+        # The Qwen brain replaces the configured provider, including its credential requirements.
+        settings = None if live_brain.chosen(self._env) else from_env(self._env)
         try:
             send_openjiuwen_logs_to_root()
             from computer_use_agent.toolkit import ComputerUseToolkit
@@ -219,7 +214,7 @@ class JiuwenAgent(RealAgent):
         except ModuleNotFoundError as error:
             raise AgentFailed(NOT_INSTALLED) from error
         driver_patches.require()
-        model = self._model(settings)
+        model = live_brain.model(self._env) if settings is None else self._model(settings)
         config = self._config()
         toolkit = ComputerUseToolkit(config, on_event=lambda kind, data: self._on_event(kind, data))
         plain_call = toolkit.call  # run_plan's steps: its own reads already handle an app that restarted
