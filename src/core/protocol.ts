@@ -71,7 +71,7 @@ export type AgentEvent =
   | { type: "voice_intent"; intent: string; text: string; heard: string; done: boolean; note: string }
   /**
    * A task the user asked for aloud, in their words: `submit` runs it exactly as if typed; otherwise it waits in the
-   * input box for the person to press Run.
+   * input box for the person to press Enter.
    */
   | { type: "voice_request"; text: string; heard: string; submit: boolean }
   /**

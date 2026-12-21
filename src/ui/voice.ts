@@ -55,7 +55,7 @@ export function tooShortToRun(text: string): boolean {
 }
 
 export const heldNote = (text: string): string =>
-  `Heard \u201c${text}\u201d. That is short for a task: press Run to run it, or say or type more.`;
+  `Heard \u201c${text}\u201d. That is short for a task: press Enter to run it, or say or type more.`;
 
 /**
  * Listens exactly while the prompt is open with the mic on; a finished sentence runs, unless it is too short to be a
