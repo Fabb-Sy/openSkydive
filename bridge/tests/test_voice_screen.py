@@ -12,7 +12,7 @@ from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.live_qwen import PROGRESS_NOTE, QwenLive
 from openskydive_bridge.protocol import parse_command
 from openskydive_bridge.scope import EveryApp, OneApp
-from openskydive_bridge.voice_screen import IDLE_CODE, SIZE, LatestPicture, picture_of_result, small_jpeg
+from openskydive_bridge.voice_screen import IDLE_CODE, IDLE_SIZE, SIZE, LatestPicture, picture_of_result, small_jpeg
 
 from .test_live_voice import SLOW, App, Steerable
 
@@ -100,7 +100,7 @@ def test_the_newest_picture_the_task_model_was_given_is_kept_until_forgotten():
 
 def test_a_driver_read_gives_a_picture_only_when_it_has_exactly_one():
     one = Desktop().result
-    assert size_of(picture_of_result(one)) == SIZE
+    assert size_of(picture_of_result(one)) == IDLE_SIZE  # the whole screen: larger than the task's picture
     assert picture_of_result({**one, "isError": True}) is None
     assert picture_of_result({"content": [{"type": "text", "text": "no picture"}]}) is None
     assert picture_of_result({"content": one["content"] + one["content"][1:]}) is None
@@ -210,7 +210,7 @@ async def test_with_no_task_a_picture_goes_only_with_its_own_switch():
     await app.voice_on(voice_screen_idle=True)
     await say(app)
     sent = frames(app)
-    assert app.desktop.calls == [IDLE_CODE] and len(sent) == 1 and size_of(sent[0]) == SIZE
+    assert app.desktop.calls == [IDLE_CODE] and len(sent) == 1 and size_of(sent[0]) == IDLE_SIZE
     await app.session.close()
 
     app = app_with()

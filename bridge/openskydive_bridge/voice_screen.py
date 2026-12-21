@@ -11,7 +11,8 @@ a stream at 1 fps, one picture attached to each spoken sentence, and none. One p
 * while no task runs (``voice_screen_idle``, a switch of its own): one read of the screen through the driver,
   never in Private mode and never while one app is shared.
 
-Either way the picture is scaled to fit ``SIZE`` and sent as a JPEG of ``QUALITY``. Which one goes, and when, is
+The picture is scaled to fit ``SIZE`` (the task's) or ``IDLE_SIZE`` (the whole screen) and sent as a JPEG of
+``QUALITY``. Which one goes, and when, is
 decided by the session (``Session._voice_picture``) and by ``LiveVoice`` (one per sentence, only once the sentence
 is the model's, never for a short command the computer keeps).
 """
@@ -24,7 +25,10 @@ import io
 import re
 from typing import Any, Iterable, Mapping
 
-SIZE = (640, 360)  # the largest the picture may be, each way
+SIZE = (640, 360)  # the largest the task's picture may be, each way
+# The no-task picture is of the whole screen, so it is shrunk more: at 640x360 the model made up note labels in 2 of
+# 12 answers, at 960x540 in none of 9 (qa/screen_probe, whiteboard seeds 12-14), for ~290 more tokens.
+IDLE_SIZE = (960, 540)
 QUALITY = 60
 MAX_BYTES = 192 * 1024  # QwenLive.frame's own limit
 IDLE_TITLE = "Showing the screen to cloud voice"
@@ -34,14 +38,14 @@ IDLE_TIMEOUT_S = 1.5  # a sentence is 1-3 s: a picture later than this would mis
 _DATA_URL = re.compile(r"^data:image/[a-z0-9.+-]+;base64,(.*)$", re.S | re.I)
 
 
-def small_jpeg(data: bytes) -> bytes | None:
-    """``data`` (PNG or JPEG) scaled down to fit ``SIZE``, as a JPEG; None when it is not a picture."""
+def small_jpeg(data: bytes, size: tuple[int, int] = SIZE) -> bytes | None:
+    """``data`` (PNG or JPEG) scaled down to fit ``size``, as a JPEG; None when it is not a picture."""
     try:
         from PIL import Image
 
         image = Image.open(io.BytesIO(data))
         image = image.convert("RGB")
-        image.thumbnail(SIZE)
+        image.thumbnail(size)
         out = io.BytesIO()
         image.save(out, "JPEG", quality=QUALITY)
     except Exception:  # noqa: BLE001 - anything that is not a readable picture
@@ -107,4 +111,4 @@ def picture_of_result(result: Mapping[str, Any]) -> bytes | None:
     if len(images) != 1 or not isinstance(images[0], str):
         return None
     data = _decoded(images[0])
-    return small_jpeg(data) if data else None
+    return small_jpeg(data, IDLE_SIZE) if data else None

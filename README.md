@@ -627,7 +627,8 @@ in Settings → Updates → *Check for updates*.
     holding word kept on your computer, and nothing between sentences.
   - *Pictures with a sentence while no task runs* (`voice_screen_idle`, a switch of its own, Qwen only, off unless
     the overlay sends it): when you speak with no task running, one read of the whole screen through the computer-use driver,
-    made when your Mac hears you start, scaled down to fit 640x360 and sent as a JPEG with that sentence only. It
+    made when your Mac hears you start, scaled down to fit 960x540 and sent as a JPEG (about 15-40 KB) with that
+    sentence only. It
     shows whatever is on your screen, other apps included. Never in Private mode or while one app is shared (Cloud
     voice cannot be on then), never for a holding word, nothing between sentences, nothing while the microphone is
     off. Only the overlay's own switch line carries either switch; no remote action, MCP tool or voice intent can

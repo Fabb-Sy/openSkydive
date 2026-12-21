@@ -9,8 +9,8 @@ The same AVAudioEngine captures and plays speech with system echo cancellation e
 gives up the microphone while this switch is on. The native process sends 20 ms frames of 16 kHz mono PCM
 to the bridge. It plays 24 kHz mono replies and discards queued audio on interruption. Audio stays out of
 webviews, MCP and history. The live voice stream has no capture of its own and no stream of the screen. Two
-switches on `set_live_voice`, both off unless the overlay sends them, let one small picture (fit to 640x360, JPEG)
-go with a sentence the model hears: `voice_screen` while a task runs (the newest screenshot of the task's window
+switches on `set_live_voice`, both off unless the overlay sends them, let one small picture (JPEG, fit to 640x360 for the
+task's, 960x540 for the whole screen) go with a sentence the model hears: `voice_screen` while a task runs (the newest screenshot of the task's window
 its own model was given; no new capture) and `voice_screen_idle` while none runs (one driver read of the screen at
 speech onset). Why one picture a sentence and not a stream: package C's measurements, `qa/screen_probe/`. The
 desktop agent still uses its own model and sharing settings.

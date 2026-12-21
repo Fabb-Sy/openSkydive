@@ -44,7 +44,7 @@ from openskydive_bridge import live_qwen  # noqa: E402
 from openskydive_bridge.live_port import INSTRUCTIONS, TOOLS  # noqa: E402
 
 SILENCE = bytes(3200)  # 100 ms at 16 kHz s16le
-SIZES = {"big": ((1280, 720), 70), "small": ((640, 360), 60)}
+SIZES = {"big": ((1280, 720), 70), "mid": ((960, 540), 60), "small": ((640, 360), 60)}
 
 
 def jpeg(png: Path, size: str) -> bytes:
@@ -68,7 +68,8 @@ def pcm(path: Path) -> bytes:
 def session(running: bool | None) -> dict:
     live = live_qwen.QwenLive({})
     live._instructions, live._tools = INSTRUCTIONS, TOOLS
-    return {**live._settings(running), "modalities": ["text", "audio"],
+    state = None if running is None else ("running" if running else "idle")  # live_qwen takes the state by name
+    return {**live._settings(state), "modalities": ["text", "audio"],
             "input_audio_transcription": {"model": "qwen3-asr-flash-realtime"},
             "audio": {"input": {"format": {"type": "pcm", "sample_rate": 16000, "channels": 1, "sample_format": "s16le",
                                            "packing": "interleaved", "channel_layout": "mono"}},
