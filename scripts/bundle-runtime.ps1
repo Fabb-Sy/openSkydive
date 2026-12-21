@@ -53,7 +53,7 @@ $python = uv python find --managed-python 3.12; Run "Finding Python 3.12"
 if (Test-Path $Runtime) { Remove-Item -Recurse -Force $Runtime }
 Copy-Item -Recurse (Split-Path -Parent $python) $Runtime
 uv pip install -q --python "$Runtime\python.exe" --break-system-packages `
-  -r "$Root\bridge\pyproject.toml" --extra mcp "$wheel[agent]" opentelemetry-exporter-otlp-proto-common
+  -r "$Root\bridge\pyproject.toml" --extra mcp --extra local-voice "$wheel[agent]" opentelemetry-exporter-otlp-proto-common
 Run "Installing computer-use into the runtime"
 # Windows never bundles the local model's MLX backend, so the packages only it needs go too.
 $leftOut = "$PSScriptRoot\left-out-packages.txt", "$PSScriptRoot\left-out-unless-mlx.txt"

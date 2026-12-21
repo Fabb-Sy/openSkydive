@@ -19,7 +19,8 @@ Closing the bar or turning the mic off ends the process and releases the microph
 
 ## Set it up
 
-Install the extra into the bridge's environment:
+The Windows installer's runtime includes the `local-voice` extra. The Whisper model is a separate download.
+If you run from source, install the extra into the bridge's environment:
 
 ```powershell
 cd bridge
