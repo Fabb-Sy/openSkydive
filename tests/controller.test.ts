@@ -467,6 +467,15 @@ describe("cloud voice", () => {
     expect(last().liveVoice.provider).toBe("qwen");
   });
 
+  it("sends the picture switches only when ticked, and only with Qwen", () => {
+    controller.handle({ type: "toggleLiveVoice", provider: "qwen", screen: true, screenIdle: false });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen", voice_screen: true });
+    controller.handle({ type: "toggleLiveVoice" }); // off again
+    transport.deliver({ type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "" });
+    controller.handle({ type: "toggleLiveVoice", provider: "gemini", screen: true, screenIdle: true });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "gemini" });
+  });
+
 
   const on = (fields: Partial<{ on: boolean; connected: boolean; spent_usd: number; reason: string }> = {}): void =>
     transport.deliver({ type: "live_voice", on: true, connected: false, spent_usd: 0, reason: "", ...fields });

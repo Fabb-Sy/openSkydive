@@ -18,8 +18,11 @@ export type Intent =
   | { type: "pause" }
   | { type: "resume" }
   | { type: "toggleMic" }
-  /** The panel's cloud voice switch. No remote request or shortcut makes this intent. */
-  | { type: "toggleLiveVoice"; provider?: "qwen" | "gemini" }
+  /**
+   * The panel's cloud voice switch. No remote request or shortcut makes this intent. `screen` and `screenIdle`: the
+   * panel's two picture switches (Qwen only), as they were when the person clicked it.
+   */
+  | { type: "toggleLiveVoice"; provider?: "qwen" | "gemini"; screen?: boolean; screenIdle?: boolean }
   | { type: "setMode"; mode: Mode }
   | { type: "answer"; allow: boolean }
   /** The panel drew the open question's picture (`shown`), or could not. */

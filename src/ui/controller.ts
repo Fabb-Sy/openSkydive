@@ -87,7 +87,7 @@ export class Controller {
       case "toggleMic":
         return this.apply({ type: "ui/toggleMic" });
       case "toggleLiveVoice":
-        return this.toggleLiveVoice(intent.provider);
+        return this.toggleLiveVoice(intent.provider, intent.screen === true, intent.screenIdle === true);
       case "setMode":
         return this.apply({ type: "ui/setMode", mode: intent.mode });
       case "answer":
@@ -189,12 +189,20 @@ export class Controller {
    * Turning cloud voice on is for the person alone: never in Private mode, and never while a task runs, when the
    * agent's own clicks could reach the switch. Turning it off works at any time.
    */
-  private toggleLiveVoice(provider?: "qwen" | "gemini"): void {
+  private toggleLiveVoice(provider?: "qwen" | "gemini", screen = false, screenIdle = false): void {
     if (this.openingVoice || this.state.liveVoice.on) return this.closeVoice();
     if (this.state.sharing.kind !== "all" || isRunning(this.state.phase)) return;
     this.openingVoice = true;
     this.closingVoice = false;
-    this.deps.transport.send({ type: "set_live_voice", on: true, ...(provider ? { voice_provider: provider } : {}) });
+    // The picture switches go only with Qwen, and only when the person ticked them: absent means off.
+    const qwen = provider === "qwen";
+    this.deps.transport.send({
+      type: "set_live_voice",
+      on: true,
+      ...(provider ? { voice_provider: provider } : {}),
+      ...(qwen && screen ? { voice_screen: true } : {}),
+      ...(qwen && screenIdle ? { voice_screen_idle: true } : {}),
+    });
   }
 
   /** A task asked for aloud: the same path as typed text, so the same mode, sharing and questions. */

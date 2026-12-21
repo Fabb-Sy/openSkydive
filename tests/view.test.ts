@@ -1927,3 +1927,53 @@ describe("changing course while the task works", () => {
     expect(root.querySelector<HTMLElement>("[data-part=ask]")?.hidden).toBe(true);
   });
 });
+
+describe("cloud voice picture switches", () => {
+  const box = (part: string): HTMLInputElement => root.querySelector(`[data-part=${part}]`) as HTMLInputElement;
+  const panel = (): HTMLElement => root.querySelector("[data-part=cloud-screen]") as HTMLElement;
+  const provider = (value: string): void => {
+    const select = root.querySelector("[data-part=cloud-provider]") as HTMLSelectElement;
+    select.value = value;
+    select.dispatchEvent(new Event("change"));
+  };
+
+  it("are offered only with Qwen, off, each saying what goes", () => {
+    show(state([{ type: "ui/open" }]));
+    expect(panel().hidden).toBe(true); // Gemini, the first choice
+    provider("qwen");
+    expect(panel().hidden).toBe(false);
+    expect(box("cloud-screen-task").checked).toBe(false);
+    expect(box("cloud-screen-idle").checked).toBe(false);
+    expect(panel().textContent).toContain("one small picture of the task's window goes to Qwen");
+    expect(panel().textContent).toContain("one picture of your whole screen goes to Qwen");
+    provider("gemini");
+    expect(panel().hidden).toBe(true);
+  });
+
+  it("go with the switch's click as ticked, and nothing for Gemini", () => {
+    show(state([{ type: "ui/open" }]));
+    button("Cloud voice").click();
+    expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice" });
+    provider("qwen");
+    button("Cloud voice").click();
+    expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice", provider: "qwen", screen: false, screenIdle: false });
+    box("cloud-screen-idle").click();
+    button("Cloud voice").click();
+    expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice", provider: "qwen", screen: false, screenIdle: true });
+  });
+
+  it("are hidden and cleared in Private mode, and fixed while voice is on", () => {
+    show(state([{ type: "ui/open" }]));
+    provider("qwen");
+    box("cloud-screen-task").click();
+    show(state([{ type: "ui/setPreferences", chosen: { defaultView: "pill", sharing: { kind: "app", app: "Mail" } } },
+      { type: "ui/open" }]));
+    expect(panel().hidden).toBe(true);
+    expect(box("cloud-screen-task").checked).toBe(false);
+    show(state([{ type: "ui/open" },
+      { type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" }]));
+    expect(panel().hidden).toBe(false);
+    expect(box("cloud-screen-task").disabled).toBe(true);
+    expect(box("cloud-screen-idle").disabled).toBe(true);
+  });
+});

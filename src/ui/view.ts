@@ -724,6 +724,10 @@ class Panel {
   private readonly cloudProvider: HTMLSelectElement;
   private readonly cloudSwitch: HTMLButtonElement;
   private readonly cloudNote: HTMLElement;
+  private readonly cloudScreen: HTMLElement;
+  private readonly cloudScreenTask: HTMLInputElement;
+  private readonly cloudScreenIdle: HTMLInputElement;
+  private cloudShared = false;
   private readonly run: HTMLButtonElement;
   private readonly modesRow: HTMLElement;
   private readonly modes = new Map<Mode, HTMLButtonElement>();
@@ -818,8 +822,24 @@ class Panel {
     this.cloudProvider = el("select", { "aria-label": "Cloud voice provider", "data-part": "cloud-provider" }, [
       el("option", { value: "gemini" }, ["Gemini"]), el("option", { value: "qwen", title: "Requires speech. Silent screen tasks are unavailable." }, ["Qwen · voice"]),
     ]);
+    // Two picture switches for Qwen, off each time the panel opens: each says what goes and when.
+    const pictureSwitch = (part: string, label: string, hint: string): [HTMLElement, HTMLInputElement] => {
+      const box = el("input", { type: "checkbox", "data-part": part });
+      return [el("label", { class: "cloud-screen-option", title: hint }, [box, ` ${label}`,
+        el("span", { class: "cloud-screen-hint" }, [hint])]), box];
+    };
+    const [taskOption, taskBox] = pictureSwitch("cloud-screen-task", "Show the task's window",
+      "With each sentence you say while a task runs, one small picture of the task's window goes to Qwen.");
+    const [idleOption, idleBox] = pictureSwitch("cloud-screen-idle", "Show my screen when no task runs",
+      "With each sentence you say while no task runs, one picture of your whole screen goes to Qwen.");
+    this.cloudScreenTask = taskBox;
+    this.cloudScreenIdle = idleBox;
+    this.cloudScreen = el("div", { class: "cloud-screen", "data-part": "cloud-screen" }, [taskOption, idleOption]);
+    this.cloudScreen.hidden = true;
+    this.cloudProvider.addEventListener("change", () => this.showCloudScreen());
     this.cloudSwitch.addEventListener("click", () => emit(this.cloudProvider.value === "qwen"
-      ? { type: "toggleLiveVoice", provider: "qwen" } : { type: "toggleLiveVoice" }));
+      ? { type: "toggleLiveVoice", provider: "qwen", screen: taskBox.checked, screenIdle: idleBox.checked }
+      : { type: "toggleLiveVoice" }));
     this.cloudNote = el("p", { class: "cloud-note", "data-part": "cloud-note", role: "status" });
     this.run = el("button", { type: "button", class: "btn primary" }, ["Run"]);
     this.run.addEventListener("click", () => emit({ type: "submit", text: this.input.value }));
@@ -898,6 +918,7 @@ class Panel {
     this.node = el("div", { class: "glass panel", "data-part": "panel" }, [
       head,
       el("div", { class: "row" }, [this.mic, this.cloudProvider, this.cloudSwitch, this.input, this.run]),
+      this.cloudScreen,
       this.cloudNote,
       this.voiceNote,
       this.steerNote,
@@ -928,6 +949,10 @@ class Panel {
     this.seenParts.forget();
   }
 
+  private showCloudScreen(): void {
+    setShown(this.cloudScreen, this.cloudShared && this.cloudProvider.value === "qwen");
+  }
+
   private updateInput(state: OverlayState): void {
     const takes = TAKES_REQUEST.includes(state.phase);
     const steers = takesSteering(state);
@@ -952,6 +977,13 @@ class Panel {
     if (state.liveVoice.on && state.liveVoice.provider) this.cloudProvider.value = state.liveVoice.provider;
     const provider = this.cloudProvider.value === "qwen" ? "Qwen" : "Gemini";
     setAttr(this.cloudSwitch, "title", shared ? `Use your microphone and send speech to ${provider}` : CLOUD_PRIVATE);
+    // The picture switches: with Qwen, every app shared (never in Private mode, where they are also cleared), set
+    // before voice is turned on (they go with the switch's click), so fixed while it is on.
+    this.cloudShared = shared;
+    if (!shared) this.cloudScreenTask.checked = this.cloudScreenIdle.checked = false;
+    const fixed = !clickable || state.liveVoice.on;
+    this.cloudScreenTask.disabled = this.cloudScreenIdle.disabled = fixed;
+    this.showCloudScreen();
     const cloud = cloudLine(state);
     setText(this.cloudNote, cloud);
     setAttr(this.cloudNote, "data-on", String(state.liveVoice.on));

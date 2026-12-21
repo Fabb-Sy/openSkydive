@@ -598,7 +598,7 @@ in Settings → Updates → *Check for updates*.
   has cost. Closing the overlay turns it off. On macOS this uses microphone permission. Local dictation stops
   during Cloud voice. An AVAudioEngine with voice processing enabled records and plays replies together.
   Speech detected locally cuts off playback and holds the task. By default this voice stream sends no desktop
-  pictures; the two picture switches below are off unless the overlay turns voice on with them.
+  pictures; the two picture switches below are off unless you tick them before turning voice on.
   A desktop task still uses its own configured model and sharing rules.
   - *Where:* Qwen sends speech to the selected Alibaba Cloud workspace at
     `{workspace}.{region}.maas.aliyuncs.com` over WebSocket with `DASHSCOPE_API_KEY` in the Authorization header.
@@ -632,8 +632,10 @@ in Settings → Updates → *Check for updates*.
     shows whatever is on your screen, other apps included. Never in Private mode or while one app is shared (Cloud
     voice cannot be on then), never for a holding word, nothing between sentences, nothing while the microphone is
     off. Only the overlay's own switch line carries either switch; no remote action, MCP tool or voice intent can
-    turn them on, and turning Cloud voice off forgets both. With Gemini both are ignored. The overlay does not offer
-    these switches yet.
+    turn them on, and turning Cloud voice off forgets both. With Gemini both are ignored. In the panel they are two
+    boxes under the Cloud voice switch, shown when Qwen is chosen and every app is shared (cleared in Private mode),
+    unticked each time, each with a line saying what goes; they are read when you click Cloud voice on and cannot be
+    changed while it is on.
   - *When:* the microphone stays on while Cloud voice is enabled, including during replies. Audio leaves
     the computer only for detected speech after local command checks. The
     connection closes after 60 seconds with nothing said and opens again when you next speak.
