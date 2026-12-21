@@ -1,5 +1,6 @@
 """Offline checks for Qwen manual turns and the workspace boundary."""
 import asyncio
+import base64
 import json
 import pytest
 
@@ -252,6 +253,61 @@ class Offline(QwenLive):
     async def open(self, instructions, tools, on_event):
         self.emit = on_event
         self.ws = Sink()
+
+
+async def test_padding_does_not_send_a_local_pause_to_qwen():
+    from .test_live_voice import App
+    from .test_local_words import FakeSpotter
+    from openskydive_bridge.speech_detect import SpeechDetector
+
+    app = App(detector=SpeechDetector(), spotter=FakeSpotter("停一下"))
+    q = Offline({"DASHSCOPE_REGION": "cn-beijing"})
+    app.live.providers = {"qwen": lambda: q}
+    try:
+        await app.voice_on(voice_provider="qwen")
+        await app.start()
+        quiet, voice = bytes(640), b"\x00\x20" * 320
+        # 1.5 s from first to last sound, including a 300 ms pause between words.
+        for block in [quiet] * 20 + [voice] * 30 + [quiet] * 15 + [voice] * 30 + [quiet] * 25:
+            await app.live.listen(block)
+        assert q.ws.sent == []
+        assert app.session._arbiter.holder == "voice"
+        assert len(app.of("voice_intent")) == 1
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("mid_sentence", [False, True])
+async def test_qwen_batches_only_audio_already_waiting_for_the_local_command_check(mid_sentence):
+    from .test_live_voice import App
+    from .test_local_words import FakeSpotter
+
+    spotter = FakeSpotter("改成第二行", partial="改成")
+    app = App(spotter=spotter)
+    q = Offline({"DASHSCOPE_REGION": "cn-beijing"})
+    app.live.providers = {"qwen": lambda: q}
+    parts = [bytes([n]) * 640 for n in range(53)]
+    try:
+        await app.voice_on(voice_provider="qwen")
+        await app.start()
+        await app.live.speech_start()
+        for piece in parts:
+            await app.live.audio(piece)
+        assert q.ws.sent == []
+        if mid_sentence:
+            spotter.partial = spotter.final = "改成第二行再保存"
+            parts.extend([b"x" * 640, b"y" * 640])
+            await app.live.audio(parts[-2])
+            await app.live.audio(parts[-1])
+            assert base64.b64decode(q.ws.sent[-1]["audio"]) == parts[-1]
+        await app.live.speech_end()
+        assert [m["type"] for m in q.ws.sent[-2:]] == ["input_audio_buffer.commit", "response.create"]
+        chunks = [base64.b64decode(m["audio"]) for m in q.ws.sent if m["type"] == "input_audio_buffer.append"]
+        assert b"".join(chunks) == b"".join(parts)
+        assert all(len(chunk) <= 6400 for chunk in chunks)
+        assert len(chunks) == (7 if mid_sentence else 6)
+    finally:
+        await app.session.close()
 
 
 @pytest.mark.parametrize("failure", ["blocked", "disconnected"])

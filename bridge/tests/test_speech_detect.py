@@ -31,6 +31,19 @@ def feed(detector, pcm):
     return edges, speaking
 
 
+def test_command_duration_counts_gaps_only_when_speech_resumes_and_resets_each_turn():
+    detector = SpeechDetector()
+    quiet = bytes(BLOCK_BYTES)
+    detector.feed(quiet * 30 + tone(1200) + quiet * 20)
+    assert detector.speech_s == 1.2
+    detector.feed(tone(400))
+    assert detector.speech_s == 2.0
+    detector.feed(quiet * 25)
+    assert detector.speech_s == 0
+    detector.feed(tone(40))
+    assert detector.speech_s == 0.04
+
+
 def test_steady_noise_that_comes_on_holds_the_floor_detector_once_then_lets_go():
     edges, speaking = feed(FloorDetector(), b"\0" * 32000 + noise(6000, 1500))
     assert edges == ["start", "end"] and not any(speaking[-100:])

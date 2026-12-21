@@ -65,6 +65,7 @@ class QwenLive:
     model = MODEL
     supports_silent_task = False
     transcribes_committed_audio_only = True
+    buffered_audio_bytes = 6400  # up to 200 ms of 16 kHz PCM16 already waiting on the local command check
 
     def __init__(self, env):
         self.env = env

@@ -536,7 +536,7 @@ class LiveVoice:
             return
         edges = self._detector.feed(pcm16_16k)
         if not edges and self._detector.speaking:
-            await self.audio(pcm16_16k)
+            await self.audio(pcm16_16k, speech_s=self._detector.speech_s)
             if self._turn is not None and not self._turn.spoken and self._clock() - self._speech_started > MAX_SPEECH_S:
                 self._detector = type(self._detector)()  # a sentence this long ends here; the next one starts afresh
                 await self.speech_end()
@@ -544,7 +544,7 @@ class LiveVoice:
         for edge in edges:
             if edge.kind == "start":
                 await self.speech_start()
-                await self.audio(edge.preroll)
+                await self.audio(edge.preroll, speech_s=self._detector.speech_s)
             elif edge.kind == "cancel":
                 await self.speech_cancel()
             else:
@@ -631,12 +631,15 @@ class LiveVoice:
         turn.local = False
         buffer, turn.buffer = turn.buffer, []
         self._mark("live_handed_over", turn=turn.n)
-        if self._backend is None:
+        backend = self._backend
+        if backend is None or not await self._send(backend.speech_start):
             return
-        if not await self._send(self._backend.speech_start):
-            return
+        # Coalesce only what is already here. Later audio still streams as each 20 ms block arrives.
+        if size := getattr(backend, "buffered_audio_bytes", None):
+            pcm = b"".join(buffer)
+            buffer = [pcm[i:i + size] for i in range(0, len(pcm), size)]
         for piece in buffer:
-            if not await self._send(self._backend.audio, piece):
+            if self._backend is not backend or not await self._send(backend.audio, piece):
                 return
         await self._offer_picture(turn)
 
@@ -654,7 +657,7 @@ class LiveVoice:
             self._say_state()
             return False
 
-    async def audio(self, pcm16_16k: bytes) -> None:
+    async def audio(self, pcm16_16k: bytes, *, speech_s: float | None = None) -> None:
         turn = self._turn
         if not (self.on and turn is not None and not turn.spoken):
             return
@@ -665,7 +668,8 @@ class LiveVoice:
             if text is None:  # the recognizer failed: withheld
                 return
             turn.buffer.append(pcm16_16k)
-            turn.audio_s += len(pcm16_16k) / 32000
+            # Keep all samples for recognition, but padding cannot turn a local pause into a long sentence.
+            turn.audio_s = speech_s if speech_s is not None else turn.audio_s + len(pcm16_16k) / 32000
             han, words = len(_SYLLABLE.findall(text)), len(_WORD.findall(_SYLLABLE.sub(" ", text)))
             # Judged by the audio heard, not the clock: a slow connection does not make "停" a long sentence.
             if turn.audio_s < COMMAND_MAX_S and han <= COMMAND_MAX_HAN and words <= COMMAND_MAX_WORDS:

@@ -70,7 +70,9 @@ desktop agent still uses its own model and sharing settings.
   held), until the local recognizer is surer of them (it got "Resume" 2 times in 20); audio waits on this machine until the sentence is longer than a command (2 s, 6 Chinese
   characters or 4 English words), then goes from its first syllable. Holding words are matched by sound, tones
   aside ("听一下" is "停一下"); resume and stop only by their exact words, so a mishearing can hold but never act.
-  How long a sentence is goes by the audio heard, not the clock, so a slow connection never sends a short command.
+  The two seconds run from the first to the latest voiced block. A pause between words counts once speech resumes.
+  Leading and trailing silence do not push a short pause command over the limit. Qwen gets buffered audio in
+  chunks of up to 200 ms. New audio keeps streaming every 20 ms without waiting for a full chunk.
   If the local recognizer fails on a sentence, none of it is sent and the task stays paused.
 - **A missed stop keeps the hands stopped.** A sentence that was no command but was short, or had a holding word in
   it, keeps the task paused (as a spoken pause, "Didn't catch that") when its turn ends with nothing done, whatever

@@ -51,6 +51,7 @@ class _Blocks:
         self.end_blocks = max(1, round(end_ms / BLOCK_MS))
         self._buffer = b""
         self._blocks = 0
+        self._start_block = 0
         self._loud_run = 0
         self._quiet_run = 0
         self.speaking = False
@@ -58,6 +59,11 @@ class _Blocks:
 
     def _voiced(self, block: bytes) -> bool:
         raise NotImplementedError
+
+    @property
+    def speech_s(self) -> float:
+        """Time from first to last voiced block, including pauses between words but no padding at either end."""
+        return (self._blocks - self._start_block - self._quiet_run) * BLOCK_MS / 1000 if self.speaking else 0.0
 
     def feed(self, pcm: bytes) -> list[Edge]:
         """The edges found in this audio (usually none)."""
@@ -67,6 +73,8 @@ class _Blocks:
             block, self._buffer = self._buffer[:BLOCK_BYTES], self._buffer[BLOCK_BYTES:]
             edge = self._block(block)
             if edge is not None:
+                if edge.kind == "start":
+                    self._start_block = self._blocks - self.onset_blocks
                 edges.append(edge)
         return edges
 
