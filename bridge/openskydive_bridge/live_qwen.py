@@ -12,12 +12,6 @@ MODEL = "qwen3.8-omni-flash-realtime"
 PRICES = {"cn-beijing": (.212, .848, .636, 1.696), "ap-southeast-1": (.23, .93, .7, 1.87)}
 
 
-# On 2026-12-20 the model spoke 1-2 s ("好的，改成蓝色") before its steer call, and the hands waited for the call: steer
-# comes first. Only steer: told so for every tool, and to say little after a result, it lost 3 of 6 resumes after a
-# clarifying question (2026-12-21), against 6 of 6 without.
-CALL_FIRST = " When you call steer, call it first, before you say anything."
-
-
 def endpoint(env):
     region = env.get("DASHSCOPE_REGION")
     workspace = env.get("DASHSCOPE_WORKSPACE_ID", "")
@@ -228,7 +222,7 @@ class QwenLive:
                 if running else
                 " There is no active task. For an explicit new task call start_task."
             )
-            instructions += rules + CALL_FIRST + (
+            instructions += rules + (
                 " Copy the entire spoken instruction verbatim in text, including corrections and prefixes."
                 " Never infer an action from a question. Current task state: "
             ) + state + (
