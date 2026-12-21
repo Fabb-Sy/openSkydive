@@ -668,22 +668,24 @@ class LiveBrain:
             await self._wire.text(NUDGE)
             reply = await self._reply()
         for _ in range(4):
-            finish = [c for c in reply.calls if c["name"] == FINISH]
-            if finish and not self._asked_end and self.calls > 0:
-                self._asked_end = True
-                for c in reply.calls:
-                    await self._wire.output(c["id"], ENDS if c is finish[0] else "Not run.")
-                reply = await self._reply()
-                continue
-            if finish:
+            actions = [c for c in reply.calls if c["name"] != FINISH]
+            if reply.calls and not actions:
+                finish = reply.calls[0]
+                if not self._asked_end and self.calls > 0:
+                    self._asked_end = True
+                    for c in reply.calls:
+                        await self._wire.output(c["id"], ENDS if c is finish else "Not run.")
+                    reply = await self._reply()
+                    continue
                 # The task's end: the agent gets the answer in words. The call is answered at the next instruction.
-                for c in reply.calls:
-                    if c["name"] != FINISH:
-                        await self._wire.output(c["id"], "Not run.")
-                self._pending[finish[0]["id"]] = FINISH
-                return Reply(text=str(finish[0]["args"].get("answer") or reply.text).strip(), usd=reply.usd)
-            calls, refusals = [], []
+                self._pending[finish["id"]] = FINISH
+                return Reply(text=str(finish["args"].get("answer") or reply.text).strip(), usd=reply.usd)
+            # A finish in the same reply as an action cannot know its outcome yet.
             for c in reply.calls:
+                if c["name"] == FINISH:
+                    await self._wire.output(c["id"], "Check the action result before calling finish separately.")
+            calls, refusals = [], []
+            for c in actions:
                 app = self._app_of(c)
                 if (c["name"] != "apps" and app is not None and self._windowed is not None
                         and app not in self._windowed and app not in self._warned):
@@ -696,7 +698,7 @@ class LiveBrain:
                 except Refused as why:
                     refusals.append((c, str(why)))
             if not refusals and calls:
-                for c in reply.calls:
+                for c in actions:
                     self._pending[c["id"]] = self._names[c["id"]] = c["name"]
                     self._args[c["id"]] = c["args"]
                     app = self._app_of(c)
@@ -707,7 +709,7 @@ class LiveBrain:
                 return Reply(calls=calls, usd=reply.usd)
             self.refused += 1
             self._note({"refused": [str(w)[:40] for _, w in refusals]})
-            for c in reply.calls:
+            for c in actions:
                 why = next((w for r, w in refusals if r is c), "Not run: another action of this reply was refused.")
                 await self._wire.output(c["id"], why)
             reply = await self._reply()

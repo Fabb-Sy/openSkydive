@@ -155,6 +155,38 @@ def test_words_without_a_call_are_nudged_then_finish_gives_the_answer():
     assert reply.calls == [] and reply.text == "Done: 5"
 
 
+@pytest.mark.parametrize("after_look", [False, True])
+def test_finish_alongside_an_action_waits_for_the_result(after_look):
+    click = act(1, "click", app=1, title="Save", element=3)
+    finish = act(2, "finish", answer="Already saved")
+    mixed = [finish, click] if after_look else [click, finish]
+    replies = [[act(0, "look", app=1)]] if after_look else []
+    b = brain(replies + [mixed, [act(3, "finish", answer="Check")], [act(4, "finish", answer="Saved")]])
+    history = [SYSTEM, {"role": "user", "content": "Save the file"}]
+    if after_look:
+        ask(b, history)
+        history += result("c0", "3 button Save", png(50, 30))
+    reply = ask(b, history)
+    assert not reply.text
+    assert [(c["id"], c["name"]) for c in reply.calls] == [("c1", "computer_use")]
+    assert ".click(" in reply.calls[0]["args"]["code"]
+    assert sent()[-1][:2] == ("output", "c2")
+    pic = png(60, 40)
+    reply = ask(b, history + result("c1", "Saved to disk", pic))
+    assert sent()[-5:] == [("output", "c1", "Saved to disk"), ("picture", pic), ("reply",),
+                           ("output", "c3", live_brain.ENDS), ("reply",)]
+    assert [e[1] for e in sent() if e[0] == "output" and e[1] in ("c1", "c2")] == ["c2", "c1"]
+    assert reply.text == "Saved"
+
+
+def test_finish_cannot_hide_a_refused_action():
+    b = brain([[act(1, "click", app=1, title="Save"), act(2, "finish", answer="Saved")],
+               [act(3, "look", app=1)]])
+    reply = ask(b, [SYSTEM, {"role": "user", "content": "Save the file"}])
+    assert ("output", "c1", live_brain.NO_TARGET) in sent()
+    assert not reply.text and reply.calls[0]["id"] == "c3"
+
+
 def test_after_finish_a_follow_up_answers_the_finish_call_first():
     b = brain([[act(1, "finish", answer="Done")], [act(2, "apps")]])
     history = [SYSTEM, {"role": "user", "content": "Task"}]
