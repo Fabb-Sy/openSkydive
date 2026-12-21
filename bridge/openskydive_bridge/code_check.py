@@ -20,13 +20,15 @@ is parsed once, and three checks read that one tree:
   pattern's attributes, a metaclass, ``str.format`` fields), so syntax is allowed only when it is listed.
 - ``code_loop``'s loop check: code that clicks in a loop that reads the screen.
 
-Code that does not parse is left to the driver, which answers it itself.
+Work alongside also requires a single recognised background operation before any of these checks.
+Only outside that mode is code that does not parse left to the driver to answer.
 """
 
 import ast
 import string
 from dataclasses import dataclass
 
+from . import alongside
 from .code_loop import loop_refusal, repeat_refusal, tree_clicks_repeatedly, tree_watches_and_clicks
 
 # Tools of their own that a model wrote as methods inside computer_use code (desktop 12-18:
@@ -619,7 +621,9 @@ def check(code: str, offers_watch: bool = False, known: dict[str, str] | None = 
     try:
         tree = ast.parse(code or "")
     except (SyntaxError, ValueError):
-        return None  # the driver answers unreadable code itself
+        return alongside.HANDOFF if alongside.enabled() else None
+    if alongside.enabled() and not alongside.allowed(tree, code):
+        return alongside.HANDOFF
     note = own_tool_note(tree) or outside_note(tree, known)
     if note is None and tree_watches_and_clicks(tree):
         note = loop_refusal(offers_watch)

@@ -12,6 +12,7 @@ const DEFAULTS: Settings = {
   confirmRisky: true,
   confirmAll: false,
   pauseOnInput: true,
+  workAlongside: false,
   privateMode: false,
   privateApp: null,
   keepHistory: true,
@@ -38,8 +39,8 @@ class FakeApi implements SettingsApi {
   async bindings() {
     return { ...defaultBindings("mac"), ...this.settings.shortcuts };
   }
-  platform() {
-    return "mac" as const;
+  platform(): "mac" | "windows" {
+    return "mac";
   }
   async history() {
     return this.entries;
@@ -673,6 +674,18 @@ describe("privacy and safety", () => {
     change(every, true);
     await flush();
     expect(api.saved.at(-1)).toMatchObject({ confirmAll: true });
+  });
+
+  it("offers work alongside only on Windows, separately from pausing on input", async () => {
+    await open("privacy");
+    expect(root.textContent).not.toContain("Work alongside me");
+    api.platform = () => "windows";
+    await open("privacy");
+    const alongside = byLabel<HTMLInputElement>("Work alongside me");
+    expect(alongside.checked).toBe(false);
+    change(alongside, true);
+    await flush();
+    expect(api.saved.at(-1)).toMatchObject({ workAlongside: true, pauseOnInput: true });
   });
 
   it("pauses for your own mouse and keyboard unless turned off", async () => {

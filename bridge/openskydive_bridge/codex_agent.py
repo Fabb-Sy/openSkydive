@@ -15,7 +15,7 @@ import json
 import logging
 from typing import Any, Awaitable, Callable, Mapping
 
-from . import codex_cli
+from . import alongside, codex_cli
 from .agent_port import Authorize, OnEvent
 from .driver import Desktop, Driver, Driving
 from .model_config import MODEL_VARIABLE, PROVIDER_VARIABLE
@@ -311,7 +311,7 @@ class CodexAgent:
             "isolatedDynamicTools": True,  # our two tools only: no shell, no MCP, none of Codex's own
             "environments": [],
             "dynamicTools": tools(_sdk_guide()),
-            "baseInstructions": INSTRUCTIONS,
+            "baseInstructions": INSTRUCTIONS + (alongside.PROMPT if alongside.enabled() else ""),
             "developerInstructions": DEVELOPER,
         }
         model = (self._env.get(MODEL_VARIABLE) or "").strip()

@@ -28,7 +28,7 @@ from typing import Any
 from .agent_choice import AGENT_VARIABLE, CHOICE, CLASSIC, DEFAULT_CHOICES, chosen  # noqa: F401 - used by __main__ and tests
 from .model_config import from_env
 from .voice_screen import LatestPicture
-from . import driver_patches, live_brain
+from . import alongside, driver_patches, live_brain
 from .confirmation import STEERED_NOTE
 from .openjiuwen_shapes import AgentFailed
 from .plan_runner import HELD, Held, PlanState, Reply
@@ -241,17 +241,22 @@ class JiuwenAgent(RealAgent):
         step = lambda name, arguments: toolkit.call(name, arguments)  # noqa: E731
         from .foreground import front_reader
 
-        local, local_prompt = local_tools(
-            self._env, call, self._gated, self._record_local, step=step, holds=self.holds, front=front_reader(),
-            look=self._looked, **self._agreement_hooks())
-        self._offers_watch = any(getattr(getattr(tool, "card", None), "name", None) == "watch_and_click"
-                                 for tool in local)
+        tools = list(toolkit.tools)
+        prompt = alongside.PROMPT
+        if not alongside.enabled():
+            # Plans and local tools can generate their own code outside the computer_use rail.
+            local, local_prompt = local_tools(
+                self._env, call, self._gated, self._record_local, step=step, holds=self.holds, front=front_reader(),
+                look=self._looked, **self._agreement_hooks())
+            self._offers_watch = any(getattr(getattr(tool, "card", None), "name", None) == "watch_and_click"
+                                     for tool in local)
+            tools.append(RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self, lambda: frames))
+            tools.extend(local)
+            prompt = PROMPT_SECTION + local_prompt
         options = {
             "card": card,
-            "tools": [*toolkit.tools,
-                      RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self, lambda: frames),
-                      *local],
-            "system_prompt": toolkit.system_prompt + PROMPT_SECTION + local_prompt,
+            "tools": tools,
+            "system_prompt": toolkit.system_prompt + prompt,
             "rails": self._rails(toolkit),
             "max_iterations": config.max_iterations,
             "context_engine_config": ContextEngineConfig(context_window_tokens=config.context_window),

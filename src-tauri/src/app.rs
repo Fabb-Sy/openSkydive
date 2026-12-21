@@ -122,6 +122,10 @@ fn invocation_for(settings: &Settings, dir: &std::path::Path, env_fake: bool, wi
     }
     let pause = if settings.pause_on_input { "1" } else { "0" };
     invocation.env.push(("OPENSKYDIVE_PAUSE_ON_INPUT".into(), pause.into()));
+    let alongside = if windows && settings.work_alongside { "1" } else { "0" };
+    invocation
+        .env
+        .push(("OPENSKYDIVE_WORK_ALONGSIDE".into(), alongside.into()));
     invocation.env.extend(crate::doctor::codex_path_env(settings.codex_path()));
     invocation.env.push(("PYTHONUNBUFFERED".into(), "1".into()));
     invocation
@@ -1509,6 +1513,20 @@ mod tests {
         assert!(!invocation.args.iter().any(|arg| arg == "--fake"), "{:?}", invocation.args);
         let from_env = invocation_for(&Settings::default(), std::path::Path::new("/bridge"), true, false);
         assert!(from_env.args.iter().any(|arg| arg == "--fake"));
+    }
+
+    #[test]
+    fn working_alongside_is_opt_in_on_windows() {
+        for (windows, enabled, expected) in [(true, false, "0"), (true, true, "1"), (false, true, "0")] {
+            let settings = Settings {
+                work_alongside: enabled,
+                ..Settings::default()
+            };
+            let invocation = invocation_for(&settings, std::path::Path::new("/bridge"), false, windows);
+            assert!(invocation
+                .env
+                .contains(&("OPENSKYDIVE_WORK_ALONGSIDE".into(), expected.into())));
+        }
     }
 
     #[test]

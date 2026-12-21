@@ -39,6 +39,7 @@ pub struct Settings {
     pub confirm_all: bool,
     /// Pause before a click or keystroke when you have just used the mouse or keyboard.
     pub pause_on_input: bool,
+    pub work_alongside: bool,
     /// Private mode: the agent sees and uses only `private_app`, and nothing is written to History.
     pub private_mode: bool,
     /// The app Private mode shares, as computer-use names it; none until the person picks one.
@@ -83,6 +84,7 @@ impl Default for Settings {
             confirm_risky: true,
             confirm_all: false,
             pause_on_input: true,
+            work_alongside: false,
             private_mode: false,
             private_app: None,
             keep_history: false,
@@ -107,6 +109,7 @@ impl Settings {
             || self.confirm_risky != after.confirm_risky
             || self.confirm_all != after.confirm_all
             || self.pause_on_input != after.pause_on_input
+            || self.work_alongside != after.work_alongside
             || self.shared_app() != after.shared_app()
             || self.codex_path() != after.codex_path()
     }
@@ -160,6 +163,7 @@ mod tests {
         assert!(!settings.confirm_all);
         assert_eq!(settings.default_view, View::Pill);
         assert!(settings.pause_on_input);
+        assert!(!settings.work_alongside);
     }
 
     #[test]
@@ -300,6 +304,10 @@ mod tests {
             },
             Settings {
                 confirm_all: true,
+                ..before.clone()
+            },
+            Settings {
+                work_alongside: true,
                 ..before.clone()
             },
             Settings {

@@ -178,7 +178,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     }
   };
 
-  type Switch = "confirmRisky" | "confirmAll" | "pauseOnInput" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
+  type Switch = "confirmRisky" | "confirmAll" | "pauseOnInput" | "workAlongside" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
   const toggle = (label: string, key: Switch, hint: string, where: HTMLElement) => {
     const input = el("input", { type: "checkbox" });
     input.checked = settings[key];
@@ -384,6 +384,12 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           "If you touch the mouse or keyboard just before the agent clicks or types, it pauses. Resume carries on.",
           into,
         ),
+        ...(api.platform() === "windows" ? [toggle(
+          "Work alongside me",
+          "workAlongside",
+          "The agent works in windows that are already open without using your mouse or keyboard, and asks before anything that needs them.",
+          into,
+        )] : []),
         ...privateModeRows({
           settings,
           running: () => api.runningApps(),

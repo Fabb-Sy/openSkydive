@@ -19,7 +19,7 @@ from .model_config import (
     checks_thinking_history,
     from_env,
 )
-from . import driver_patches
+from . import alongside, driver_patches
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, as_sent, read_call
 from .restart import Refresher
 
@@ -126,7 +126,7 @@ class RealAgent:
         # which makes it the only tool the authorize rail has to guard.
         # The agent's own wait for an idle desktop stays off: typing the task counts as input
         # to it, and nothing outside can end that wait. openSkydive pauses instead (hands_off.py).
-        return AgentConfig(pause_on_user_input=False, routing=RoutingConfig(enabled=False))
+        return alongside.configure(AgentConfig(pause_on_user_input=False, routing=RoutingConfig(enabled=False)))
 
     async def close(self) -> None:
         building = self._building
@@ -158,8 +158,14 @@ class RealAgent:
         except ModuleNotFoundError as error:
             raise AgentFailed(NOT_INSTALLED) from error
         driver_patches.require()
+        options = {}
+        if alongside.enabled():
+            from computer_use_agent.prompt import system_prompt
+
+            options["system_prompt"] = system_prompt(routing=False) + alongside.PROMPT
         agent = create_agent(
             self._model(settings),
+            **options,
             config=self._config(),
             # openJiuwen adds its own prompt sections in Chinese unless told otherwise.
             language="en",
