@@ -604,6 +604,8 @@ in Settings → Updates → *Check for updates*.
     `{workspace}.{region}.maas.aliyuncs.com` over WebSocket with `DASHSCOPE_API_KEY` in the Authorization header.
     Set `DASHSCOPE_WORKSPACE_ID` and `DASHSCOPE_REGION` (`cn-beijing` or `ap-southeast-1`) in the launch environment.
     The model is `qwen3.8-omni-flash-realtime`. DashScope transcribes speech and receives tool results.
+    If you speak over a Qwen reply, the bridge asks DashScope to cancel that reply as soon as speech is
+    detected. This signals the interruption even for a local pause. The pause words and audio stay on your Mac.
     Qwen receives the task state (idle or running) with each reply request. With `voice_screen` on (below), while a
     task runs, it also gets before a sentence a status line with the task's step count and the title of its last
     step (written by the task's model from what is on your screen, so it can name what is there). Prior session summaries stay local for Qwen. [Limits and pricing](docs/qwen-omni-live.md).

@@ -575,6 +575,9 @@ class LiveVoice:
         self._turn = turn = _Turn(self._turns, task_epoch=self._task_epoch)
         self._emit(Event("voice_cut"))
         turn.held = self._hands.soft_hold()  # first, before anything is connected or sent
+        interrupt = getattr(self._backend, "interrupt_playback", None)
+        if interrupt is not None:
+            interrupt()  # no new audio or pictures until the local command check has finished
         turn.started = self._speech_started
         self._take_picture(turn)
         spotter = self._ready_spotter()

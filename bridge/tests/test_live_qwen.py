@@ -1,4 +1,5 @@
 """Offline checks for Qwen manual turns and the workspace boundary."""
+import asyncio
 import json
 import pytest
 
@@ -188,7 +189,6 @@ async def test_task_state_is_sampled_for_each_reply_even_after_cancel():
 
 
 async def test_running_at_open_and_tools_before_audio(monkeypatch):
-    import asyncio
     from openskydive_bridge.live_port import INSTRUCTIONS, TOOLS
 
     class Peer(Sink):
@@ -231,8 +231,6 @@ async def test_running_at_open_and_tools_before_audio(monkeypatch):
 
 
 async def test_slow_provider_cannot_delay_local_privacy_shutdown():
-    import asyncio
-
     class SlowPeer:
         def __init__(self):
             self.transport = self
@@ -254,6 +252,83 @@ class Offline(QwenLive):
     async def open(self, instructions, tools, on_event):
         self.emit = on_event
         self.ws = Sink()
+
+
+@pytest.mark.parametrize("failure", ["blocked", "disconnected"])
+async def test_local_pause_cuts_qwen_at_onset_even_when_cancel_cannot_finish(failure):
+    from .test_live_voice import App, SLOW, Steerable
+    from .test_local_words import FakeSpotter
+
+    cancelling = asyncio.Event()
+    closed = asyncio.Event()
+
+    class InterruptedPeer(Sink):
+        async def send(self, raw):
+            await super().send(raw)
+            if self.sent[-1]["type"] == "response.cancel":
+                cancelling.set()
+                try:
+                    if failure == "disconnected":
+                        raise ConnectionError("offline")
+                    await asyncio.Future()
+                finally:
+                    closed.set()
+
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    spotter = FakeSpotter("说一下当前进度")
+    app = App(agent, spotter=spotter)
+    q = Offline({"DASHSCOPE_REGION": "cn-beijing"})
+    app.live.providers = {"qwen": lambda: q}
+    try:
+        await app.voice_on(voice_provider="qwen")
+        await app.start()
+        await app.speak()
+        await q.receive(dict(type="input_audio_buffer.committed", item_id="a"))
+        await q.receive(dict(type="response.created", response=dict(id="old")))
+        audio = dict(type="response.audio.delta", response_id="old", delta="AQA=")
+        await q.receive(audio)
+        assert len(app.of("voice_audio")) == 1
+        q.ws = sink = InterruptedPeer()
+        spotter.final = spotter.partial = "停一下"
+        cuts = len(app.of("voice_cut"))
+        await asyncio.wait_for(app.live.speech_start(), 0.5)
+        assert app.session._arbiter.paused and len(app.of("voice_cut")) > cuts
+        await asyncio.wait_for(cancelling.wait(), 0.5)
+        if failure == "blocked":
+            assert not closed.is_set()
+        else:
+            assert q.ws is None
+        await q.receive(audio)
+        await q.receive(dict(type="response.function_call_arguments.done", response_id="old",
+                             name="resume", call_id="late", arguments="{}"))
+        await app.live.audio(bytes(640))
+        await app.live.speech_end()
+        assert app.session._arbiter.holder == "voice"
+        assert len(app.of("voice_audio")) == 1
+        assert [m["type"] for m in sink.sent] == ["response.cancel"]
+        await app.send("set_live_voice", on=False)
+        assert closed.is_set() and not q.pending
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("finished", [False, True])
+async def test_early_cut_never_cancels_the_next_utterance(finished):
+    q, sink = backend()
+    await q.speech_start()
+    await q.audio(bytes(640))
+    await q.speech_end()
+    await q.receive(dict(type="response.created", response=dict(id="old")))
+    await q.receive(dict(type="response.audio.delta", response_id="old", delta="AQA="))
+    q.interrupt_playback()
+    q.interrupt_playback()
+    if finished:
+        # The reply ended before the background cancel got a chance to send.
+        await q.receive(dict(type="response.done", response=dict(id="old")))
+    await q.speech_start()
+    await q.audio(bytes(640))
+    assert sink.sent[-1]["type"] == "input_audio_buffer.append"
+    assert sum(m["type"] == "response.cancel" for m in sink.sent) == (0 if finished else 1)
 
 
 @pytest.mark.parametrize("transcript_first", [False, True])

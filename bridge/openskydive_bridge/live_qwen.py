@@ -57,6 +57,7 @@ class Reply:
     response: str = ""
     continue_after: bool = False
     transcript: str | None = None
+    audio_started: bool = False
 
 
 class QwenLive:
@@ -73,6 +74,7 @@ class QwenLive:
         self._tools = ()
         self._configured = None
         self.ws = self.reader = self.emit = None
+        self._cancelling = None
         self.pending = deque()
         self.speaking = self.has_audio = False
         self.sent_frame = False
@@ -169,6 +171,7 @@ class QwenLive:
                 await self._continue()
         elif turn.response and event.get("response_id") == turn.response and not turn.interrupted:
             if kind == "response.audio.delta":
+                turn.audio_started = True
                 await self.emit(LiveEvent("audio", data=base64.b64decode(event["delta"], validate=True)))
             elif kind in ("response.audio_transcript.delta", "response.text.delta"):
                 await self.emit(LiveEvent("said", text=event["delta"]))
@@ -177,8 +180,33 @@ class QwenLive:
                 if isinstance(args, dict):
                     await self.emit(LiveEvent("call", name=event["name"], call_id=event["call_id"], args=args))
 
+    def interrupt_playback(self):
+        """Stop an audible reply at local speech onset, even if the new words stay on the device."""
+        turn = self.pending[-1] if self.pending else None
+        if turn is None or not turn.audio_started or turn.interrupted:
+            return
+        turn.interrupted = True  # suppress late audio and calls immediately, keep response.done for usage
+        self._cancelling = asyncio.create_task(self._cancel_playback(turn))
+
+    async def _cancel_playback(self, turn):
+        # response.cancel has no target ID. The old reply may have ended before this task ran.
+        if not self.pending or self.pending[0] is not turn:
+            return
+        try:
+            async with asyncio.timeout(0.25):
+                await self._send("response.cancel")
+        except Exception as error:
+            if self.emit:
+                await self.emit(LiveEvent("closed", reason=type(error).__name__))
+
     async def speech_start(self):
-        if self.pending:
+        # Only the handoff to the cloud waits for the cancel write. Local commands never wait for it.
+        if self._cancelling is not None:
+            await asyncio.wait({self._cancelling})
+            self._cancelling = None
+            if self.ws is None:
+                raise ConnectionError("voice connection closed")
+        if self.pending and not self.pending[-1].interrupted:
             self.pending[-1].interrupted = True
             await self._send("response.cancel")
         await self._refresh_state()
@@ -308,6 +336,10 @@ class QwenLive:
         self.emit = None
         self.speaking = self.has_audio = False
         self.pending.clear()
+        cancelling, self._cancelling = self._cancelling, None
+        if cancelling is not None and cancelling is not asyncio.current_task():
+            cancelling.cancel()
+            await asyncio.gather(cancelling, return_exceptions=True)
         if self.reader and self.reader is not asyncio.current_task():
             self.reader.cancel()
             await asyncio.gather(self.reader, return_exceptions=True)
