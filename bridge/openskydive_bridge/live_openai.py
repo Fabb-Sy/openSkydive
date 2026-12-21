@@ -60,16 +60,15 @@ class GPTLive:
     async def open(self, instructions, tools, on_event):
         """One peer per preview. Never pass the task agent's instructions, tools or history."""
         from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
-        from .live_rtc import Microphone, Screen
+        from .live_rtc import create_tracks
 
         self._emit = on_event
         self._ready = asyncio.Event()
         self._ended = asyncio.Event()
         peer = self._peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
-        self._mic = Microphone()
+        self._mic, self._screen = create_tracks(video=self.video)
         peer.addTrack(self._mic)
-        if self.video:
-            self._screen = Screen()
+        if self._screen is not None:
             peer.addTransceiver(self._screen, direction="sendonly")
         self._channel = peer.createDataChannel("oai-events")
         self._channel.on("message", self._message)

@@ -28,6 +28,9 @@ export interface VoiceInfo {
 
 export const VOICE_UNAVAILABLE = "Voice is not available here";
 
+/** GPT-Live is conversation only. Stop local task dictation as soon as the user requests it. */
+export const blocksDictation = (voice: OverlayState["liveVoice"]): boolean => voice.on || voice.opening === "gpt-live";
+
 export interface VoiceSink {
   heard(text: string): void;
   submit(text: string): void;
@@ -59,7 +62,7 @@ export const heldNote = (text: string): string =>
  * task: then it stays in the entry, with a note, for the person to run or change.
  */
 export class VoiceLink {
-  private listening = false;
+  private session: symbol | null = null;
   private heldText: string | null = null;
 
   constructor(
@@ -77,22 +80,23 @@ export class VoiceLink {
   }
 
   update(state: OverlayState): void {
-    const wanted = !state.liveVoice.on && this.source.available && state.phase === "prompt" && state.micOn;
-    if (wanted === this.listening) return;
-    this.listening = wanted;
+    const wanted = !blocksDictation(state.liveVoice) && this.source.available && state.phase === "prompt" && state.micOn;
+    if (wanted === (this.session !== null)) return;
+    // A final result can arrive after stop(), even after cancelling the preview restarted dictation.
+    const session = wanted ? Symbol() : null;
+    this.session = session;
     this.heldText = null;
-    if (wanted) {
+    if (session !== null) {
       this.source.start(
-        (text, final) => this.onText(text, final),
-        // `listening` stays set: no new start until the prompt closes or the mic is turned off and on, so a
+        (text, final) => { if (this.session === session) this.onText(text, final); },
+        // The session stays set: no new start until the prompt closes or the mic is turned off and on, so a
         // passing stop is tried again when the person asks, not in a loop. A lasting one makes the source unavailable.
-        (reason) => this.sink.ended?.(reason),
+        (reason) => { if (this.session === session) this.sink.ended?.(reason); },
       );
     } else this.source.stop();
   }
 
   private onText(text: string, final: boolean): void {
-    if (!this.listening) return;
     this.heldText = null;
     if (!final) return this.sink.heard(text);
     const said = text.trim();

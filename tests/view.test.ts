@@ -2022,6 +2022,18 @@ describe("cloud voice picture switches", () => {
     expect(button("Cloud voice").disabled).toBe(true);
   });
 
+  it("disables local dictation while GPT-Live opens and keeps typed tasks available", () => {
+    show(state([{ type: "ui/open" }, { type: "ui/openingVoice", provider: "gpt-live" }]));
+    expect(button("Microphone").disabled).toBe(true);
+    expect(button("Microphone").getAttribute("aria-pressed")).toBe("false");
+    const input = box("input");
+    expect(input.placeholder).toContain("Wait for GPT-Live");
+    expect(input.disabled).toBe(false);
+    input.value = "Open Notes";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(intents).toEqual([{ type: "submit", text: "Open Notes" }]);
+  });
+
   it.each(["close", "private"])("clears GPT-Live permissions on %s even with the panel hidden", (how) => {
     const open = state([{ type: "ui/open" }]);
     show(open);

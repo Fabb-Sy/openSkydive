@@ -5,7 +5,7 @@ import { tooShortToRun, VoiceLink, type SpeechSource } from "../src/ui/voice";
 class FakeSpeech implements SpeechSource {
   listening = false;
   starts = 0;
-  private onText: ((text: string, final: boolean) => void) | null = null;
+  onText: ((text: string, final: boolean) => void) | null = null;
   readonly available: boolean;
   constructor(available = true) {
     this.available = available;
@@ -53,6 +53,30 @@ describe("VoiceLink", () => {
     voice.update({ ...prompt, liveVoice: { ...prompt.liveVoice, on: true } });
     expect(source.listening).toBe(false);
     voice.update(prompt);
+    expect(source.listening).toBe(true);
+  });
+
+  it("stops local dictation before GPT-Live acknowledges the request and ignores late transcripts", () => {
+    const { source, voice, submitted, heard } = link();
+    voice.update(prompt);
+    const delayed = source.onText!;
+    const opening = reduce(prompt, { type: "ui/openingVoice", provider: "gpt-live" });
+    voice.update(opening);
+    delayed("Open Mail", true);
+    expect(submitted).toEqual([]);
+    expect(source.listening).toBe(false);
+    voice.update(reduce(opening, { type: "ui/openingVoice", provider: null }));
+    delayed("Old draft", false);
+    delayed("Delete the draft", true);
+    source.say("Open Notes", true);
+    expect(heard).toEqual([]);
+    expect(submitted).toEqual(["Open Notes"]);
+  });
+
+  it.each(["gemini", "qwen"] as const)("keeps local dictation until %s confirms", (provider) => {
+    const { source, voice } = link();
+    voice.update(prompt);
+    voice.update(reduce(prompt, { type: "ui/openingVoice", provider }));
     expect(source.listening).toBe(true);
   });
 

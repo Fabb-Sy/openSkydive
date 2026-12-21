@@ -18,7 +18,7 @@ import {
 import type { Intent } from "../core/intent";
 import { isPreviewDataUrl, type Mode } from "../core/protocol";
 import { NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts";
-import { VOICE_UNAVAILABLE, type VoiceInfo } from "./voice";
+import { blocksDictation, VOICE_UNAVAILABLE, type VoiceInfo } from "./voice";
 
 export type { Intent };
 
@@ -1028,16 +1028,18 @@ class Panel {
     // What was typed went out as the request: clear it once the task runs.
     if (TAKES_REQUEST.includes(this.phase) && !takes) this.input.value = "";
     this.updateSteering(state);
-    const voice = this.voice.available && !state.liveVoice.on;
+    const cloud = blocksDictation(state.liveVoice);
+    const voice = this.voice.available && !cloud;
     const listening = state.liveVoice.provider !== "gpt-live" ? "Speak or type. Speak over a reply to interrupt."
       : state.liveVoice.connected ? "Talk to GPT-Live. Type to control the desktop." : "Wait for GPT-Live to connect";
-    setAttr(this.input, "placeholder", state.liveVoice.on ? (state.liveVoice.listening ? listening : "Wait for the microphone or type") : placeholder(state, voice));
+    const waiting = state.liveVoice.opening === "gpt-live" ? "Wait for GPT-Live to connect or type" : "Wait for the microphone or type";
+    setAttr(this.input, "placeholder", cloud ? (state.liveVoice.listening ? listening : waiting) : placeholder(state, voice));
     const typing = takes || steers;
     if (this.input.disabled === typing) this.input.disabled = !typing;
     if (this.run.disabled === typing) this.run.disabled = !typing;
     setText(this.run, steers ? "Change" : "Run");
     if (this.mic.disabled === voice) this.mic.disabled = !voice;
-    setAttr(this.mic, "title", state.liveVoice.on ? "Turn off Cloud voice to use local dictation" : voice ? null : (this.voice.reason ?? VOICE_UNAVAILABLE));
+    setAttr(this.mic, "title", cloud ? "Turn off Cloud voice to use local dictation" : voice ? null : (this.voice.reason ?? VOICE_UNAVAILABLE));
     setAttr(this.mic, "aria-pressed", String(voice && state.micOn));
     this.updateCloudVoice(state);
     // Listening that stopped on its own says why, where the person is looking; so does a spoken task held back

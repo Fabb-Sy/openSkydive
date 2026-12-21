@@ -73,6 +73,14 @@ def test_everything_in_place_without_ping_reports_no_problem_and_sends_nothing()
     assert probe(False, OPENROUTER, READY, never) == Probe(runtime=None, model=None, ping=None)
 
 
+def test_default_runtime_can_import_live_tracks_without_the_optional_webrtc_packages(monkeypatch):
+    module = "openskydive_bridge.live_rtc"
+    monkeypatch.delitem(sys.modules, module, raising=False)
+    for package in ("aiortc", "av"):
+        monkeypatch.setitem(sys.modules, package, None)
+    assert doctor.import_failures((module,), importlib.import_module) == {}
+
+
 def test_a_module_that_does_not_import_is_named() -> None:
     result = probe(False, OPENROUTER, missing("computer_use_native_tools.native"), never)
     assert result.runtime is not None and "computer_use_native_tools.native" in result.runtime
