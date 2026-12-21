@@ -585,9 +585,10 @@ in Settings → Updates → *Check for updates*.
   anywhere.
 - **Voice** on macOS is turned into text by the system speech recogniser on your Mac only. If your language
   cannot be recognised on the Mac, voice is off and nothing is sent. On Windows, with a Whisper model on your
-  computer ([local voice](docs/local-voice.md)), the bridge's Python turns it into text on your computer only: no
-  audio or text is sent or written to disk. Without the model it uses the webview's speech recognition, which may
-  send your audio to Microsoft; type instead to keep it local. On Linux, voice works
+  computer ([local voice](docs/local-voice.md)), Whisper transcribes audio locally. With the mic on, it keeps
+  listening during a task except while an approval is open. Spoken tasks and changes go to the selected agent
+  just like typed instructions. Audio stays on your computer. Without the model the webview's speech recognition
+  may send your audio to Microsoft. Type instead to keep it local. On Linux, voice works
   only where WebKitGTK has speech recognition.
 - **The Qwen brain** is off by default: only `OPENSKYDIVE_BRAIN=qwen-omni` in the bridge's launch environment turns
   it on, and it replaces the jiuwen agent's configured model for desktop tasks. Each action of a task then sends

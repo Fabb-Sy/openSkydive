@@ -203,7 +203,7 @@ export type UiAction =
   /** A new instruction for the task that runs, typed while it works. */
   | { type: "ui/steer"; text: string }
   | { type: "ui/stop" }
-  | { type: "ui/dismiss" }
+  | { type: "ui/dismiss"; newPrompt?: boolean }
   | { type: "ui/toggleMic" }
   | { type: "ui/openingVoice"; provider: VoiceProvider | null }
   /** Text put in the input box for the person to run: a spoken task that cloud voice did not run by itself. */
@@ -415,8 +415,9 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
     case "ui/steer":
       return steer(state, action.text);
     case "ui/stop":
-    case "ui/dismiss":
       return toIdle(state);
+    case "ui/dismiss":
+      return action.newPrompt ? reduceUi(toIdle(state), { type: "ui/open" }) : toIdle(state);
     case "ui/toggleMic":
       return { ...state, micOn: !state.micOn };
     case "ui/openingVoice":
@@ -558,7 +559,7 @@ export const HANDS_BUSY = "Clicking in the area: press Esc to stop (moving the m
 const ENDS_HANDS: readonly AgentEvent["type"][] = ["confirm", "failed", "done", "stopped", "paused"];
 
 /** True while the open question is shown, or paused on. */
-const asking = (state: OverlayState): boolean =>
+export const asking = (state: OverlayState): boolean =>
   state.phase === "confirm" || (state.phase === "paused" && state.resumeTo === "confirm");
 
 function reduceHands(state: OverlayState, event: Extract<AgentEvent, { type: "hands" }>): OverlayState {

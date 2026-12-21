@@ -1,7 +1,7 @@
 # Local voice on Windows
 
-On Windows the bar's microphone can turn speech into text with Whisper on your own computer. No audio and no text
-leave the computer and nothing is written to disk. Without a model, the bar falls back to the webview's speech
+Whisper turns speech into text on your Windows computer. Audio stays local. Spoken tasks and changes go to
+the selected agent just like typed instructions. Without a model, the bar falls back to the webview's speech
 recognition, which may send your audio to Microsoft.
 
 ## How it works
@@ -13,9 +13,13 @@ While the bar listens, the app runs `python -m openskydive_bridge.dictation` wit
 2. finds each sentence with the local speech detector (`speech_detect.FloorDetector`; a pause of 0.8 s ends one);
 3. turns each sentence into text with Whisper, run by `sherpa-onnx` on the CPU;
 4. drops what Whisper makes up from silence ("Terima kasih telah menonton", "Thank you") and sounds shorter than
-   0.35 s, and hands each sentence to the bar, which runs it as a task as it does typed text.
+   0.35 s, and hands each sentence to the bar.
 
-Closing the bar or turning the mic off ends the process and releases the microphone.
+With the mic on, Whisper keeps listening during a task. Say a change to steer the current task, or say
+“stop”, “berhenti”, “stop dulu”, “batal” or “cancel” on its own to stop. The microphone turns off while an
+approval is open. Use the controls to answer a question or resume a paused task.
+
+Closing the bar, finishing the task or turning the mic off releases the microphone.
 
 ## Set it up
 

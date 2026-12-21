@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseEvent, type AgentCommand, type AgentEvent } from "../src/core/protocol";
 import type { OverlayState, Sharing } from "../src/core/overlayState";
 import type { AgentTransport, EventListener } from "../src/transport/transport";
+import { createView } from "../src/ui/view";
+import { NO_KEY_LABELS } from "../src/core/shortcuts";
 import { Controller } from "../src/ui/controller";
 
 class RecordingTransport implements AgentTransport {
@@ -58,6 +60,28 @@ describe("Controller", () => {
     controller.handle({ type: "openPane", pane: "history" });
     expect(opened).toEqual(["history"]);
     expect(shown).toHaveLength(before);
+  });
+
+  it("starts a fresh task on Enter after Dismiss without toggling the island", () => {
+    const root = document.body.appendChild(document.createElement("main"));
+    const render = createView(root, (intent) => controller.handle(intent), () => NO_KEY_LABELS, false);
+    let id = 0;
+    controller.dispose();
+    controller = new Controller({ transport, render, clock: () => now, newTaskId: () => "t" + ++id, openPane: () => {} });
+    controller.toggle();
+    const first = root.querySelector("input")!;
+    first.value = "Export this report";
+    first.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    transport.deliver({ type: "done", task: "t1", summary: "Exported", steps: 1 });
+    root.querySelector<HTMLButtonElement>('[aria-label="Dismiss"]')!.click();
+    const input = root.querySelector("input");
+    expect(input).toBeInstanceOf(HTMLInputElement);
+    expect(document.activeElement).toBe(input);
+    expect(input!.value).toBe("");
+    input!.value = "Open Notes";
+    input!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open Notes", task: "t2" });
+    root.remove();
   });
 
   it("renders the idle state at once", () => {

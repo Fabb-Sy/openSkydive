@@ -580,7 +580,7 @@ class Pill {
   private readonly buttons: ButtonRow;
   private readonly cloud: HTMLElement;
 
-  constructor(emit: Emit) {
+  constructor(emit: Emit, private readonly voice: VoiceInfo) {
     this.cloud = el("span", { class: "cloud-badge", "data-part": "cloud-badge", role: "status" }, [CLOUD_ON]);
     this.dot = el("span", { class: "dot" });
     this.title = el("span", { class: "title", "data-part": "title" });
@@ -598,8 +598,9 @@ class Pill {
     const badge = state.liveVoice.provider === "gpt-live" ? "OpenAI · live mic" : CLOUD_ON;
     setText(this.cloud, state.liveVoice.listening ? badge : "Starting voice…");
     setShown(this.cloud, state.liveVoice.on || state.liveVoice.opening === "gpt-live");
-    setShown(this.dot, isRunning(state.phase) || state.liveVoice.listening);
-    setAttr(this.dot, "title", state.liveVoice.listening ? "Microphone on" : "Screen in use");
+    const mic = this.voice.listening || state.liveVoice.listening;
+    setShown(this.dot, isRunning(state.phase) || mic);
+    setAttr(this.dot, "title", mic ? "Microphone on" : "Screen in use");
     setText(this.title, line.title);
     setAttr(this.title, "title", state.phase === "done" ? state.message : line.title);
     this.tag.update(line.tag);
@@ -756,7 +757,7 @@ class Panel {
   }
 
   update(state: OverlayState, labels: KeyLabels): void {
-    const mic = state.phase === "prompt" && this.voice.available && state.micOn && !this.voice.stopped;
+    const mic = this.voice.listening ?? (state.phase === "prompt" && this.voice.available && state.micOn && !this.voice.stopped);
     setShown(this.dot, mic || isRunning(state.phase) || state.liveVoice.listening);
     setAttr(this.dot, "title", mic || state.liveVoice.listening ? "Microphone on" : "Screen in use");
     setShown(this.collapse, asksWithPicture(state));
@@ -767,6 +768,8 @@ class Panel {
   }
 
   focus(): void {
+    // The pill may have shown the entire run while this input still held the previous task.
+    if (this.last?.phase === "prompt") this.input.value = this.last.draft;
     this.input.focus();
   }
 
@@ -973,6 +976,7 @@ export function createView(
   let focused = false;
 
   return (state) => {
+    const enteringPrompt = state.phase === "prompt" && root.dataset["phase"] !== "prompt";
     if (root.dataset["phase"] !== state.phase) root.dataset["phase"] = state.phase;
     if (state.phase === "idle") {
       if (root.firstChild !== null) root.replaceChildren();
@@ -984,9 +988,9 @@ export function createView(
       panel ??= new Panel(emit, info, seeing);
       if (root.firstChild !== panel.node) root.replaceChildren(panel.node);
       panel.update(state, keys());
-      if (state.focused && !focused) panel.focus();
+      if (state.focused && (!focused || enteringPrompt)) panel.focus();
     } else {
-      pill ??= new Pill(emit);
+      pill ??= new Pill(emit, info);
       if (root.firstChild !== pill.node) root.replaceChildren(pill.node);
       pill.update(state, keys());
       panel?.dropPreview();

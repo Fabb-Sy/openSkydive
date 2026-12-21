@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
-import { tooShortToRun, VoiceLink, type SpeechSource } from "../src/ui/voice";
+import { Controller } from "../src/ui/controller";
+import { createView } from "../src/ui/view";
+import { NO_KEY_LABELS } from "../src/core/shortcuts";
+import type { AgentCommand, AgentEvent } from "../src/core/protocol";
+import { speechSourceFor, tooShortToRun, VoiceLink, type SpeechSource } from "../src/ui/voice";
 
 class FakeSpeech implements SpeechSource {
   listening = false;
@@ -211,6 +215,91 @@ class FakeShell {
     this.handlers.get(event)?.(payload);
   }
 }
+
+describe("Windows local dictation during a task", () => {
+  async function running() {
+    const shell = new FakeShell();
+    const source = await speechSourceFor("windows", shell, "id");
+    const sent: AgentCommand[] = [];
+    let deliver!: (event: AgentEvent) => void;
+    const root = document.createElement("main");
+    const voice = new VoiceLink(source, {
+      heard: (text) => controller.hear(text),
+      submit: (text) => controller.handle({ type: "submit", text }),
+      stop: () => controller.handle({ type: "stop" }),
+    });
+    const show = createView(root, () => {}, () => NO_KEY_LABELS, voice);
+    const controller = new Controller({
+      transport: {
+        send: (command) => sent.push(command),
+        onEvent: (listen) => { deliver = listen; return () => {}; },
+      },
+      render: (state) => { voice.update(state); show(state); },
+      clock: () => 0,
+      newTaskId: () => "t1",
+      openPane: () => {},
+    });
+    controller.handle({ type: "open" });
+    controller.handle({ type: "submit", text: "Open Notes" });
+    const say = (text: string, final = true) => shell.emit("voice-text", { text, final });
+    return { shell, voice, root, controller, sent, deliver, say };
+  }
+
+  it("keeps the same listener and mic dot, steering only on a complete sentence", async () => {
+    const { shell, root, controller, sent, say, deliver } = await running();
+    try {
+      deliver({ type: "step", task: "t1", n: 1, title: "Writing", dry: false });
+      expect(shell.calls.map(([name]) => name)).toEqual(["voice_status", "voice_start"]);
+      expect(root.querySelector(".dot")?.getAttribute("title")).toBe("Microphone on");
+      controller.toggle();
+      expect(root.querySelector(".dot")?.getAttribute("title")).toBe("Microphone on");
+      say("stop", false);
+      expect(sent).toHaveLength(1);
+      say("jangan berhenti sebelum selesai");
+      expect(sent[1]).toMatchObject({ type: "follow_up", task: "t1", steer: true, text: "jangan berhenti sebelum selesai" });
+      deliver({ type: "done", task: "t1", summary: "Written", steps: 1 });
+      expect(shell.calls.at(-1)?.[0]).toBe("voice_stop");
+    } finally { controller.dispose(); }
+  });
+
+  it.each(["STOP!", "Berhenti.", "Stop,  dulu!", "batal", "Cancel?"])("stops on %s alone", async (word) => {
+    const { controller, sent, say, voice } = await running();
+    try {
+      say(word);
+      expect(sent.slice(1)).toEqual([{ type: "stop", task: "t1" }]);
+      expect(voice.listening).toBe(false);
+    } finally { controller.dispose(); }
+  });
+
+  it("rejects late speech throughout an approval and only listens again after a manual answer", async () => {
+    const { shell, controller, sent, deliver, say, voice } = await running();
+    try {
+      const pending = shell.handlers.get("voice-text")!;
+      deliver({ type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send" });
+      expect(voice.listening).toBe(false);
+      say("Yes");
+      deliver({ type: "paused", task: "t1", reason: "Paused", resumable: true });
+      expect(voice.listening).toBe(false);
+      deliver({ type: "resumed", task: "t1" });
+      expect(voice.listening).toBe(false);
+      pending({ text: "stop", final: true });
+      expect(sent).toHaveLength(1);
+      controller.handle({ type: "answer", allow: false });
+      expect(voice.listening).toBe(true);
+      pending({ text: "stop", final: true });
+      expect(sent).toHaveLength(2);
+      controller.handle({ type: "toggleMic" });
+      expect(voice.listening).toBe(false);
+    } finally { controller.dispose(); }
+  });
+
+  it("keeps other recognizers prompt-only", () => {
+    const { voice, source } = link();
+    voice.update(prompt);
+    voice.update(reduce(prompt, { type: "ui/submit", task: "t1", text: "Open Notes", at: 0 }));
+    expect(source.listening).toBe(false);
+  });
+});
 
 describe("NativeSpeechSource", () => {
   it("asks the app to listen in the bar's language and passes on what it hears", async () => {

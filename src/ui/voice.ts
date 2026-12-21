@@ -1,8 +1,9 @@
-import type { OverlayState } from "../core/overlayState";
+import { asking, isRunning, type OverlayState } from "../core/overlayState";
 
 /** Something that turns speech into text. The bar does not care which engine it is. */
-export interface SpeechSource {
-  readonly available: boolean;
+export interface SpeechSource extends VoiceInfo {
+  /** Only local Whisper can stay on for instructions while the task runs. */
+  readonly duringTask?: boolean;
   /**
    * `ended` hears listening that stopped on its own, with why. A lasting stop leaves the source unavailable; after a
    * passing one it stays available, and the next `start` tries again.
@@ -19,6 +20,7 @@ export interface VoiceStopped {
 
 /** What the bar shows about voice: whether it works, why not, and why listening stopped on its own. */
 export interface VoiceInfo {
+  readonly listening?: boolean;
   readonly available: boolean;
   readonly reason?: string | null;
   readonly stopped?: string | null;
@@ -34,6 +36,7 @@ export const blocksDictation = (voice: OverlayState["liveVoice"]): boolean => vo
 export interface VoiceSink {
   heard(text: string): void;
   submit(text: string): void;
+  stop?(): void;
   /** A finished sentence too short to run as a task was put in the entry instead: draw the bar again. */
   held?(text: string): void;
   /** Listening stopped on its own: draw the bar again so it shows why. */
@@ -57,12 +60,12 @@ export function tooShortToRun(text: string): boolean {
 export const heldNote = (text: string): string =>
   `Heard \u201c${text}\u201d. That is short for a task: press Enter to run it, or say or type more.`;
 
-/**
- * Listens exactly while the prompt is open with the mic on; a finished sentence runs, unless it is too short to be a
- * task: then it stays in the entry, with a note, for the person to run or change.
- */
+const STOP_WORDS = new Set(["stop", "berhenti", "stop dulu", "batal", "cancel"]);
+
+/** The prompt takes new tasks. During a run local Whisper takes instructions, never approval answers. */
 export class VoiceLink {
   private session: symbol | null = null;
+  private running = false;
   private heldText: string | null = null;
 
   constructor(
@@ -74,13 +77,19 @@ export class VoiceLink {
     return this.source.available;
   }
 
+  get listening(): boolean {
+    return this.session !== null && this.available && !this.source.stopped;
+  }
+
   /** The note for a spoken task kept in the entry, or null. */
   get held(): string | null {
     return this.heldText === null ? null : heldNote(this.heldText);
   }
 
   update(state: OverlayState): void {
-    const wanted = !blocksDictation(state.liveVoice) && this.source.available && state.phase === "prompt" && state.micOn;
+    this.running = this.source.duringTask === true && isRunning(state.phase) && !asking(state);
+    if (this.running) this.heldText = null;
+    const wanted = !blocksDictation(state.liveVoice) && this.available && state.micOn && (state.phase === "prompt" || this.running);
     if (wanted === (this.session !== null)) return;
     // A final result can arrive after stop(), even after cancelling the preview restarted dictation.
     const session = wanted ? Symbol() : null;
@@ -98,9 +107,18 @@ export class VoiceLink {
 
   private onText(text: string, final: boolean): void {
     this.heldText = null;
-    if (!final) return this.sink.heard(text);
+    if (!final) {
+      if (!this.running) this.sink.heard(text);
+      return;
+    }
     const said = text.trim();
     if (said === "") return;
+    if (this.running) {
+      const words = said.toLowerCase().replace(/\p{P}+/gu, " ").trim().replace(/\s+/g, " ");
+      if (STOP_WORDS.has(words)) return this.sink.stop?.();
+      if (words) this.sink.submit(said);
+      return;
+    }
     if (!tooShortToRun(said)) return this.sink.submit(said);
     this.heldText = said;
     this.sink.heard(said);
@@ -183,7 +201,7 @@ export interface VoiceStatus {
 }
 
 /**
- * The app's own listener (macOS): the microphone and the system speech recogniser, on this Mac only.
+ * The app's own listener: macOS speech recognition or local Whisper on Windows.
  * WKWebView's speech recognition gives no text inside the app, so on macOS this replaces `WebSpeechSource`.
  */
 export class NativeSpeechSource implements SpeechSource, VoiceInfo {
@@ -194,6 +212,7 @@ export class NativeSpeechSource implements SpeechSource, VoiceInfo {
     private readonly shell: VoiceShell,
     private status: VoiceStatus,
     private readonly locale: string,
+    readonly duringTask = false,
   ) {}
 
   get available(): boolean {
@@ -253,5 +272,5 @@ export async function speechSourceFor(platform: string, shell: VoiceShell | null
     status = { available: false, reason: String(error) };
   }
   if (platform === "windows" && !status.available) return new WebSpeechSource();
-  return new NativeSpeechSource(shell, status, locale);
+  return new NativeSpeechSource(shell, status, locale, platform === "windows");
 }

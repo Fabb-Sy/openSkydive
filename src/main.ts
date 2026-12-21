@@ -44,6 +44,9 @@ async function startBar(): Promise<void> {
     (intent) => controller?.handle(intent),
     () => keys.labels(),
     {
+      get listening() {
+        return voice?.listening ?? false;
+      },
       get available() {
         return speech.available;
       },
@@ -64,13 +67,14 @@ async function startBar(): Promise<void> {
   voice = new VoiceLink(speech, {
     heard: (text) => controller?.hear(text),
     submit: (text) => controller?.handle({ type: "submit", text }),
+    stop: () => controller?.handle({ type: "stop" }),
     held: redraw,
     ended: redraw,
   });
   const render = (state: OverlayState): void => {
+    voice.update(state);
     show(state);
     sync(state);
-    voice.update(state);
   };
   controller = new Controller({
     transport,

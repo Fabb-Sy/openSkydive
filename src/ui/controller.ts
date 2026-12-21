@@ -104,7 +104,7 @@ export class Controller {
         if (intent.chosen.sharing.kind !== "all") this.closeVoice();
         return;
       case "dismiss":
-        return this.apply({ type: "ui/dismiss" });
+        return this.apply({ type: "ui/dismiss", newPrompt: this.state.phase === "done" || this.state.phase === "failed" });
       case "retry":
         return this.retry();
       case "openPane":
