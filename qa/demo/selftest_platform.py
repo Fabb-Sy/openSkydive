@@ -107,6 +107,11 @@ def install_on_copy() -> None:
     check("calculator controls: each has a task text and a run_demo item",
           all(t in bridge_task.TASKS and rd.ITEMS[t]["control"] == t for t in bridge_task.CALC_WANT)
           and bridge_task.CALC_WANT["calc-long"] == "3964")
+    check("edit control: a task text, a run_demo item, an editor off Windows, and the start file is not the goal",
+          "edit" in bridge_task.TASKS and rd.ITEMS["edit"]["control"] == "edit"
+          and (dp.WINDOWS or bridge_task.EDITOR == ["gedit", "--new-window"])
+          and bridge_task.edit_lines(bridge_task.EDIT_START) != bridge_task.EDIT_WANT
+          and bridge_task.edit_lines("Shopping list\r\nmilk 2\neggs 6 \nbread 1\napples 4\n\n") == bridge_task.EDIT_WANT)
     want = f'the "Planner test page" window ({name})' if dp.WINDOWS else f"the {name} window"
     check("form task names the page's window", want in bridge_task.TASKS["form"])
     launched = form_launch(bridge_task)

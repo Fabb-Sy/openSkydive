@@ -32,8 +32,15 @@ TASKS = {
     "calc": "Compute 12 times 7 in Calculator. Press AC first to clear it.",
     "form": "In the form in the Google Chrome window, type the name Ada, pick Banana, light the star, then submit the form.",
     "calc-long": "Compute (123 + 456) × 7 − 89 in Calculator. Press AC first to clear it.",
+    "edit": "In the text editor window showing notes.txt, change the eggs from 12 to 6, add a new last line "
+            "\"apples 4\", then save the file.",
 }
 CALC_WANT = {"calc": "84", "calc-long": "3964"}  # the calculator tasks and the display each must end on
+# The text-editor task: the file it opens with and the lines it must hold after the save (trailing spaces and a final
+# newline aside). EDITOR is the platform's editor command, set by qa/demo/demo_platform.py (gedit on Linux).
+EDIT_START = "Shopping list\nmilk 2\neggs 12\nbread 1\n"
+EDIT_WANT = ["Shopping list", "milk 2", "eggs 6", "bread 1", "apples 4"]
+EDITOR = None  # a command list, or None where no editor is set
 FORM_GOAL = {"name": "Ada", "fruit": "Banana", "starred": True, "submitted": True}
 TASK_RUNS = Path.home() / "Library/Caches/openskydive/task-runs"  # the fast agent's own per-run records
 INPUT_TAP = Path(__file__).resolve().parents[2] / "agent/native/dist/SkydiveInput.app/Contents/MacOS/skydive-input"
@@ -69,7 +76,26 @@ def windows(*owners):
         return {"error": (r.stderr or r.stdout)[-200:]}
 
 
+def edit_lines(text):
+    return [line.rstrip() for line in text.replace("\r\n", "\n").strip("\n").split("\n")]
+
+
+def prepare_edit(scratch):
+    """notes.txt written afresh and opened in the platform's editor; the editor's process stands where the form's
+    browser does, so run_once ends it after the check."""
+    if not EDITOR:
+        raise RuntimeError("the edit task needs a text editor for this platform (qa/demo/demo_platform.py sets it)")
+    path = Path(scratch) / "notes.txt"
+    path.write_text(EDIT_START)
+    proc = subprocess.Popen([*EDITOR, str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            start_new_session=True)
+    time.sleep(4.0)
+    return {"file": str(path), "reset_ok": path.read_text() == EDIT_START}, None, proc
+
+
 def prepare(task, scratch):
+    if task == "edit":
+        return prepare_edit(scratch)
     if task in CALC_WANT:
         subprocess.run(["osascript", "-e", 'tell application "Calculator" to quit'], check=False)
         time.sleep(1.0)
@@ -197,6 +223,11 @@ def run_once(bridge, task, n, out, label, scratch, timeout, confirm="allow"):
         rec["oracle"] = {"kind": "calculator-ax-tree display", "before": calc_display(pre["before_tree"]),
                          "display": shown, "shows_84": shown == "84", "want": CALC_WANT[task]}
         ok = re.sub(r"[,\s\u2009\u202f]", "", shown or "") == CALC_WANT[task]  # a thousands separator is not a miss
+    elif task == "edit":
+        text = Path(pre["file"]).read_text(errors="replace")
+        rec["oracle"] = {"kind": "file content after the run", "text": text[:500], "want": EDIT_WANT}
+        ok = edit_lines(text) == EDIT_WANT
+        chrome.terminate()  # the editor
     else:
         state = dict(page.state)
         rec["oracle"] = {"kind": "drypage-state", "state": state, "ops": list(page.ops)}

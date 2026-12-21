@@ -101,6 +101,8 @@ ITEMS = {
     # A longer expression in the same calculator: brackets, three operators, a four-digit result.
     "calc-long": dict(control="calc-long", role="control", timeout=240),
     "form": dict(control="form", role="control", timeout=180),
+    # A real text editor (gedit on Linux): change a line, add one, save; checked by the file's content.
+    "edit": dict(control="edit", role="control", timeout=240),
 }
 MODULE = {"export.html": "export", "whiteboard.html": "whiteboard", "inbox.html": "inbox", "grid.html": "grid",
           "counter.html": "counter"}
@@ -330,7 +332,7 @@ def run_real_worker(a) -> None:
     out = Path(a.out)
     scratch = tempfile.mkdtemp(prefix="qa-demo-")
     label = a.agent
-    if os.getenv("DEMO_PRIVATE_XVFB") and a.items not in ("calc", "calc-long"):
+    if os.getenv("DEMO_PRIVATE_XVFB") and a.items not in ("calc", "calc-long", "edit"):
         demo_platform.prepare_portal()
     bridge = bt.Bridge(out, label.replace("+", "-"), False, a.confirm)
     server = DemoServer(port=18438 if os.getenv("DEMO_PRIVATE_XVFB") else 0).start()
