@@ -77,3 +77,28 @@ def test_without_a_model_it_says_why_and_stops():
     said = []
     assert dictation.listen({}, "id-ID", said.append) == 1
     assert said == [{"ended": dictation.NO_MODEL, "kind": "lasting"}]
+
+
+def test_recordings_stand_in_for_the_microphone(tmp_path, monkeypatch):
+    import sys
+    import time
+    import types
+    import wave
+
+    path = tmp_path / "said.wav"
+    with wave.open(str(path), "wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(RATE)
+        audio.writeframes(tone(0.8))
+    for name in ("small-encoder.int8.onnx", "small-decoder.int8.onnx", "small-tokens.txt"):
+        (tmp_path / name).write_bytes(b"")
+    monkeypatch.setitem(sys.modules, "sounddevice", types.ModuleType("sounddevice"))  # never opened
+    monkeypatch.setattr(dictation, "whisper", lambda model, language: lambda pcm: f"heard {len(pcm) // 32000} s")
+    said = []
+    # The app closes the input after a while: here four seconds, time for one second of silence and the tone.
+    monkeypatch.setattr(dictation, "_until_stdin_closes", lambda done: (time.sleep(4), done.set()))
+    env = {dictation.MODEL_VARIABLE: str(tmp_path), dictation.WAV_VARIABLE: str(path)}
+    assert dictation.listen(env, "id-ID", said.append) == 0
+    assert said[0] == {"ready": True}
+    assert said[1]["text"].startswith("heard ")

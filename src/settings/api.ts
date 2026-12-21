@@ -8,6 +8,8 @@ export type Appearance = "pill" | "popover" | "mascot";
 export interface Settings {
   model: ModelRef;
   codexPath: string | null;
+  /** The language the microphone listens for ("id", "en-US"); null follows the system's. */
+  dictationLanguage: string | null;
   appearance: Appearance;
   /** Where a task goes once it is sent: the steady pill, or the full panel. */
   defaultView: View;

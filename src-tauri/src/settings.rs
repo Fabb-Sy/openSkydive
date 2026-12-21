@@ -53,6 +53,8 @@ pub struct Settings {
     pub check_updates: bool,
     /// The codex executable the Codex CLI provider runs; none finds it by itself (PATH, then the Codex app).
     pub codex_path: Option<String>,
+    /// The language the bar's microphone listens for ("id", "en-US"); none follows the system's.
+    pub dictation_language: Option<String>,
 }
 
 pub trait SettingsStore: Send + Sync {
@@ -91,6 +93,7 @@ impl Default for Settings {
             show_shortcut_hints: true,
             check_updates: true,
             codex_path: None,
+            dictation_language: None,
         }
     }
 }
@@ -248,6 +251,18 @@ mod tests {
         assert_eq!(serde_json::to_value(&named).unwrap()["codexPath"], "  C:\\Tools\\codex.exe ");
         let blank = Settings { codex_path: Some("   ".into()), ..loaded.clone() };
         assert_eq!(blank.codex_path(), None);
+    }
+
+    #[test]
+    fn the_dictation_language_is_none_in_an_older_file_and_kept_when_named() {
+        let (_dir, store) = store();
+        store.save(&Settings::default()).unwrap();
+        fs::write(&store.path, r#"{"appearance":"pill"}"#).unwrap();
+        assert_eq!(store.load().dictation_language, None);
+        let named = Settings { dictation_language: Some("id".into()), ..Settings::default() };
+        store.save(&named).unwrap();
+        assert_eq!(store.load().dictation_language.as_deref(), Some("id"));
+        assert_eq!(serde_json::to_value(&named).unwrap()["dictationLanguage"], "id");
     }
 
     #[test]
