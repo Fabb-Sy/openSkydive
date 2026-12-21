@@ -6,6 +6,7 @@ import { createSettingsView, type SettingsView } from "../src/settings/settingsV
 const DEFAULTS: Settings = {
   model: { provider: "openrouter", model: "anthropic/claude-haiku-5.5" },
   codexPath: null,
+  dictationLanguage: null,
   appearance: "pill",
   defaultView: "pill",
   micOn: true,

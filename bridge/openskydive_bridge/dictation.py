@@ -16,6 +16,7 @@ folder holding ``*-encoder*.onnx``, ``*-decoder*.onnx`` and ``*-tokens.txt`` (in
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import queue
@@ -29,6 +30,9 @@ from . import speech_detect
 
 MODEL_VARIABLE = "OPENSKYDIVE_WHISPER_DIR"
 LANGUAGE_VARIABLE = "OPENSKYDIVE_DICTATION_LANGUAGE"
+# For checks without a microphone: these WAV files (16 kHz mono 16-bit, separated by os.pathsep) are heard instead,
+# at the pace they were spoken, each after a second of silence. Never set by the app.
+WAV_VARIABLE = "OPENSKYDIVE_DICTATION_WAV"
 NO_MODEL = "Voice needs a Whisper model: set OPENSKYDIVE_WHISPER_DIR to its folder (see docs/local-voice.md)."
 NO_ENGINE = "Voice needs sherpa-onnx, numpy and sounddevice in the bridge (see docs/local-voice.md)."
 NO_MICROPHONE = "No microphone could be opened."
@@ -162,6 +166,34 @@ def _until_stdin_closes(done: threading.Event) -> None:
     done.set()
 
 
+@contextlib.contextmanager
+def _played(paths: list[str], blocks: queue.Queue[bytes], done: threading.Event):
+    """Plays recordings into ``blocks`` as a microphone would, one 20 ms block at a time, then silence."""
+    import time
+    import wave
+
+    silence = b"\0" * speech_detect.BLOCK_BYTES
+
+    def play() -> None:
+        for path in paths:
+            with wave.open(path) as audio:
+                pcm = audio.readframes(audio.getnframes())
+            for at in range(0, 50 * speech_detect.BLOCK_BYTES, speech_detect.BLOCK_BYTES):
+                blocks.put(silence)
+                time.sleep(0.02)
+            for at in range(0, len(pcm) - speech_detect.BLOCK_BYTES + 1, speech_detect.BLOCK_BYTES):
+                if done.is_set():
+                    return
+                blocks.put(pcm[at:at + speech_detect.BLOCK_BYTES])
+                time.sleep(0.02)
+        while not done.is_set():
+            blocks.put(silence)
+            time.sleep(0.02)
+
+    threading.Thread(target=play, daemon=True).start()
+    yield
+
+
 def listen(env: Mapping[str, str], locale: str, say: Callable[[dict], None] = _say) -> int:
     model = find_model(env)
     if model is None:
@@ -177,9 +209,11 @@ def listen(env: Mapping[str, str], locale: str, say: Callable[[dict], None] = _s
     threading.Thread(target=_until_stdin_closes, args=(done,), daemon=True).start()
     blocks: queue.Queue[bytes] = queue.Queue()
     block_samples = speech_detect.BLOCK_BYTES // 2
+    recordings = [path for path in env.get(WAV_VARIABLE, "").split(os.pathsep) if path.strip()]
     try:
-        stream = sounddevice.RawInputStream(samplerate=speech_detect.RATE, channels=1, dtype="int16",
-                                            blocksize=block_samples, callback=lambda data, *_: blocks.put(bytes(data)))
+        stream = _played(recordings, blocks, done) if recordings else sounddevice.RawInputStream(
+            samplerate=speech_detect.RATE, channels=1, dtype="int16", blocksize=block_samples,
+            callback=lambda data, *_: blocks.put(bytes(data)))
     except Exception:  # noqa: BLE001 - PortAudio names no stable error type
         say({"ended": NO_MICROPHONE, "kind": "passing"})
         return 1
