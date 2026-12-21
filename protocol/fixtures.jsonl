@@ -43,3 +43,5 @@
 {"dir":"command","type":"set_live_voice","on":true,"voice_provider":"qwen"}
 {"dir":"event","type":"live_voice","on":true,"connected":false,"spent_usd":0.0,"reason":"","voice_provider":"qwen"}
 {"dir":"command","type":"set_live_voice","on":true,"voice_provider":"qwen","voice_screen":true,"voice_screen_idle":true}
+{"dir":"command","type":"set_live_voice","on":true,"voice_provider":"gpt-live","voice_continuous":true,"voice_screen":true,"voice_screen_idle":true}
+{"dir":"event","type":"live_voice","on":true,"connected":true,"spent_usd":0.07,"reason":"","voice_provider":"gpt-live"}

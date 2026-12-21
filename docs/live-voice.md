@@ -1,5 +1,40 @@
 # Cloud voice on macOS
 
+## GPT-Live-1.2 preview
+
+This optional mode is for conversation and questions about your screen. The desktop agent keeps its own
+model and permissions. You can interrupt a spoken answer. Speaking while a task runs pauses it locally.
+Use **Resume** to continue the task.
+
+1. Use a development checkout on macOS. Provide `OPENAI_API_KEY` in the launch environment or the
+   openSkydive Keychain entry for OpenAI. Keep it out of the webview and command arguments.
+2. The preview uses the Silero speech detector at `~/.cache/openskydive/voice/silero_vad.onnx` or
+   `OPENSKYDIVE_VAD_MODEL`. If neither is configured, the launcher downloads the `silero-vad` wheel to
+   `build/silero/` for its ONNX weights. This mode does not need the local command recognizer.
+3. Run `scripts/start.sh --gpt-live`. It installs the optional `bridge[gpt-live]` dependencies and enables
+   the OpenAI key lookup even if the desktop agent uses a different provider. The mic stays off.
+4. Open the panel before starting any task. Choose **GPT-Live-1.2 · Preview** and consent to continuous
+   microphone streaming. To ask about the screen while idle, also select **Show my screen when no task runs**.
+   The task-window option is independent. Click **Cloud voice** and wait until the connection is ready.
+5. Try asking it to count slowly. Change the picture, interrupt it and ask what it sees now. Turn off
+   **Cloud voice** to end the session. Reopening requires fresh consent.
+
+The bridge exchanges SDP over HTTPS with OpenAI and sends 20 ms microphone blocks over WebRTC, including
+pauses and short commands. Incoming audio continues to drain when local speech cuts playback. Video uses at
+most one frame per second. During a task, only the latest available task picture is eligible. Idle sharing
+captures the entire display. No screen data is sent in Private mode. Voice cannot start, change or authorize
+desktop actions in this mode. The session ends after 60 seconds. The local reservation covers a full minute
+even if you stop earlier. See [OpenAI's session pricing](https://developers.openai.com/api/docs/models/gpt-live-1.2).
+
+For a local test, run `bridge/.venv/bin/python qa/replay/gpt_live_loopback.py`. It runs the overlay protocol
+through the Python session using two local peers, tones, an energy detector and changing colours. To test
+the provider separately, `bridge/.venv/bin/python qa/replay/gpt_live_probe.py --live` opens one **billable**
+session with an environment key. This sends synthetic English speech and two solid colours. It creates
+temporary local audio files for speech synthesis and deletes them after decoding. Neither check records
+the screen or microphone. A gap in received audio alone cannot establish that the model followed a new instruction.
+
+## Gemini and Qwen
+
 Open the panel before starting a task, click **Cloud voice**, allow microphone access and wait for the local
 models to load. Speak a task, then speak over a reply to change it. For example, say “Read the first row of
 the spreadsheet” and then “Change it to the second row.” Check the panel for whether the change was taken.
@@ -15,7 +50,7 @@ its own model was given; no new capture) and `voice_screen_idle` while none runs
 speech onset). Why one picture a sentence and not a stream: package C's measurements, `qa/screen_probe/`. The
 desktop agent still uses its own model and sharing settings.
 
-## Setup
+### Setup
 
 - Both local models below (Silero VAD and the command model, with the `local-words` extra). Without either, the
   switch says which is missing and stays off, so speech onset is never loudness alone and a short command is never
@@ -33,7 +68,7 @@ desktop agent still uses its own model and sharing settings.
   on; until it has loaded (about a second after the switch), a sentence stays on this machine and keeps the task
   paused.
 
-## What it can and cannot do
+### What it can and cannot do
 
 | | |
 |---|---|

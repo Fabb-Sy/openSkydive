@@ -2,7 +2,10 @@
 what the user says into the app's own pause, resume, stop and instructions. Off unless the user turns it
 on with the overlay's switch; never on in Private mode.
 
-Rules here, whatever the model:
+The opt-in GPT-Live preview streams continuously for a bounded session. It can pause a running task locally,
+but receives no tools or task history and cannot execute commands. Only its playback goes to the overlay.
+
+Rules for the turn-based providers:
 
 * **The hands stop on this machine.** The local detector (``speech_detect``) holds the run the moment the
   user starts speaking, before any model has heard a word; input from your hands while you speak turns
@@ -220,6 +223,8 @@ class VoiceHands:
     picture: Callable[[], Awaitable[bytes | None]] | None = None
     # One line on the running task's progress (its step count and last step), "" when none: the model is told.
     progress: Callable[[], str] = lambda: ""
+    # Explicit, per-session consent to negotiate a video track. Each frame also needs its own permission.
+    screen_enabled: Callable[[], bool] = lambda: False
 
 
 @dataclass
@@ -331,6 +336,29 @@ class Ledger:
     def hour(self) -> float:
         return sum(usd for _, _, usd in self._recent())
 
+    def reserve(self, usd: float, cap: float) -> bool:
+        """Check and write together, before another bridge can reserve the same remaining budget."""
+        if self._path is None:
+            if self.hour() + usd > cap:
+                return False
+            self.add(usd)
+            return True
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            with open(self._path, "a+", encoding="utf-8") as file:
+                _lock(file)
+                file.seek(0)
+                entries = self._parse(file.read()) + self._mine
+                recent = sum(cost for at, mono, cost in entries if self._age(at, mono) <= 3600)
+                if not recent + usd <= cap:
+                    return False
+                file.write(json.dumps({"at": self._wall(), "mono": self._mono(), "usd": usd}) + "\n")
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+        if len(entries) > 200:
+            self._prune()
+        return True
+
     def last(self) -> float:
         """The cost of the last reply in the hour, from any bridge: about what the next one costs."""
         recent = self._recent()
@@ -392,6 +420,7 @@ class LiveVoice:
         self._speech_started = clock()
         self._checked = clock()
         self.spent_usd = 0.0
+        self._preview_reserve = 0.0
         self._lines: deque[str] = deque(maxlen=SUMMARY_LINES)  # the user's own words only
         self._last_frame = b""
         self._last_speech = clock()
@@ -406,8 +435,7 @@ class LiveVoice:
         self._spotter_factory = spotter
         self._spotter: Spotter | None = None
         self._loading: asyncio.Task | None = None
-        # The app's bridge: both local models or no cloud voice, so speech onset is never loudness alone and a short
-        # command is never sent whole to the cloud (``missing_local``).
+        # All providers require a local VAD in the app. Turn-based providers also check commands locally.
         self._require_local = require_local
 
     # --- on / off: only the session calls these, for the overlay's switch ------------------------------
@@ -433,7 +461,7 @@ class LiveVoice:
         self._load_detector()
         if not isinstance(self._detector, SileroDetector):
             return NO_VAD_MODEL
-        if self._spotter_factory is None or not spotter_available():
+        if self.provider != "gpt-live" and (self._spotter_factory is None or not spotter_available()):
             return NO_COMMAND_MODEL
         return ""
 
@@ -445,6 +473,15 @@ class LiveVoice:
         self._load_detector()
         self.on = True
         self._on_epoch += 1
+        if self.provider == "gpt-live":
+            # The continuous mic has separate consent. The local VAD cuts playback, never gates the uplink.
+            self._preview_reserve = 0.0
+            # A short release avoids swallowing a quick reply under the command recognizer's 500 ms tail.
+            if self._new_detector is not None:
+                self._detector.end_blocks = 6  # 120 ms at 20 ms per frame
+            self._say_state()
+            self._emit(Event("voice_ready"))
+            return
         if self._spotter_factory is not None and self._spotter is None and self._loading is None:
             self._loading = asyncio.get_running_loop().create_task(asyncio.to_thread(self._spotter_factory))
         if self._require_local and self._loading is not None:
@@ -492,6 +529,9 @@ class LiveVoice:
 
     async def _pump(self) -> None:
         try:
+            if self.provider == "gpt-live":
+                await self._preview()
+                return
             while self.on:
                 await self.listen(await self._frames.get())
         except Exception as error:
@@ -499,8 +539,90 @@ class LiveVoice:
             self._hands.pause()
             await self.turn_off("Voice input stopped. Try again.")
 
+    async def _preview(self) -> None:
+        """One timed WebRTC session. Keep handling speech locally even during the handshake."""
+        from .live_openai import MIC_USD_PER_MINUTE, PREVIEW_SECONDS, VIDEO_USD_PER_MINUTE
+
+        rate = VIDEO_USD_PER_MINUTE if self._hands.screen_enabled() else MIC_USD_PER_MINUTE
+        reserve = rate * PREVIEW_SECONDS / 60
+        if not self._ledger.reserve(reserve, self._cap):
+            await self.turn_off(CAPPED.format(cap=self._cap))
+            return
+        # A partial connection can cost money. Reserve the entire window before starting the HTTP request.
+        self._preview_reserve = reserve
+        self._mark("live_preview_reserved", usd=round(reserve, 4))
+        self._say_state("Connecting to GPT-Live…")
+        self._connecting = asyncio.create_task(self._open_preview(self._on_epoch))
+        try:
+            async with asyncio.timeout(PREVIEW_SECONDS):
+                while self.on:
+                    pcm = await self._frames.get()
+                    backend = self._backend
+                    for edge in self._detector.feed(pcm):
+                        if edge.kind == "start":
+                            self._emit(Event("voice_cut"))
+                            if backend:
+                                backend.interrupt_playback()
+                            if self._hands.running():
+                                self._hands.pause()  # only the person may resume it
+                        elif backend:
+                            backend.resume_playback()
+                    if backend:
+                        await backend.audio(pcm)  # includes silence and speech while the assistant talks
+        except TimeoutError:
+            await self.turn_off("GPT-Live preview ended. Turn it on again to continue.")
+
+    async def _open_preview(self, epoch: int) -> None:
+        from .live_openai import SessionRefused
+
+        async def receive(event: LiveEvent) -> None:
+            if not self.on or self._on_epoch != epoch:
+                return
+            if event.kind == "closed":
+                await self.turn_off("GPT-Live connection ended.")
+            elif event.kind == "audio" and self._backend is backend:
+                self._play_audio(event.data)
+
+        try:
+            backend = self.providers["gpt-live"]()
+            await backend.open("", (), receive)
+        except Exception as error:
+            self._mark("live_connect_failed", error=type(error).__name__)
+            if self.on and self._on_epoch == epoch:
+                reason = str(error) if isinstance(error, SessionRefused) else "Could not connect to GPT-Live."
+                await self.turn_off(reason)
+            return
+        if not self.on or self._on_epoch != epoch:
+            await self._quietly_close(backend)
+            return
+        self._backend = backend
+        if self._detector.speaking:
+            backend.interrupt_playback()
+        self._say_state()
+        if self._hands.screen_enabled() and self._hands.picture:
+            while self.on and self._backend is backend:
+                try:
+                    await self._preview_picture(backend)
+                except Exception as error:
+                    self._mark("live_picture_failed", error=type(error).__name__)
+                await asyncio.sleep(1)
+
+    async def _preview_picture(self, backend) -> None:
+        # Bind each capture to its original scope. Check it again when the video sender drains its queue.
+        epoch = self._task_epoch
+        allowed = self._hands.may_show if self._hands.running() else self._hands.may_show_idle
+
+        def permitted() -> bool:
+            return self.on and self._backend is backend and epoch == self._task_epoch and allowed()
+
+        if permitted():
+            jpeg = await self._hands.picture()
+            if jpeg and permitted():
+                await backend.frame(jpeg, permitted=permitted)
+
     async def turn_off(self, reason: str = "") -> None:
         self.on = False
+        connection = self._connecting if self.provider == "gpt-live" else None
         for task in (self._input, self._connecting, self._waiting):
             if task is not None and task is not asyncio.current_task():
                 task.cancel()
@@ -513,8 +635,12 @@ class LiveVoice:
         self._turn = None
         self._lines.clear()  # what the user said goes with the switch: a later connection starts knowing nothing
         self._hands.release_soft_hold()  # the hold kept while the user spoke, whichever sentence took it
+        epoch = self._on_epoch
         await self._close()
-        self._say_state(reason)
+        if connection is not None and connection is not asyncio.current_task():
+            await asyncio.gather(connection, return_exceptions=True)
+        if epoch == self._on_epoch:
+            self._say_state(reason)
 
     def forget(self) -> None:
         """A task ended: the user's earlier words go, so a later connection is not told them, and a reply to anything
@@ -525,8 +651,9 @@ class LiveVoice:
         self._task_epoch += 1
 
     def _say_state(self, reason: str = "") -> None:
+        amount = self._preview_reserve if self.provider == "gpt-live" else self.spent_usd
         self._emit(Event("live_voice", {"voice_provider": self.provider, "on": self.on, "connected": self._backend is not None,
-                                        "spent_usd": round(self.spent_usd, 4), "reason": reason}))
+                                        "spent_usd": round(amount, 4), "reason": reason}))
 
     # --- input from the local activity detector and the screen ---------------------------------------
     async def listen(self, pcm16_16k: bytes) -> None:
@@ -825,7 +952,7 @@ class LiveVoice:
         await self._backend.frame(jpeg)
 
     async def note(self, text: str) -> None:
-        if self.on and self._backend is not None:
+        if self.on and self._backend is not None and self.provider != "gpt-live":
             await self._backend.note(text)
 
     # --- the connection ----------------------------------------------------------------------------------
@@ -911,6 +1038,11 @@ class LiveVoice:
         return "\n".join(lines)
 
     # --- what the model sends ---------------------------------------------------------------------------
+    def _play_audio(self, data: bytes) -> None:
+        for start in range(0, len(data) - 1, 9600):
+            pcm = data[start:start + 9600]
+            self._emit(Event("voice_audio", {"pcm": base64.b64encode(pcm).decode("ascii")}))
+
     async def _on_event(self, source: LiveBackend, event: LiveEvent) -> None:
         if source is not self._backend:  # a connection that is closed or replaced: nothing it says counts
             if event.kind == "usage":
@@ -923,9 +1055,7 @@ class LiveVoice:
             case "audio":
                 turn = self._pending[0] if self._pending else None
                 if self.on and turn is not None and turn is self._turn and turn.task_epoch == self._task_epoch:
-                    for start in range(0, len(event.data) - 1, 9600):
-                        pcm = event.data[start:start + 9600]
-                        self._emit(Event("voice_audio", {"pcm": base64.b64encode(pcm).decode("ascii")}))
+                    self._play_audio(event.data)
             case "heard":
                 # A committed transcript cannot belong to speech still being checked locally.
                 if getattr(source, "transcribes_committed_audio_only", False):

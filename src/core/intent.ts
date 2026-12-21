@@ -1,5 +1,5 @@
 import type { AskPart, Chosen } from "./overlayState";
-import type { Mode } from "./protocol";
+import type { Mode, VoiceProvider } from "./protocol";
 
 /** The Settings panes the overlay opens. */
 export type Pane = "history" | "models" | "privacy";
@@ -19,10 +19,9 @@ export type Intent =
   | { type: "resume" }
   | { type: "toggleMic" }
   /**
-   * The panel's cloud voice switch. No remote request or shortcut makes this intent. `screen` and `screenIdle`: the
-   * panel's two picture switches (Qwen only), as they were when the person clicked it.
+   * The panel's cloud voice switch. Only the person can give consent to continuous audio and to each screen scope.
    */
-  | { type: "toggleLiveVoice"; provider?: "qwen" | "gemini"; screen?: boolean; screenIdle?: boolean }
+  | { type: "toggleLiveVoice"; provider?: VoiceProvider; continuous?: boolean; screen?: boolean; screenIdle?: boolean }
   | { type: "setMode"; mode: Mode }
   | { type: "answer"; allow: boolean }
   /** The panel drew the open question's picture (`shown`), or could not. */

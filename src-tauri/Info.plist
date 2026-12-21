@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Use local dictation or turn on Cloud voice to speak to Gemini and interrupt replies while a task runs.</string>
+  <string>Use local dictation or speak to your chosen Cloud voice provider. The optional GPT-Live preview streams your microphone continuously to OpenAI while enabled.</string>
   <key>NSSpeechRecognitionUsageDescription</key>
   <string>openSkydive turns what you say into a task.</string>
   <key>LSUIElement</key>

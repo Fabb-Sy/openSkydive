@@ -33,7 +33,6 @@ export class Controller {
   private state: OverlayState;
   /** The mode the agent was last given; a follow-up in another mode must say so first. */
   private agentMode: Mode | null = null;
-  private openingVoice = false;
   private closingVoice = false;
   private readonly unsubscribe: () => void;
   private readonly ticker: ReturnType<typeof setInterval>;
@@ -41,9 +40,9 @@ export class Controller {
   constructor(private readonly deps: ControllerDeps) {
     this.state = initialState(deps.preferences ?? {});
     this.unsubscribe = deps.transport.onEvent((event) => {
-      // A cold bridge announces "off" before it processes our queued request.
-      if (event.type === "live_voice" && (event.on || event.reason !== "")) this.openingVoice = false;
       if (this.closingVoice && event.type.startsWith("voice_")) return;
+      // The GPT-Live preview is for conversation only, including when a typed task is running.
+      if (this.state.liveVoice.provider === "gpt-live" && (event.type === "voice_request" || event.type === "voice_steer")) return;
       this.apply(event);
       if (event.type === "voice_request") this.spoken(event.text, event.submit);
       if (event.type === "voice_steer") this.spokenSteer(event.task, event.text);
@@ -87,7 +86,7 @@ export class Controller {
       case "toggleMic":
         return this.apply({ type: "ui/toggleMic" });
       case "toggleLiveVoice":
-        return this.toggleLiveVoice(intent.provider, intent.screen === true, intent.screenIdle === true);
+        return this.toggleLiveVoice(intent);
       case "setMode":
         return this.apply({ type: "ui/setMode", mode: intent.mode });
       case "answer":
@@ -135,8 +134,8 @@ export class Controller {
   }
 
   private closeVoice(): void {
-    if (!this.openingVoice && !this.state.liveVoice.on) return;
-    this.openingVoice = false;
+    if (!this.state.liveVoice.opening && !this.state.liveVoice.on) return;
+    if (this.state.liveVoice.opening) this.apply({ type: "ui/openingVoice", provider: null });
     // Keep rejecting delayed actions until the person explicitly switches on again.
     this.closingVoice = true;
     this.deps.transport.send({ type: "set_live_voice", on: false });
@@ -189,19 +188,19 @@ export class Controller {
    * Turning cloud voice on is for the person alone: never in Private mode, and never while a task runs, when the
    * agent's own clicks could reach the switch. Turning it off works at any time.
    */
-  private toggleLiveVoice(provider?: "qwen" | "gemini", screen = false, screenIdle = false): void {
-    if (this.openingVoice || this.state.liveVoice.on) return this.closeVoice();
+  private toggleLiveVoice({ provider, continuous, screen, screenIdle }: Extract<Intent, { type: "toggleLiveVoice" }>): void {
+    if (this.state.liveVoice.opening || this.state.liveVoice.on) return this.closeVoice();
     if (this.state.sharing.kind !== "all" || isRunning(this.state.phase)) return;
-    this.openingVoice = true;
+    if (provider === "gpt-live" && (continuous !== true || this.state.phase === "idle")) return;
     this.closingVoice = false;
-    // The picture switches go only with Qwen, and only when the person ticked them: absent means off.
-    const qwen = provider === "qwen";
+    this.apply({ type: "ui/openingVoice", provider: provider ?? "gemini" });
+    const pictures = provider === "qwen" || provider === "gpt-live";
     this.deps.transport.send({
       type: "set_live_voice",
       on: true,
-      ...(provider ? { voice_provider: provider } : {}),
-      ...(qwen && screen ? { voice_screen: true } : {}),
-      ...(qwen && screenIdle ? { voice_screen_idle: true } : {}),
+      ...(provider === "gpt-live" ? { voice_provider: provider, voice_continuous: true } : provider ? { voice_provider: provider } : {}),
+      ...(pictures && screen === true ? { voice_screen: true } : {}),
+      ...(pictures && screenIdle === true ? { voice_screen_idle: true } : {}),
     });
   }
 

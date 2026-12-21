@@ -55,3 +55,9 @@ def test_start_requires_text_and_a_known_mode():
 def test_start_carries_its_fields():
     command = protocol.parse_command('{"dir":"command","type":"start","task":"t1","text":"Export","mode":"dry"}')
     assert (command.task, command.text, command.mode) == ("t1", "Export", "dry")
+
+
+@pytest.mark.parametrize("consent", [1, "true", None, []])
+def test_continuous_voice_consent_must_be_boolean(consent):
+    command = dict(dir="command", type="set_live_voice", on=True, voice_provider="gpt-live", voice_continuous=consent)
+    assert protocol.parse_command(json.dumps(command)) is None

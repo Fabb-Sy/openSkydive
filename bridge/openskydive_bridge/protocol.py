@@ -34,9 +34,9 @@ _REQUIRED: Mapping[str, Mapping[str, tuple]] = {
 }
 # Fields the core may add to a request; a line that has one must have it in this shape.
 _OPTIONAL: Mapping[str, Callable[[object], bool]] = {
-    "voice_provider": lambda value: value in ("gemini", "qwen"),
-    # set_live_voice, from the overlay's own switch only: a picture of the task's window with a sentence spoken while a
-    # task runs (voice_screen), and of the screen with a sentence spoken while none runs (voice_screen_idle). Off when absent.
+    "voice_provider": lambda value: value in ("gemini", "qwen", "gpt-live"),
+    # The panel asks separately for continuous microphone streaming and the two picture permissions.
+    "voice_continuous": lambda value: isinstance(value, bool),
     "voice_screen": lambda value: isinstance(value, bool),
     "voice_screen_idle": lambda value: isinstance(value, bool),
     "notes": is_app_notes,

@@ -296,6 +296,7 @@ body {
 
 .field {
   flex: 1;
+  min-width: 0;
   height: 40px;
   font: inherit;
   font-size: 17px;
@@ -487,6 +488,16 @@ body {
 .cloud-note { margin: 0; font-size: 13px; color: var(--meta); }
 .cloud-screen { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 6px; font-size: 13px; }
 .cloud-screen[hidden] { display: none; }
+/* Keep questions and answers scrollable below the longer GPT-Live disclosure. */
+.panel:has(.cloud-screen:not([hidden]) .cloud-preview:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(var(--body-max, 560px) + 180px);
+}
+.cloud-preview { line-height: 1.4; padding: 8px; border-radius: 8px; background: rgba(0, 0, 0, 0.18); }
+.cloud-rates { color: var(--meta); margin-top: 3px; }
+.cloud-consent { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; cursor: pointer; }
+.cloud-consent input { flex: none; margin: 3px 0 0; }
 .cloud-screen-option { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; cursor: pointer; }
 .cloud-screen-hint { flex-basis: 100%; padding-left: 20px; font-size: 12px; color: var(--meta); }
 .cloud-note[data-on="true"] { color: #fff; background: #c2410c; border-radius: 6px; padding: 4px 8px; font-weight: 600; }

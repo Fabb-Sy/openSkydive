@@ -5,6 +5,8 @@
  */
 
 export type Mode = "act" | "dry" | "guide";
+const VOICE_PROVIDERS = ["gemini", "qwen", "gpt-live"] as const;
+export type VoiceProvider = (typeof VOICE_PROVIDERS)[number];
 
 export type AgentEvent =
   | { type: "heard"; task: string; text: string; final: boolean }
@@ -62,10 +64,9 @@ export type AgentEvent =
    */
   | { type: "steer"; task: string; state: SteerState }
   /**
-   * Cloud voice: whether it is on, connected, what it has cost so far, and why it changed when it was not asked to
-   * (Private mode, no key, the cost cap). Not tied to a task.
+   * GPT-Live reports a budget reservation in spent_usd. Other providers report usage so far.
    */
-  | { type: "live_voice"; voice_provider?: "qwen" | "gemini"; on: boolean; connected: boolean; spent_usd: number; reason: string }
+  | { type: "live_voice"; voice_provider?: VoiceProvider; on: boolean; connected: boolean; spent_usd: number; reason: string }
   /** What cloud voice heard and did: the intent, the model's words for it and the transcript of the user. */
   | { type: "voice_intent"; intent: string; text: string; heard: string; done: boolean; note: string }
   /**
@@ -115,15 +116,18 @@ export type AgentCommand =
   /** The core's answer to a `hands` busy: ok once the bar lets clicks through and Esc stops the task. */
   | { type: "hands_ready"; task: string; agreement: string; ok: boolean }
   /** Cloud voice on or off: only the panel's switch sends it. */
-  | {
+  | { type: "set_live_voice"; on: false }
+  | ({
       type: "set_live_voice";
-      voice_provider?: "qwen" | "gemini";
-      on: boolean;
-      /** One small picture of the task's window with each sentence spoken while a task runs. Off when absent. */
+      on: true;
+      /** Share the task's window while it runs. Both picture permissions default to off. */
       voice_screen?: boolean;
-      /** One small picture of the screen with each sentence spoken while no task runs. Off when absent. */
+      /** Share the entire screen while no task runs. */
       voice_screen_idle?: boolean;
-    };
+    } & (
+      | { voice_provider?: "qwen" | "gemini"; voice_continuous?: never }
+      | { voice_provider: "gpt-live"; voice_continuous: true }
+    ));
 
 type FieldKind = "string" | "number" | "boolean";
 type EventType = AgentEvent["type"];
@@ -241,6 +245,9 @@ export function parseEvent(line: string): AgentEvent | null {
     if (isTarget(json["target"])) event["target"] = json["target"];
   }
   if (event["type"] === "steer" && !STEER_STATES.includes(event["state"] as SteerState)) return null;
+  if (event["type"] === "live_voice" && VOICE_PROVIDERS.includes(json["voice_provider"] as VoiceProvider)) {
+    event["voice_provider"] = json["voice_provider"];
+  }
   return event as AgentEvent;
 }
 

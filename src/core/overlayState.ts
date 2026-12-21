@@ -1,4 +1,4 @@
-import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type Mode, type SteerState } from "./protocol";
+import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type Mode, type SteerState, type VoiceProvider } from "./protocol";
 import type { Settings } from "../settings/api";
 
 export type Phase =
@@ -183,7 +183,9 @@ export interface OverlayState {
 }
 
 export interface LiveVoice {
-  provider?: "gemini" | "qwen";
+  provider?: VoiceProvider;
+  /** The switch was clicked. The bridge has yet to confirm or refuse the request. */
+  opening?: VoiceProvider;
   listening: boolean;
   on: boolean;
   connected: boolean;
@@ -203,6 +205,7 @@ export type UiAction =
   | { type: "ui/stop" }
   | { type: "ui/dismiss" }
   | { type: "ui/toggleMic" }
+  | { type: "ui/openingVoice"; provider: VoiceProvider | null }
   /** Text put in the input box for the person to run: a spoken task that cloud voice did not run by itself. */
   | { type: "ui/draft"; text: string }
   | { type: "ui/setMode"; mode: Mode }
@@ -282,6 +285,8 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
   const turns = followUp ? [...state.turns, { request: adoptedRequest(state), summary: state.message }] : [];
   return {
     ...toIdle(state),
+    // The microphone session survives a typed task and follow-ups. Its first frame is reported only once.
+    liveVoice: state.liveVoice,
     phase: "thinking",
     task: state.task ?? action.task,
     request: text,
@@ -414,6 +419,8 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
       return toIdle(state);
     case "ui/toggleMic":
       return { ...state, micOn: !state.micOn };
+    case "ui/openingVoice":
+      return { ...state, liveVoice: action.provider ? { ...LIVE_VOICE_OFF, opening: action.provider } : LIVE_VOICE_OFF };
     case "ui/setMode":
       return isRunning(state.phase) ? state : { ...state, mode: action.mode };
     case "ui/answer":
@@ -595,7 +602,15 @@ function closeStaleConfirm(before: ConfirmRequest | null, state: OverlayState): 
 function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type: "live_voice" }>): OverlayState {
   // What the bridge says, even in Private mode: a line that says on while Private is chosen must show it is on.
   const { on } = event;
-  return { ...state, micOn: on ? false : state.micOn, liveVoice: { ...(event.voice_provider ? { provider: event.voice_provider } : {}), on, listening: on && state.liveVoice.listening, connected: on && event.connected, spentUsd: event.spent_usd, note: event.reason } };
+  // A cold bridge announces "off" before it processes the queued request. It can still be cancelled.
+  const { opening } = state.liveVoice;
+  if (opening && !on && !event.reason) return state;
+  const provider = event.voice_provider ?? opening ?? (on && state.liveVoice.on ? state.liveVoice.provider : undefined);
+  const liveVoice = {
+    ...(provider ? { provider } : {}), on, listening: on && state.liveVoice.listening,
+    connected: on && event.connected, spentUsd: event.spent_usd, note: event.reason,
+  };
+  return { ...state, micOn: on ? false : state.micOn, liveVoice };
 }
 
 /** What was heard and done, as the bar shows it: the user's words, then what voice did with them. */

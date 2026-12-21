@@ -248,6 +248,8 @@ much the agent may do.
 
 On macOS, the opt-in [Cloud voice](docs/live-voice.md) switch lets you interrupt a spoken reply and
 change a running task. Choose Gemini or Qwen before turning it on. Both require the matching provider credentials and two local speech models.
+The [GPT-Live-1.2 preview](docs/live-voice.md#gpt-live-12-preview) lets you speak over replies and ask about
+your screen in a one-minute conversation. Desktop commands still go through the task bar.
 
 Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgpt.com/docs/features/skydive),
 [Mac guide](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac) and
@@ -589,9 +591,19 @@ in Settings → Updates → *Check for updates*.
   pictures only with audio; no microphone audio is sent by the brain. Every action still runs through the jiuwen
   agent's computer-use tool and asks first as any model's would. Spending stops at `OPENSKYDIVE_BRAIN_CAP_USD`
   (0.5 dollar by default) per bridge run.
-- **Cloud voice** is off by default. Only a click on the panel's **Cloud voice** switch turns it on, never another
-  agent, a shortcut or something said, and it cannot be on in Private mode: choosing Private mode turns it off. It
-  cannot be turned on unless both local models are on your computer (below), so when you start speaking is never
+- **Cloud voice** is off by default. Only you can start it from the panel before a task. Closing the overlay or
+  choosing Private mode stops it. The microphone and both picture permissions require separate choices.
+- **GPT-Live-1.2 preview** (macOS, `scripts/start.sh --gpt-live`). The bridge uses `OPENAI_API_KEY` to open a
+  session at `https://api.openai.com/v1/live/sessions`. WebRTC negotiation includes local network candidates.
+  Once connected, OpenAI receives continuous microphone audio, including silence, background speech and short
+  commands. With picture sharing enabled, OpenAI also receives up to one frame per second from the task's
+  latest window picture or a fresh whole-screen capture when idle. Each scope has its own switch, off by default.
+  The local Silero detector cuts playback and pauses a running task when you speak. Resume it manually.
+  The launch script fetches optional packages from PyPI, including Silero weights in `build/silero/` if missing.
+  The model has no desktop tools. The bridge reserves $0.05 for audio or $0.07 with video in the same hourly
+  ledger described below, even if you stop early. The preview ends after 60 seconds including connection time.
+  See [setup and the optional synthetic test](docs/live-voice.md#gpt-live-12-preview).
+- **Gemini and Qwen** require both local models described below, so when you start speaking is never
   told by loudness alone, and a short holding word (停, 等一下, wait, pause…) is acted on here and never sent, also on a
   slow connection or when the local recognizer fails. Other short commands (继续, 取消, continue, cancel) go to the
   model like any sentence, with the hands held. While it is on, the panel and the pill say so in orange with what it

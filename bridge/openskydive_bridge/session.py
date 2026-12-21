@@ -21,7 +21,7 @@ from .preamble import with_preamble
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
 from .protocol import Command, Event, StepAnswer
-from . import voice_screen
+from . import live_openai, voice_screen
 from .live_voice import PRIVATE_REFUSAL, LiveVoice, VoiceHands
 from .scope import OneApp, Scope
 from .hands_off import HandsOff
@@ -35,7 +35,7 @@ DEFAULT_MODE = "act"
 RECAP = 'Earlier in this task you were asked: "{request}". It ended with: "{summary}". Carry on from there.'
 PAUSED_BY_USER = "Paused"
 DRIVING_OFF = "This bridge cannot be driven by another agent"
-NO_LIVE_VOICE = "Cloud voice is not set up: no GEMINI_API_KEY"
+NO_LIVE_VOICE = "Cloud voice needs a configured provider outside Demo mode."
 RUNNING_REFUSAL = "Cloud voice is turned on before a task, not while one runs"
 VOICE_STEER_WAIT_S = 3.0  # how long a spoken change waits for the app to send it on
 
@@ -299,6 +299,25 @@ class Session:
         if command.on and self.live is not None and self.live.on:
             await self.live.turn_off(PRIVATE_REFUSAL)
 
+    def _voice_refusal(self, command: Command) -> str:
+        if not self._every_app_shown():
+            return PRIVATE_REFUSAL
+        if self._running():
+            return RUNNING_REFUSAL
+        provider = command.fields.get("voice_provider", "gemini")
+        if provider == "gpt-live":
+            if command.fields.get("voice_continuous") is not True:
+                return "GPT-Live needs your permission to stream the microphone continuously."
+            if self.live is None or provider not in self.live.providers:
+                return "GPT-Live needs OPENAI_API_KEY outside Demo mode."
+            if not live_openai.installed():
+                return "For the GPT-Live preview, start with scripts/start.sh --gpt-live (bridge[gpt-live])."
+        elif "voice_continuous" in command.fields:
+            return "Continuous microphone streaming requires an explicit GPT-Live selection."
+        if self.live is None:
+            return NO_LIVE_VOICE
+        return self.live.select_provider(provider) or self.live.missing_local()
+
     async def _set_live_voice(self, command: Command) -> None:
         """Cloud voice on or off. Only the overlay's own switch sends this: no remote action, MCP tool or
         voice intent can make the line, and Private mode refuses it."""
@@ -311,16 +330,13 @@ class Session:
             return
         if self.live is not None and self.live.on:
             return  # duplicate requests cannot switch providers or hide an active microphone
-        refusal = (PRIVATE_REFUSAL if isinstance(self._scope, OneApp) or self._private else NO_LIVE_VOICE if self.live is None
-                   else RUNNING_REFUSAL if self._running()
-                   else self.live.select_provider(command.fields.get("voice_provider", "gemini")) or self.live.missing_local())
+        refusal = self._voice_refusal(command)
         if refusal:
             self._emit(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": refusal}))
             return
-        # Pictures and progress go only to the Qwen voice session (the one these were measured and written for).
-        qwen = self.live.provider == "qwen"
-        self._voice_screen = qwen and command.fields.get("voice_screen") is True
-        self._voice_screen_idle = qwen and command.fields.get("voice_screen_idle") is True
+        pictures = self.live.provider in ("qwen", "gpt-live")
+        self._voice_screen = pictures and command.fields.get("voice_screen") is True
+        self._voice_screen_idle = pictures and command.fields.get("voice_screen_idle") is True
         self.live.turn_on()
 
     def _voice_hands(self) -> VoiceHands:
@@ -379,7 +395,7 @@ class Session:
 
         def progress() -> str:
             # Step titles are written from the screen: they go only with the task's picture switch (voice_screen).
-            if not self._voice_screen:
+            if not self._voice_screen or self.live.provider != "qwen":
                 return ""
             step = self._run.last_step if self._running() else None
             if step is None:
@@ -398,6 +414,7 @@ class Session:
             paused=lambda: self._running() and self._arbiter.holder == VOICE,
             # With no task: only with its own switch, and never in Private mode or while one app is shared.
             may_show_idle=self._may_show_idle,
+            screen_enabled=self._screen_enabled,
             picture=self._voice_picture,
             progress=progress,
         )
@@ -405,12 +422,17 @@ class Session:
     def _every_app_shown(self) -> bool:
         return not self._private and not isinstance(self._scope, OneApp)
 
+    def _screen_enabled(self) -> bool:
+        """A preview may negotiate video only for a current, explicitly shared voice session."""
+        return (self.live is not None and self.live.on and self._every_app_shown()
+                and (self._voice_screen or self._voice_screen_idle))
+
     def _may_show_task(self) -> bool:
         return (self._voice_screen and self._running() and self._arbiter.holder in (None, VOICE_SOFT)
-                and self._every_app_shown())
+                and self._screen_enabled())
 
     def _may_show_idle(self) -> bool:
-        return self._voice_screen_idle and not self._running() and self._every_app_shown()
+        return self._voice_screen_idle and not self._running() and self._screen_enabled()
 
     async def _voice_picture(self) -> bytes | None:
         """The picture for a sentence (``voice_screen``): while a task runs, the newest one its model was given (of the

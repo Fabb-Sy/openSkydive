@@ -2,7 +2,7 @@
 # Starts openSkydive. The first run sets everything up (a few minutes, once); later runs start at once.
 # The app then asks for what it still needs: macOS permissions and a model key.
 # On Linux it needs an X11 session; it warns on Wayland.
-# Usage: scripts/start.sh [--demo]    --demo plays a scripted agent: no key, nothing is clicked.
+# Usage: scripts/start.sh [--demo | --gpt-live]    --demo plays a scripted agent: no key, nothing is clicked.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export PATH="$HOME/.cargo/bin:$HOME/.local/opt/node/bin:$HOME/.local/bin:$PATH"
@@ -39,4 +39,16 @@ fi
 [ -d node_modules ] || npm install
 
 if [ "${1:-}" = "--demo" ]; then export OPENSKYDIVE_FAKE=1; fi
+if [ "${1:-}" = "--gpt-live" ]; then
+  [ "$(uname)" = "Darwin" ] || need "macOS" "The GPT-Live preview uses the native Mac audio device."
+  uv pip install --python "$ROOT/bridge/.venv/bin/python" -e "$ROOT/bridge[gpt-live]"
+  if [ -z "${OPENSKYDIVE_VAD_MODEL:-}" ] && [ ! -f "$HOME/.cache/openskydive/voice/silero_vad.onnx" ]; then
+    # Only the ONNX weights are needed. Keep the optional package out of the bridge's import path.
+    export OPENSKYDIVE_VAD_MODEL="$ROOT/build/silero/silero_vad/data/silero_vad.onnx"
+    if [ ! -f "$OPENSKYDIVE_VAD_MODEL" ]; then
+      uv pip install --python "$ROOT/bridge/.venv/bin/python" --no-deps --target "$ROOT/build/silero" silero-vad==6.2.0
+    fi
+  fi
+  export OPENSKYDIVE_GPT_LIVE=1
+fi
 exec npx tauri dev

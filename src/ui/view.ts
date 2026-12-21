@@ -549,10 +549,19 @@ const answerButtons = (state: OverlayState): ButtonSpec[] =>
 export const CLOUD_ON = "Cloud voice on";
 export const CLOUD_PRIVATE = "Cloud voice is off in Private mode";
 
-/** The always-visible line while cloud voice is on: where speech goes, and what it has cost. */
+/** The active destination and the provider's cost or budget reservation. */
 export function cloudLine(state: OverlayState): string {
   const { liveVoice } = state;
+  if (liveVoice.opening === "gpt-live") return "Starting GPT-Live with OpenAI. Click Cloud voice to cancel.";
   if (!liveVoice.on) return liveVoice.note;
+  if (liveVoice.provider === "gpt-live") {
+    const status = state.sharing.kind !== "all" ? "Turning off cloud voice for Private mode."
+      : !liveVoice.listening ? "Waiting for microphone access."
+      : liveVoice.connected ? "OpenAI receives all microphone audio."
+      : `Microphone on. ${liveVoice.note || "Connecting to OpenAI…"}`;
+    const budget = liveVoice.spentUsd > 0 ? ` $${liveVoice.spentUsd.toFixed(2)} reserved in your voice budget.` : "";
+    return `GPT-Live · ${status}${budget}`;
+  }
   if (!liveVoice.listening) return liveVoice.note || "Please wait for microphone access. Allow it in System Settings if prompted.";
   const spent = `$${liveVoice.spentUsd.toFixed(2)} so far`;
   const where = liveVoice.provider === "qwen"
@@ -649,8 +658,9 @@ class Pill {
   /** The pill never has the keyboard, so it shows only the keys that work from any app. */
   update(state: OverlayState, labels: KeyLabels): void {
     const line = withSharing(pillLine(state), state);
-    setText(this.cloud, state.liveVoice.listening ? CLOUD_ON : "Starting voice…");
-    setShown(this.cloud, state.liveVoice.on);
+    const badge = state.liveVoice.provider === "gpt-live" ? "OpenAI · live mic" : CLOUD_ON;
+    setText(this.cloud, state.liveVoice.listening ? badge : "Starting voice…");
+    setShown(this.cloud, state.liveVoice.on || state.liveVoice.opening === "gpt-live");
     setAttr(this.dot, "data-tone", TONES[state.phase]);
     setText(this.title, line.title);
     setAttr(this.title, "title", line.title);
@@ -725,9 +735,12 @@ class Panel {
   private readonly cloudSwitch: HTMLButtonElement;
   private readonly cloudNote: HTMLElement;
   private readonly cloudScreen: HTMLElement;
+  private readonly cloudPreview: HTMLElement;
+  private readonly cloudContinuous: HTMLInputElement;
   private readonly cloudScreenTask: HTMLInputElement;
   private readonly cloudScreenIdle: HTMLInputElement;
-  private cloudShared = false;
+  private readonly cloudTaskHint: HTMLElement;
+  private readonly cloudIdleHint: HTMLElement;
   private readonly run: HTMLButtonElement;
   private readonly modesRow: HTMLElement;
   private readonly modes = new Map<Mode, HTMLButtonElement>();
@@ -821,25 +834,47 @@ class Panel {
     this.cloudSwitch = el("button", { type: "button", class: "btn cloud-switch", "data-part": "cloud-switch" }, ["Cloud voice"]);
     this.cloudProvider = el("select", { "aria-label": "Cloud voice provider", "data-part": "cloud-provider" }, [
       el("option", { value: "gemini" }, ["Gemini"]), el("option", { value: "qwen", title: "Requires speech. Silent screen tasks are unavailable." }, ["Qwen · voice"]),
+      el("option", { value: "gpt-live" }, ["GPT-Live-1.2 · Preview"]),
     ]);
-    // Two picture switches for Qwen, off each time the panel opens: each says what goes and when.
-    const pictureSwitch = (part: string, label: string, hint: string): [HTMLElement, HTMLInputElement] => {
+    this.cloudContinuous = el("input", { type: "checkbox", "data-part": "cloud-continuous" });
+    this.cloudPreview = el("div", { class: "cloud-preview" }, [
+      el("strong", {}, ["GPT-Live-1.2 preview"]),
+      " · Talk in real time and optionally share your screen. GPT-Live cannot control your desktop.",
+      el("div", {}, ["When you speak, the app stops playback and pauses any running task. Click Resume to continue."]),
+      el("div", { class: "cloud-rates" }, ["Billed by time, up to 60 seconds per session. $0.05/min for audio or $0.07/min with video."]),
+      el("label", { class: "cloud-consent" }, [
+        this.cloudContinuous, "I agree to send all microphone audio to OpenAI continuously, including pauses and short commands.",
+      ]),
+    ]);
+    const pictureSwitch = (part: string, label: string): [HTMLElement, HTMLInputElement, HTMLElement] => {
       const box = el("input", { type: "checkbox", "data-part": part });
-      return [el("label", { class: "cloud-screen-option", title: hint }, [box, ` ${label}`,
-        el("span", { class: "cloud-screen-hint" }, [hint])]), box];
+      const hint = el("span", { class: "cloud-screen-hint" });
+      return [el("label", { class: "cloud-screen-option" }, [box, ` ${label}`, hint]), box, hint];
     };
-    const [taskOption, taskBox] = pictureSwitch("cloud-screen-task", "Show the task's window",
-      "With each sentence you say while a task runs, one small picture of the task's window goes to Qwen.");
-    const [idleOption, idleBox] = pictureSwitch("cloud-screen-idle", "Show my screen when no task runs",
-      "With each sentence you say while no task runs, one picture of your whole screen goes to Qwen.");
+    const [taskOption, taskBox, taskHint] = pictureSwitch("cloud-screen-task", "Show the task's window");
+    const [idleOption, idleBox, idleHint] = pictureSwitch("cloud-screen-idle", "Show my screen when no task runs");
     this.cloudScreenTask = taskBox;
     this.cloudScreenIdle = idleBox;
-    this.cloudScreen = el("div", { class: "cloud-screen", "data-part": "cloud-screen" }, [taskOption, idleOption]);
+    this.cloudTaskHint = taskHint;
+    this.cloudIdleHint = idleHint;
+    this.cloudScreen = el("div", { class: "cloud-screen", "data-part": "cloud-screen" }, [this.cloudPreview, taskOption, idleOption]);
     this.cloudScreen.hidden = true;
-    this.cloudProvider.addEventListener("change", () => this.showCloudScreen());
-    this.cloudSwitch.addEventListener("click", () => emit(this.cloudProvider.value === "qwen"
-      ? { type: "toggleLiveVoice", provider: "qwen", screen: taskBox.checked, screenIdle: idleBox.checked }
-      : { type: "toggleLiveVoice" }));
+    this.cloudProvider.addEventListener("change", () => {
+      this.resetCloudPermissions();
+      if (this.last) this.updateCloudVoice(this.last);
+    });
+    this.cloudContinuous.addEventListener("change", () => {
+      if (this.last) this.updateCloudVoice(this.last);
+    });
+    this.cloudSwitch.addEventListener("click", () => {
+      const provider = this.cloudProvider.value;
+      if (this.last?.liveVoice.on || this.last?.liveVoice.opening || provider === "gemini") return emit({ type: "toggleLiveVoice" });
+      if (provider !== "gpt-live" && provider !== "qwen") return;
+      emit({
+        type: "toggleLiveVoice", provider, screen: taskBox.checked, screenIdle: idleBox.checked,
+        ...(provider === "gpt-live" ? { continuous: this.cloudContinuous.checked } : {}),
+      });
+    });
     this.cloudNote = el("p", { class: "cloud-note", "data-part": "cloud-note", role: "status" });
     this.run = el("button", { type: "button", class: "btn primary" }, ["Run"]);
     this.run.addEventListener("click", () => emit({ type: "submit", text: this.input.value }));
@@ -932,6 +967,9 @@ class Panel {
     setText(this.status, STATUS[state.phase]);
     // A mic that cannot listen carries no key cap.
     for (const [button, key] of this.hinted) setHint(button, button === this.mic && !this.voice.available ? "" : labels[key]);
+    const previous = this.last?.liveVoice;
+    const wasPreview = previous?.opening === "gpt-live" || (previous?.on && previous.provider === "gpt-live");
+    if (wasPreview && !state.liveVoice.on && !state.liveVoice.opening) this.resetCloudPermissions();
     this.last = state;
     this.updateInput(state);
     this.updateTurns(state);
@@ -949,8 +987,39 @@ class Panel {
     this.seenParts.forget();
   }
 
-  private showCloudScreen(): void {
-    setShown(this.cloudScreen, this.cloudShared && this.cloudProvider.value === "qwen");
+  resetCloudPermissions(): void {
+    this.cloudContinuous.checked = this.cloudScreenTask.checked = this.cloudScreenIdle.checked = false;
+  }
+
+  private updateCloudVoice(state: OverlayState): void {
+    const { on, opening } = state.liveVoice;
+    const provider = opening ?? state.liveVoice.provider;
+    const shared = state.sharing.kind === "all";
+    const active = on || opening !== undefined;
+    if (!shared || (active && provider && provider !== this.cloudProvider.value)) this.resetCloudPermissions();
+    if (active && provider) this.cloudProvider.value = provider;
+    const gpt = this.cloudProvider.value === "gpt-live";
+    const qwen = this.cloudProvider.value === "qwen";
+    const fixed = active || !shared || isRunning(state.phase);
+    this.cloudProvider.disabled = fixed;
+    this.cloudContinuous.disabled = this.cloudScreenTask.disabled = this.cloudScreenIdle.disabled = fixed;
+    // The person can always stop a session, even when the permissions have just been cleared.
+    this.cloudSwitch.disabled = !active && (fixed || (gpt && !this.cloudContinuous.checked));
+    setAttr(this.cloudSwitch, "aria-pressed", String(on));
+    const title = gpt ? "Continuously send microphone audio to OpenAI" : `Use your microphone and send speech to ${qwen ? "Qwen" : "Gemini"}`;
+    setAttr(this.cloudSwitch, "title", opening ? "Cancel cloud voice" : on ? "Turn off cloud voice" : shared ? title : CLOUD_PRIVATE);
+    setShown(this.cloudScreen, shared && (gpt || qwen));
+    setShown(this.cloudPreview, gpt);
+    setText(this.cloudTaskHint, gpt
+      ? "While a task runs, send OpenAI up to 1 frame per second of the task’s window."
+      : "With each sentence you say while a task runs, one small picture of the task's window goes to Qwen.");
+    setText(this.cloudIdleHint, gpt
+      ? "While no task runs, send OpenAI up to 1 frame per second of your whole screen."
+      : "With each sentence you say while no task runs, one picture of your whole screen goes to Qwen.");
+    const cloud = cloudLine(state);
+    setText(this.cloudNote, cloud);
+    setAttr(this.cloudNote, "data-on", String(on));
+    setShown(this.cloudNote, cloud !== "");
   }
 
   private updateInput(state: OverlayState): void {
@@ -960,7 +1029,9 @@ class Panel {
     if (TAKES_REQUEST.includes(this.phase) && !takes) this.input.value = "";
     this.updateSteering(state);
     const voice = this.voice.available && !state.liveVoice.on;
-    setAttr(this.input, "placeholder", state.liveVoice.on ? (state.liveVoice.listening ? "Speak or type. Speak over a reply to interrupt." : "Wait for the microphone or type") : placeholder(state, voice));
+    const listening = state.liveVoice.provider !== "gpt-live" ? "Speak or type. Speak over a reply to interrupt."
+      : state.liveVoice.connected ? "Talk to GPT-Live. Type to control the desktop." : "Wait for GPT-Live to connect";
+    setAttr(this.input, "placeholder", state.liveVoice.on ? (state.liveVoice.listening ? listening : "Wait for the microphone or type") : placeholder(state, voice));
     const typing = takes || steers;
     if (this.input.disabled === typing) this.input.disabled = !typing;
     if (this.run.disabled === typing) this.run.disabled = !typing;
@@ -968,26 +1039,7 @@ class Panel {
     if (this.mic.disabled === voice) this.mic.disabled = !voice;
     setAttr(this.mic, "title", state.liveVoice.on ? "Turn off Cloud voice to use local dictation" : voice ? null : (this.voice.reason ?? VOICE_UNAVAILABLE));
     setAttr(this.mic, "aria-pressed", String(voice && state.micOn));
-    // Off can always be clicked; on only by the person, before a task: never in Private mode or while one runs.
-    const shared = state.sharing.kind === "all";
-    const clickable = state.liveVoice.on || (shared && !isRunning(state.phase));
-    if (this.cloudSwitch.disabled === clickable) this.cloudSwitch.disabled = !clickable;
-    setAttr(this.cloudSwitch, "aria-pressed", String(state.liveVoice.on));
-    this.cloudProvider.disabled = !clickable || state.liveVoice.on;
-    if (state.liveVoice.on && state.liveVoice.provider) this.cloudProvider.value = state.liveVoice.provider;
-    const provider = this.cloudProvider.value === "qwen" ? "Qwen" : "Gemini";
-    setAttr(this.cloudSwitch, "title", shared ? `Use your microphone and send speech to ${provider}` : CLOUD_PRIVATE);
-    // The picture switches: with Qwen, every app shared (never in Private mode, where they are also cleared), set
-    // before voice is turned on (they go with the switch's click), so fixed while it is on.
-    this.cloudShared = shared;
-    if (!shared) this.cloudScreenTask.checked = this.cloudScreenIdle.checked = false;
-    const fixed = !clickable || state.liveVoice.on;
-    this.cloudScreenTask.disabled = this.cloudScreenIdle.disabled = fixed;
-    this.showCloudScreen();
-    const cloud = cloudLine(state);
-    setText(this.cloudNote, cloud);
-    setAttr(this.cloudNote, "data-on", String(state.liveVoice.on));
-    setShown(this.cloudNote, cloud !== "");
+    this.updateCloudVoice(state);
     // Listening that stopped on its own says why, where the person is looking; so does a spoken task held back
     // because it is short.
     const note = this.voice.stopped ?? this.voice.held ?? null;
@@ -1289,6 +1341,7 @@ export function createView(
     if (state.phase === "idle") {
       if (root.firstChild !== null) root.replaceChildren();
       panel?.dropPreview();
+      panel?.resetCloudPermissions();
       focused = false;
       return;
     }
@@ -1302,6 +1355,7 @@ export function createView(
       if (root.firstChild !== pill.node) root.replaceChildren(pill.node);
       pill.update(state, keys());
       panel?.dropPreview();
+      if (state.sharing.kind !== "all") panel?.resetCloudPermissions();
     }
     focused = state.focused;
   };

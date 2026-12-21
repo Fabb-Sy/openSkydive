@@ -1937,7 +1937,7 @@ describe("cloud voice picture switches", () => {
     select.dispatchEvent(new Event("change"));
   };
 
-  it("are offered only with Qwen, off, each saying what goes", () => {
+  it("explains Qwen's per-sentence pictures and leaves them off by default", () => {
     show(state([{ type: "ui/open" }]));
     expect(panel().hidden).toBe(true); // Gemini, the first choice
     provider("qwen");
@@ -1948,6 +1948,124 @@ describe("cloud voice picture switches", () => {
     expect(panel().textContent).toContain("one picture of your whole screen goes to Qwen");
     provider("gemini");
     expect(panel().hidden).toBe(true);
+  });
+
+  it("keeps GPT-Live off without explicit consent and describes what OpenAI receives and bills", () => {
+    show(state([{ type: "ui/open" }]));
+    provider("gpt-live");
+    const consent = box("cloud-continuous");
+    const start = button("Cloud voice");
+    expect(panel().hidden).toBe(false);
+    expect(panel().textContent).toContain("all microphone audio to OpenAI");
+    expect(panel().textContent).toContain("pauses and short commands");
+    expect(panel().textContent).toContain("cannot control your desktop");
+    expect(panel().textContent).toContain("stops playback and pauses any running task");
+    expect(panel().textContent).toContain("Resume");
+    expect(panel().textContent).toContain("60 seconds");
+    expect(panel().textContent).toContain("$0.05/min");
+    expect(panel().textContent).toContain("$0.07/min");
+    expect(panel().textContent).toContain("1 frame per second");
+    expect(panel().textContent).not.toContain("Qwen");
+    expect(consent.checked).toBe(false);
+    expect(box("cloud-screen-task").checked).toBe(false);
+    expect(box("cloud-screen-idle").checked).toBe(false);
+    box("cloud-screen-idle").click();
+    expect(start.disabled).toBe(true);
+    start.click();
+    expect(intents).toEqual([]);
+    consent.click();
+    expect(start.disabled).toBe(false);
+    start.click();
+    expect(intents).toEqual([{ type: "toggleLiveVoice", provider: "gpt-live", continuous: true, screen: false, screenIdle: true }]);
+  });
+
+  it("clears microphone consent and both picture choices across providers and in Private mode", () => {
+    show(state([{ type: "ui/open" }]));
+    provider("qwen");
+    box("cloud-screen-idle").click();
+    for (const next of ["qwen", "gemini", "private"]) {
+      provider("gpt-live");
+      expect(button("Cloud voice").disabled).toBe(true);
+      expect(box("cloud-screen-idle").checked).toBe(false);
+      for (const part of ["cloud-continuous", "cloud-screen-task", "cloud-screen-idle"]) box(part).click();
+      if (next === "private") {
+        show(state([{ type: "ui/open" }, { type: "ui/setPreferences", chosen: { defaultView: "pill", sharing: { kind: "app", app: "Mail" } } }]));
+        expect(panel().hidden).toBe(true);
+        expect(button("Cloud voice").disabled).toBe(true);
+      } else {
+        provider(next);
+        expect(button("Cloud voice").disabled).toBe(false);
+      }
+      for (const part of ["cloud-continuous", "cloud-screen-task", "cloud-screen-idle"]) expect(box(part).checked).toBe(false);
+    }
+  });
+
+  it("keeps GPT-Live choices fixed and cancellable while opening, then clears them on refusal", () => {
+    const open = state([{ type: "ui/open" }]);
+    show(open);
+    provider("gpt-live");
+    box("cloud-continuous").click();
+    box("cloud-screen-idle").click();
+    button("Cloud voice").click();
+    const opening = reduce(open, { type: "ui/openingVoice", provider: "gpt-live" });
+    show(opening);
+    expect(box("cloud-provider").disabled).toBe(true);
+    expect(box("cloud-continuous").disabled).toBe(true);
+    expect(box("cloud-screen-idle").disabled).toBe(true);
+    expect(button("Cloud voice").disabled).toBe(false);
+    button("Cloud voice").click();
+    expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice" });
+    show(reduce(opening, { type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "Unavailable" }));
+    expect(box("cloud-provider").disabled).toBe(false);
+    expect(box("cloud-continuous").checked).toBe(false);
+    expect(box("cloud-screen-idle").checked).toBe(false);
+    expect(button("Cloud voice").disabled).toBe(true);
+  });
+
+  it.each(["close", "private"])("clears GPT-Live permissions on %s even with the panel hidden", (how) => {
+    const open = state([{ type: "ui/open" }]);
+    show(open);
+    provider("gpt-live");
+    const parts = ["cloud-continuous", "cloud-screen-task", "cloud-screen-idle"];
+    for (const part of parts) box(part).click();
+    const running = state(started);
+    show({ ...running, view: "panel" });
+    expect(button("Cloud voice").disabled).toBe(true);
+    for (const part of parts) expect(box(part).disabled).toBe(true);
+    show(how === "close" ? initialState() : { ...running, view: "pill", sharing: { kind: "app", app: "Mail" } });
+    show(open);
+    expect(button("Cloud voice").disabled).toBe(true);
+    for (const part of parts) expect(box(part).checked).toBe(false);
+  });
+
+  it("shows a GPT-Live reservation, locks consent during use and requires fresh consent for a new session", () => {
+    show(state([{ type: "ui/open" }]));
+    provider("gpt-live");
+    box("cloud-continuous").click();
+    box("cloud-screen-task").click();
+    const waiting = state([{ type: "ui/open" },
+      { type: "live_voice", voice_provider: "gpt-live", on: true, connected: false, spent_usd: 0.07, reason: "" },
+      { type: "voice_listening" }]);
+    show(waiting);
+    expect(text("[data-part=cloud-note]")).toContain("Connecting to OpenAI");
+    expect(root.querySelector("[data-part=input]")?.getAttribute("placeholder")).toContain("Wait for GPT-Live");
+    show({ ...waiting, liveVoice: { ...waiting.liveVoice, note: "Connecting to GPT-Live…" } });
+    expect(text("[data-part=cloud-note]").match(/Connecting/g)).toHaveLength(1);
+    const on = reduce(waiting, { type: "live_voice", voice_provider: "gpt-live", on: true, connected: true, spent_usd: 0.07, reason: "" });
+    show(on);
+    expect(text("[data-part=cloud-note]")).toContain("OpenAI");
+    expect(root.querySelector("[data-part=input]")?.getAttribute("placeholder")).toContain("Talk to GPT-Live");
+    expect(text("[data-part=cloud-note]")).toContain("$0.07 reserved");
+    expect(text("[data-part=cloud-note]")).not.toContain("so far");
+    expect(box("cloud-continuous").disabled).toBe(true);
+    expect(box("cloud-screen-task").disabled).toBe(true);
+    expect(button("Cloud voice").disabled).toBe(false);
+    button("Cloud voice").click();
+    expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice" });
+    show(reduce(on, { type: "live_voice", on: false, connected: false, spent_usd: 0.07, reason: "Session ended" }));
+    expect(box("cloud-continuous").checked).toBe(false);
+    expect(box("cloud-screen-task").checked).toBe(false);
+    expect(button("Cloud voice").disabled).toBe(true);
   });
 
   it("go with the switch's click as ticked, and nothing for Gemini", () => {

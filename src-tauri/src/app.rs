@@ -143,7 +143,12 @@ fn bridge_invocation(app: &AppHandle) -> Invocation {
     let settings = app.state::<Core>().store.load();
     let dir = bridge_dir(app.path().resource_dir().ok());
     let mut invocation = invocation_for(&settings, &dir, demo_from_env(), cfg!(windows));
-    if let Some(name) = key_variable(&settings.model.provider) {
+    let task_key = key_variable(&settings.model.provider);
+    // A separate voice provider only needs a Keychain lookup on an explicit preview launch.
+    let preview = std::env::var("OPENSKYDIVE_GPT_LIVE").as_deref() == Ok("1")
+        && !invocation.args.iter().any(|arg| arg == "--fake")
+        && task_key != Some("OPENAI_API_KEY");
+    for name in task_key.into_iter().chain(preview.then_some("OPENAI_API_KEY")) {
         if let Some(value) = keys::find_key(name, &login_env::lookup, &SystemVault) {
             invocation.env.push((name.into(), value));
         }

@@ -93,9 +93,9 @@ def _live_voice(args):
         except ValueError:
             pass
         else:
-            providers["qwen"] = lambda: realtime_backend.create_backend(
-                {**os.environ, "OPENSKYDIVE_LIVE_BACKEND": "qwen"})
-    if not providers:
+            providers["qwen"] = lambda: realtime_backend.create_backend(os.environ, provider="qwen")
+    openai = bool(os.environ.get("OPENAI_API_KEY", "").strip())
+    if not providers and not openai:
         return None
     from pathlib import Path
 
@@ -117,7 +117,11 @@ def _live_voice(args):
         live = LiveVoice(lambda: providers["gemini"](), hands, emit, mark, ledger=ledger,
                          spotter=default_spotter, detector_factory=lambda: speech_detect.default_detector(),
                          require_local=True)
-        live.providers = providers
+        live.providers = providers.copy()
+        if openai:
+            # Negotiate a video track only if at least one picture permission was granted for this session.
+            live.providers["gpt-live"] = lambda: realtime_backend.create_backend(
+                os.environ, provider="gpt-live", video=hands.screen_enabled())
         return live
 
     return build

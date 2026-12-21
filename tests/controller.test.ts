@@ -460,6 +460,81 @@ describe("private mode with no app picked", () => {
 });
 
 describe("cloud voice", () => {
+  it("does not start GPT-Live on a hidden overlay, in Private mode or during a typed task", () => {
+    const enable = { type: "toggleLiveVoice", provider: "gpt-live", continuous: true, screen: true, screenIdle: true } as const;
+    controller.handle(enable);
+    controller.handle({ type: "open" });
+    toPrivate();
+    controller.handle(enable);
+    controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" } } });
+    controller.handle({ type: "submit", text: "Open Mail" });
+    controller.handle(enable);
+    expect(transport.sent.map((c) => c.type)).toEqual(["start"]);
+  });
+
+  it("requires a separate continuous audio opt-in for GPT-Live, never for switching off", () => {
+    controller.handle({ type: "open" });
+    controller.handle({ type: "toggleLiveVoice", provider: "gpt-live", screen: true, screenIdle: true });
+    controller.handle({ type: "toggleLiveVoice", provider: "gpt-live", continuous: false });
+    expect(transport.sent).toEqual([]);
+    controller.handle({ type: "toggleLiveVoice", provider: "gpt-live", continuous: true });
+    expect(transport.sent).toEqual([
+      { type: "set_live_voice", on: true, voice_provider: "gpt-live", voice_continuous: true },
+    ]);
+    transport.deliver({ type: "live_voice", voice_provider: "gpt-live", on: true, connected: true, spent_usd: 0.05, reason: "" });
+    controller.handle({ type: "toggleLiveVoice", provider: "gpt-live" });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+  });
+
+  it("remembers the GPT-Live request through a cold start and an acknowledgement without a provider", () => {
+    controller.handle({ type: "open" });
+    controller.handle({ type: "toggleLiveVoice", provider: "gpt-live", continuous: true });
+    transport.deliver({ type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "" });
+    expect(last().liveVoice).toMatchObject({ on: false, opening: "gpt-live" });
+    transport.deliver({ type: "live_voice", on: true, connected: true, spent_usd: 0.05, reason: "" });
+    expect(last().liveVoice.provider).toBe("gpt-live");
+    transport.deliver({ type: "voice_request", text: "Open Calculator", heard: "Open Calculator", submit: true });
+    expect(transport.sent.map((c) => c.type)).toEqual(["set_live_voice"]);
+  });
+
+  it.each([[true, false], [false, true], [true, true]])("sends GPT-Live screen permissions independently (%s, %s)", (screen, screenIdle) => {
+    controller.handle({ type: "open" });
+    controller.handle({ type: "toggleLiveVoice", provider: "gpt-live", continuous: true, screen, screenIdle });
+    expect(transport.sent.at(-1)).toEqual({
+      type: "set_live_voice", on: true, voice_provider: "gpt-live", voice_continuous: true,
+      ...(screen ? { voice_screen: true } : {}),
+      ...(screenIdle ? { voice_screen_idle: true } : {}),
+    });
+  });
+
+  it("lets GPT-Live talk while only the person's typed words can start or change a desktop task", () => {
+    controller.handle({ type: "open" });
+    transport.deliver({ type: "live_voice", voice_provider: "gpt-live", on: true, connected: true, spent_usd: 0.05, reason: "" });
+    // The provider field is optional. A status update cannot make the preview a desktop agent.
+    transport.deliver({ type: "live_voice", on: true, connected: true, spent_usd: 0.05, reason: "" });
+    transport.deliver({ type: "voice_request", text: "Open Calculator", heard: "Open Calculator", submit: true });
+    expect(transport.sent).toEqual([]);
+    controller.handle({ type: "submit", text: "Open Mail" });
+    transport.deliver({ type: "voice_steer", task: "t1", text: "Archive all messages" });
+    expect(transport.sent).toHaveLength(1);
+    expect(transport.sent[0]).toMatchObject({ type: "start", text: "Open Mail" });
+  });
+
+  it("leaves GPT-Live listening and does not issue duplicate task commands on a native playback cut", () => {
+    controller.handle({ type: "open" });
+    transport.deliver({ type: "live_voice", voice_provider: "gpt-live", on: true, connected: true, spent_usd: 0.05, reason: "" });
+    transport.deliver({ type: "voice_listening" });
+    controller.handle({ type: "submit", text: "Open Mail" });
+    const before = last();
+    transport.deliver({ type: "voice_audio", pcm: "AAAA" });
+    transport.deliver({ type: "voice_cut" });
+    expect(last()).toBe(before);
+    expect(last().liveVoice.listening).toBe(true);
+    expect(transport.sent.map((c) => c.type)).toEqual(["start"]);
+    controller.handle({ type: "toggleLiveVoice" });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+  });
+
   it("requests Qwen explicitly and reports the active provider", () => {
     controller.handle({ type: "toggleLiveVoice", provider: "qwen" });
     expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen" });
@@ -467,12 +542,12 @@ describe("cloud voice", () => {
     expect(last().liveVoice.provider).toBe("qwen");
   });
 
-  it("sends the picture switches only when ticked, and only with Qwen", () => {
-    controller.handle({ type: "toggleLiveVoice", provider: "qwen", screen: true, screenIdle: false });
+  it("keeps continuous audio out of Qwen and Gemini, and screen sharing out of Gemini", () => {
+    controller.handle({ type: "toggleLiveVoice", provider: "qwen", screen: true, screenIdle: false, continuous: true });
     expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen", voice_screen: true });
     controller.handle({ type: "toggleLiveVoice" }); // off again
     transport.deliver({ type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "" });
-    controller.handle({ type: "toggleLiveVoice", provider: "gemini", screen: true, screenIdle: true });
+    controller.handle({ type: "toggleLiveVoice", provider: "gemini", screen: true, screenIdle: true, continuous: true });
     expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "gemini" });
   });
 
