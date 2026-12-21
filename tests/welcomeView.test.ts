@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
 import { createWelcomeView, STALE_MS, type Permissions, type WelcomeApi } from "../src/welcome/welcomeView";
+import type { ModelRef } from "../src/core/modelRef";
 import type { KeyStatus } from "../src/settings/api";
 
 const NONE: Permissions = { accessibility: false, screen: false };
@@ -30,10 +31,10 @@ class FakeApi implements WelcomeApi {
     this.stored.push([variable, key]);
     this.key = { ...this.key, found: true };
   };
-  demoUsed = 0;
-  useDemo = async (): Promise<void> => {
-    this.demoUsed += 1;
-    this.key = { variable: null, found: true, demo: true };
+  chosen: ModelRef | null = null;
+  useModel = async (model: ModelRef): Promise<void> => {
+    this.chosen = model;
+    this.key = { variable: null, found: true, demo: model.provider === "demo" };
   };
   openShortcut = async (): Promise<string> => "Alt+Space";
   close = (): void => void (this.closed = true);
@@ -277,6 +278,17 @@ describe("welcome", () => {
     expect(root.textContent).toContain("scripts/start.sh");
   });
 
+  it("offers Codex CLI without a key and still requires permissions", async () => {
+    await start();
+    await click("Not now");
+    await click("Not now");
+    await click("Use Codex CLI instead");
+    expect(api.chosen).toEqual({ provider: "codex", model: "default" });
+    expect(title()).toBe("Almost set");
+    expect(root.textContent).toContain("Accessibility");
+    expect(root.textContent).not.toContain("a key");
+  });
+
   it("offers Demo on the key page and needs no permissions or key after picking it", async () => {
     await start();
     await click("Not now");
@@ -285,7 +297,7 @@ describe("welcome", () => {
     expect(root.textContent).toContain("No model runs");
     expect(root.textContent).toContain("nothing is clicked");
     await click("Use Demo instead");
-    expect(api.demoUsed).toBe(1);
+    expect(api.chosen).toEqual({ provider: "demo", model: "scripted" });
     expect(title()).toBe("You're set");
     expect(root.textContent).toContain("Demo");
     expect(root.textContent).not.toContain("can't act");

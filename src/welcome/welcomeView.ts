@@ -1,6 +1,7 @@
 // The first-run window: one page per missing permission, one for the key, then how to start.
 // Pages that are already done are left out, and a permission page moves on by itself once
 // the permission is turned on in System Settings.
+import { CODEX_MODEL, DEMO_MODEL, isDemoModel, type ModelRef } from "../core/modelRef";
 import { keysLabel, type Platform } from "../core/shortcuts";
 import type { KeyStatus } from "../settings/api";
 import { el } from "../ui/dom";
@@ -21,8 +22,7 @@ export interface WelcomeApi {
   resetPermission(permission: PermissionStep): Promise<void>;
   keyStatus(): Promise<KeyStatus>;
   storeKey(variable: string, key: string): Promise<void>;
-  /** Chooses the scripted Demo model, which needs no key and no permissions. */
-  useDemo(): Promise<void>;
+  useModel(model: ModelRef): Promise<void>;
   /** The keys that open the bar, such as "Alt+Space". */
   openShortcut(): Promise<string>;
   close(): void;
@@ -179,16 +179,17 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
         save.disabled = false;
       }
     }
-    const demo = button("Use Demo instead", "", () => void chooseDemo());
-    async function chooseDemo(): Promise<void> {
-      demo.disabled = true;
+    const demo = button("Use Demo instead", "", () => void chooseModel(DEMO_MODEL));
+    const codex = button("Use Codex CLI instead", "", () => void chooseModel(CODEX_MODEL));
+    async function chooseModel(model: ModelRef): Promise<void> {
+      demo.disabled = codex.disabled = true;
       try {
-        await api.useDemo();
-        key = { variable: null, found: true, demo: true };
+        await api.useModel(model);
+        key = { variable: null, found: true, demo: isDemoModel(model) };
         next();
       } catch (failure) {
         error.textContent = failure instanceof Error ? failure.message : String(failure);
-        demo.disabled = false;
+        demo.disabled = codex.disabled = false;
       }
     }
     return [
@@ -199,7 +200,10 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
       el("p", { class: "hint" }, [
         "No key? Demo plays a scripted task. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
       ]),
-      actions(demo, button("Not now", "", next)),
+      el("p", { class: "hint" }, [
+        "Codex CLI uses your own Codex login instead of a key. Screenshots and the accessibility text of the apps the agent works in go to OpenAI through Codex.",
+      ]),
+      actions(demo, codex, button("Not now", "", next)),
     ];
   }
 

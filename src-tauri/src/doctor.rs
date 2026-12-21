@@ -412,23 +412,71 @@ fn desktop(bridge_dir: &Path) -> Desktop {
 }
 
 pub fn probe(bridge_dir: &Path, model: &ModelRef, key: Option<(&str, String)>, ping: bool) -> Result<Probe, String> {
+    probe_with(bridge_dir, model, key.map(|(variable, value)| (variable.to_string(), value)), ping)
+}
+
+/// The variable the bridge reads the codex executable from (`codex_cli.PATH_VARIABLE`).
+pub const CODEX_PATH_VARIABLE: &str = "OPENSKYDIVE_CODEX_PATH";
+
+/// `OPENSKYDIVE_CODEX_PATH` for the codex executable the person named; nothing when they named none.
+pub fn codex_path_env(path: Option<&str>) -> Option<(String, String)> {
+    let path = path.map(str::trim).filter(|path| !path.is_empty())?;
+    Some((CODEX_PATH_VARIABLE.into(), path.into()))
+}
+
+/// The probe with `env` added to the bridge's environment: a key, the codex executable.
+pub fn probe_with(
+    bridge_dir: &Path,
+    model: &ModelRef,
+    env: impl IntoIterator<Item = (String, String)>,
+    ping: bool,
+) -> Result<Probe, String> {
     let mut invocation = Invocation::doctor(bridge_dir, ping, cfg!(windows));
     invocation.env.extend(model.env());
-    invocation.env.extend(key.map(|(variable, value)| (variable.to_string(), value)));
+    invocation.env.extend(env);
     let missing = || format!("not found or not working at {}", invocation.program.display());
     let output = login_env::output_within(invocation.command(), PROBE_TIMEOUT).ok_or_else(missing)?;
     parse_probe(&output).ok_or_else(missing)
 }
 
+/// Whether Codex CLI can run tasks: found and signed in. Starts Codex's app server, which asks no model.
+pub fn codex_probe(bridge_dir: &Path, codex_path: Option<&str>) -> Result<Probe, String> {
+    let model = ModelRef { provider: "codex".into(), model: "default".into() };
+    probe_with(bridge_dir, &model, codex_path_env(codex_path), true)
+}
+
+/// The Settings line for Codex CLI: missing when not found, a warning when found but not usable.
+pub fn codex_line(probe: &Result<Probe, String>) -> Line {
+    match probe {
+        Err(error) => line("codex", Status::Warn, format!("Codex CLI: not checked, the agent runtime {error}"), None),
+        Ok(Probe { model: Some(problem), .. }) => line("codex", Status::Missing, problem.clone(), None),
+        Ok(Probe { ping: Some(ping), .. }) if ping.ok => {
+            line("codex", Status::Ok, "Codex CLI is signed in and ready.".into(), None)
+        }
+        Ok(Probe { ping: Some(ping), .. }) => line("codex", Status::Warn, ping.reason.clone(), None),
+        Ok(Probe { ping: None, .. }) => line("codex", Status::Warn, "Codex CLI: not checked".into(), None),
+    }
+}
+
 /// Checks the setup for `model`, prints the report and returns the exit code this process should end with.
-pub fn check(bridge_dir: &Path, model: &ModelRef, asked: Options) -> i32 {
+/// `codex_path` is the codex executable the person named in Settings, for the Codex CLI provider.
+pub fn check(bridge_dir: &Path, model: &ModelRef, codex_path: Option<&str>, asked: Options) -> i32 {
     let variable = key_variable(&model.provider);
     let found = variable.and_then(|name| keys::locate_key(name, &login_env::lookup, &SystemVault));
     let facts = Facts {
         desktop: desktop(bridge_dir),
         model: model.clone(),
         key: variable.map(|name| (name, found.as_ref().map(|(_, source)| *source))),
-        probe: probe(bridge_dir, model, variable.zip(found.map(|(value, _)| value)), asked.ping),
+        probe: probe_with(
+            bridge_dir,
+            model,
+            variable
+                .zip(found.map(|(value, _)| value))
+                .map(|(name, value)| (name.to_string(), value))
+                .into_iter()
+                .chain(codex_path_env(codex_path)),
+            asked.ping,
+        ),
         ping_asked: asked.ping,
         checkout: bridge_dir.join(".venv").is_dir(),
     };

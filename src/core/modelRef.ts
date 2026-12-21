@@ -1,4 +1,4 @@
-export const PROVIDERS = ["openrouter", "anthropic", "openai", "google", "ollama", "lmstudio", "custom", "demo"] as const;
+export const PROVIDERS = ["openrouter", "anthropic", "openai", "google", "ollama", "lmstudio", "custom", "codex", "demo"] as const;
 
 export type Provider = (typeof PROVIDERS)[number];
 
@@ -6,6 +6,8 @@ export interface ModelRef {
   provider: Provider;
   model: string;
 }
+
+export const CODEX_MODEL: ModelRef = { provider: "codex", model: "default" };
 
 /** The scripted Demo: no model runs, nothing is sent over the network, and nothing is clicked. */
 export const DEMO_MODEL: ModelRef = { provider: "demo", model: "scripted" };

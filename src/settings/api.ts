@@ -7,6 +7,7 @@ export type Appearance = "pill" | "popover" | "mascot";
 /** Mirrors `Settings` in src-tauri/src/settings.rs. */
 export interface Settings {
   model: ModelRef;
+  codexPath: string | null;
   appearance: Appearance;
   /** Where a task goes once it is sent: the steady pill, or the full panel. */
   defaultView: View;
@@ -54,6 +55,8 @@ export interface LocalModelStatus {
   fix: string | null;
 }
 
+export type CodexStatus = Pick<LocalModelStatus, "status" | "text">;
+
 export interface UpdateStatus {
   current: string;
   /** The newer release the last check found, and the download for this system. */
@@ -93,6 +96,7 @@ export interface SettingsApi extends NotesApi {
   runningApps(): Promise<string[]>;
   /** Takes several seconds: the check starts the agent's runtime. */
   localModelStatus(): Promise<LocalModelStatus>;
+  codexStatus(path: string | null): Promise<CodexStatus>;
   /** Whether the system has openSkydive's login item switched on. Rejects with a message a person can read. */
   startAtLogin(): Promise<boolean>;
   /** Adds or removes the login item. Rejects with a message a person can read. */

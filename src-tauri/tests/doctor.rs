@@ -618,3 +618,33 @@ fn an_older_bridge_without_the_local_model_still_parses() {
     let probe = parse_probe(r#"{"runtime": null, "model": null, "ping": null}"#).unwrap();
     assert_eq!(probe.local_model, None);
 }
+
+#[test]
+fn the_codex_line_says_ready_only_when_codex_is_found_and_signed_in() {
+    let ready = Probe { ping: Some(Ping { ok: true, reason: String::new() }), ..clean() };
+    assert_eq!(codex_line(&Ok(ready)).status, Status::Ok);
+    let missing = Probe { model: Some("Codex CLI was not found.".into()), ..clean() };
+    let line = codex_line(&Ok(missing));
+    assert_eq!((line.status, line.text.as_str()), (Status::Missing, "Codex CLI was not found."));
+    let signed_out = Probe { ping: Some(Ping { ok: false, reason: "Codex is not signed in.".into() }), ..clean() };
+    let line = codex_line(&Ok(signed_out));
+    assert_eq!((line.status, line.text.as_str()), (Status::Warn, "Codex is not signed in."));
+    assert_eq!(codex_line(&Err("did not start".into())).status, Status::Warn);
+    assert_eq!(codex_line(&Ok(clean())).status, Status::Warn);
+}
+
+#[test]
+fn only_a_named_codex_path_reaches_the_bridge() {
+    assert_eq!(
+        codex_path_env(Some(" C:\\Tools\\codex.exe ")),
+        Some((CODEX_PATH_VARIABLE.to_string(), "C:\\Tools\\codex.exe".to_string()))
+    );
+    assert_eq!(codex_path_env(Some("  ")), None);
+    assert_eq!(codex_path_env(None), None);
+}
+
+#[test]
+fn codex_needs_no_model_key() {
+    let facts = Facts { model: model("codex"), key: None, ..facts() };
+    assert!(statuses(&facts).contains(&(Status::Ok, "Model key: codex needs none".to_string())));
+}

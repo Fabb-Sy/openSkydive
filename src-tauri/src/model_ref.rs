@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub const PROVIDERS: [&str; 8] = [
+pub const PROVIDERS: [&str; 9] = [
     "openrouter",
     "anthropic",
     "openai",
@@ -11,6 +11,8 @@ pub const PROVIDERS: [&str; 8] = [
     "ollama",
     "lmstudio",
     "custom",
+    // Codex CLI, signed in with the person's own Codex login; `codex/default` takes Codex's own model.
+    "codex",
     "demo",
 ];
 
@@ -121,6 +123,13 @@ mod tests {
         assert_eq!(parsed, ModelRef::demo());
         assert!(parsed.is_demo());
         assert!(!ModelRef::parse("ollama/llama3").unwrap().is_demo());
+    }
+
+    #[test]
+    fn codex_is_a_provider_and_its_default_model_parses() {
+        let parsed = ModelRef::parse("codex/default").unwrap();
+        assert_eq!((parsed.provider.as_str(), parsed.model.as_str()), ("codex", "default"));
+        assert!(!parsed.is_demo());
     }
 
     #[test]

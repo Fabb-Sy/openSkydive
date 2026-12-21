@@ -135,6 +135,7 @@ fn invocation_for(settings: &Settings, dir: &std::path::Path, env_fake: bool, wi
     }
     let pause = if settings.pause_on_input { "1" } else { "0" };
     invocation.env.push(("OPENSKYDIVE_PAUSE_ON_INPUT".into(), pause.into()));
+    invocation.env.extend(crate::doctor::codex_path_env(settings.codex_path()));
     invocation.env.push(("PYTHONUNBUFFERED".into(), "1".into()));
     invocation
 }
@@ -812,6 +813,23 @@ async fn local_model_status(app: AppHandle) -> serde_json::Value {
         Err(error) => {
             serde_json::json!({ "status": "warn", "text": format!("Fast local model: not checked ({error})"), "fix": null })
         }
+    }
+}
+
+/// Whether Codex CLI can run tasks, for Settings: found and signed in, by the bridge's own check. `path` is the
+/// codex executable typed in Settings, which may not be saved yet; none finds it as the bridge would. It starts
+/// Codex's app server, which asks no model, and takes a few seconds, so it runs off the async threads. Answered to
+/// this window only.
+#[tauri::command]
+async fn codex_status(app: AppHandle, path: Option<String>) -> serde_json::Value {
+    let dir = bridge_dir(app.path().resource_dir().ok());
+    let line = tauri::async_runtime::spawn_blocking(move || {
+        crate::doctor::codex_line(&crate::doctor::codex_probe(&dir, path.as_deref()))
+    })
+    .await;
+    match line {
+        Ok(line) => serde_json::json!({ "status": line.status.name(), "text": line.text }),
+        Err(error) => serde_json::json!({ "status": "warn", "text": format!("Codex CLI: not checked ({error})") }),
     }
 }
 
@@ -1507,7 +1525,8 @@ fn check_setup_if_asked(context: &tauri::Context) {
     let (config, _) = crate::dev_home::folders(home.as_deref(), platform.clone(), platform);
     let settings = FileStore::new(config.join("settings.json")).load();
     let resources = tauri::utils::platform::resource_dir(context.package_info(), &tauri::Env::default());
-    std::process::exit(crate::doctor::check(&bridge_dir(resources.ok()), &settings.model, asked));
+    let codex_path = settings.codex_path();
+    std::process::exit(crate::doctor::check(&bridge_dir(resources.ok()), &settings.model, codex_path, asked));
 }
 
 pub fn run() {
@@ -1653,6 +1672,7 @@ pub fn run() {
             permission_status,
             list_running_apps,
             local_model_status,
+            codex_status,
             start_at_login,
             set_start_at_login,
             open_permission_guide,
@@ -1733,6 +1753,24 @@ mod tests {
         assert!(!invocation.args.iter().any(|arg| arg == "--fake"), "{:?}", invocation.args);
         let from_env = invocation_for(&Settings::default(), std::path::Path::new("/bridge"), true, false);
         assert!(from_env.args.iter().any(|arg| arg == "--fake"));
+    }
+
+    #[test]
+    fn a_codex_path_named_in_settings_reaches_the_bridge_and_none_is_not_sent() {
+        let codex = Settings {
+            model: crate::model_ref::ModelRef::parse("codex/default").unwrap(),
+            codex_path: Some(" C:\\Tools\\codex.exe ".into()),
+            ..Settings::default()
+        };
+        let invocation = invocation_for(&codex, std::path::Path::new("/bridge"), false, false);
+        assert!(invocation
+            .env
+            .contains(&("OPENSKYDIVE_CODEX_PATH".to_string(), "C:\\Tools\\codex.exe".to_string())));
+        assert!(invocation.env.contains(&("OPENSKYDIVE_PROVIDER".to_string(), "codex".to_string())));
+        assert!(!invocation.args.iter().any(|arg| arg == "--fake"));
+        assert_eq!(key_variable("codex"), None);
+        let unnamed = invocation_for(&Settings::default(), std::path::Path::new("/bridge"), false, false);
+        assert!(!unnamed.env.iter().any(|(name, _)| name == "OPENSKYDIVE_CODEX_PATH"));
     }
 
     #[test]

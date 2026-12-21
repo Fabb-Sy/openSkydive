@@ -1,5 +1,5 @@
 import { historyMeta } from "../core/format";
-import { DEMO_MODEL, formatModelRef, isDemoModel, parseModelRef } from "../core/modelRef";
+import { CODEX_MODEL, DEMO_MODEL, formatModelRef, isDemoModel, parseModelRef, PROVIDERS, type ModelRef } from "../core/modelRef";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, type Action, type Bindings, type Platform } from "../core/shortcuts";
 import { el } from "../ui/dom";
 import { VOICE_UNAVAILABLE } from "../ui/voice";
@@ -279,24 +279,33 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     async models(into) {
       const input = el("input", { type: "text", spellcheck: "false" });
       input.value = formatModelRef(settings.model);
+      const path = el("input", { type: "text", spellcheck: "false" });
+      path.value = settings.codexPath ?? "";
+      const codexPath = () => path.value.trim() || null;
+      path.addEventListener("change", () => void save({ ...settings, codexPath: codexPath() }, into));
+      const chooseModel = async (model: ModelRef) => {
+        if (await save({ ...settings, model, codexPath: codexPath() }, into)) await show("models");
+      };
       const submit = el("button", { type: "button", class: "btn primary" }, ["Save"]);
       submit.addEventListener("click", () => {
         const parsed = parseModelRef(input.value);
         into.querySelector("[role=alert]")?.remove();
         if (!parsed.ok) into.append(alert(parsed.error));
-        else void save({ ...settings, model: parsed.value }, into);
+        else void chooseModel(parsed.value);
       });
       const status = await api.keyStatus();
       const statusLine = el("div", {}, [keyLine(status)]);
       const demoOn = isDemoModel(settings.model);
       const demo = el("button", { type: "button", class: "btn" }, [demoOn ? "Demo is on" : "Use Demo"]);
       demo.disabled = demoOn;
-      demo.addEventListener("click", async () => {
-        if (await save({ ...settings, model: DEMO_MODEL }, into)) await show("models");
-      });
+      demo.addEventListener("click", () => void chooseModel(DEMO_MODEL));
+      const codexOn = settings.model.provider === "codex";
+      const codex = el("button", { type: "button", class: "btn" }, [codexOn ? "Codex CLI is on" : "Use Codex CLI"]);
+      codex.disabled = codexOn;
+      codex.addEventListener("click", () => void chooseModel(CODEX_MODEL));
       into.append(
         field("Model", input, "provider/model, for example openrouter/anthropic/claude-haiku-5.5 or ollama/qwen3-vl"),
-        el("p", { class: "hint" }, ["Providers: openrouter, anthropic, openai, google, ollama, lmstudio, custom, demo."]),
+        el("p", { class: "hint" }, [`Providers: ${PROVIDERS.join(", ")}.`]),
         submit,
         statusLine,
         el("h3", {}, ["Demo"]),
@@ -304,7 +313,33 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           "Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
         ]),
         demo,
+        el("h3", {}, ["Codex CLI"]),
+        el("p", { class: "hint" }, [
+          "Uses your own Codex login (ChatGPT plan). No API key. Screenshots and the accessibility text of the apps the agent works in go to OpenAI through Codex.",
+        ]),
+        codex,
       );
+      if (codexOn) {
+        const test = el("button", { type: "button", class: "btn" }, ["Test connection"]);
+        const line = el("p", { role: "status" });
+        path.addEventListener("input", () => (line.textContent = ""));
+        test.addEventListener("click", async () => {
+          test.disabled = path.disabled = true;
+          line.className = "hint";
+          line.textContent = "Checking...";
+          try {
+            const result = await api.codexStatus(codexPath());
+            line.className = result.status === "ok" ? "ok" : "warn";
+            line.textContent = result.text;
+          } catch (error) {
+            line.className = "warn";
+            line.textContent = messageOf(error);
+          } finally {
+            test.disabled = path.disabled = false;
+          }
+        });
+        into.append(field("Codex path (optional)", path, "Leave empty to find codex.exe automatically."), test, line);
+      }
       if (status.variable !== null) into.append(...keyEntry(status.variable, statusLine));
       into.append(el("h3", {}, ["Fast local model"]), localModelLine());
     },

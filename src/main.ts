@@ -5,7 +5,6 @@ import { routeShortcut } from "./core/shortcutRouter";
 import type { Platform } from "./core/shortcuts";
 import { createSettingsView } from "./settings/settingsView";
 import type { Settings } from "./settings/api";
-import { DEMO_MODEL } from "./core/modelRef";
 import { tauriSettingsApi } from "./settings/tauriSettingsApi";
 import { FakeTransport } from "./transport/fakeTransport";
 import { inTauri, listenJson, tauriShell } from "./transport/tauriShell";
@@ -183,10 +182,10 @@ async function startWelcome(): Promise<void> {
         throw new Error(String(error));
       }
     },
-    useDemo: async () => {
+    useModel: async (model) => {
       try {
         const settings = (await tauriShell.invoke("get_settings")) as Settings;
-        await tauriShell.invoke("save_settings", { settings: { ...settings, model: DEMO_MODEL } });
+        await tauriShell.invoke("save_settings", { settings: { ...settings, model } });
       } catch (error) {
         throw new Error(String(error));
       }

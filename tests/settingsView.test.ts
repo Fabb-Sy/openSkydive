@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { defaultBindings } from "../src/core/shortcuts";
-import type { AppNotes, HistoryItem, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
+import type { AppNotes, CodexStatus, HistoryItem, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
 
 const DEFAULTS: Settings = {
   model: { provider: "openrouter", model: "anthropic/claude-haiku-5.5" },
+  codexPath: null,
   appearance: "pill",
   defaultView: "pill",
   micOn: true,
@@ -51,7 +52,11 @@ class FakeApi implements SettingsApi {
     this.storedKeys.push([variable, key]);
     this.keyFound = true;
   }
+  async codexStatus(_path: string | null): Promise<CodexStatus> {
+    return { status: "ok", text: "Codex CLI is ready." };
+  }
   async keyStatus() {
+    if (this.settings.model.provider === "codex") return { variable: null, found: true };
     if (this.settings.model.provider === "demo") return { variable: null, found: true, demo: true };
     return { variable: "OPENROUTER_API_KEY", found: this.keyFound };
   }
@@ -272,6 +277,46 @@ describe("models", () => {
     api.keyFound = false;
     await open("models");
     expect(text()).toContain("OPENROUTER_API_KEY is not set");
+  });
+
+  it("switches to Codex CLI and saves a trimmed path or null for automatic discovery", async () => {
+    await open("models");
+    button("Use Codex CLI").click();
+    await flush();
+    expect(api.saved.at(-1)?.model).toEqual({ provider: "codex", model: "default" });
+    expect(byLabel<HTMLInputElement>("Model").value).toBe("codex/default");
+    expect(root.querySelector("input[type=password]")).toBeNull();
+    const path = byLabel<HTMLInputElement>("Codex path (optional)");
+    change(path, "  C:/tools/codex.exe  ");
+    await flush();
+    expect(api.saved.at(-1)?.codexPath).toBe("C:/tools/codex.exe");
+    change(path, "");
+    await flush();
+    expect(api.saved.at(-1)?.codexPath).toBeNull();
+  });
+
+  it("checks the selected Codex path once and shows the result", async () => {
+    api.settings.codexPath = "C:/tools/codex.exe";
+    let finish!: (result: CodexStatus) => void;
+    const paths: (string | null)[] = [];
+    api.codexStatus = (path) => {
+      paths.push(path);
+      return new Promise((resolve) => (finish = resolve));
+    };
+    await open("models");
+    change(byLabel("Model"), "codex/default");
+    button("Save").click();
+    await flush();
+    const test = button("Test connection");
+    test.click();
+    expect(test.disabled).toBe(true);
+    expect(text()).toContain("Checking...");
+    expect(paths).toEqual(["C:/tools/codex.exe"]);
+    finish({ status: "warn", text: "Sign in to Codex CLI." });
+    await flush();
+    expect(test.disabled).toBe(false);
+    expect(text()).not.toContain("Checking...");
+    expect(root.querySelector(".warn")?.textContent).toBe("Sign in to Codex CLI.");
   });
 
   it("offers Demo and says no model runs and nothing is clicked", async () => {

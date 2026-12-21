@@ -51,6 +51,8 @@ pub struct Settings {
     pub show_shortcut_hints: bool,
     /// Ask GitHub once a day whether a newer release exists.
     pub check_updates: bool,
+    /// The codex executable the Codex CLI provider runs; none finds it by itself (PATH, then the Codex app).
+    pub codex_path: Option<String>,
 }
 
 pub trait SettingsStore: Send + Sync {
@@ -88,6 +90,7 @@ impl Default for Settings {
             shortcuts: BTreeMap::new(),
             show_shortcut_hints: true,
             check_updates: true,
+            codex_path: None,
         }
     }
 }
@@ -105,6 +108,12 @@ impl Settings {
             || self.confirm_all != after.confirm_all
             || self.pause_on_input != after.pause_on_input
             || self.shared_app() != after.shared_app()
+            || self.codex_path() != after.codex_path()
+    }
+
+    /// The codex executable the person named, trimmed; none when the field is empty.
+    pub fn codex_path(&self) -> Option<&str> {
+        self.codex_path.as_deref().map(str::trim).filter(|path| !path.is_empty())
     }
 }
 
@@ -224,6 +233,30 @@ mod tests {
         store.save(&off).unwrap();
         assert!(!store.load().check_updates);
         assert_eq!(serde_json::to_value(&off).unwrap()["checkUpdates"], false);
+    }
+
+    #[test]
+    fn a_file_from_before_codex_loads_with_no_codex_path_and_a_named_one_is_kept_trimmed() {
+        let (_dir, store) = store();
+        store.save(&Settings::default()).unwrap();
+        fs::write(&store.path, r#"{"model": {"provider": "codex", "model": "default"}}"#).unwrap();
+        let loaded = store.load();
+        assert_eq!((loaded.model.provider.as_str(), loaded.codex_path()), ("codex", None));
+        let named = Settings { codex_path: Some("  C:\\Tools\\codex.exe ".into()), ..loaded.clone() };
+        store.save(&named).unwrap();
+        assert_eq!(store.load().codex_path(), Some("C:\\Tools\\codex.exe"));
+        assert_eq!(serde_json::to_value(&named).unwrap()["codexPath"], "  C:\\Tools\\codex.exe ");
+        let blank = Settings { codex_path: Some("   ".into()), ..loaded.clone() };
+        assert_eq!(blank.codex_path(), None);
+    }
+
+    #[test]
+    fn a_new_codex_path_restarts_the_bridge_and_a_blank_one_is_no_change() {
+        let before = Settings::default();
+        let named = Settings { codex_path: Some("C:\\Tools\\codex.exe".into()), ..Settings::default() };
+        let blank = Settings { codex_path: Some(" ".into()), ..Settings::default() };
+        assert!(before.restarts_bridge(&named));
+        assert!(!before.restarts_bridge(&blank));
     }
 
     #[test]

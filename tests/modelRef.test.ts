@@ -9,6 +9,10 @@ describe("parseModelRef", () => {
     });
   });
 
+  it("accepts the Codex CLI default model", () => {
+    expect(parseModelRef("codex/default")).toEqual({ ok: true, value: { provider: "codex", model: "default" } });
+  });
+
   it("accepts every known provider", () => {
     for (const provider of PROVIDERS) {
       expect(parseModelRef(`${provider}/some-model`).ok).toBe(true);
